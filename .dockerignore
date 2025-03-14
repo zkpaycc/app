@@ -1,0 +1,38 @@
+# Node.js and npm artifacts
+node_modules
+npm-debug.log
+*.log
+
+# Build output (Nx-specific and general)
+dist
+build
+*.tsbuildinfo
+
+# Git and version control
+.git
+.gitignore
+
+# Editor and OS files
+.vscode
+.idea
+*.swp
+.DS_Store
+
+# Environment files (unless explicitly needed)
+.env
+.env.local
+.env.*.local
+
+# Testing and coverage
+coverage
+*.lcov
+
+# Nx-specific caches and temporary files
+nx.json.cache
+.nx/cache
+.nx/workspace-data
+
+# Miscellaneous
+Dockerfile
+*.md
+LICENSE

@@ -1,0 +1,50 @@
+services:
+  api:
+    build:
+      dockerfile: apps/api/Dockerfile
+      context: .
+      target: development
+    volumes:
+      - .:/usr/src/app
+    env_file:
+      - .env
+    environment:
+      - REDIS_URL=redis://redis:6990
+      - DATABASE_URL=postgresql://zkpay@postgres:5990/zkpay
+    command: nx serve api
+    depends_on:
+      - postgres
+      - redis
+    ports:
+      - 3990:3990
+  
+  postgres:
+    image: postgres:17.4
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: zkpay
+    volumes:
+        - .:/db
+        - postgres-etc:/etc/postgresql:rw
+        - postgres-log:/var/log/postgresql:rw
+        - postgres-data:/var/lib/postgresql/data:rw
+    ports:
+      - 5990:5432
+
+  redis:
+    image: redis:7.0-alpine
+    restart: always
+    ports:
+      - 6990:6379
+    hostname: cache
+    expose: 
+      - '6990'
+    command: redis-server
+    volumes: 
+      - redis_data:/data
+
+volumes:
+    redis_data:
+    postgres-data:
+    postgres-log:
+    postgres-etc:
