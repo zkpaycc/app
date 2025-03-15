@@ -4,6 +4,24 @@
   "private": true,
   "nx": {
     "targets": {
+      "migration:create": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "ts-node -r tsconfig-paths/register --project ./tsconfig.json ./node_modules/.bin/typeorm migration:create apps/api/src/migrations/{args.name}"
+        }
+      },
+      "migration:up": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "ts-node -r tsconfig-paths/register --project ./tsconfig.json ./node_modules/.bin/typeorm migration:run -d apps/api/src/configs/datasource.ts"
+        }
+      },
+      "migration:down": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "ts-node -r tsconfig-paths/register --project ./tsconfig.json ./node_modules/.bin/typeorm migration:revert -d apps/api/src/configs/datasource.ts"
+        }
+      },
       "build": {
         "executor": "nx:run-commands",
         "options": {

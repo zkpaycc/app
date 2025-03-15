@@ -1,1 +1,1 @@
-export * from './lib/encoding.js';
+export * from './lib/index.js';

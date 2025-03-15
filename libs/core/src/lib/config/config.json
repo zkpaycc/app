@@ -1,0 +1,18 @@
+{
+  "chains": [
+    {
+      "chainId": 11155111,
+      "name": "Ethereum Sepolia",
+      "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
+      "masterFactoryContract": "0x175BdD57be2f355feDB4388e94e02b27C78DC5dd",
+      "masterForwarderContract": "0x3D1E43330272115aF0750636662863c37BCAA681"
+    },
+    {
+      "chainId": 2039,
+      "name": "Alephzero Testnet",
+      "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
+      "masterFactoryContract": "0x175BdD57be2f355feDB4388e94e02b27C78DC5dd",
+      "masterForwarderContract": "0x3D1E43330272115aF0750636662863c37BCAA681"
+    }
+  ]
+}
