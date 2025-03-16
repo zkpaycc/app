@@ -1,59 +1,63 @@
-import { Buffer } from 'buffer';
+import bs58 from 'bs58';
+import { ethers } from 'ethers';
 
 export type Contract = { chainId: number; target: string; salt: string };
 
 export const encode = (contract: Contract): string => {
-  const cleanAddress = normalizeHex(contract.target, 64);
-  const cleanSalt = normalizeHex(contract.salt, 16);
+  if (contract.chainId > 0xffffffff)
+    throw new Error('Chain ID exceeds 32-bit limit');
+  const cleanAddress = normalizeHex(contract.target, 64); // Up to 32 bytes
+  const cleanSalt = normalizeHex(contract.salt, 16).padStart(16, '0'); // 8 bytes
 
-  const chainIdBuffer = Buffer.alloc(4);
-  chainIdBuffer.writeUInt32BE(contract.chainId);
+  const chainIdArray = new Uint8Array(4);
+  new DataView(chainIdArray.buffer).setUint32(0, contract.chainId, false);
 
-  const addressBuffer = Buffer.from(cleanAddress, 'hex');
+  const addressArray = ethers.getBytes(`0x${cleanAddress}`);
+  const saltArray = new Uint8Array(8);
+  new DataView(saltArray.buffer).setBigUint64(
+    0,
+    BigInt(`0x${cleanSalt}`),
+    false
+  );
 
-  const saltBuffer = Buffer.alloc(8);
-  saltBuffer.writeBigUInt64BE(BigInt(`0x${cleanSalt}`));
-
-  const combined = Buffer.concat([chainIdBuffer, addressBuffer, saltBuffer]);
-
-  return combined.toString('base64').replace(/=+$/, '');
+  const combined = new Uint8Array([
+    ...chainIdArray,
+    ...addressArray,
+    ...saltArray,
+  ]);
+  return bs58.encode(combined);
 };
 
 export const decode = (encoded: string): Contract => {
-  let paddedEncoded = encoded;
-  while (paddedEncoded.length % 4 !== 0) {
-    paddedEncoded += '=';
-  }
-
-  const combined = Buffer.from(paddedEncoded, 'base64');
-
+  const combined = bs58.decode(encoded);
   if (combined.length < 12) {
-    throw new Error(
-      'Invalid encoded data: too short to contain chainId and salt'
-    );
+    throw new Error('Encoded data too short');
   }
 
-  const chainId = combined.readUInt32BE(0);
-  const addressBuffer = combined.subarray(4, combined.length - 8);
-  const saltBuffer = combined.subarray(combined.length - 8);
-  const address = addressBuffer.toString('hex') || '0';
+  const chainId = new DataView(combined.buffer, 0, 4).getUint32(0, false);
+  const saltStart = combined.length - 8;
+  const addressArray = combined.slice(4, saltStart);
+  const saltArray = combined.slice(saltStart);
 
-  const salt = saltBuffer.readBigUInt64BE(0).toString(16);
+  if (addressArray.length > 32) {
+    throw new Error('Target address exceeds 32 bytes');
+  }
 
-  return {
-    chainId,
-    target: `0x${address}`,
-    salt: `0x${salt}`,
-  };
+  const address = ethers.hexlify(addressArray);
+  const salt = new DataView(saltArray.buffer, 0, 8)
+    .getBigUint64(0, false)
+    .toString(16)
+    .padStart(2, '0');
+
+  return { chainId, target: address, salt: `0x${salt}` };
 };
 
 const normalizeHex = (input: string, maxLength: number): string => {
   const cleanInput = input.startsWith('0x') ? input.slice(2) : input;
-  if (!cleanInput.match(/^[0-9a-fA-F]{1,}$/) || cleanInput.length > maxLength) {
+  if (!cleanInput.match(/^[0-9a-fA-F]+$/) || cleanInput.length > maxLength) {
     throw new Error(
-      `${input} must be a hexadecimal string up to ${maxLength / 2} bytes`
+      `${input} must be a valid hex string up to ${maxLength / 2} bytes`
     );
   }
-
   return cleanInput;
 };

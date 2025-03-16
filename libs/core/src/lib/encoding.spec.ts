@@ -10,7 +10,7 @@ describe('encoding', () => {
           salt: '0x1234567890abcdef',
         };
         const encoded = encode(contract);
-        expect(encoded).toBe('AAAAARI0VniQq83vEjRWeJCrze8SNFZ4EjRWeJCrze8');
+        expect(encoded).toBe('1113paNPmz5Wj1gP6kGPzhkjjop51LA1MJHc16LDn6');
       });
 
       it('encodes contract without 0x prefix', () => {
@@ -20,17 +20,27 @@ describe('encoding', () => {
           salt: '1234567890abcdef',
         };
         const encoded = encode(contract);
-        expect(encoded).toBe('AAAAARI0VniQq83vEjRWeJCrze8SNFZ4EjRWeJCrze8');
+        expect(encoded).toBe('1113paNPmz5Wj1gP6kGPzhkjjop51LA1MJHc16LDn6');
       });
 
       it('encodes contract with minimum valid values', () => {
         const contract: Contract = {
           chainId: 0,
-          target: '0x0',
-          salt: '0x0',
+          target: '0x00',
+          salt: '0x00',
         };
         const encoded = encode(contract);
-        expect(encoded).toBe('AAAAAAAAAAAAAAAA');
+        expect(encoded).toBe('1111111111111');
+      });
+
+      it('encodes contract with single-digit salt (padded)', () => {
+        const contract: Contract = {
+          chainId: 1,
+          target: '0x1234567890abcdef1234567890abcdef12345678',
+          salt: '0x1',
+        };
+        const encoded = encode(contract);
+        expect(encoded).toBe('1113paNPmz5Wj1gP6kGPzhkjjop51L9xJh9JjXZnrt');
       });
     });
 
@@ -42,8 +52,17 @@ describe('encoding', () => {
           salt: '0x1234567890abcdef',
         };
         expect(() => encode(contract)).toThrow(
-          '0xinvalid must be a hexadecimal string up to 32 bytes'
+          '0xinvalid must be a valid hex string up to 32 bytes'
         );
+      });
+
+      it('throws on invalid address - odd-length', () => {
+        const contract: Contract = {
+          chainId: 1,
+          target: '0x123',
+          salt: '0x1234567890abcdef',
+        };
+        expect(() => encode(contract)).toThrow();
       });
 
       it('throws on address too long', () => {
@@ -53,7 +72,7 @@ describe('encoding', () => {
           salt: '0x1234567890abcdef',
         };
         expect(() => encode(contract)).toThrow(
-          '0x11111111111111111111111111111111111111111111111111111111111111111 must be a hexadecimal string up to 32 bytes'
+          '0x11111111111111111111111111111111111111111111111111111111111111111 must be a valid hex string up to 32 bytes'
         );
       });
 
@@ -64,7 +83,7 @@ describe('encoding', () => {
           salt: '0xinvalid',
         };
         expect(() => encode(contract)).toThrow(
-          '0xinvalid must be a hexadecimal string up to 8 bytes'
+          '0xinvalid must be a valid hex string up to 8 bytes'
         );
       });
 
@@ -75,8 +94,17 @@ describe('encoding', () => {
           salt: '0x' + '1'.repeat(17),
         };
         expect(() => encode(contract)).toThrow(
-          '0x11111111111111111 must be a hexadecimal string up to 8 bytes'
+          '0x11111111111111111 must be a valid hex string up to 8 bytes'
         );
+      });
+
+      it('throws on chainId exceeding 32-bit limit', () => {
+        const contract: Contract = {
+          chainId: 0x100000000, // 2^32
+          target: '0x1234567890abcdef',
+          salt: '0x1234567890abcdef',
+        };
+        expect(() => encode(contract)).toThrow('Chain ID exceeds 32-bit limit');
       });
     });
   });
@@ -84,35 +112,33 @@ describe('encoding', () => {
   describe('decode', () => {
     describe('valid inputs', () => {
       it('decodes valid encoded string', () => {
-        const encoded = 'AAAAARESVniQqfPSE0VniQqfPSEjQ';
+        const encoded = '1113paNPmz5Wj1gP6kGPzhkjjop51LA1MJHc16LDn6';
         const decoded = decode(encoded);
         expect(decoded).toEqual({
           chainId: 1,
-          target: '0x1112567890a9f3d213',
-          salt: '0x4567890a9f3d2123',
+          target: '0x1234567890abcdef1234567890abcdef12345678',
+          salt: '0x1234567890abcdef',
         });
       });
 
       it('decodes minimal valid encoded string', () => {
-        const encoded = 'AAAAAAAAAAAAAAAA';
+        const encoded = '1111111111111';
         const decoded = decode(encoded);
         expect(decoded).toEqual({
           chainId: 0,
-          target: '0x0',
-          salt: '0x0',
+          target: '0x00',
+          salt: '0x00',
         });
       });
     });
 
     describe('invalid inputs', () => {
       it('throws on too short encoded string', () => {
-        const encoded = 'AA';
-        expect(() => decode(encoded)).toThrow(
-          'Invalid encoded data: too short to contain chainId and salt'
-        );
+        const encoded = '11';
+        expect(() => decode(encoded)).toThrow('Encoded data too short');
       });
 
-      it('throws on invalid base64 string', () => {
+      it('throws on invalid input', () => {
         const encoded = 'invalid!!';
         expect(() => decode(encoded)).toThrow();
       });
@@ -128,6 +154,21 @@ describe('encoding', () => {
         const encoded = encode(original);
         const decoded = decode(encoded);
         expect(decoded).toEqual(original);
+      });
+
+      it('encodes and decodes with odd-length salt', () => {
+        const original: Contract = {
+          chainId: 42,
+          target: '0x1234567890abcdef',
+          salt: '0x1',
+        };
+        const encoded = encode(original);
+        const decoded = decode(encoded);
+        expect(decoded).toEqual({
+          chainId: 42,
+          target: '0x1234567890abcdef',
+          salt: '0x01',
+        });
       });
     });
   });

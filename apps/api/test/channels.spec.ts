@@ -65,7 +65,7 @@ describe('Channels (e2e)', () => {
         await expect(request).resolves.toMatchObject({
           status: 201,
           data: {
-            id: 'AKo2p+9SqO7PDBs2Pdp9jAnhiM0sqUEEAAAAAAAAAAE',
+            id: '13bYBmGAL8oTH5sbmazHmWYW3tY98w9oseHYgnozPNsz',
           },
         });
 
