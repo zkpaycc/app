@@ -3,28 +3,13 @@ import { Buffer } from 'buffer';
 export type Contract = { chainId: number; target: string; salt: string };
 
 export const encode = (contract: Contract): string => {
-  const cleanAddress = contract.target.startsWith('0x')
-    ? contract.target.slice(2)
-    : contract.target;
-  if (!cleanAddress.match(/^[0-9a-fA-F]{1,64}$/)) {
-    throw new Error(
-      'Invalid address format: must be a hexadecimal string up to 32 bytes'
-    );
-  }
-
-  const cleanSalt = contract.salt.startsWith('0x')
-    ? contract.salt.slice(2)
-    : contract.salt;
-  if (!cleanSalt.match(/^[0-9a-fA-F]{1,16}$/)) {
-    throw new Error(
-      'Invalid salt format: must be a hexadecimal string up to 8 bytes'
-    );
-  }
-
-  const addressBuffer = Buffer.from(cleanAddress, 'hex');
+  const cleanAddress = normalizeHex(contract.target, 64);
+  const cleanSalt = normalizeHex(contract.salt, 16);
 
   const chainIdBuffer = Buffer.alloc(4);
   chainIdBuffer.writeUInt32BE(contract.chainId);
+
+  const addressBuffer = Buffer.from(cleanAddress, 'hex');
 
   const saltBuffer = Buffer.alloc(8);
   saltBuffer.writeBigUInt64BE(BigInt(`0x${cleanSalt}`));
@@ -60,4 +45,15 @@ export const decode = (encoded: string): Contract => {
     target: `0x${address}`,
     salt: `0x${salt}`,
   };
+};
+
+const normalizeHex = (input: string, maxLength: number): string => {
+  const cleanInput = input.startsWith('0x') ? input.slice(2) : input;
+  if (!cleanInput.match(/^[0-9a-fA-F]{1,}$/) || cleanInput.length > maxLength) {
+    throw new Error(
+      `${input} must be a hexadecimal string up to ${maxLength / 2} bytes`
+    );
+  }
+
+  return cleanInput;
 };

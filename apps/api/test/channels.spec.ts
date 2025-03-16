@@ -7,11 +7,22 @@ import { DataSource } from 'typeorm';
 import { ChannelModule } from '../src/channels/channel.module';
 import { ConfigModule } from '@nestjs/config';
 import { Channel } from '../src/models/channel.model';
+import { ethers } from 'ethers';
+import { encode } from '@zkpay/core';
 
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
   let app: INestApplication;
   let serverUrl: string;
+
+  const payload = {
+    chainId: 11155111,
+    targetAddress: '0xef52a8eecf0c1b363dda7d8c09e188cd2ca94104',
+    amount: '10000000',
+    tokenAddress: faker.finance.ethereumAddress(),
+    webhookUrl: faker.internet.url(),
+    redirectUrl: faker.internet.url(),
+  };
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -47,15 +58,6 @@ describe('Channels (e2e)', () => {
   });
 
   describe('POST /public/channels', () => {
-    const payload = {
-      chainId: 11155111,
-      targetAddress: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
-      amount: '10000000',
-      tokenAddress: faker.finance.ethereumAddress(),
-      webhookUrl: faker.internet.url(),
-      redirectUrl: faker.internet.url(),
-    };
-
     describe('valid request', () => {
       it('returns newly created channel id & payment url', async () => {
         const request = axios.post(`${serverUrl}/public/channels`, payload);
@@ -120,6 +122,126 @@ describe('Channels (e2e)', () => {
 
           const channelCount = await dataSource.getRepository(Channel).count();
           expect(channelCount).toEqual(0);
+        });
+      });
+    });
+  });
+
+  describe('GET /public/channels/:id', () => {
+    let createdChannelId: string;
+    let createdChannel: Channel;
+
+    beforeEach(async () => {
+      const response = await axios.post(
+        `${serverUrl}/public/channels`,
+        payload
+      );
+      createdChannelId = response.data.id;
+
+      [createdChannel] = await dataSource.getRepository(Channel).find();
+    });
+
+    describe('valid request', () => {
+      it('returns channel details', async () => {
+        const request = axios.get(
+          `${serverUrl}/public/channels/${createdChannelId}`
+        );
+
+        await expect(request).resolves.toMatchObject({
+          status: 200,
+          data: {
+            id: createdChannelId,
+            chainId: payload.chainId,
+            targetAddress: payload.targetAddress,
+            contractAddress: createdChannel.contractAddress,
+            amount: payload.amount,
+            tokenAddress: payload.tokenAddress,
+            webhookUrl: payload.webhookUrl,
+            redirectUrl: payload.redirectUrl,
+          },
+        });
+      });
+    });
+
+    describe('invalid request', () => {
+      describe('invalid channel id format', () => {
+        it('rejects with bad request', async () => {
+          const invalidId = 'invalid-id';
+
+          const request = axios.get(
+            `${serverUrl}/public/channels/${invalidId}`
+          );
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+              data: { message: `Channel ${invalidId} is invalid` },
+            },
+          });
+        });
+      });
+
+      describe('non-existent channel', () => {
+        it('rejects with not found', async () => {
+          // Create a valid-looking ID with different parameters
+          const differentId = encode({
+            chainId: 11155111,
+            target: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
+            salt: ethers.toBeHex(999999), // Non-existent ID
+          });
+
+          const request = axios.get(
+            `${serverUrl}/public/channels/${differentId}`
+          );
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 404,
+              data: { message: `Channel ${differentId} not found!` },
+            },
+          });
+        });
+      });
+
+      describe('salt exceeds MAX_BIGSERIAL', () => {
+        it('rejects with bad request', async () => {
+          const bigSaltId = encode({
+            chainId: 11155111,
+            target: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
+            salt: ethers.toBeHex(BigInt('9223372036854775808')),
+          });
+
+          const request = axios.get(
+            `${serverUrl}/public/channels/${bigSaltId}`
+          );
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+              data: { message: `Channel ${bigSaltId} is invalid` },
+            },
+          });
+        });
+      });
+
+      describe('mismatched channel parameters', () => {
+        it('rejects with not found when chainId differs', async () => {
+          const differentChainId = encode({
+            chainId: 1, // Different chainId
+            target: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
+            salt: ethers.toBeHex(createdChannel.id),
+          });
+
+          const request = axios.get(
+            `${serverUrl}/public/channels/${differentChainId}`
+          );
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 404,
+              data: { message: `Channel ${differentChainId} not found!` },
+            },
+          });
         });
       });
     });

@@ -1,6 +1,6 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { ChannelService } from './channel.service';
-import { CreateChannelPayload } from './dto/create-channel.payload';
+import { CreateChannelPayload } from './dto';
 import { ConfigService } from '@nestjs/config';
 
 @Controller({ path: 'public/channels' })
@@ -16,5 +16,10 @@ export class ChannelController {
     const appUrl = this.config.getOrThrow('APP_URL');
     const url = appUrl + '/' + id;
     return { id, url };
+  }
+
+  @Get('/:id')
+  get(@Param('id') id: string) {
+    return this.service.get(id);
   }
 }

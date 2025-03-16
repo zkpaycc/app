@@ -42,7 +42,7 @@ describe('encoding', () => {
           salt: '0x1234567890abcdef',
         };
         expect(() => encode(contract)).toThrow(
-          'Invalid address format: must be a hexadecimal string up to 32 bytes'
+          '0xinvalid must be a hexadecimal string up to 32 bytes'
         );
       });
 
@@ -53,7 +53,7 @@ describe('encoding', () => {
           salt: '0x1234567890abcdef',
         };
         expect(() => encode(contract)).toThrow(
-          'Invalid address format: must be a hexadecimal string up to 32 bytes'
+          '0x11111111111111111111111111111111111111111111111111111111111111111 must be a hexadecimal string up to 32 bytes'
         );
       });
 
@@ -64,7 +64,7 @@ describe('encoding', () => {
           salt: '0xinvalid',
         };
         expect(() => encode(contract)).toThrow(
-          'Invalid salt format: must be a hexadecimal string up to 8 bytes'
+          '0xinvalid must be a hexadecimal string up to 8 bytes'
         );
       });
 
@@ -75,7 +75,7 @@ describe('encoding', () => {
           salt: '0x' + '1'.repeat(17),
         };
         expect(() => encode(contract)).toThrow(
-          'Invalid salt format: must be a hexadecimal string up to 8 bytes'
+          '0x11111111111111111 must be a hexadecimal string up to 8 bytes'
         );
       });
     });
