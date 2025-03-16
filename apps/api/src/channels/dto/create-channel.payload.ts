@@ -1,6 +1,7 @@
 import {
   IsNotEmpty,
   IsNumberString,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
@@ -29,4 +30,8 @@ export class CreateChannelPayload {
   @IsOptional()
   @IsUrl()
   redirectUrl?: string;
+
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
 }

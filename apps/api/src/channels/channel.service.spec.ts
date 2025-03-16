@@ -24,6 +24,9 @@ describe('ChannelService', () => {
     tokenAddress: faker.finance.ethereumAddress(),
     webhookUrl: faker.internet.url(),
     redirectUrl: faker.internet.url(),
+    metadata: {
+      referenceId: faker.finance.accountName(),
+    },
   };
 
   beforeEach(async () => {
@@ -73,6 +76,7 @@ describe('ChannelService', () => {
           tokenAddress: payload.tokenAddress,
           webhookUrl: payload.webhookUrl,
           redirectUrl: payload.redirectUrl,
+          referenceId: payload.metadata?.['referenceId'],
         });
       });
 
@@ -138,6 +142,7 @@ describe('ChannelService', () => {
           tokenAddress: payload.tokenAddress,
           webhookUrl: payload.webhookUrl,
           redirectUrl: payload.redirectUrl,
+          referenceId: payload.metadata?.['referenceId'],
         });
       });
 

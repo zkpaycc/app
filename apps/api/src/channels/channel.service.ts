@@ -23,6 +23,7 @@ export class ChannelService {
         chainId,
         targetAddress,
         metadata: {
+          ...payload.metadata,
           tokenAddress: payload.tokenAddress,
           amount: payload.amount,
           webhookUrl: payload.webhookUrl,
