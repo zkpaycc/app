@@ -10,7 +10,7 @@ import { ChannelService } from './channel.service';
 import { CreateChannelPayload } from './dto/create-channel.payload';
 import { ethers } from 'ethers';
 import { MAX_BIGSERIAL } from '../constants';
-import { EtherscanAdapterService } from '../adaptors';
+import { BlockscoutAdapterService } from '../adaptors';
 
 describe('ChannelService', () => {
   let service: ChannelService;
@@ -30,7 +30,7 @@ describe('ChannelService', () => {
     },
   };
 
-  const mockEtherscanResponse = [
+  const mockScanResponse = [
     {
       hash: '0xabc123',
       from: faker.finance.ethereumAddress(),
@@ -61,9 +61,9 @@ describe('ChannelService', () => {
       providers: [
         ChannelService,
         {
-          provide: EtherscanAdapterService,
+          provide: BlockscoutAdapterService,
           useValue: {
-            getTransactions: jest.fn().mockResolvedValue(mockEtherscanResponse),
+            getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
           },
         },
       ],
@@ -178,7 +178,7 @@ describe('ChannelService', () => {
         expect(result.id).toEqual(validId);
         expect(result.contractAddress).toEqual(channel?.contractAddress);
         // Verify linked transactions are included
-        expect(result.transactions).toEqual(mockEtherscanResponse);
+        expect(result.transactions).toEqual(mockScanResponse);
       });
     });
 

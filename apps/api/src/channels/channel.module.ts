@@ -4,12 +4,11 @@ import { ChannelService } from './channel.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Channel } from '../models/channel.model';
 import { HttpModule } from '@nestjs/axios';
-import { ConfigModule } from '@nestjs/config';
-import { EtherscanAdapterService } from '../adaptors';
+import { BlockscoutAdapterService } from '../adaptors';
 
 @Module({
-  imports: [ConfigModule, TypeOrmModule.forFeature([Channel]), HttpModule],
+  imports: [TypeOrmModule.forFeature([Channel]), HttpModule],
   controllers: [ChannelController],
-  providers: [ChannelService, EtherscanAdapterService],
+  providers: [ChannelService, BlockscoutAdapterService],
 })
 export class ChannelModule {}

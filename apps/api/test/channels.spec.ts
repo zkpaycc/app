@@ -9,7 +9,7 @@ import { ConfigModule } from '@nestjs/config';
 import { Channel } from '../src/models/channel.model';
 import { ethers } from 'ethers';
 import { encode } from '@zkpay/core';
-import { EtherscanAdapterService } from '../src/adaptors';
+import { BlockscoutAdapterService } from '../src/adaptors';
 
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
@@ -25,7 +25,7 @@ describe('Channels (e2e)', () => {
     redirectUrl: faker.internet.url(),
   };
 
-  const mockEtherscanResponse = [
+  const mockScanResponse = [
     {
       hash: faker.finance.ethereumAddress(),
       from: faker.finance.ethereumAddress(),
@@ -55,9 +55,9 @@ describe('Channels (e2e)', () => {
         ChannelModule,
       ],
     })
-      .overrideProvider(EtherscanAdapterService)
+      .overrideProvider(BlockscoutAdapterService)
       .useValue({
-        getTransactions: jest.fn().mockResolvedValue(mockEtherscanResponse),
+        getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
       })
       .compile();
 
@@ -181,7 +181,7 @@ describe('Channels (e2e)', () => {
             tokenAddress: payload.tokenAddress,
             webhookUrl: payload.webhookUrl,
             redirectUrl: payload.redirectUrl,
-            transactions: mockEtherscanResponse,
+            transactions: mockScanResponse,
           },
         });
       });

@@ -1,6 +1,9 @@
 export type Transaction = {
-  hash: string;
-  amount: string;
-  timestamp: string;
   block: number;
+  hash: string;
+  from: string;
+  to: string;
+  amount: string;
+  tokenAddress?: string;
+  timestamp: number;
 };

@@ -1,1 +1,1 @@
-export * from './etherscan.adaptor';
+export * from './blockscout.adaptor';

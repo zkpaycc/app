@@ -11,7 +11,7 @@ export type ChainConfig = {
   name: string;
   wsRPC: string;
   httpRPC: string;
-  explorerURL: string;
+  blockscoutURL: string;
   currency: string;
   decimals: number;
   contract: string;

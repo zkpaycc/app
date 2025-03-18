@@ -52,7 +52,7 @@ export default function TransactionList({ config, transactions, currency, curren
               <div className="flex justify-between items-start">
                 <div className="flex-1 min-w-0">
                   <a
-                    href={`${config.explorerURL}/tx/${tx.hash}`}
+                    href={`${config.blockscoutURL}/tx/${tx.hash}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center text-sm text-indigo-600 hover:text-indigo-800 transition-colors duration-200 mb-1"
