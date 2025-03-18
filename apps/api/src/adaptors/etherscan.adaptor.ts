@@ -2,54 +2,70 @@ import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '@nestjs/config';
+import { Transaction } from '@zkpay/core';
+import { map, catchError } from 'rxjs/operators';
+import { of } from 'rxjs';
 
 @Injectable()
 export class EtherscanAdapterService {
   private readonly logger = new Logger(EtherscanAdapterService.name);
+
   constructor(
     private readonly config: ConfigService,
     private readonly httpService: HttpService
   ) {}
 
-  async getTransactions(
+  getTransactions(
     chainId: number,
     address: string,
     tokenAddress?: string
-  ): Promise<
-    { hash: string; amount: string; timestamp: number; block: number }[]
-  > {
+  ): Promise<Transaction[]> {
+    let apiUrl: string;
+    try {
+      apiUrl = this.getAPIUrl(chainId, address, tokenAddress);
+    } catch (error) {
+      this.logger.error('Error generating API URL:', error);
+      return Promise.resolve([]);
+    }
+
+    return firstValueFrom(
+      this.httpService.get(apiUrl).pipe(
+        map((response) => (response as any).data),
+        map((data) => {
+          if (!data.result) {
+            return [];
+          }
+          return data.result
+            .filter((tx: any) => tx.to.toLowerCase() === address.toLowerCase())
+            .map((tx: any) => ({
+              hash: tx.hash,
+              amount: tx.value,
+              timestamp: Number(tx.timeStamp) * 1000,
+              block: Number(tx.blockNumber),
+            }));
+        }),
+        catchError((error) => {
+          this.logger.error(
+            'Error fetching transactions from Etherscan:',
+            error
+          );
+          return of([]);
+        })
+      )
+    );
+  }
+
+  private getAPIUrl(
+    chainId: number,
+    address: string,
+    tokenAddress?: string
+  ): string {
     const apiKey = this.config.getOrThrow('ETHERSCAN_KEY');
     const baseUrl = this.getBaseUrl(chainId);
-    let apiUrl: string;
-
-    try {
-      if (tokenAddress) {
-        // Fetch ERC20 token transactions
-        apiUrl = `${baseUrl}?module=account&action=tokentx&contractaddress=${tokenAddress}&address=${address}&sort=desc&apikey=${apiKey}`;
-      } else {
-        // Fetch native token (ETH) transactions
-        apiUrl = `${baseUrl}?module=account&action=txlist&address=${address}&sort=desc&apikey=${apiKey}`;
-      }
-
-      const response = await firstValueFrom(this.httpService.get(apiUrl));
-      const responseData = (response as any).data;
-
-      if (!responseData.result) {
-        return [];
-      }
-
-      return responseData.result
-        .filter((tx: any) => tx.to.toLowerCase() === address.toLowerCase())
-        .map((tx: any) => ({
-          hash: tx.hash,
-          amount: tx.value,
-          timestamp: Number(tx.timeStamp) * 1000, // Convert to milliseconds
-          block: Number(tx.blockNumber),
-        }));
-    } catch (error) {
-      this.logger.error('Error fetching transactions from Etherscan:', error);
-      return [];
+    if (tokenAddress) {
+      return `${baseUrl}?module=account&action=tokentx&contractaddress=${tokenAddress}&address=${address}&sort=desc&apikey=${apiKey}`;
     }
+    return `${baseUrl}?module=account&action=txlist&address=${address}&sort=desc&apikey=${apiKey}`;
   }
 
   private getBaseUrl(chainId: number): string {

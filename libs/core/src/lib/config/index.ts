@@ -10,6 +10,7 @@ export type ChainConfig = {
   chainId: number;
   name: string;
   wsRPC: string;
+  httpRPC: string;
   explorerURL: string;
   currency: string;
   decimals: number;

@@ -10,8 +10,8 @@ services:
       - .env
     environment:
       - REDIS_URL=redis://redis:6990
-      - DATABASE_URL=postgresql://zkpay@postgres:5990/zkpay
-    command: nx serve api
+      - DATABASE_URL=postgresql://zkpay@postgres:5432/zkpay
+    command: npx nx run @app/api:serve --configuration=development
     depends_on:
       - postgres
       - redis

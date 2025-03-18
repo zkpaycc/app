@@ -20,7 +20,7 @@ export class Channel {
   contractAddress: string;
 
   @Column({ type: 'json', default: '{}' })
-  metadata: object;
+  metadata: Record<string, unknown>;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

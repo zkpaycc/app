@@ -6,6 +6,14 @@ import {
 } from '../components/payments/types';
 import { API_CONFIG } from '@/app/config';
 import { fromBaseUnits, getChainConfigOrThrow, ChainConfig } from '@zkpay/core';
+import { ethers } from 'ethers';
+
+// ERC20 ABI - minimal interface for fetching token details
+const ERC20_ABI = [
+  'function name() view returns (string)',
+  'function symbol() view returns (string)',
+  'function decimals() view returns (uint8)',
+];
 
 interface RawPaymentData {
   chainId: number;
@@ -21,12 +29,66 @@ interface Token {
   decimals: number;
 }
 
-const unknownToken: Token = {
-  currency: 'Unknown',
-  decimals: 6,
+const CONFIRMATION_THRESHOLD = 6;
+
+// Cache for on-chain token data to avoid repeated calls
+const tokenCache: Record<string, Token> = {};
+
+const fetchTokenInfoOnChain = async (
+  config: ChainConfig,
+  tokenAddress: string
+): Promise<Token> => {
+  // Check cache first
+  const cacheKey = `${config.chainId}-${tokenAddress.toLowerCase()}`;
+  if (tokenCache[cacheKey]) {
+    return tokenCache[cacheKey];
+  }
+
+  const provider = new ethers.JsonRpcProvider(config.httpRPC, config.chainId, {
+    staticNetwork: true,
+  });
+
+  const tokenContract = new ethers.Contract(tokenAddress, ERC20_ABI, provider);
+
+  const [symbol, decimals] = await Promise.all([
+    tokenContract.symbol(),
+    tokenContract.decimals(),
+  ]);
+
+  const tokenInfo: Token = {
+    currency: symbol,
+    decimals: Number(decimals), // ethers v6 returns bigint for numbers, convert to number
+  };
+
+  // Cache the result
+  tokenCache[cacheKey] = tokenInfo;
+  return tokenInfo;
 };
 
-const CONFIRMATION_THRESHOLD = 6;
+/**
+ * Gets token information either from config or on-chain
+ */
+const getToken = async (
+  config: ChainConfig,
+  data: RawPaymentData
+): Promise<Token> => {
+  // If no token address, return the native token info
+  if (!data.tokenAddress) return config;
+
+  const normalizedTokenAddress = data.tokenAddress.toLowerCase();
+
+  // Try to find in config first
+  const configToken = config.erc20Tokens.find(
+    (t) => t.contractAddress.toLowerCase() === normalizedTokenAddress
+  );
+
+  if (configToken) return configToken;
+
+  // If not in config, try to fetch on-chain
+  const onChainToken = await fetchTokenInfoOnChain(config, data.tokenAddress);
+
+  return onChainToken;
+};
 
 const calculateStatus = (
   totalAmount: bigint,
@@ -44,23 +106,12 @@ const calculateStatus = (
   return allConfirmed ? 'confirmed' : 'confirming';
 };
 
-const getToken = (config: ChainConfig, data: RawPaymentData): Token => {
-  if (!data.tokenAddress) return config;
-
-  return (
-    config.erc20Tokens.find(
-      (t) =>
-        t.contractAddress.toLowerCase() === data.tokenAddress?.toLowerCase()
-    ) || unknownToken
-  );
-};
-
-const transformPaymentData = (
+const transformPaymentData = async (
   config: ChainConfig,
   data: RawPaymentData,
   currentBlock?: number
-): PaymentData => {
-  const token = getToken(config, data);
+): Promise<PaymentData> => {
+  const token = await getToken(config, data);
   const transactions = data.transactions || [];
   const totalAmount = BigInt(data.amount) || 0n;
   const receivedAmount = transactions.reduce(
@@ -127,7 +178,11 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
 
       const data: RawPaymentData = await response.json();
       const config = getChainConfigOrThrow(data.chainId);
-      const transformedData = transformPaymentData(config, data, currentBlock);
+      const transformedData = await transformPaymentData(
+        config,
+        data,
+        currentBlock
+      );
       setPaymentData(transformedData);
     } catch (err) {
       const errorMessage =

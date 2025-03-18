@@ -1,3 +1,5 @@
+import { Transaction } from '@zkpay/core';
+
 export type TransactionStatus =
   | 'waiting'
   | 'partial'
@@ -5,13 +7,6 @@ export type TransactionStatus =
   | 'received'
   | 'confirming'
   | 'confirmed';
-
-export type Transaction = {
-  hash: string;
-  amount: string;
-  timestamp: string;
-  block: number;
-};
 
 export type PaymentData = {
   contractAddress: string;

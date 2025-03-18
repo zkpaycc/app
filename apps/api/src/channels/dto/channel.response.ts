@@ -1,3 +1,5 @@
+import { Transaction } from '@zkpay/core';
+
 export type ChannelResponse = {
   id: string;
   chainId: number;
@@ -8,4 +10,6 @@ export type ChannelResponse = {
   amount?: string;
   webhookUrl?: string;
   redirectUrl?: string;
+
+  transactions: Transaction[];
 };

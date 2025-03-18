@@ -10,6 +10,7 @@ import { ChannelService } from './channel.service';
 import { CreateChannelPayload } from './dto/create-channel.payload';
 import { ethers } from 'ethers';
 import { MAX_BIGSERIAL } from '../constants';
+import { EtherscanAdapterService } from '../adaptors';
 
 describe('ChannelService', () => {
   let service: ChannelService;
@@ -29,6 +30,23 @@ describe('ChannelService', () => {
     },
   };
 
+  const mockEtherscanResponse = [
+    {
+      hash: '0xabc123',
+      from: faker.finance.ethereumAddress(),
+      to: destination,
+      value: '5000000',
+      timestamp: Date.now(),
+    },
+    {
+      hash: '0xdef456',
+      from: faker.finance.ethereumAddress(),
+      to: destination,
+      value: '2000000',
+      timestamp: Date.now(),
+    },
+  ];
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       imports: [
@@ -40,7 +58,15 @@ describe('ChannelService', () => {
         }),
         TypeOrmModule.forFeature([Channel]),
       ],
-      providers: [ChannelService],
+      providers: [
+        ChannelService,
+        {
+          provide: EtherscanAdapterService,
+          useValue: {
+            getTransactions: jest.fn().mockResolvedValue(mockEtherscanResponse),
+          },
+        },
+      ],
     }).compile();
 
     dataSource = module.get(DataSource);
@@ -130,8 +156,12 @@ describe('ChannelService', () => {
     });
 
     describe('valid inputs', () => {
-      it('returns channel data for existing channel', async () => {
+      it('returns channel data for existing channel with linked transactions', async () => {
         const result = await service.get(validId);
+
+        const channel = await dataSource
+          .getRepository(Channel)
+          .findOne({ where: { id: 1 } });
 
         expect(result).toMatchObject({
           id: validId,
@@ -144,16 +174,11 @@ describe('ChannelService', () => {
           redirectUrl: payload.redirectUrl,
           referenceId: payload.metadata?.['referenceId'],
         });
-      });
-
-      it('returns correct contract address and metadata', async () => {
-        const result = await service.get(validId);
-        const channel = await dataSource
-          .getRepository(Channel)
-          .findOne({ where: { id: 1 } });
 
         expect(result.id).toEqual(validId);
         expect(result.contractAddress).toEqual(channel?.contractAddress);
+        // Verify linked transactions are included
+        expect(result.transactions).toEqual(mockEtherscanResponse);
       });
     });
 

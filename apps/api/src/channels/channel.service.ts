@@ -89,7 +89,7 @@ export class ChannelService {
       contractAddress: channel.contractAddress,
     };
 
-    const tokenAddress = (channel.metadata as any)['tokenAddress'];
+    const tokenAddress = channel.metadata['tokenAddress'] as string;
     const transactions = await this.etherscan.getTransactions(
       chainId,
       channel.contractAddress,

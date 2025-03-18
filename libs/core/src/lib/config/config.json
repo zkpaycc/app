@@ -3,7 +3,8 @@
     {
       "chainId": 2039,
       "name": "Alephzero Testnet",
-      "wsRPC": "wss://alephzero-sepolia.drpc.org",
+      "wsRPC": "wss://ws.alephzero-testnet.gelato.digital",
+      "httpRPC": "https://rpc.alephzero-testnet.gelato.digital",
       "explorerURL": "https://evm-explorer-testnet.alephzero.org",
       "currency": "TAZERO",
       "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
@@ -17,6 +18,7 @@
       "name": "Holesky Testnet",
       "currency": "HoleskyETH",
       "wsRPC": "wss://ethereum-holesky-rpc.publicnode.com",
+      "httpRPC": "https://ethereum-holesky-rpc.publicnode.com",
       "explorerURL": "https://holesky.etherscan.io",
       "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
       "masterFactoryContract": "0x175BdD57be2f355feDB4388e94e02b27C78DC5dd",
@@ -28,24 +30,14 @@
       "chainId": 11155111,
       "name": "Ethereum Sepolia",
       "wsRPC": "wss://ethereum-sepolia-rpc.publicnode.com",
+      "httpRPC": "https://ethereum-sepolia-rpc.publicnode.com",
       "explorerURL": "https://sepolia.etherscan.io",
       "currency": "SepoliaETH",
       "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
       "masterFactoryContract": "0x175BdD57be2f355feDB4388e94e02b27C78DC5dd",
       "masterForwarderContract": "0x3D1E43330272115aF0750636662863c37BCAA681",
       "decimals": 18,
-      "erc20Tokens": [
-        {
-          "currency": "F-USDT",
-          "decimals": 6,
-          "contractAddress": "0x5ab10C716716f6F1a2a0848BB6B36B89d7F5A24d"
-        },
-        {
-          "currency": "F-USDC",
-          "decimals": 6,
-          "contractAddress": "0xD4778aA86D4EF3513A5A1c4d8d6e121F3Ba58236"
-        }
-      ]
+      "erc20Tokens": []
     }
   ]
 }

@@ -9,6 +9,7 @@ import { ConfigModule } from '@nestjs/config';
 import { Channel } from '../src/models/channel.model';
 import { ethers } from 'ethers';
 import { encode } from '@zkpay/core';
+import { EtherscanAdapterService } from '../src/adaptors';
 
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
@@ -24,6 +25,23 @@ describe('Channels (e2e)', () => {
     redirectUrl: faker.internet.url(),
   };
 
+  const mockEtherscanResponse = [
+    {
+      hash: faker.finance.ethereumAddress(),
+      from: faker.finance.ethereumAddress(),
+      to: payload.targetAddress,
+      value: '5000000',
+      timestamp: Date.now(),
+    },
+    {
+      hash: faker.finance.ethereumAddress(),
+      from: faker.finance.ethereumAddress(),
+      to: payload.targetAddress,
+      value: '2000000',
+      timestamp: Date.now(),
+    },
+  ];
+
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
@@ -36,7 +54,12 @@ describe('Channels (e2e)', () => {
         }),
         ChannelModule,
       ],
-    }).compile();
+    })
+      .overrideProvider(EtherscanAdapterService)
+      .useValue({
+        getTransactions: jest.fn().mockResolvedValue(mockEtherscanResponse),
+      })
+      .compile();
 
     dataSource = moduleFixture.get(DataSource);
     app = moduleFixture.createNestApplication();
@@ -158,6 +181,7 @@ describe('Channels (e2e)', () => {
             tokenAddress: payload.tokenAddress,
             webhookUrl: payload.webhookUrl,
             redirectUrl: payload.redirectUrl,
+            transactions: mockEtherscanResponse,
           },
         });
       });

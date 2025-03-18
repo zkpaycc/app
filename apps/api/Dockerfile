@@ -5,7 +5,7 @@ WORKDIR /app
 
 COPY . .
 
-RUN npm ci
+RUN npm ci --force
 
 # Build the application
 RUN NX_DAEMON=false npx nx build core --prod
