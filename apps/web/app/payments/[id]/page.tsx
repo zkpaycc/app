@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import LoadingState from '@/components/payments/LoadingState';
 
 export const metadata: Metadata = {
-  title: 'Cryptocurrency Payment | Your Company',
+  title: 'zkpay - Decentralized Crypto Payment Infrastructure',
   description: 'Complete your cryptocurrency payment securely',
 };
 

@@ -1,11 +1,12 @@
 import { useState, useCallback, useMemo } from 'react';
-import {
-  PaymentData,
-  Transaction,
-  TransactionStatus,
-} from '../components/payments/types';
+import { PaymentData, TransactionStatus } from '../components/payments/types';
 import { API_CONFIG } from '@/app/config';
-import { fromBaseUnits, getChainConfigOrThrow, ChainConfig } from '@zkpay/core';
+import {
+  fromBaseUnits,
+  getChainConfigOrThrow,
+  ChainConfig,
+  Transaction,
+} from '@zkpay/core';
 import { ethers } from 'ethers';
 
 // ERC20 ABI - minimal interface for fetching token details

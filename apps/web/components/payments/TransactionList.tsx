@@ -1,7 +1,6 @@
 import { motion } from 'framer-motion';
 import { ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
-import { Transaction } from './types';
-import { ChainConfig } from '@zkpay/core';
+import { ChainConfig, Transaction } from '@zkpay/core';
 
 type TransactionListProps = {
   config: ChainConfig;

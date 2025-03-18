@@ -14,7 +14,7 @@ export default function QRCodeDisplay({ paymentData }: QRCodeDisplayProps) {
     <div className="flex justify-center mb-6">
       <div className="p-3 bg-white border border-gray-200 rounded-lg">
         <QRCode
-          value={`ethereum:${paymentData.depositAddress}?value=${amount}&gas=21000`}
+          value={`ethereum:${paymentData.contractAddress}?value=${amount}&gas=21000`}
           size={180}
           bgColor="#FFFFFF"
           fgColor="#000000"

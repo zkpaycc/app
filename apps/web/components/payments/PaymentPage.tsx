@@ -49,6 +49,9 @@ export default function PaymentPage({ id }: PaymentPageProps) {
       const pollingInterval = setInterval(refetch, API_CONFIG.pollingInterval);
       return () => clearInterval(pollingInterval);
     }
+
+    // eslint-disable-next-line @typescript-eslint/no-empty-function
+    return () => { };
   }, [refetch, config]);
 
   if (!config) {

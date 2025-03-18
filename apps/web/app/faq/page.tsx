@@ -3,7 +3,7 @@ import FaqAccordion from '@/components/faq/faq-accordion';
 import SectionHeading from '@/components/faq/section-heading';
 
 export const metadata: Metadata = {
-  title: 'Frequently Asked Questions - zkpay',
+  title: 'zkpay - Frequently Asked Questions',
   description: 'Learn about our decentralized cryptocurrency payment infrastructure designed for merchants seeking secure, non-custodial payment solutions on smart contract-enabled blockchains.',
 };
 
