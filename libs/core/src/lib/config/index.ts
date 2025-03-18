@@ -1,11 +1,22 @@
 import configData from './config.json' with { type: 'json' };
 
+export type ERC20Token = {
+  currency: string;
+  decimals: number;
+  contractAddress: string;
+}
+
 export type ChainConfig = {
   chainId: number;
   name: string;
+  wsRPC: string;
+  explorerURL: string;
+  currency: string;
+  decimals: number;
   contract: string;
   masterFactoryContract: string;
   masterForwarderContract: string;
+  erc20Tokens: ERC20Token[]
 };
 
 export type AppConfig = {

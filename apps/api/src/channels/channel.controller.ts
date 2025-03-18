@@ -14,7 +14,7 @@ export class ChannelController {
   async create(@Body() payload: CreateChannelPayload) {
     const id = await this.service.create(payload);
     const appUrl = this.config.getOrThrow('APP_URL');
-    const url = appUrl + '/' + id;
+    const url = appUrl + '/payments/' + id;
     return { id, url };
   }
 

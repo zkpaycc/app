@@ -10,10 +10,14 @@ import { DataSource } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { ethers } from 'ethers';
+import { EtherscanAdapterService } from '../adaptors';
 
 @Injectable()
 export class ChannelService {
-  constructor(private dataSource: DataSource) {}
+  constructor(
+    private dataSource: DataSource,
+    private readonly etherscan: EtherscanAdapterService
+  ) {}
 
   async create(payload: CreateChannelPayload) {
     const { chainId, targetAddress } = payload;
@@ -85,7 +89,14 @@ export class ChannelService {
       contractAddress: channel.contractAddress,
     };
 
-    return { ...data, ...channel.metadata };
+    const tokenAddress = (channel.metadata as any)['tokenAddress'];
+    const transactions = await this.etherscan.getTransactions(
+      chainId,
+      channel.contractAddress,
+      tokenAddress
+    );
+
+    return { ...data, ...channel.metadata, ...{ transactions } };
   }
 
   private safeDecode(id: string) {

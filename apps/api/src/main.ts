@@ -11,6 +11,7 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     })
   );
+  app.enableCors({ origin: '*' });
   const port = process.env.PORT || 3990;
   await app.listen(port);
   Logger.log(`🚀 Application is running on: http://localhost:${port}`);
