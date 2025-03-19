@@ -20,9 +20,9 @@
       "wsRPC": "wss://ethereum-holesky-rpc.publicnode.com",
       "httpRPC": "https://ethereum-holesky-rpc.publicnode.com",
       "blockscoutURL": "https://eth-holesky.blockscout.com",
-      "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
-      "masterFactoryContract": "0x175BdD57be2f355feDB4388e94e02b27C78DC5dd",
-      "masterForwarderContract": "0x3D1E43330272115aF0750636662863c37BCAA681",
+      "contract": "0x14719E81a38A3F38e76C91F510d6Ec415C66788e",
+      "masterFactoryContract": "0x484b4aC5C8C742ebFa05bEA84565A7607afb727a",
+      "masterForwarderContract": "0x992682Bf5EE5bE40cEb20a1EF07825FE4a653F56",
       "decimals": 18,
       "erc20Tokens": []
     },
@@ -33,9 +33,9 @@
       "httpRPC": "https://ethereum-sepolia-rpc.publicnode.com",
       "blockscoutURL": "https://eth-sepolia.blockscout.com",
       "currency": "SepoliaETH",
-      "contract": "0x828bE533605AA3564E0933B5e83B0cc5B1DBa598",
-      "masterFactoryContract": "0x175BdD57be2f355feDB4388e94e02b27C78DC5dd",
-      "masterForwarderContract": "0x3D1E43330272115aF0750636662863c37BCAA681",
+      "contract": "0xbc638e552b3D948E342847B39144A85eA650f962",
+      "masterFactoryContract": "0x825f7eEF9641A7D7c7C06755ae61a54180dfCcdc",
+      "masterForwarderContract": "0x055B753ddD0085af522DF2d0683857d599543B98",
       "decimals": 18,
       "erc20Tokens": []
     }
