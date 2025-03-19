@@ -19,6 +19,7 @@ const ERC20_ABI = [
 interface RawPaymentData {
   chainId: number;
   contractAddress: string;
+  targetAddress: string;
   tokenAddress?: string;
   amount: string;
   transactions?: Transaction[];
@@ -136,7 +137,6 @@ const transformPaymentData = async (
   }));
 
   return {
-    contractAddress: data.contractAddress,
     currency: token.currency,
     totalAmount: fromBaseUnits(data.amount, token.decimals),
     receivedAmount: fromBaseUnits(receivedAmount.toString(), token.decimals),

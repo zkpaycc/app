@@ -1,40 +1,44 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePaymentData, useLatestBlock } from '../../hooks';
-import { PaymentData } from './types';
-import StatusHeader from './StatusHeader';
-import AmountDisplay from './AmountDisplay';
-import QRCodeDisplay from './QRCodeDisplay';
-import PaymentAddress from './PaymentAddress';
-import TransactionList from './TransactionList';
-import PaymentSummary from './PaymentSummary';
-import ErrorDisplay from './ErrorDisplay';
+import { decode, ChainConfig, getChainConfigOrThrow, Contract } from '@zkpay/core';
+import { API_CONFIG } from '@/app/config';
+import { usePaymentAddress, useLatestBlock, usePaymentData } from '@/hooks';
+import PaymentContainer from './PaymentContainer';
 import LoadingState from './LoadingState';
 import PaymentNotFound from './PaymentNotFound';
-import { API_CONFIG } from '@/app/config';
-import { decode, ChainConfig, getChainConfigOrThrow } from '@zkpay/core';
+import ErrorDisplay from './ErrorDisplay';
 
 interface PaymentPageProps {
   id: string;
 }
 
-const calculateProgress = (paymentData: PaymentData): number => {
-  return (parseFloat(paymentData.receivedAmount) / parseFloat(paymentData.totalAmount)) * 100;
+interface PaymentState {
+  config: ChainConfig | null;
+  contract: Contract | null;
+}
+
+const initializePaymentState = (id: string): PaymentState => {
+  try {
+    const contract = decode(id);
+    const config = getChainConfigOrThrow(contract.chainId);
+    return { config, contract };
+  } catch (error) {
+    console.error('Failed to initialize payment state:', error);
+    return { config: null, contract: null };
+  }
 };
 
 export default function PaymentPage({ id }: PaymentPageProps) {
-  const [config, setConfig] = useState<ChainConfig | null>(null);
+  const [state, setState] = useState<PaymentState>(() => initializePaymentState(id));
 
   useEffect(() => {
-    try {
-      const { chainId } = decode(id);
-      const chainConfig = getChainConfigOrThrow(chainId);
-      setConfig(chainConfig);
-    } catch (_) { /* empty */ }
+    const newState = initializePaymentState(id);
+    setState(newState);
   }, [id]);
 
-  const { currentBlock } = useLatestBlock(config?.wsRPC);
+  const { address, loading: isLoadingAddress } = usePaymentAddress(state.config, state.contract);
+  const { currentBlock } = useLatestBlock(state.config?.wsRPC);
   const {
     paymentData,
     isLoading,
@@ -43,26 +47,22 @@ export default function PaymentPage({ id }: PaymentPageProps) {
     refetch,
   } = usePaymentData(id, currentBlock);
 
+  // Setup polling effect
   useEffect(() => {
-    if (config) {
-      refetch();
-      const pollingInterval = setInterval(refetch, API_CONFIG.pollingInterval);
-      return () => clearInterval(pollingInterval);
-    }
+    if (!state.config) return;
 
-    // eslint-disable-next-line @typescript-eslint/no-empty-function
-    return () => { };
-  }, [refetch, config]);
+    refetch();
+    const intervalId = setInterval(refetch, API_CONFIG.pollingInterval);
+    return () => clearInterval(intervalId);
+  }, [state.config, refetch]);
 
-  if (!config) {
-    return <PaymentNotFound paymentId={id} />;
-  }
-
-  if (isLoading && !paymentData) {
+  // Loading states
+  if (isLoadingAddress || (isLoading && !paymentData)) {
     return <LoadingState />;
   }
 
-  if (notFound) {
+  // Error states
+  if (!state.config || notFound) {
     return <PaymentNotFound paymentId={id} />;
   }
 
@@ -70,42 +70,16 @@ export default function PaymentPage({ id }: PaymentPageProps) {
     return <ErrorDisplay message={error} />;
   }
 
-  if (!paymentData) {
+  if (!paymentData || !address) {
     return <ErrorDisplay message="Payment information not available" />;
   }
 
-  const progressPercentage = calculateProgress(paymentData);
-
   return (
-    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md mx-auto">
-        <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
-          <StatusHeader
-            status={paymentData.status}
-            progressPercentage={progressPercentage}
-          />
-          <div className="p-6 space-y-6">
-            <AmountDisplay paymentData={paymentData} />
-            <QRCodeDisplay paymentData={paymentData} />
-            <PaymentAddress address={paymentData.contractAddress} />
-            <PaymentSummary paymentData={paymentData} />
-            <TransactionList
-              config={config}
-              transactions={paymentData.transactions}
-              currency={paymentData.currency}
-              currentBlock={currentBlock}
-            />
-          </div>
-        </div>
-        <footer className="mt-6 text-center text-sm text-gray-500">
-          <p>
-            Having trouble?{' '}
-            <a href="/faq" className="text-indigo-600 hover:text-indigo-500">
-              Payment FAQ
-            </a>
-          </p>
-        </footer>
-      </div>
-    </div>
+    <PaymentContainer
+      paymentData={paymentData}
+      address={address}
+      config={state.config}
+      currentBlock={currentBlock}
+    />
   );
 }

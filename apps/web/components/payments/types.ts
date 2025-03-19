@@ -9,7 +9,6 @@ export type TransactionStatus =
   | 'confirmed';
 
 export type PaymentData = {
-  contractAddress: string;
   currency: string;
   totalAmount: string;
   receivedAmount: string;
