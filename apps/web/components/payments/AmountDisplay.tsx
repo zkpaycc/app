@@ -1,4 +1,5 @@
 import { PaymentData } from './types';
+import { conditionalRender } from '../ui/conditionalRender';
 
 type AmountDisplayProps = {
   paymentData: PaymentData;
@@ -9,7 +10,10 @@ export default function AmountDisplay({ paymentData }: AmountDisplayProps) {
 
   return (
     <div className="text-center mb-2">
-      <div className="text-sm text-gray-500 mt-1">Reference: {paymentData.referenceCode}</div>
+      {conditionalRender(
+        paymentData.referenceCode,
+        <div className="text-sm text-gray-500 mt-1">Reference: {paymentData.referenceCode}</div>
+      )}
 
       <div className="h-[60px] flex flex-col items-center justify-center">
         <div className="text-3xl font-bold text-indigo-900">
