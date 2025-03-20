@@ -4,17 +4,23 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { faker } from '@faker-js/faker';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
-import { ChannelModule } from '../src/channels/channel.module';
+import { ChannelController, ChannelService } from '@app/api/src/channels';
 import { ConfigModule } from '@nestjs/config';
-import { Channel } from '../src/models/channel.model';
+import { Channel } from '@app/api/src/models/channel.model';
 import { ethers } from 'ethers';
 import { encode } from '@zkpay/core';
-import { BlockscoutAdapterService } from '../src/adaptors';
+import { BlockscoutAdapterService } from '@app/api/src/adaptors';
+import { getQueueToken } from '@nestjs/bullmq';
+import { TaskQueue } from '@app/api/src/tasks/constants';
+import { Queue } from 'bullmq';
+import { MockProxy, mock } from 'jest-mock-extended';
 
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
   let app: INestApplication;
   let serverUrl: string;
+
+  let channelAddressTaskQueue: MockProxy<Queue>;
 
   const payload = {
     chainId: 11155111,
@@ -43,6 +49,8 @@ describe('Channels (e2e)', () => {
   ];
 
   beforeEach(async () => {
+    channelAddressTaskQueue = mock<Queue>();
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true }),
@@ -52,14 +60,22 @@ describe('Channels (e2e)', () => {
           autoLoadEntities: true,
           synchronize: true,
         }),
-        ChannelModule,
       ],
-    })
-      .overrideProvider(BlockscoutAdapterService)
-      .useValue({
-        getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
-      })
-      .compile();
+      controllers: [ChannelController],
+      providers: [
+        ChannelService,
+        {
+          provide: getQueueToken(TaskQueue.ChannelAddress),
+          useValue: channelAddressTaskQueue,
+        },
+        {
+          provide: BlockscoutAdapterService,
+          useValue: {
+            getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
+          },
+        },
+      ],
+    }).compile();
 
     dataSource = moduleFixture.get(DataSource);
     app = moduleFixture.createNestApplication();

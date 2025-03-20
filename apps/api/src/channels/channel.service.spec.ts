@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { faker } from '@faker-js/faker';
 import { decode, encode } from '@zkpay/core';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { MockProxy, mock } from 'jest-mock-extended';
 
 import { Channel } from '../models/channel.model';
 import { ChannelService } from './channel.service';
@@ -11,10 +12,15 @@ import { CreateChannelPayload } from './dto/create-channel.payload';
 import { ethers } from 'ethers';
 import { MAX_BIGSERIAL } from '../constants';
 import { BlockscoutAdapterService } from '../adaptors';
+import { Queue } from 'bullmq';
+import { getQueueToken } from '@nestjs/bullmq';
+import { TaskQueue } from '../tasks/constants';
 
 describe('ChannelService', () => {
   let service: ChannelService;
   let dataSource: DataSource;
+
+  let channelAddressTaskQueue: MockProxy<Queue>;
 
   const chainId = 11155111;
   const destination = '0xef52a8eecf0c1b363dda7d8c09e188cd2ca94104';
@@ -48,6 +54,8 @@ describe('ChannelService', () => {
   ];
 
   beforeEach(async () => {
+    channelAddressTaskQueue = mock<Queue>();
+
     const module: TestingModule = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({
@@ -65,6 +73,10 @@ describe('ChannelService', () => {
           useValue: {
             getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
           },
+        },
+        {
+          provide: getQueueToken(TaskQueue.ChannelAddress),
+          useValue: channelAddressTaskQueue,
         },
       ],
     }).compile();
@@ -177,6 +189,38 @@ describe('ChannelService', () => {
         expect(result.contractAddress).toEqual(channel?.contractAddress);
         // Verify linked transactions are included
         expect(result.transactions).toEqual(mockScanResponse);
+      });
+
+      describe('channel does not have address yet', () => {
+        it('enqueues address generation task ', async () => {
+          await service.get(validId);
+
+          expect(channelAddressTaskQueue.add).toHaveBeenCalledTimes(1);
+          expect(channelAddressTaskQueue.add).toHaveBeenCalledWith(
+            validId,
+            {
+              id: validId,
+            },
+            expect.anything()
+          );
+        });
+      });
+
+      describe('channel already has address', () => {
+        beforeEach(async () => {
+          // update all channel
+          await dataSource.manager.update(
+            Channel,
+            {},
+            { contractAddress: faker.finance.ethereumAddress() }
+          );
+        });
+
+        it('enqueues address generation task ', async () => {
+          await service.get(validId);
+
+          expect(channelAddressTaskQueue.add).not.toHaveBeenCalled();
+        });
       });
     });
 
