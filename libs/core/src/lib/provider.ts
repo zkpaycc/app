@@ -2,54 +2,56 @@ import { ethers, Interface, InterfaceAbi } from 'ethers';
 import { ChainConfig } from './config/index.js';
 
 const providers: Record<number, ethers.JsonRpcProvider> = {};
+export class RetryJsonRpcProvider extends ethers.JsonRpcProvider {
+  private maxRetries: number;
+  private initialDelayMs: number;
 
-function createRetryProvider(
-  rpcUrl: string,
-  chainId: number,
-  maxRetries = 3,
-  initialDelayMs = 500
-): ethers.JsonRpcProvider {
-  const provider = new ethers.JsonRpcProvider(rpcUrl, chainId, {
-    staticNetwork: true,
-  });
+  constructor(
+    url: string,
+    network: ethers.Networkish,
+    maxRetries = 3,
+    initialDelayMs = 500
+  ) {
+    super(url, network, { staticNetwork: true });
+    this.maxRetries = maxRetries;
+    this.initialDelayMs = initialDelayMs;
 
-  // Override the send method to include retry logic
-  const originalSend = provider.send.bind(provider);
-  provider.send = async (method: string, params: any[]): Promise<any> => {
+    // Bind methods to ensure proper context
+    this.send = this.send.bind(this);
+  }
+
+  override async send(
+    method: string,
+    params: Array<any> | Record<string, any>
+  ): Promise<any> {
     let lastError: Error | null = null;
 
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
+    for (let attempt = 0; attempt < this.maxRetries; attempt++) {
       try {
-        // Attempt to send the request
-        return await originalSend(method, params);
+        return await super.send(method, params);
       } catch (error) {
         lastError = error as Error;
 
-        // Log the error with context
         console.warn(
-          `RPC Request Failed - Method: ${method}, Attempt: ${
-            attempt + 1
-          }/${maxRetries}`,
+          `RPC Request Failed - Method: ${method}, Attempt: ${attempt + 1}/${
+            this.maxRetries
+          }`,
           error
         );
 
-        // If this was the last attempt, break out of the loop
-        if (attempt === maxRetries - 1) break;
+        if (attempt === this.maxRetries - 1) {
+          console.error(`All retries exhausted for method: ${method}`);
+          break;
+        }
 
-        // Calculate exponential backoff delay
-        const delayMs = initialDelayMs * Math.pow(2, attempt); // Exponential backoff
+        const delayMs = this.initialDelayMs * Math.pow(2, attempt); // Exponential backoff
         console.log(`Retrying in ${delayMs}ms...`);
-
-        // Wait before retrying
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     }
 
-    // If all retries fail, throw the last error
     throw lastError;
-  };
-
-  return provider;
+  }
 }
 
 export const getProvider = (
@@ -58,7 +60,7 @@ export const getProvider = (
   initialDelayMs = 500
 ): ethers.JsonRpcProvider => {
   if (!providers[config.chainId]) {
-    providers[config.chainId] = createRetryProvider(
+    providers[config.chainId] = new RetryJsonRpcProvider(
       config.httpRPC,
       config.chainId,
       maxRetries,

@@ -7,7 +7,6 @@ import {
   getChainConfigOrThrow,
   Contract,
 } from '@zkpay/core';
-import { API_CONFIG } from '@/app/config';
 import { usePaymentAddress, useLatestBlock, usePaymentData } from '@/hooks';
 import PaymentContainer from './PaymentContainer';
 import LoadingState from './LoadingState';
@@ -46,19 +45,10 @@ export default function PaymentPage({ id }: PaymentPageProps) {
 
   const { address, loading: isLoadingAddress } = usePaymentAddress(id);
   const { currentBlock } = useLatestBlock(state.config?.wsRPC);
-  const { paymentData, isLoading, error, notFound, refetch } = usePaymentData(
+  const { paymentData, isLoading, error, notFound } = usePaymentData(
     id,
     currentBlock
   );
-
-  // Setup polling effect
-  useEffect(() => {
-    if (!state.config) return;
-
-    refetch();
-    const intervalId = setInterval(refetch, API_CONFIG.pollingInterval);
-    return () => clearInterval(intervalId);
-  }, [state.config, refetch]);
 
   // Loading states
   if (isLoadingAddress || (isLoading && !paymentData)) {

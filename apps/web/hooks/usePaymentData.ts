@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   PaymentData,
   Token,
@@ -87,7 +87,7 @@ const getToken = async (
     return await fetchTokenInfoOnChain(config, data.tokenAddress);
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
   } catch (_) {
-    throw new Error(`Unable to fetch token: ${data.tokenAddress}`);
+    throw new Error(`Requested token ${data.tokenAddress} is invalid!`);
   }
 };
 
@@ -156,12 +156,16 @@ const transformPaymentData = async (
 };
 
 export const usePaymentData = (id: string, currentBlock?: number) => {
+  const [rawPaymentData, setRawPaymentData] = useState<RawPaymentData | null>(
+    null
+  );
   const [paymentData, setPaymentData] = useState<PaymentData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<boolean>(false);
 
-  const fetchPaymentData = useCallback(async () => {
+  // Fetch raw payment data from the API
+  const fetchRawPaymentData = useCallback(async () => {
     if (!id) return;
 
     setIsLoading(true);
@@ -186,22 +190,48 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
       }
 
       const data: RawPaymentData = await response.json();
-      const config = getChainConfigOrThrow(data.chainId);
-      const transformedData = await transformPaymentData(
-        config,
-        data,
-        currentBlock
-      );
-      setPaymentData(transformedData);
+      setRawPaymentData(data); // Store raw payment data
     } catch (err) {
       const errorMessage =
         err instanceof Error ? err.message : 'Failed to load payment data';
       setError(errorMessage);
-      console.error('Error fetching payment data:', err);
-    } finally {
       setIsLoading(false);
+      console.error('Error fetching payment data:', err);
     }
-  }, [id, currentBlock]);
+  }, [id]);
+
+  // Normalize raw payment data based on currentBlock
+  const normalizePaymentData = useCallback(() => {
+    if (!rawPaymentData) return;
+
+    const config = getChainConfigOrThrow(rawPaymentData.chainId);
+    transformPaymentData(config, rawPaymentData, currentBlock)
+      .then((data) => {
+        setPaymentData(data);
+      })
+      .catch((error) => {
+        setError(error.message);
+      })
+      .finally(() => {
+        setIsLoading(false);
+      });
+  }, [rawPaymentData, currentBlock]);
+
+  // Polling effect for fetching raw payment data
+  useEffect(() => {
+    fetchRawPaymentData();
+
+    const intervalId = setInterval(
+      fetchRawPaymentData,
+      API_CONFIG.pollingInterval
+    );
+    return () => clearInterval(intervalId);
+  }, [fetchRawPaymentData]);
+
+  // Effect to normalize payment data when currentBlock updates
+  useEffect(() => {
+    normalizePaymentData();
+  }, [normalizePaymentData, currentBlock]);
 
   // Memoize the return object to prevent unnecessary re-renders
   return useMemo(
@@ -210,8 +240,7 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
       isLoading,
       error,
       notFound,
-      refetch: fetchPaymentData,
     }),
-    [paymentData, isLoading, error, notFound, fetchPaymentData]
+    [paymentData, isLoading, error, notFound]
   );
 };

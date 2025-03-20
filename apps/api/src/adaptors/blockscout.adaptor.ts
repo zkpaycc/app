@@ -39,7 +39,7 @@ export class BlockscoutAdapterService {
     try {
       apiUrl = this.buildApiUrl(chainId, address, tokenAddress);
     } catch (error) {
-      this.logger.error(`Failed to build API URL:`, error);
+      this.logger.error(`Failed to build API URL:`, (error as any).message);
       return [];
     }
 
@@ -51,14 +51,14 @@ export class BlockscoutAdapterService {
             this.processTransactions(data, address, tokenAddress)
           ),
           catchError((error) => {
-            this.logger.error(`Failed to fetch transactions:`, error);
+            this.logger.error(`Failed to fetch transactions:`, (error as any).message);
             return of([]);
           })
         )
       );
       return response || [];
     } catch (error) {
-      this.logger.error(`Unexpected error fetching transactions:`, error);
+      this.logger.error(`Unexpected error fetching transactions:`, (error as any).message);
       return [];
     }
   }
