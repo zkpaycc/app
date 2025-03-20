@@ -1,61 +1,48 @@
 import {
   BadRequestException,
   Injectable,
-  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { computeForwarderAddress, decode, encode } from '@zkpay/core';
+import { decode, encode, getChainConfigOrThrow } from '@zkpay/core';
 import { ChannelResponse, CreateChannelPayload } from './dto';
 import { DataSource } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { ethers } from 'ethers';
 import { BlockscoutAdapterService } from '../adaptors';
+import { generateAddressJobOptions, TaskQueue } from '../tasks/constants';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 
 @Injectable()
 export class ChannelService {
   constructor(
     private dataSource: DataSource,
-    private readonly scan: BlockscoutAdapterService
+    private readonly scan: BlockscoutAdapterService,
+    @InjectQueue(TaskQueue.ChannelAddress)
+    private readonly addressQueue: Queue
   ) {}
 
   async create(payload: CreateChannelPayload) {
     const { chainId, targetAddress } = payload;
 
-    const channel = await this.dataSource.transaction(async (manager) => {
-      const channel = await manager.save(Channel, {
-        chainId,
-        targetAddress,
-        metadata: {
-          ...payload.metadata,
-          tokenAddress: payload.tokenAddress,
-          amount: payload.amount,
-          webhookUrl: payload.webhookUrl,
-          redirectUrl: payload.redirectUrl,
-        },
-      });
+    this.validateChainId(chainId);
+    this.validateAddress(targetAddress);
 
-      try {
-        const contractAddress = computeForwarderAddress(
-          chainId,
-          targetAddress,
-          BigInt(channel.id)
-        );
-
-        await manager.update(Channel, { id: channel.id }, { contractAddress });
-      } catch (error) {
-        throw new BadRequestException((error as any).message);
-      }
-
-      return manager.findOne(Channel, { where: { id: channel.id } });
+    const channel = await this.dataSource.manager.save(Channel, {
+      chainId,
+      targetAddress,
+      metadata: {
+        ...payload.metadata,
+        tokenAddress: payload.tokenAddress,
+        amount: payload.amount,
+        webhookUrl: payload.webhookUrl,
+        redirectUrl: payload.redirectUrl,
+      },
     });
 
-    if (!channel) {
-      throw new InternalServerErrorException('Failed to create channel');
-    }
-
     return encode({
-      chainId,
+      chainId: chainId,
       target: channel.targetAddress,
       salt: ethers.toBeHex(channel.id),
     });
@@ -82,6 +69,10 @@ export class ChannelService {
       throw new NotFoundException(`Channel ${id} not found!`);
     }
 
+    if (!channel.contractAddress) {
+      this.enqueueAddressGeneration(id);
+    }
+
     const data = {
       id,
       chainId,
@@ -106,5 +97,23 @@ export class ChannelService {
     } catch (_) {
       throw new BadRequestException(`Channel ${id} is invalid`);
     }
+  }
+
+  private validateChainId(chainId: number) {
+    try {
+      return getChainConfigOrThrow(chainId);
+    } catch (error) {
+      throw new BadRequestException((error as any).message);
+    }
+  }
+
+  private validateAddress(address: string) {
+    if (!ethers.isAddress(address)) {
+      throw new BadRequestException(`Address ${address} is invalid`);
+    }
+  }
+
+  private async enqueueAddressGeneration(id: string) {
+    await this.addressQueue.add(id, { id }, generateAddressJobOptions);
   }
 }

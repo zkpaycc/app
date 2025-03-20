@@ -58,5 +58,9 @@
         }
       }
     }
+  },
+  "dependencies": {
+    "@nestjs/bullmq": "^11.0.2",
+    "bullmq": "^5.44.0"
   }
 }

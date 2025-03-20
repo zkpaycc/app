@@ -35,6 +35,11 @@ export class BlockscoutAdapterService {
     address: string,
     tokenAddress?: string
   ): Promise<Transaction[]> {
+    if (!address) {
+      this.logger.warn(`Address is empty, skip`);
+      return [];
+    }
+
     let apiUrl: string;
     try {
       apiUrl = this.buildApiUrl(chainId, address, tokenAddress);
@@ -51,14 +56,20 @@ export class BlockscoutAdapterService {
             this.processTransactions(data, address, tokenAddress)
           ),
           catchError((error) => {
-            this.logger.error(`Failed to fetch transactions:`, (error as any).message);
+            this.logger.error(
+              `Failed to fetch transactions:`,
+              (error as any).message
+            );
             return of([]);
           })
         )
       );
       return response || [];
     } catch (error) {
-      this.logger.error(`Unexpected error fetching transactions:`, (error as any).message);
+      this.logger.error(
+        `Unexpected error fetching transactions:`,
+        (error as any).message
+      );
       return [];
     }
   }

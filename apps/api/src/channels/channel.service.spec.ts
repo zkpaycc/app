@@ -86,7 +86,7 @@ describe('ChannelService', () => {
         expect(BigInt(contract.salt)).toEqual(1n);
       });
 
-      it('saves data to database with correct contract address', async () => {
+      it('saves data to database', async () => {
         await service.create(payload);
         const [channel] = await dataSource.getRepository(Channel).find();
 
@@ -94,9 +94,7 @@ describe('ChannelService', () => {
         expect(channel.targetAddress.toLowerCase()).toEqual(
           destination.toLowerCase()
         );
-        expect(channel.contractAddress).toEqual(
-          '0x27Fd285784c000D6da10CbBC60d12653b6869380'
-        );
+        expect(channel.contractAddress).toBeNull(); // expect contract address not to generated yet
         expect(channel.metadata).toMatchObject({
           amount: payload.amount,
           tokenAddress: payload.tokenAddress,
@@ -167,7 +165,7 @@ describe('ChannelService', () => {
           id: validId,
           chainId,
           targetAddress: destination.toLowerCase(),
-          contractAddress: '0x27Fd285784c000D6da10CbBC60d12653b6869380',
+          contractAddress: null, // expect contract address not to generated yet
           amount: '10000000',
           tokenAddress: payload.tokenAddress,
           webhookUrl: payload.webhookUrl,

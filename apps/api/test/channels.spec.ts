@@ -98,9 +98,7 @@ describe('Channels (e2e)', () => {
         expect(channel.targetAddress.toLowerCase()).toEqual(
           payload.targetAddress.toLowerCase()
         );
-        expect(channel.contractAddress).toEqual(
-          '0x27Fd285784c000D6da10CbBC60d12653b6869380'
-        );
+        expect(channel.contractAddress).toBeNull(); // expect contract address not to generated yet
         expect(channel.metadata).toMatchObject({
           amount: payload.amount,
           tokenAddress: payload.tokenAddress,

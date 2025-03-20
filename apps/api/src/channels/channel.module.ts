@@ -5,9 +5,15 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Channel } from '../models/channel.model';
 import { HttpModule } from '@nestjs/axios';
 import { BlockscoutAdapterService } from '../adaptors';
+import { BullModule } from '@nestjs/bullmq';
+import { TaskQueue } from '../tasks/constants';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Channel]), HttpModule],
+  imports: [
+    TypeOrmModule.forFeature([Channel]),
+    BullModule.registerQueue({ name: TaskQueue.ChannelAddress }),
+    HttpModule,
+  ],
   controllers: [ChannelController],
   providers: [ChannelService, BlockscoutAdapterService],
 })
