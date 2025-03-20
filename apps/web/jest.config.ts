@@ -9,7 +9,7 @@ swcJestConfig.swcrc = false;
 
 export default {
   displayName: '@app/web',
-  preset: '../../jest.preset.js',
+  preset: '../../jest.preset.cjs',
   testEnvironment: 'jsdom',
   transform: {
     '^.+\\.[tj]sx?$': ['@swc/jest', swcJestConfig],
