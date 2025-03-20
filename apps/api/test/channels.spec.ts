@@ -99,7 +99,7 @@ describe('Channels (e2e)', () => {
           payload.targetAddress.toLowerCase()
         );
         expect(channel.contractAddress).toEqual(
-          '0xF4C73EEe3b9689273F96dC9fc0005fb790DD8781'
+          '0x27Fd285784c000D6da10CbBC60d12653b6869380'
         );
         expect(channel.metadata).toMatchObject({
           amount: payload.amount,
@@ -135,6 +135,42 @@ describe('Channels (e2e)', () => {
           const request = axios.post(`${serverUrl}/public/channels`, {
             ...payload,
             targetAddress: '0xinvalid',
+          });
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+            },
+          });
+
+          const channelCount = await dataSource.getRepository(Channel).count();
+          expect(channelCount).toEqual(0);
+        });
+      });
+
+      describe('empty amount', () => {
+        it('rejects with bad request', async () => {
+          const request = axios.post(`${serverUrl}/public/channels`, {
+            ...payload,
+            amount: '',
+          });
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+            },
+          });
+
+          const channelCount = await dataSource.getRepository(Channel).count();
+          expect(channelCount).toEqual(0);
+        });
+      });
+
+      describe('invalid amount number', () => {
+        it('rejects with bad request', async () => {
+          const request = axios.post(`${serverUrl}/public/channels`, {
+            ...payload,
+            amount: '99.99',
           });
 
           await expect(request).rejects.toMatchObject({

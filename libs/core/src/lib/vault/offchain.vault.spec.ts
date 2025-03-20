@@ -1,4 +1,4 @@
-import { computeForwarderAddress } from './vault.js';
+import { computeForwarderAddress } from './offchain.vault.js';
 
 describe('computeForwarderAddress', () => {
   const chainId = 11155111;
@@ -8,10 +8,10 @@ describe('computeForwarderAddress', () => {
   describe('valid inputs', () => {
     it('computes forwarder address with valid chainId, destination, and salt', () => {
       expect(computeForwarderAddress(chainId, destination, salt)).toBe(
-        '0xf7d116B57Ce792C6Fb4CF7D1E6Cee44dFD526b27'
+        '0x8f78dAFD0561F361Ad6aFD09ffff5a7bF77dEB04'
       );
       expect(computeForwarderAddress(chainId, destination, 9)).toBe(
-        '0xe033e0E16bb0a3E956D4B2F9A34FBf24cf5F49dC'
+        '0x15f08C9F83ea0cD2bc4464cbFcF724BB82c10326'
       );
     });
   });

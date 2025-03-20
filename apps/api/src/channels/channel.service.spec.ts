@@ -95,7 +95,7 @@ describe('ChannelService', () => {
           destination.toLowerCase()
         );
         expect(channel.contractAddress).toEqual(
-          '0xF4C73EEe3b9689273F96dC9fc0005fb790DD8781'
+          '0x27Fd285784c000D6da10CbBC60d12653b6869380'
         );
         expect(channel.metadata).toMatchObject({
           amount: payload.amount,
@@ -167,7 +167,7 @@ describe('ChannelService', () => {
           id: validId,
           chainId,
           targetAddress: destination.toLowerCase(),
-          contractAddress: '0xF4C73EEe3b9689273F96dC9fc0005fb790DD8781',
+          contractAddress: '0x27Fd285784c000D6da10CbBC60d12653b6869380',
           amount: '10000000',
           tokenAddress: payload.tokenAddress,
           webhookUrl: payload.webhookUrl,

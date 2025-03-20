@@ -19,9 +19,9 @@ export class CreateChannelPayload {
   @IsString()
   tokenAddress?: string;
 
-  @IsOptional()
+  @IsNotEmpty()
   @IsNumberString({ no_symbols: true })
-  amount?: string;
+  amount: string;
 
   @IsOptional()
   @IsUrl()

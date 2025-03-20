@@ -5,6 +5,8 @@ type AmountDisplayProps = {
 };
 
 export default function AmountDisplay({ paymentData }: AmountDisplayProps) {
+  const currency = paymentData.token.currency;
+
   return (
     <div className="text-center mb-2">
       <div className="text-sm text-gray-500 mt-1">Reference: {paymentData.referenceCode}</div>
@@ -12,18 +14,18 @@ export default function AmountDisplay({ paymentData }: AmountDisplayProps) {
       <div className="h-[60px] flex flex-col items-center justify-center">
         <div className="text-3xl font-bold text-indigo-900">
           {paymentData.status === 'partial'
-            ? paymentData.remainingAmount
+            ? paymentData.readableRemainingAmount
             : paymentData.status === 'waiting'
-              ? paymentData.totalAmount
-              : paymentData.receivedAmount} {paymentData.currency}
+              ? paymentData.readableAmount
+              : paymentData.readableReceivedAmount} {currency}
         </div>
 
         <div className="mt-1">
           {paymentData.status === 'partial' && (
             <div className="text-xs text-gray-500">
               <span className="text-green-600 font-medium">
-                {paymentData.receivedAmount} {paymentData.currency}
-              </span> of {paymentData.totalAmount} {paymentData.currency} received
+                {paymentData.readableReceivedAmount} {currency}
+              </span> of {paymentData.readableAmount} {currency} received
             </div>
           )}
         </div>

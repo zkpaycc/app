@@ -1,7 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { decode, ChainConfig, getChainConfigOrThrow, Contract } from '@zkpay/core';
+import {
+  decode,
+  ChainConfig,
+  getChainConfigOrThrow,
+  Contract,
+} from '@zkpay/core';
 import { API_CONFIG } from '@/app/config';
 import { usePaymentAddress, useLatestBlock, usePaymentData } from '@/hooks';
 import PaymentContainer from './PaymentContainer';
@@ -30,22 +35,21 @@ const initializePaymentState = (id: string): PaymentState => {
 };
 
 export default function PaymentPage({ id }: PaymentPageProps) {
-  const [state, setState] = useState<PaymentState>(() => initializePaymentState(id));
+  const [state, setState] = useState<PaymentState>(() =>
+    initializePaymentState(id)
+  );
 
   useEffect(() => {
     const newState = initializePaymentState(id);
     setState(newState);
   }, [id]);
 
-  const { address, loading: isLoadingAddress } = usePaymentAddress(state.config, state.contract);
+  const { address, loading: isLoadingAddress } = usePaymentAddress(id);
   const { currentBlock } = useLatestBlock(state.config?.wsRPC);
-  const {
-    paymentData,
-    isLoading,
-    error,
-    notFound,
-    refetch,
-  } = usePaymentData(id, currentBlock);
+  const { paymentData, isLoading, error, notFound, refetch } = usePaymentData(
+    id,
+    currentBlock
+  );
 
   // Setup polling effect
   useEffect(() => {

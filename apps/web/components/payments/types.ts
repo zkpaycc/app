@@ -8,11 +8,20 @@ export type TransactionStatus =
   | 'confirming'
   | 'confirmed';
 
-export type PaymentData = {
+export type Token = {
   currency: string;
-  totalAmount: string;
+  decimals: number;
+  address?: string;
+};
+
+export type PaymentData = {
+  token: Token;
+  amount: string;
+  readableAmount: string;
   receivedAmount: string;
+  readableReceivedAmount: string;
   remainingAmount: string;
+  readableRemainingAmount: string;
   referenceCode: string;
   status: TransactionStatus;
   transactions: Transaction[];

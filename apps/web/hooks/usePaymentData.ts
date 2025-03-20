@@ -1,13 +1,17 @@
 import { useState, useCallback, useMemo } from 'react';
-import { PaymentData, TransactionStatus } from '../components/payments/types';
+import {
+  PaymentData,
+  Token,
+  TransactionStatus,
+} from '../components/payments/types';
 import { API_CONFIG } from '@/app/config';
 import {
   fromBaseUnits,
   getChainConfigOrThrow,
   ChainConfig,
   Transaction,
+  constructContract,
 } from '@zkpay/core';
-import { ethers } from 'ethers';
 
 // ERC20 ABI - minimal interface for fetching token details
 const ERC20_ABI = [
@@ -22,13 +26,8 @@ interface RawPaymentData {
   targetAddress: string;
   tokenAddress?: string;
   amount: string;
+  referenceId: string;
   transactions?: Transaction[];
-  reference_id?: string;
-}
-
-interface Token {
-  currency: string;
-  decimals: number;
 }
 
 const CONFIRMATION_THRESHOLD = 6;
@@ -46,11 +45,7 @@ const fetchTokenInfoOnChain = async (
     return tokenCache[cacheKey];
   }
 
-  const provider = new ethers.JsonRpcProvider(config.httpRPC, config.chainId, {
-    staticNetwork: true,
-  });
-
-  const tokenContract = new ethers.Contract(tokenAddress, ERC20_ABI, provider);
+  const tokenContract = constructContract(config, tokenAddress, ERC20_ABI);
 
   const [symbol, decimals] = await Promise.all([
     tokenContract.symbol(),
@@ -60,6 +55,7 @@ const fetchTokenInfoOnChain = async (
   const tokenInfo: Token = {
     currency: symbol,
     decimals: Number(decimals), // ethers v6 returns bigint for numbers, convert to number
+    address: tokenAddress,
   };
 
   // Cache the result
@@ -87,9 +83,12 @@ const getToken = async (
   if (configToken) return configToken;
 
   // If not in config, try to fetch on-chain
-  const onChainToken = await fetchTokenInfoOnChain(config, data.tokenAddress);
-
-  return onChainToken;
+  try {
+    return await fetchTokenInfoOnChain(config, data.tokenAddress);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  } catch (_) {
+    throw new Error(`Unable to fetch token: ${data.tokenAddress}`);
+  }
 };
 
 const calculateStatus = (
@@ -137,11 +136,20 @@ const transformPaymentData = async (
   }));
 
   return {
-    currency: token.currency,
-    totalAmount: fromBaseUnits(data.amount, token.decimals),
-    receivedAmount: fromBaseUnits(receivedAmount.toString(), token.decimals),
-    remainingAmount: fromBaseUnits(remainingAmount.toString(), token.decimals),
-    referenceCode: data.reference_id || ``,
+    token: token,
+    amount: data.amount,
+    readableAmount: fromBaseUnits(data.amount, token.decimals),
+    receivedAmount: receivedAmount.toString(),
+    readableReceivedAmount: fromBaseUnits(
+      receivedAmount.toString(),
+      token.decimals
+    ),
+    remainingAmount: remainingAmount.toString(),
+    readableRemainingAmount: fromBaseUnits(
+      remainingAmount.toString(),
+      token.decimals
+    ),
+    referenceCode: data.referenceId,
     status,
     transactions: formattedTransactions,
   };
