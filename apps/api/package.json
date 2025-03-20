@@ -23,38 +23,33 @@
         }
       },
       "build": {
-        "executor": "nx:run-commands",
+        "executor": "@nx/js:tsc",
+        "outputs": [
+          "{options.outputPath}"
+        ],
         "options": {
-          "command": "webpack-cli build",
-          "args": [
-            "node-env=production"
+          "outputPath": "apps/api/dist",
+          "main": "apps/api/src/main.ts",
+          "tsConfig": "apps/api/tsconfig.app.json",
+          "assets": [
+            "apps/api/src/assets"
           ]
         },
         "configurations": {
-          "development": {
-            "args": [
-              "node-env=development"
-            ]
+          "production": {
+            "outputPath": "apps/api/dist",
+            "tsConfig": "apps/api/tsconfig.app.json",
+            "generatePackageJson": true
           }
-        }
+        },
+        "dependsOn": [
+          "^build"
+        ]
       },
       "serve": {
         "executor": "@nx/js:node",
-        "defaultConfiguration": "development",
-        "dependsOn": [
-          "build"
-        ],
         "options": {
-          "buildTarget": "@app/api:build",
-          "runBuildTargetDependencies": false
-        },
-        "configurations": {
-          "development": {
-            "buildTarget": "@app/api:build:development"
-          },
-          "production": {
-            "buildTarget": "@app/api:build:production"
-          }
+          "buildTarget": "@app/api:build"
         }
       },
       "test": {
