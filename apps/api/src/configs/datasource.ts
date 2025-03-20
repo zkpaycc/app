@@ -6,9 +6,9 @@ import { typeormConfig } from './typeorm.config';
 const datasource = new DataSource({
   ...(typeormConfig as DataSourceOptions),
   ...{
-    migrations: ['apps/api/src/migrations/*{.ts,.js}'],
+    migrations: ['apps/api/migrations/*{.ts,.js}'],
     cli: {
-      migrationsDir: 'apps/api/src/migrations',
+      migrationsDir: 'apps/api/migrations',
     },
   },
 });
