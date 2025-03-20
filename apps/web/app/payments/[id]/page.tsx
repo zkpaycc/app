@@ -9,9 +9,13 @@ export const metadata: Metadata = {
 };
 
 export default async function PaymentPage({ params }: { params: { id: string } }) {
+  // Explicitly await `params` to satisfy Next.js
+  const resolvedParams = await Promise.resolve(params);
+  const paymentId = resolvedParams.id;
+
   return (
     <Suspense fallback={<LoadingState />}>
-      <PaymentPageClient id={params.id} />
+      <PaymentPageClient id={paymentId} />
     </Suspense>
   );
 }
