@@ -27,5 +27,7 @@ jobs:
       - uses: nrwl/nx-set-shas@v4
 
       - run: cp .env.example .env
-      - run: npx nx affected -t test build
-      - run: npx nx run @zkpay/core:test && npx nx run @app/api:test && npx nx run @app/api-e2e:e2e
+      - run: npx nx affected -t test build --no-cloud
+      - run: npx nx run @zkpay/core:test --no-cloud
+      - run: npx nx run @app/api:test --no-cloud
+      - run: npx nx run @app/api-e2e:e2e --no-cloud
