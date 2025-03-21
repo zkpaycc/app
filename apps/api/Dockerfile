@@ -5,10 +5,14 @@ WORKDIR /app
 
 COPY . .
 
+# Merge dependencies
+RUN node apps/api/merge-deps.js
 RUN npm ci --force
 
-# Build the application
+RUN NX_DAEMON=false npx nx sync
+# Build the core library
 RUN NX_DAEMON=false npx nx build core --prod
+# Build the API application
 RUN NX_DAEMON=false npx nx build api --prod
 
 # Stage 2: Production Stage
