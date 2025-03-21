@@ -21,7 +21,7 @@ import { Merchant } from '@zkpay/sdk';`
 const merchant = new Merchant({
   merchantAddress: '0x1234...',
   confirmations: 2,
-  redirectUrl: 'https://your-store.com/thank-you'
+  redirectUrl: 'http://your-store.com/thank-you'
 });`
   },
   {
