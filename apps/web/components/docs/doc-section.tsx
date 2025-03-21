@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react';
-import { Tab, TabGroup, TabList } from '@headlessui/react';
+import { Tab } from '@headlessui/react';
 import { CodeBlock, atomOneDark } from 'react-code-blocks';
 import { ClipboardIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { codeExamples } from './code-examples';
