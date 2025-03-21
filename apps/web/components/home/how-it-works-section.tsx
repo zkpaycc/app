@@ -11,35 +11,32 @@ const steps = [
 npm install @zkpay/sdk
 
 // Import in your application
-import { createPayment } from '@zkpay/sdk';`
+import { Merchant } from '@zkpay/sdk';`
   },
   {
     number: 2,
     title: "Configure Payment Options",
-    description: "Define which cryptocurrencies you accept, set payment parameters, and customize the checkout experience to match your business needs.",
+    description: "Set payment parameters, and customize the checkout experience to match your business needs.",
     code: `// Configure payment options
-const config = {
-  acceptedCurrencies: ['ETH', 'USDC', 'DAI'],
+const merchant = new Merchant({
   merchantAddress: '0x1234...',
   confirmations: 2,
-  autoConvert: {
-    enabled: true,
-    toCurrency: 'USDC'
-  }
-};`
+  redirectUrl: 'https://your-store.com/thank-you'
+});`
   },
   {
     number: 3,
     title: "Start Accepting Payments",
     description: "Generate payment requests and receive funds directly to your wallet. Monitor transactions in real-time without any intermediary controlling your funds.",
     code: `// Create a payment request
-const paymentRequest = await createPayment({
+const payment = await merchant.createPayment({
   amount: '250.00',
-  currency: 'USDC',
-  orderId: 'ORDER-789',
-  redirectUrl: 'https://your-store.com/thank-you'
+  currency: 'USDT',
+  metadata: {
+    orderId: 'ORDER-123',
+    customer: 'customer@example.com'
+  }
 });
-
 // Funds go directly to your wallet`
   }
 ];

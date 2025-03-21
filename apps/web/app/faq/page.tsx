@@ -13,15 +13,15 @@ const faqItems = [
     questions: [
       {
         question: "What is zkpay?",
-        answer: "zkpay is a decentralized cryptocurrency payment infrastructure that operates directly at the blockchain level. We empower merchants with seamless blockchain payment integration without requiring accounts, logins, or custody of funds. Our technology enables businesses to accept and process cryptocurrency transactions with the same permissionless nature as the blockchain itself."
+        answer: "zkpay is a meticulously crafted decentralized payment infrastructure that operates natively at the blockchain level. We enable merchants to integrate seamless cryptocurrency transactions with unparalleled ease, eliminating the need for accounts, logins, or custodial oversight. Our advanced technology empowers businesses to process payments with the same permissionless integrity inherent to blockchain ecosystems."
       },
       {
-        question: "How does zkpay's infrastructure work?",
-        answer: "Our infrastructure functions as an extension of the blockchain itself, leveraging smart contracts to facilitate direct peer-to-peer transactions. We provide the technical framework—including APIs, SDKs, and specialized plugins—that interacts with these smart contracts, handling the complexities of blockchain interactions without requiring merchants to create accounts or go through traditional onboarding processes."
+        question: "How does zkpay's infrastructure function?",
+        answer: "Our infrastructure elegantly extends the blockchain’s capabilities, utilizing smart contracts to facilitate secure, direct peer-to-peer transactions. Through a suite of refined tools—APIs, SDKs, and tailored plugins—we manage the intricacies of blockchain interactions, delivering a streamlined experience for merchants without the burden of traditional account setups or onboarding complexities."
       },
       {
-        question: "What distinguishes zkpay from traditional payment processors?",
-        answer: "Unlike traditional payment processors, we operate on a fully permissionless, non-custodial model with no account creation or KYC requirements for integration. This fundamental difference eliminates traditional onboarding friction, reduces implementation time from weeks to hours, and ensures that merchants maintain complete sovereignty over their transactions. Our solution functions more like blockchain infrastructure than a traditional payment service."
+        question: "What sets zkpay apart from traditional payment processors?",
+        answer: "In contrast to conventional payment processors, zkpay offers a fully permissionless and non-custodial framework, requiring no account creation or KYC procedures. This transformative approach eliminates onboarding delays, reducing setup time from weeks to mere hours, while ensuring merchants retain absolute control over their transactions. zkpay operates as a foundational blockchain infrastructure rather than a traditional intermediary service."
       }
     ]
   },
@@ -29,20 +29,16 @@ const faqItems = [
     category: "Merchant Solutions",
     questions: [
       {
-        question: "How can merchants integrate zkpay without creating an account?",
-        answer: "Our permissionless architecture allows merchants to integrate directly with our smart contracts through our SDKs and APIs without creating accounts or going through approval processes. Simply import our libraries, configure your preferred parameters, and begin accepting payments immediately. This approach mirrors the blockchain's own permissionless nature, allowing for immediate implementation without traditional onboarding friction."
+        question: "How can merchants integrate zkpay without an account?",
+        answer: "Our permissionless architecture empowers merchants to integrate directly with our smart contracts using our robust SDKs and APIs—no accounts or approvals required. By simply incorporating our libraries and configuring preferences, merchants can begin accepting payments instantly, mirroring the blockchain’s open and frictionless design."
       },
       {
-        question: "Which blockchains does your platform support?",
-        answer: "Our platform works with any blockchain that supports smart contract functionality, as our infrastructure relies on these capabilities to operate. Currently, we're primarily focused on EVM-compatible networks such as Ethereum, Polygon, Arbitrum, Optimism, Avalanche C-Chain, and BNB Smart Chain due to their widespread adoption and robust developer ecosystems. However, our architecture is designed to be compatible with any blockchain that offers comparable smart contract capabilities."
+        question: "Which blockchains are supported by zkpay?",
+        answer: "zkpay is engineered to operate on any blockchain with smart contract functionality, leveraging these capabilities for seamless performance. We currently prioritize EVM-compatible networks—including Ethereum, Base, Arbitrum, Optimism, and BNB Smart Chain—due to their widespread adoption and mature ecosystems. Our dedicated team is actively expanding support for additional chains and currencies with precision and speed."
       },
       {
-        question: "Which cryptocurrencies does your platform support?",
-        answer: "We support native currencies and standard token formats on smart contract-enabled blockchains. On EVM chains, this includes ETH and any ERC-20 tokens such as major stablecoins like USDC, USDT, and DAI. For other supported blockchains, we work with their native tokens and standard token implementations. Our smart contract architecture allows merchants to accept any compatible token with minimal configuration."
-      },
-      {
-        question: "How does zkpay handle exchange rate volatility?",
-        answer: "We address exchange rate volatility through several merchant-configurable options built into our smart contracts. Our infrastructure can access real-time price data through decentralized oracles, enable automatic settlement into stablecoins, and interact with decentralized exchange protocols for immediate currency conversion—all without requiring account creation or centralized custody."
+        question: "Which cryptocurrencies does zkpay support?",
+        answer: "We accommodate native currencies and standardized token formats across supported smart contract-enabled blockchains. On EVM networks, this includes ETH and ERC-20 tokens such as prominent stablecoins like USDC, USDT, and more. For other blockchains, we seamlessly support their native tokens and established token standards."
       }
     ]
   },
@@ -50,16 +46,16 @@ const faqItems = [
     category: "Technical Architecture",
     questions: [
       {
-        question: "Why does zkpay require smart contract capability?",
-        answer: "Our infrastructure relies on smart contracts to create secure, programmable payment flows without requiring accounts or taking custody of funds. Smart contracts enable us to implement features like atomic transactions, conditional payments, and secure verification directly on-chain. This requirement allows us to deliver a truly decentralized payment experience while maintaining the security and transparency benefits of blockchain technology."
+        question: "Why does zkpay rely on smart contract functionality?",
+        answer: "zkpay harnesses smart contracts to deliver secure, programmable payment flows without the need for accounts or fund custody. This sophisticated approach enables features such as atomic transactions, conditional payments, and on-chain verification—ensuring a decentralized experience underpinned by the blockchain’s inherent security and transparency."
       },
       {
-        question: "How does your permissionless architecture ensure security?",
-        answer: "Our permissionless architecture leverages the inherent security of blockchain technology and audited smart contracts. All payment logic executes on-chain through immutable smart contracts that anyone can verify. We implement rigorous security practices including formal verification, comprehensive testing, and open-source code that allows for community review. This approach provides security through transparency rather than through access control or centralized validation."
+        question: "How does zkpay’s permissionless design ensure security?",
+        answer: "Our permissionless architecture is fortified by the blockchain’s robust security model and meticulously audited smart contracts. All payment logic is executed transparently on-chain via immutable contracts, openly verifiable by all. We uphold the highest standards through formal verification, exhaustive testing, and open-source transparency, fostering trust through rigorous design rather than centralized controls."
       },
       {
-        question: "How does your platform handle transaction confirmations?",
-        answer: "Our smart contracts monitor transaction confirmations directly on-chain, with configurable confirmation thresholds based on transaction value and risk assessment. We leverage the finality characteristics of different blockchains to optimize the balance between security and user experience. For chains with fast finality, we can enable near-instant transaction confirmation while maintaining robust security guarantees."
+        question: "Is zkpay truly non-custodial? Who controls the customer’s deposit address?",
+        answer: "Absolutely, zkpay is fully non-custodial. For each transaction, a dedicated smart contract is deployed—immutable and programmed solely to transfer funds to the merchant’s designated address upon completion. This ensures that neither zkpay nor any third party ever assumes control over customer funds throughout the payment process."
       }
     ]
   },
@@ -67,16 +63,16 @@ const faqItems = [
     category: "Compliance & Responsibility",
     questions: [
       {
-        question: "Who is responsible for regulatory compliance when using your platform?",
-        answer: "Similar to the blockchain itself, our platform operates as infrastructure rather than a service provider. Merchants and their customers are individually responsible for compliance with the laws and regulations in their respective jurisdictions. We provide the technical infrastructure that enables transactions, but we do not monitor, approve, or have visibility into the purpose of transactions. Each participant must determine their own compliance requirements and implement appropriate measures."
+        question: "Who bears responsibility for regulatory compliance on zkpay?",
+        answer: "As a decentralized infrastructure akin to the blockchain itself, zkpay places compliance responsibility on individual merchants and their customers, in accordance with their respective jurisdictions. We provide a reliable technical foundation for transactions, yet we do not oversee or influence their purpose—leaving compliance obligations to the participants, as with any blockchain-based system."
       },
       {
-        question: "Does zkpay implement KYC or transaction monitoring?",
-        answer: "No. As a permissionless protocol operating at the blockchain level, we do not implement KYC, transaction monitoring, or other compliance measures. Similar to how the blockchain itself doesn't require identity verification, our infrastructure functions without collecting user information. Merchants who need these capabilities for regulatory compliance should implement them separately or consider integration with specialized compliance tools alongside our payment infrastructure."
+        question: "Does zkpay enforce KYC or transaction monitoring?",
+        answer: "No. Operating as a permissionless protocol at the blockchain level, zkpay neither implements KYC nor conducts transaction monitoring. Mirroring the blockchain’s open nature, we collect no user data, ensuring a pure infrastructure experience. Merchants requiring such measures for compliance must independently adopt suitable tools alongside our platform."
       },
       {
-        question: "How should merchants approach compliance when using your platform?",
-        answer: "Merchants should consult with legal experts familiar with blockchain technology and applicable regulations in their jurisdictions. While our platform doesn't impose compliance requirements, merchants may need to implement their own compliance processes depending on their business model, transaction volumes, and regulatory environment. Some merchants may choose to integrate additional compliance tools that work alongside our payment infrastructure."
+        question: "How should merchants address compliance when using zkpay?",
+        answer: "Merchants are encouraged to engage legal counsel with expertise in blockchain regulations pertinent to their jurisdictions. While zkpay imposes no compliance mandates, merchants may need to establish tailored processes based on their operational scope and regulatory landscape. Additional compliance solutions can be seamlessly integrated with our infrastructure as needed."
       }
     ]
   },
@@ -84,16 +80,12 @@ const faqItems = [
     category: "Integration & Implementation",
     questions: [
       {
-        question: "How quickly can merchants implement zkpay?",
-        answer: "Without account creation or approval processes, merchants can implement our solution in hours rather than days or weeks. Our developer-focused approach provides clear documentation, ready-to-use code samples, and direct smart contract interaction. Technical teams can simply access our GitHub repositories, follow implementation guides, and deploy to production without waiting for account approval or completing onboarding procedures."
+        question: "How swiftly can merchants deploy zkpay?",
+        answer: "With no account creation or approval hurdles, merchants can deploy zkpay in hours rather than days or weeks. Our developer-centric design—complete with comprehensive documentation, pre-built code samples, and direct smart contract access—enables rapid, production-ready implementations without delays typically associated with onboarding."
       },
       {
-        question: "What technical expertise is required to integrate your platform?",
-        answer: "Integration requires basic familiarity with blockchain concepts and standard web development skills. While our platform abstracts much of the blockchain complexity, development teams should have some understanding of wallets, transactions, and smart contracts. For teams new to blockchain technology, we provide comprehensive documentation with step-by-step implementation guides and sample code that can significantly flatten the learning curve."
-      },
-      {
-        question: "What if a merchant needs assistance with implementation?",
-        answer: "Despite our permissionless, no-account model, we offer various support channels for implementation assistance. Our public developer forum, documentation, and GitHub repositories serve as the primary resources. For specialized implementation needs, we offer consulting services on a project basis, though these are separate from the core infrastructure and optional for merchants who require additional support."
+        question: "What technical expertise is needed to integrate zkpay?",
+        answer: "Integration demands only a foundational understanding of blockchain principles and standard web development proficiency. Our platform abstracts much of the underlying complexity, supported by detailed documentation and practical examples. Even teams new to blockchain can confidently adopt zkpay with our step-by-step guides, ensuring a smooth and efficient onboarding experience."
       }
     ]
   },
@@ -117,11 +109,7 @@ export default function FaqPage() {
       {/* FAQ content with refined styling */}
       <div className="max-w-4xl mx-auto px-4 py-20 sm:px-6 lg:px-8">
         <p className="text-lg text-gray-700 mb-16 leading-relaxed">
-          Our payment infrastructure operates directly at the blockchain level, enabling merchants to
-          integrate cryptocurrency payments without accounts, logins, or approval processes. Designed to
-          work with any blockchain that supports smart contracts, our architecture provides the same
-          permissionless access as the blockchain itself. Below, we address common questions about our
-          approach and technology.
+          zkpay delivers a sophisticated payment infrastructure seamlessly embedded at the blockchain level, empowering merchants to adopt cryptocurrency transactions without the need for accounts, logins, or intermediary approvals. Designed with the same permissionless ethos as the blockchain, our solution ensures elegance and efficiency. Below, we provide detailed answers to frequently asked questions about our innovative approach and robust technology.
         </p>
 
         {faqItems.map((category, index) => (
@@ -146,7 +134,7 @@ export default function FaqPage() {
               Developer Documentation
             </a>
             <a
-              href="/github"
+              href="https://github.com/zkpaycc"
               className="inline-flex items-center justify-center rounded-lg bg-white border border-gray-300 px-6 py-3.5 text-base font-medium text-indigo-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-all duration-200"
             >
               GitHub Repository

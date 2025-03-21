@@ -47,12 +47,6 @@ export default function HeroSection() {
               >
                 Start Integrating
               </Button>
-              <Button
-                href="/github"
-                variant="translucent"
-              >
-                View on GitHub
-              </Button>
             </div>
           </div>
           <div className="mt-12 lg:mt-0">
