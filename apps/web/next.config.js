@@ -12,6 +12,7 @@ const nextConfig = {
     // See: https://github.com/gregberge/svgr
     svgr: false,
   },
+  output: 'standalone', // Added for Cloudflare Pages compatibility
 };
 
 const plugins = [
