@@ -12,7 +12,7 @@ resource "aws_db_instance" "main" {
   parameter_group_name   = aws_db_parameter_group.main.name
   skip_final_snapshot    = true
   backup_retention_period = 7
-  publicly_accessible    = false
+  publicly_accessible    = true
 }
 
 resource "aws_db_subnet_group" "main" {
