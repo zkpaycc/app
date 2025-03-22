@@ -4,10 +4,10 @@ resource "aws_ecs_cluster" "main" {
 
 resource "aws_ecs_task_definition" "api" {
   family                   = "api-task"
-  network_mode             = "awsvpc" # Required for Fargate
+  network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
-  cpu                      = "256" # 0.25 vCPU
-  memory                   = "512" # 0.5 GB
+  cpu                      = "256"
+  memory                   = "512"
 
   container_definitions = jsonencode([{
     name  = "api"
@@ -18,16 +18,14 @@ resource "aws_ecs_task_definition" "api" {
     }]
     environment = [
       {
-        name  = "DATABASE_URL"
-        value = "postgres://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/api"
-      },
-      {
-        name  = "REDIS_URL"
-        value = var.redis_url
-      },
-      {
         name  = "NODE_ENV"
         value = "production"
+      }
+    ]
+    secrets = [
+      {
+        name      = "SECRETS_JSON"
+        valueFrom = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/api/secrets"
       }
     ]
     logConfiguration = {
@@ -40,7 +38,7 @@ resource "aws_ecs_task_definition" "api" {
     }
   }])
 
-  execution_role_arn = aws_iam_role.ecs_task_execution_role.arn # Reference the role from iam.tf
+  execution_role_arn = aws_iam_role.ecs_task_execution_role.arn
 
   depends_on = [aws_cloudwatch_log_group.api]
 }
@@ -55,7 +53,7 @@ resource "aws_ecs_service" "api" {
   network_configuration {
     subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.ecs.id]
-    assign_public_ip = true # Required for Fargate in public subnets
+    assign_public_ip = true
   }
 
   load_balancer {

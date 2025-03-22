@@ -15,12 +15,6 @@ variable "db_password" {
   sensitive   = true
 }
 
-variable "redis_url" {
-  description = "Redis connection url"
-  type        = string
-  sensitive   = true
-}
-
 variable "domain_name" {
   default = "zkpay.cc"
 }
