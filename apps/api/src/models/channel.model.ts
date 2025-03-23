@@ -24,4 +24,9 @@ export class Channel {
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
+
+  getAmount = () => this.metadata['amount'] as string;
+  getTokenAddress = () => this.metadata['tokenAddress'] as string;
+  getRedirectUrl = () => this.metadata['redirectUrl'] as string;
+  getWebhookUrl = () => this.metadata['webhookUrl'] as string;
 }

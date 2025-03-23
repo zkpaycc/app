@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { faker } from '@faker-js/faker';
-import { decode, encode } from '@zkpay/core';
+import { decode, encode, TokenCategory } from '@zkpay/core';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MockProxy, mock } from 'jest-mock-extended';
 
@@ -11,10 +11,10 @@ import { ChannelService } from './channel.service';
 import { CreateChannelPayload } from './dto/create-channel.payload';
 import { ethers } from 'ethers';
 import { MAX_BIGSERIAL } from '../constants';
-import { BlockscoutAdapterService } from '../adaptors';
 import { Queue } from 'bullmq';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '../tasks/constants';
+import { Block, BlockStatus, BlockchainTransaction } from '../models';
 
 describe('ChannelService', () => {
   let service: ChannelService;
@@ -36,23 +36,6 @@ describe('ChannelService', () => {
     },
   };
 
-  const mockScanResponse = [
-    {
-      hash: '0xabc123',
-      from: faker.finance.ethereumAddress(),
-      to: destination,
-      value: '5000000',
-      timestamp: Date.now(),
-    },
-    {
-      hash: '0xdef456',
-      from: faker.finance.ethereumAddress(),
-      to: destination,
-      value: '2000000',
-      timestamp: Date.now(),
-    },
-  ];
-
   beforeEach(async () => {
     channelAddressTaskQueue = mock<Queue>();
 
@@ -64,16 +47,10 @@ describe('ChannelService', () => {
           autoLoadEntities: true,
           synchronize: true,
         }),
-        TypeOrmModule.forFeature([Channel]),
+        TypeOrmModule.forFeature([Channel, Block, BlockchainTransaction]),
       ],
       providers: [
         ChannelService,
-        {
-          provide: BlockscoutAdapterService,
-          useValue: {
-            getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
-          },
-        },
         {
           provide: getQueueToken(TaskQueue.ChannelAddress),
           useValue: channelAddressTaskQueue,
@@ -185,10 +162,80 @@ describe('ChannelService', () => {
           referenceId: payload.metadata?.['referenceId'],
         });
 
-        expect(result.id).toEqual(validId);
         expect(result.contractAddress).toEqual(channel?.contractAddress);
-        // Verify linked transactions are included
-        expect(result.transactions).toEqual(mockScanResponse);
+      });
+
+      describe('channel has some incomming transactions', () => {
+        const fromAddress = faker.finance.ethereumAddress();
+        const channelPaymentAddress = faker.finance.ethereumAddress();
+
+        beforeEach(async () => {
+          await dataSource.manager.update(
+            Channel,
+            {},
+            { contractAddress: channelPaymentAddress }
+          );
+
+          const block = dataSource.manager.create(Block, {
+            number: 7962650,
+            chainId: payload.chainId,
+            status: BlockStatus.Completed,
+          });
+          const transactions = dataSource.manager.create(
+            BlockchainTransaction,
+            [
+              {
+                blockNumber: block.number,
+                hash: '0xabc123',
+                from: fromAddress,
+                to: channelPaymentAddress,
+                tokenContractAddress: payload.tokenAddress,
+                amount: '5000000',
+                timestamp: Date.now(),
+              },
+              {
+                blockNumber: block.number,
+                hash: '0xdef456',
+                from: fromAddress,
+                to: channelPaymentAddress,
+                tokenContractAddress: payload.tokenAddress,
+                amount: '2000000',
+                timestamp: Date.now(),
+              },
+            ]
+          );
+          await dataSource.manager.save(block);
+          await dataSource.manager.save(transactions);
+        });
+
+        it('returns channel data with linked transactions ', async () => {
+          const result = await service.get(validId);
+
+          expect(result.transactions).toMatchObject([
+            {
+              block: 7962650,
+              hash: '0xabc123',
+              from: fromAddress,
+              to: channelPaymentAddress,
+              amount: '5000000',
+              token: {
+                address: payload.tokenAddress,
+                category: TokenCategory.ERC20,
+              },
+            },
+            {
+              block: 7962650,
+              hash: '0xdef456',
+              from: fromAddress,
+              to: channelPaymentAddress,
+              amount: '2000000',
+              token: {
+                address: payload.tokenAddress,
+                category: TokenCategory.ERC20,
+              },
+            },
+          ]);
+        });
       });
 
       describe('channel does not have address yet', () => {

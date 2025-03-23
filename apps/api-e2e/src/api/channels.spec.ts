@@ -6,10 +6,14 @@ import axios from 'axios';
 import { DataSource } from 'typeorm';
 import { ChannelController, ChannelService } from '@app/api/src/channels';
 import { ConfigModule } from '@nestjs/config';
-import { Channel } from '@app/api/src/models/channel.model';
+import {
+  Channel,
+  Block,
+  BlockchainTransaction,
+  BlockStatus,
+} from '@app/api/src/models';
 import { ethers } from 'ethers';
-import { encode } from '@zkpay/core';
-import { BlockscoutAdapterService } from '@app/api/src/adaptors';
+import { encode, TokenCategory } from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
@@ -31,23 +35,6 @@ describe('Channels (e2e)', () => {
     redirectUrl: faker.internet.url(),
   };
 
-  const mockScanResponse = [
-    {
-      hash: faker.finance.ethereumAddress(),
-      from: faker.finance.ethereumAddress(),
-      to: payload.targetAddress,
-      value: '5000000',
-      timestamp: Date.now(),
-    },
-    {
-      hash: faker.finance.ethereumAddress(),
-      from: faker.finance.ethereumAddress(),
-      to: payload.targetAddress,
-      value: '2000000',
-      timestamp: Date.now(),
-    },
-  ];
-
   beforeEach(async () => {
     channelAddressTaskQueue = mock<Queue>();
 
@@ -60,6 +47,7 @@ describe('Channels (e2e)', () => {
           autoLoadEntities: true,
           synchronize: true,
         }),
+        TypeOrmModule.forFeature([Channel, Block, BlockchainTransaction]),
       ],
       controllers: [ChannelController],
       providers: [
@@ -67,12 +55,6 @@ describe('Channels (e2e)', () => {
         {
           provide: getQueueToken(TaskQueue.ChannelAddress),
           useValue: channelAddressTaskQueue,
-        },
-        {
-          provide: BlockscoutAdapterService,
-          useValue: {
-            getTransactions: jest.fn().mockResolvedValue(mockScanResponse),
-          },
         },
       ],
     }).compile();
@@ -231,8 +213,87 @@ describe('Channels (e2e)', () => {
             tokenAddress: payload.tokenAddress,
             webhookUrl: payload.webhookUrl,
             redirectUrl: payload.redirectUrl,
-            transactions: mockScanResponse,
           },
+        });
+      });
+
+      describe('channel has some incomming transactions', () => {
+        const fromAddress = faker.finance.ethereumAddress();
+        const channelPaymentAddress = faker.finance.ethereumAddress();
+
+        beforeEach(async () => {
+          await dataSource.manager.update(
+            Channel,
+            {},
+            { contractAddress: channelPaymentAddress }
+          );
+
+          const block = dataSource.manager.create(Block, {
+            number: 7962650,
+            chainId: payload.chainId,
+            status: BlockStatus.Completed,
+          });
+          const transactions = dataSource.manager.create(
+            BlockchainTransaction,
+            [
+              {
+                blockNumber: block.number,
+                hash: '0xabc123',
+                from: fromAddress,
+                to: channelPaymentAddress,
+                tokenContractAddress: payload.tokenAddress,
+                amount: '5000000',
+                timestamp: Date.now(),
+              },
+              {
+                blockNumber: block.number,
+                hash: '0xdef456',
+                from: fromAddress,
+                to: channelPaymentAddress,
+                tokenContractAddress: payload.tokenAddress,
+                amount: '2000000',
+                timestamp: Date.now(),
+              },
+            ]
+          );
+          await dataSource.manager.save(block);
+          await dataSource.manager.save(transactions);
+        });
+
+        it('returns channel data with linked transactions ', async () => {
+          const request = axios.get(
+            `${serverUrl}/public/channels/${createdChannelId}`
+          );
+
+          await expect(request).resolves.toMatchObject({
+            status: 200,
+            data: {
+              transactions: [
+                {
+                  block: 7962650,
+                  hash: '0xabc123',
+                  from: fromAddress,
+                  to: channelPaymentAddress,
+                  amount: '5000000',
+                  token: {
+                    address: payload.tokenAddress,
+                    category: TokenCategory.ERC20,
+                  },
+                },
+                {
+                  block: 7962650,
+                  hash: '0xdef456',
+                  from: fromAddress,
+                  to: channelPaymentAddress,
+                  amount: '2000000',
+                  token: {
+                    address: payload.tokenAddress,
+                    category: TokenCategory.ERC20,
+                  },
+                },
+              ],
+            },
+          });
         });
       });
     });

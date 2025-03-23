@@ -2,6 +2,9 @@ import { JobsOptions } from 'bullmq';
 
 export enum TaskQueue {
   ChannelAddress = 'channel-address',
+  LatestBlockProcessor = 'latest-block-processor',
+  Chain97BlockProcessor = 'chain-97-block-processor',
+  Chain11155111BlockProcessor = 'chain-11155111-block-processor',
 }
 
 export const defaultJobOptions: JobsOptions = {
@@ -21,6 +24,17 @@ export const generateAddressJobOptions: JobsOptions = {
     backoff: {
       type: 'exponential',
       delay: 1000,
+    },
+  },
+  ...defaultJobOptions,
+};
+
+export const processBlockJobOptions: JobsOptions = {
+  ...{
+    attempts: 10,
+    backoff: {
+      type: 'exponential',
+      delay: 5000,
     },
   },
   ...defaultJobOptions,

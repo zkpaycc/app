@@ -11,7 +11,7 @@ export const computeAddressOnChain = async (id: string): Promise<string> => {
   const config = getChainConfigOrThrow(chainId);
 
   return constructContract(
-    config,
+    chainId,
     config.contract,
     CONTRACT_ABI
   ).computeForwarderAddress(target, salt);

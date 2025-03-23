@@ -3,22 +3,27 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { decode, encode, getChainConfigOrThrow } from '@zkpay/core';
+import {
+  decode,
+  encode,
+  getChainConfigOrThrow,
+  TokenCategory,
+  Transaction,
+} from '@zkpay/core';
 import { ChannelResponse, CreateChannelPayload } from './dto';
 import { DataSource } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { ethers } from 'ethers';
-import { BlockscoutAdapterService } from '../adaptors';
 import { generateAddressJobOptions, TaskQueue } from '../tasks/constants';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
+import { BlockchainTransaction } from '../models';
 
 @Injectable()
 export class ChannelService {
   constructor(
     private dataSource: DataSource,
-    private readonly scan: BlockscoutAdapterService,
     @InjectQueue(TaskQueue.ChannelAddress)
     private readonly addressQueue: Queue
   ) {}
@@ -79,13 +84,7 @@ export class ChannelService {
       targetAddress: target,
       contractAddress: channel.contractAddress,
     };
-
-    const tokenAddress = channel.metadata['tokenAddress'] as string;
-    const transactions = await this.scan.getTransactions(
-      chainId,
-      channel.contractAddress,
-      tokenAddress
-    );
+    const transactions = await this.getTransactions(channel);
 
     return { ...data, ...channel.metadata, ...{ transactions } };
   }
@@ -115,5 +114,28 @@ export class ChannelService {
 
   private async enqueueAddressGeneration(id: string) {
     await this.addressQueue.add(id, { id }, generateAddressJobOptions);
+  }
+
+  private async getTransactions(channel: Channel): Promise<Transaction[]> {
+    if (!channel.contractAddress) return [];
+
+    const results = await this.dataSource
+      .getRepository(BlockchainTransaction)
+      .find({ where: { to: channel.contractAddress } });
+
+    return results.map((r) => ({
+      block: r.blockNumber,
+      hash: r.hash,
+      from: r.from,
+      to: r.to,
+      amount: r.amount,
+      token: {
+        address: r.tokenContractAddress,
+        category: r.tokenContractAddress
+          ? TokenCategory.ERC20
+          : TokenCategory.Native,
+      },
+      timestamp: r.timestamp,
+    }));
   }
 }

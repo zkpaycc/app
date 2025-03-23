@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
-import { getChainConfigOrThrow, Transaction } from '@zkpay/core';
+import { getChainConfigOrThrow, TokenCategory, Transaction } from '@zkpay/core';
 import { map, catchError } from 'rxjs/operators';
 import { of } from 'rxjs';
 
@@ -80,7 +80,7 @@ export class BlockscoutAdapterService {
     tokenAddress?: string
   ): string {
     const config = getChainConfigOrThrow(chainId);
-    const baseUrl = `${config.blockscoutURL}/api/v2/addresses/${address}`;
+    const baseUrl = `${config.explorer.url}/api/v2/addresses/${address}`;
 
     if (tokenAddress) {
       return `${baseUrl}/token-transfers?token=${tokenAddress}&filter=to&type=ERC-20`;
@@ -122,6 +122,7 @@ export class BlockscoutAdapterService {
       from: tx.from.hash,
       to: tx.to.hash,
       amount: tx.value,
+      token: { category: TokenCategory.Native },
       timestamp: new Date(tx.timestamp).getTime(),
     };
   }
@@ -138,7 +139,7 @@ export class BlockscoutAdapterService {
       from: tx.from.hash,
       to: tx.to.hash,
       amount: tx.total.value,
-      tokenAddress: tx.token.address,
+      token: { address: tx.token.address, category: TokenCategory.ERC20 },
       timestamp: new Date(tx.timestamp).getTime(),
     };
   }
