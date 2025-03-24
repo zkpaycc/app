@@ -15,6 +15,11 @@ import { Queue } from 'bullmq';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '../tasks/constants';
 import { Block, BlockStatus, BlockchainTransaction } from '../models';
+import { validateWebhookUrl } from '../utils';
+
+jest.mock('../utils', () => ({
+  validateWebhookUrl: jest.fn(),
+}));
 
 describe('ChannelService', () => {
   let service: ChannelService;
@@ -60,6 +65,7 @@ describe('ChannelService', () => {
 
     dataSource = module.get(DataSource);
     service = module.get(ChannelService);
+    (validateWebhookUrl as jest.Mock).mockResolvedValue(true);
   });
 
   describe('create', () => {
@@ -127,6 +133,21 @@ describe('ChannelService', () => {
 
       it('throws BadRequestException for empty targetAddress', async () => {
         const invalidPayload = { ...payload, targetAddress: '' };
+
+        await expect(service.create(invalidPayload)).rejects.toThrow(
+          BadRequestException
+        );
+      });
+
+      it('throws BadRequestException for invalid webhookUrl if present', async () => {
+        const invalidUrl = 'invalid';
+        const invalidPayload = { ...payload, webhookUrl: invalidUrl };
+        (validateWebhookUrl as jest.Mock).mockImplementation((url: string) => {
+          if (url == invalidUrl) {
+            throw new BadRequestException('Invalid webhook URL');
+          }
+          return Promise.resolve(true);
+        });
 
         await expect(service.create(invalidPayload)).rejects.toThrow(
           BadRequestException

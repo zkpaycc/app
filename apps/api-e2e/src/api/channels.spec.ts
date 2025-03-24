@@ -1,10 +1,15 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  INestApplication,
+  ValidationPipe,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { faker } from '@faker-js/faker';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
 import { ChannelController, ChannelService } from '@app/api/src/channels';
+import { validateWebhookUrl } from '@app/api/src/utils';
 import { ConfigModule } from '@nestjs/config';
 import {
   Channel,
@@ -18,6 +23,10 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
 import { MockProxy, mock } from 'jest-mock-extended';
+
+jest.mock('@app/api/src/utils', () => ({
+  validateWebhookUrl: jest.fn(),
+}));
 
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
@@ -72,6 +81,7 @@ describe('Channels (e2e)', () => {
     await app.listen(0);
     const address = app.getHttpServer().address();
     serverUrl = `http://localhost:${address.port}`;
+    (validateWebhookUrl as jest.Mock).mockResolvedValue(true);
   });
 
   afterEach(async () => {
@@ -172,6 +182,38 @@ describe('Channels (e2e)', () => {
           await expect(request).rejects.toMatchObject({
             response: {
               status: 400,
+            },
+          });
+
+          const channelCount = await dataSource.getRepository(Channel).count();
+          expect(channelCount).toEqual(0);
+        });
+      });
+
+      describe('invalid webhookUrl', () => {
+        const invalidUrl = 'https://invalid.com/test.pdf';
+
+        beforeEach(() => {
+          (validateWebhookUrl as jest.Mock).mockImplementation(
+            (url: string) => {
+              if (url == invalidUrl) {
+                throw new BadRequestException('Invalid webhook URL');
+              }
+              return Promise.resolve(true);
+            }
+          );
+        });
+
+        it('rejects with bad request', async () => {
+          const request = axios.post(`${serverUrl}/public/channels`, {
+            ...payload,
+            webhookUrl: invalidUrl,
+          });
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+              data: { message: 'Invalid webhook URL' },
             },
           });
 

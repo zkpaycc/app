@@ -19,6 +19,7 @@ import { generateAddressJobOptions, TaskQueue } from '../tasks/constants';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { BlockchainTransaction } from '../models';
+import { validateWebhookUrl } from '../utils';
 
 @Injectable()
 export class ChannelService {
@@ -29,10 +30,11 @@ export class ChannelService {
   ) {}
 
   async create(payload: CreateChannelPayload) {
-    const { chainId, targetAddress } = payload;
+    const { chainId, targetAddress, webhookUrl } = payload;
 
     this.validateChainId(chainId);
     this.validateAddress(targetAddress);
+    await this.validateWebhookUrlIfPresent(webhookUrl);
 
     const channel = await this.dataSource.manager.save(Channel, {
       chainId,
@@ -41,7 +43,7 @@ export class ChannelService {
         ...payload.metadata,
         tokenAddress: payload.tokenAddress,
         amount: payload.amount,
-        webhookUrl: payload.webhookUrl,
+        webhookUrl: webhookUrl,
         redirectUrl: payload.redirectUrl,
       },
     });
@@ -109,6 +111,12 @@ export class ChannelService {
   private validateAddress(address: string) {
     if (!ethers.isAddress(address)) {
       throw new BadRequestException(`Address ${address} is invalid`);
+    }
+  }
+
+  private async validateWebhookUrlIfPresent(url?: string) {
+    if (url) {
+      await validateWebhookUrl(url);
     }
   }
 
