@@ -1,9 +1,9 @@
 resource "aws_lb" "main" {
-  name               = "api-alb"
-  internal           = false
-  load_balancer_type = "application"
-  security_groups    = [aws_security_group.ecs.id]
-  subnets            = aws_subnet.public[*].id
+  name                       = "api-alb"
+  internal                   = false
+  load_balancer_type         = "application"
+  security_groups            = [aws_security_group.ecs.id]
+  subnets                    = aws_subnet.public[*].id
   enable_deletion_protection = true
 }
 
@@ -34,12 +34,8 @@ resource "aws_lb_listener" "http" {
   protocol          = "HTTP"
 
   default_action {
-    type = "redirect"
-    redirect {
-      port        = "443"
-      protocol    = "HTTPS"
-      status_code = "HTTP_301"
-    }
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.main.arn
   }
 }
 

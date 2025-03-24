@@ -6,12 +6,17 @@ export type ERC20Token = {
   contractAddress: string;
 }
 
+export type Explorer = {
+  url: string;
+  type: string;
+}
+
 export type ChainConfig = {
   chainId: number;
   name: string;
   wsRPC: string;
   httpRPC: string;
-  blockscoutURL: string;
+  explorer: Explorer;
   currency: string;
   decimals: number;
   contract: string;

@@ -36,16 +36,16 @@ const CONFIRMATION_THRESHOLD = 6;
 const tokenCache: Record<string, Token> = {};
 
 const fetchTokenInfoOnChain = async (
-  config: ChainConfig,
+  chainId: number,
   tokenAddress: string
 ): Promise<Token> => {
   // Check cache first
-  const cacheKey = `${config.chainId}-${tokenAddress.toLowerCase()}`;
+  const cacheKey = `${chainId}-${tokenAddress.toLowerCase()}`;
   if (tokenCache[cacheKey]) {
     return tokenCache[cacheKey];
   }
 
-  const tokenContract = constructContract(config, tokenAddress, ERC20_ABI);
+  const tokenContract = constructContract(chainId, tokenAddress, ERC20_ABI);
 
   const [symbol, decimals] = await Promise.all([
     tokenContract.symbol(),
@@ -84,7 +84,7 @@ const getToken = async (
 
   // If not in config, try to fetch on-chain
   try {
-    return await fetchTokenInfoOnChain(config, data.tokenAddress);
+    return await fetchTokenInfoOnChain(config.chainId, data.tokenAddress);
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
   } catch (_) {
     throw new Error(`Requested token ${data.tokenAddress} is invalid!`);
@@ -113,7 +113,8 @@ const transformPaymentData = async (
   currentBlock?: number
 ): Promise<PaymentData> => {
   const token = await getToken(config, data);
-  const transactions = data.transactions || [];
+  const transactions =
+    data.transactions?.filter((t) => t.token.address == token.address) || []; // NOTE: do not use === as null === undefined > false
   const totalAmount = BigInt(data.amount) || 0n;
   const receivedAmount = transactions.reduce(
     (sum: bigint, tx: Transaction) => sum + BigInt(tx.amount),
