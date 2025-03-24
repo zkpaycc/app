@@ -48,3 +48,4 @@ test-output
 .next
 out
 terraform/.terraform
+.gitconfig
