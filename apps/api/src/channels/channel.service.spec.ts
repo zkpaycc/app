@@ -185,6 +185,7 @@ describe('ChannelService', () => {
             BlockchainTransaction,
             [
               {
+                chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xabc123',
                 from: fromAddress,
@@ -194,6 +195,7 @@ describe('ChannelService', () => {
                 timestamp: Date.now(),
               },
               {
+                chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xdef456',
                 from: fromAddress,

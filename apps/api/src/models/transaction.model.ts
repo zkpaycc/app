@@ -10,6 +10,9 @@ export class BlockchainTransaction {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ name: 'chain_id', nullable: false })
+  chainId: number;
+
   @Column({ name: 'block_number', nullable: false })
   blockNumber: number;
 

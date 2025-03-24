@@ -4,26 +4,28 @@ export class AddBlocksTransactions1742658562934 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
         CREATE TABLE IF NOT EXISTS blocks (
-            number bigint PRIMARY KEY,
+            number BIGINT NOT NULL,
             chain_id INTEGER NOT NULL,
             status TEXT NOT NULL,
             attempt INTEGER DEFAULT 0 NOT NULL,
-            created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+            PRIMARY KEY (chain_id, number)
         );
 
         CREATE TABLE IF NOT EXISTS transactions (
             id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+            chain_id INTEGER NOT NULL,
+            block_number BIGINT NOT NULL,
             hash TEXT NOT NULL,
-            block_number bigint NOT NULL REFERENCES blocks(number),
             from_address CITEXT NOT NULL,
             to_address CITEXT NOT NULL,
             token_contract_address TEXT,
             amount NUMERIC(50, 0) NOT NULL,
-            timestamp bigint NOT NULL,
-            created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+            timestamp BIGINT NOT NULL,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            FOREIGN KEY (chain_id, block_number) REFERENCES blocks (chain_id, number)
         );
 
-        CREATE INDEX IF NOT EXISTS transactions_block_number_idx ON transactions (block_number);
+        CREATE INDEX IF NOT EXISTS transactions_chain_id_block_number_idx ON transactions (chain_id, block_number);
         CREATE INDEX IF NOT EXISTS transactions_from_address_idx ON transactions (from_address);
         CREATE INDEX IF NOT EXISTS transactions_to_address_idx ON transactions (to_address);
 

@@ -133,6 +133,7 @@ export class BlockProcessorService {
       .filter((t) => t.from != t.to && addresses.includes(t.to.toLowerCase()))
       .map((t) =>
         manager.create(BlockchainTransaction, {
+          chainId: data.chainId,
           blockNumber: t.block,
           hash: t.hash,
           from: t.from,

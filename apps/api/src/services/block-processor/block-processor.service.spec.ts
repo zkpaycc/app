@@ -179,6 +179,7 @@ describe('BlockProcessorService', () => {
             BlockchainTransaction
           );
           expect(transaction1).toMatchObject({
+            chainId,
             blockNumber: transactions[0].block,
             hash: transactions[0].hash,
             from: transactions[0].from,
@@ -187,6 +188,7 @@ describe('BlockProcessorService', () => {
             amount: transactions[0].amount,
           });
           expect(transaction2).toMatchObject({
+            chainId,
             blockNumber: transactions[2].block,
             hash: transactions[2].hash,
             from: transactions[2].from,

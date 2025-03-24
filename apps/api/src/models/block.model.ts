@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 export enum BlockStatus {
   Pending = 'pending',
@@ -19,7 +19,4 @@ export class Block {
 
   @Column({ nullable: false, default: 0 })
   attempt: number;
-
-  @CreateDateColumn({ name: 'created_at' })
-  createdAt: Date;
 }
