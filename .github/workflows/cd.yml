@@ -3,7 +3,7 @@ name: Deploy to ECS
 on:
   push:
     branches:
-      - chore/setup-cd
+      - main
 
 env:
   AWS_REGION: us-east-1
