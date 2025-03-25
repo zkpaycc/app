@@ -3,7 +3,7 @@ name: Deploy to ECS
 on:
   push:
     branches:
-      - main
+      - chore/setup-cd
 
 env:
   AWS_REGION: us-east-1
@@ -13,6 +13,7 @@ env:
   SERVICE_NAME: api-service
   TASK_DEFINITION: api-task
   DOCKERFILE_PATH: apps/api/Dockerfile
+  PACKAGE_JSON_PATH: apps/api/package.json
 
 jobs:
   deploy:
@@ -24,6 +25,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Read package.json version
+        id: package-version
+        run: |
+          VERSION=$(jq -r '.version' $PACKAGE_JSON_PATH)
+          echo "Extracted version from package.json: $VERSION"
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v3
@@ -39,39 +47,63 @@ jobs:
       - name: Build, tag, and push Docker image
         id: build-push-image
         run: |
-          # Use consistent commit hash length (16 chars)
-          SHORT_SHA=${GITHUB_SHA:0:16}
-          IMAGE_TAG="$ECR_REGISTRY/$ECR_REPOSITORY:$SHORT_SHA"
-
+          # Use both version and commit hash for unique tagging
+          VERSION=${{ steps.package-version.outputs.VERSION }}
+          SHORT_SHA=${GITHUB_SHA:0:8}
+          IMAGE_TAG="$ECR_REGISTRY/$ECR_REPOSITORY:${VERSION}-${SHORT_SHA}"
+          
           echo "Building Docker image with tag: $IMAGE_TAG"
-          docker build --platform linux/amd64 --target production -t $IMAGE_TAG -f $DOCKERFILE_PATH .
-
+          docker build \
+            --platform linux/amd64 \
+            --target production \
+            -t $IMAGE_TAG \
+            -f $DOCKERFILE_PATH .
+          
           echo "Pushing image to ECR"
           docker push $IMAGE_TAG
-
-          # Set output for subsequent steps
+          
+          # Set outputs for subsequent steps
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "SHORT_SHA=$SHORT_SHA" >> $GITHUB_OUTPUT
           echo "IMAGE_TAG=$IMAGE_TAG" >> $GITHUB_OUTPUT
 
       - name: Update ECS task definition
         id: update-task-definition
         run: |
-          # Get outputs from previous step
+          # Get outputs from previous steps
+          VERSION=${{ steps.build-push-image.outputs.VERSION }}
           SHORT_SHA=${{ steps.build-push-image.outputs.SHORT_SHA }}
           IMAGE_TAG=${{ steps.build-push-image.outputs.IMAGE_TAG }}
 
           echo "Fetching current task definition for $TASK_DEFINITION"
-          TASK_DEFINITION_JSON=$(aws ecs describe-task-definition --task-definition $TASK_DEFINITION --query 'taskDefinition' --output json)
+          TASK_DEFINITION_JSON=$(aws ecs describe-task-definition \
+            --task-definition $TASK_DEFINITION \
+            --query 'taskDefinition' \
+            --output json)
 
-          echo "Updating task definition with new image: $IMAGE_TAG"
-          UPDATED_TASK_DEF=$(echo "$TASK_DEFINITION_JSON" | jq --arg IMAGE "$IMAGE_TAG" --arg CODE_VERSION "$SHORT_SHA" '
-            del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy) |
+          echo "Updating task definition with:"
+          echo " - Image: $IMAGE_TAG"
+          echo " - Version: $VERSION"
+          echo " - Commit SHA: $SHORT_SHA"
+
+          UPDATED_TASK_DEF=$(echo "$TASK_DEFINITION_JSON" | jq \
+            --arg IMAGE "$IMAGE_TAG" \
+            --arg VERSION "$VERSION" \
+            --arg CODE_VERSION "$SHORT_SHA" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes, 
+                .compatibilities, .registeredAt, .registeredBy) |
             .containerDefinitions[0].image = $IMAGE |
             (.containerDefinitions[0].environment // []) |= map(
-              if .name == "CODE_VERSION" then .value = $CODE_VERSION
+              if .name == "VERSION" then .value = $VERSION
+              elif .name == "CODE_VERSION" then .value = $CODE_VERSION
               else .
               end
             ) |
+            if any(.containerDefinitions[0].environment[]?; .name == "VERSION") | not then
+              .containerDefinitions[0].environment += [
+                { name: "VERSION", value: $VERSION }
+              ]
+            else . end |
             if any(.containerDefinitions[0].environment[]?; .name == "CODE_VERSION") | not then
               .containerDefinitions[0].environment += [
                 { name: "CODE_VERSION", value: $CODE_VERSION }
@@ -80,21 +112,30 @@ jobs:
           ')
 
           echo "Registering new task definition"
-          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json "$UPDATED_TASK_DEF" --query 'taskDefinition.taskDefinitionArn' --output text)
-
+          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition \
+            --cli-input-json "$UPDATED_TASK_DEF" \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          
           echo "New Task Definition ARN: $NEW_TASK_DEF_ARN"
           echo "TASK_DEF_ARN=$NEW_TASK_DEF_ARN" >> $GITHUB_OUTPUT
 
       - name: Deploy to ECS service
         run: |
           TASK_DEF_ARN=${{ steps.update-task-definition.outputs.TASK_DEF_ARN }}
-
+          
           echo "Updating ECS service $SERVICE_NAME with new task definition"
-          aws ecs update-service --cluster $CLUSTER_NAME --service $SERVICE_NAME --task-definition $TASK_DEF_ARN --force-new-deployment
+          aws ecs update-service \
+            --cluster $CLUSTER_NAME \
+            --service $SERVICE_NAME \
+            --task-definition $TASK_DEF_ARN \
+            --force-new-deployment
 
       - name: Wait for deployment stabilization
         run: |
           echo "Waiting for service $SERVICE_NAME to stabilize"
-          aws ecs wait services-stable --cluster $CLUSTER_NAME --services $SERVICE_NAME
-
+          aws ecs wait services-stable \
+            --cluster $CLUSTER_NAME \
+            --services $SERVICE_NAME
+          
           echo "Deployment completed successfully"
