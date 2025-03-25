@@ -54,10 +54,18 @@ jobs:
           # Fetch the current task definition
           TASK_DEFINITION=$(aws ecs describe-task-definition --task-definition api-task --query 'taskDefinition' --output json)
 
-          # Strip out invalid fields and update the container image
-          UPDATED_TASK_DEF=$(echo $TASK_DEFINITION | jq --arg IMAGE "$IMAGE_TAG" '
+          # Strip out invalid fields, update the container image, and add SHORT_SHA as an environment variable
+          UPDATED_TASK_DEF=$(echo $TASK_DEFINITION | jq --arg IMAGE "$IMAGE_TAG" --arg VERSION "$SHORT_SHA" '
             del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy) |
-            .containerDefinitions[0].image = $IMAGE
+            .containerDefinitions[0].image = $IMAGE |
+            .containerDefinitions[0].environment |= map(
+              if .name == "VERSION" then .value = $VERSION
+              else .
+              end
+            ) |
+            .containerDefinitions[0].environment += [
+              { name: "VERSION", value: $VERSION }
+            ]
           ')
 
           # Register the updated task definition
