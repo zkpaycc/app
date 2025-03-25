@@ -1,0 +1,81 @@
+name: Deploy to ECS
+
+on:
+  push:
+    branches:
+      - chore/setup-cd
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      ECR_REGISTRY: 340627406965.dkr.ecr.us-east-1.amazonaws.com
+
+    steps:
+      # Step 1: Checkout the repository
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Fetch all history for versioning
+
+      # Step 2: Configure AWS credentials
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      # Step 3: Log in to Amazon ECR
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Step 4: Build, tag, and push Docker image to ECR
+      - name: Build and push Docker image
+        run: |
+          # Extract the first 7 characters of the commit hash
+          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-7)
+          IMAGE_TAG="$ECR_REGISTRY/zkpay.api:$SHORT_SHA"
+
+          # Build the Docker image with the shortened commit hash as the tag
+          docker build --platform linux/amd64 --target production -t $IMAGE_TAG -f apps/api/Dockerfile .
+
+          # Push the Docker image to ECR
+          docker push $IMAGE_TAG
+
+      # Step 5: Update ECS task definition with the new image
+      - name: Update ECS task definition
+        run: |
+          # Extract the first 7 characters of the commit hash
+          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-7)
+          IMAGE_TAG="$ECR_REGISTRY/zkpay.api:$SHORT_SHA"
+
+          # Fetch the current task definition
+          TASK_DEFINITION=$(aws ecs describe-task-definition --task-definition api-task --query 'taskDefinition' --output json)
+
+          # Strip out invalid fields and update the container image
+          UPDATED_TASK_DEF=$(echo $TASK_DEFINITION | jq --arg IMAGE "$IMAGE_TAG" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy) |
+            .containerDefinitions[0].image = $IMAGE
+          ')
+
+          # Register the updated task definition
+          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json "$UPDATED_TASK_DEF" --query 'taskDefinition.taskDefinitionArn' --output text)
+
+          echo "New Task Definition ARN: $NEW_TASK_DEF_ARN"
+
+      # Step 6: Update ECS service to use the new task definition
+      - name: Update ECS service
+        run: |
+          aws ecs update-service \
+            --cluster api-cluster \
+            --service api-service \
+            --force-new-deployment
+
+      # Step 7: Wait for the ECS service to stabilize
+      - name: Wait for ECS service to stabilize
+        run: |
+          aws ecs wait services-stable \
+            --cluster api-cluster \
+            --services api-service
