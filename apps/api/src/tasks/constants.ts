@@ -5,6 +5,7 @@ export enum TaskQueue {
   LatestBlockProcessor = 'latest-block-processor',
   Chain97BlockProcessor = 'chain-97-block-processor',
   Chain11155111BlockProcessor = 'chain-11155111-block-processor',
+  WebhookTransaction = 'webhook-transaction',
 }
 
 export const defaultJobOptions: JobsOptions = {
@@ -35,6 +36,17 @@ export const processBlockJobOptions: JobsOptions = {
     backoff: {
       type: 'exponential',
       delay: 5000,
+    },
+  },
+  ...defaultJobOptions,
+};
+
+export const webhookJobOptions: JobsOptions = {
+  ...{
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 10_000,
     },
   },
   ...defaultJobOptions,

@@ -1,6 +1,6 @@
 import { faker } from '@faker-js/faker';
 import { Test, TestingModule } from '@nestjs/testing';
-import { mock } from 'jest-mock-extended';
+import { mock, MockProxy } from 'jest-mock-extended';
 
 import { BlockProcessorService } from './block-processor.service';
 import {
@@ -17,13 +17,18 @@ import {
   Channel,
 } from '../../models';
 import { TokenCategory, Transaction } from '@zkpay/core';
+import { getQueueToken } from '@nestjs/bullmq';
+import { TaskQueue, webhookJobOptions } from '../../tasks/constants';
+import { Queue } from 'bullmq';
 
 describe('BlockProcessorService', () => {
   const parser = mock<TransactionParser>();
   let dataSource: DataSource;
+  let webhookQueue: MockProxy<Queue>;
   let service: BlockProcessorService;
 
   beforeEach(async () => {
+    webhookQueue = mock<Queue>();
     const factory = mock<TransactionParserFactory>();
     factory.issue.mockReturnValue(parser);
 
@@ -38,11 +43,18 @@ describe('BlockProcessorService', () => {
         TypeOrmModule.forFeature([Channel, Block, BlockchainTransaction]),
         TransactionParserModule,
       ],
-      providers: [BlockProcessorService],
-    })
-      .overrideProvider(TransactionParserFactory)
-      .useValue(factory)
-      .compile();
+      providers: [
+        {
+          provide: getQueueToken(TaskQueue.WebhookTransaction),
+          useValue: webhookQueue,
+        },
+        {
+          provide: TransactionParserFactory,
+          useValue: factory,
+        },
+        BlockProcessorService,
+      ],
+    }).compile();
 
     service = module.get(BlockProcessorService);
     dataSource = module.get(DataSource);
@@ -207,6 +219,26 @@ describe('BlockProcessorService', () => {
 
           expect(updatedBlock!.status).toBe(BlockStatus.Completed);
           expect(updatedBlock!.attempt).toBe(1);
+        });
+
+        it('triggers webhook job', async () => {
+          await service.process({ chainId, block });
+          const [transaction1, transaction2] = await dataSource.manager.find(
+            BlockchainTransaction
+          );
+
+          expect(webhookQueue.addBulk).toHaveBeenCalledWith([
+            {
+              name: transaction1.id,
+              data: { id: transaction1.id },
+              opts: webhookJobOptions,
+            },
+            {
+              name: transaction2.id,
+              data: { id: transaction2.id },
+              opts: webhookJobOptions,
+            },
+          ]);
         });
       });
     });

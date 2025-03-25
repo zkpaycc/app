@@ -1,16 +1,12 @@
 import { Controller, Get } from '@nestjs/common';
+import { AppService } from './app.service';
 
 @Controller()
 export class AppController {
+  constructor(private readonly service: AppService) {}
+
   @Get()
   root() {
-    const main = '0.1.0';
-    const suffix = process.env.CODE_VERSION
-      ? `-${process.env.CODE_VERSION}`
-      : '';
-    const version = main + suffix;
-    return {
-      version,
-    };
+    return this.service.getAppInfo();
   }
 }

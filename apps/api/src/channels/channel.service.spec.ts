@@ -16,6 +16,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '../tasks/constants';
 import { Block, BlockStatus, BlockchainTransaction } from '../models';
 import { validateWebhookUrl } from '../utils';
+import { GetChannelService } from './get-channel.service';
 
 jest.mock('../utils', () => ({
   validateWebhookUrl: jest.fn(),
@@ -55,6 +56,7 @@ describe('ChannelService', () => {
         TypeOrmModule.forFeature([Channel, Block, BlockchainTransaction]),
       ],
       providers: [
+        GetChannelService,
         ChannelService,
         {
           provide: getQueueToken(TaskQueue.ChannelAddress),

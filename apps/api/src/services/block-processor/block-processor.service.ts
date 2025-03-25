@@ -9,6 +9,9 @@ import {
 } from '../../models';
 import { isExecuteUnderTest } from '../../configs';
 import { Transaction } from '@zkpay/core';
+import { TaskQueue, webhookJobOptions } from '../../tasks/constants';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 
 @Injectable()
 export class BlockProcessorService {
@@ -16,7 +19,9 @@ export class BlockProcessorService {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly factory: TransactionParserFactory
+    private readonly factory: TransactionParserFactory,
+    @InjectQueue(TaskQueue.WebhookTransaction)
+    private readonly webhookQueue: Queue
   ) {}
 
   async process(data: { chainId: number; block: number }) {
@@ -145,6 +150,17 @@ export class BlockProcessorService {
         })
       );
 
-    await manager.save(inTransactions);
+    const recordedTransactions = await manager.save(inTransactions);
+    await this.onNewTransactions(recordedTransactions);
+  }
+
+  private async onNewTransactions(transactions: BlockchainTransaction[]) {
+    await this.webhookQueue.addBulk(
+      transactions.map((transaction) => ({
+        name: transaction.id,
+        data: { id: transaction.id },
+        opts: webhookJobOptions,
+      }))
+    );
   }
 }
