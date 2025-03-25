@@ -14,11 +14,9 @@ export class AppService {
   }
 
   getAppVersion() {
-    const main = '0.1.0';
-    const suffix = process.env.CODE_VERSION
-      ? `-${process.env.CODE_VERSION}`
-      : '';
-    return main + suffix;
+    const version = this.config.get('VERSION') || '0.1.0';
+    const codeVersion = this.config.get('CODE_VERSION') || '0000';
+    return version + '-' + codeVersion;
   }
 
   getOperationWallet() {
