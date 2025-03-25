@@ -3,7 +3,7 @@ name: Deploy to ECS
 on:
   push:
     branches:
-      - chore/setup-cd
+      - main
 
 jobs:
   deploy:
@@ -35,7 +35,7 @@ jobs:
       - name: Build and push Docker image
         run: |
           # Extract the first 7 characters of the commit hash
-          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-7)
+          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-16)
           IMAGE_TAG="$ECR_REGISTRY/zkpay.api:$SHORT_SHA"
 
           # Build the Docker image with the shortened commit hash as the tag
@@ -48,7 +48,7 @@ jobs:
       - name: Update ECS task definition
         run: |
           # Extract the first 7 characters of the commit hash
-          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-7)
+          SHORT_SHA=$(echo $GITHUB_SHA | cut -c1-16)
           IMAGE_TAG="$ECR_REGISTRY/zkpay.api:$SHORT_SHA"
 
           # Fetch the current task definition
