@@ -3,7 +3,7 @@ name: Deploy to ECS
 on:
   push:
     branches:
-      - chore/setup-cd
+      - main
 
 env:
   AWS_REGION: us-east-1
@@ -49,7 +49,7 @@ jobs:
         run: |
           # Use both version and commit hash for unique tagging
           VERSION=${{ steps.package-version.outputs.VERSION }}
-          SHORT_SHA=${GITHUB_SHA:0:8}
+          SHORT_SHA=${GITHUB_SHA:0:16}
           IMAGE_TAG="$ECR_REGISTRY/$ECR_REPOSITORY:${VERSION}-${SHORT_SHA}"
           
           echo "Building Docker image with tag: $IMAGE_TAG"
