@@ -71,6 +71,7 @@ jobs:
           aws ecs update-service \
             --cluster api-cluster \
             --service api-service \
+            --task-definition api-task \
             --force-new-deployment
 
       # Step 7: Wait for the ECS service to stabilize
