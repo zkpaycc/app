@@ -18,7 +18,7 @@ import {
 } from '../../models';
 import { TokenCategory, Transaction } from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
-import { TaskQueue } from '../../tasks/constants';
+import { TaskQueue, webhookJobOptions } from '../../tasks/constants';
 import { Queue } from 'bullmq';
 
 describe('BlockProcessorService', () => {
@@ -219,6 +219,26 @@ describe('BlockProcessorService', () => {
 
           expect(updatedBlock!.status).toBe(BlockStatus.Completed);
           expect(updatedBlock!.attempt).toBe(1);
+        });
+
+        it('triggers webhook job', async () => {
+          await service.process({ chainId, block });
+          const [transaction1, transaction2] = await dataSource.manager.find(
+            BlockchainTransaction
+          );
+
+          expect(webhookQueue.addBulk).toHaveBeenCalledWith([
+            {
+              name: transaction1.id,
+              data: { id: transaction1.id },
+              opts: webhookJobOptions,
+            },
+            {
+              name: transaction2.id,
+              data: { id: transaction2.id },
+              opts: webhookJobOptions,
+            },
+          ]);
         });
       });
     });
