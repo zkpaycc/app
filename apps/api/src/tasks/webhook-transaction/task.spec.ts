@@ -1,0 +1,197 @@
+import { faker } from '@faker-js/faker';
+import { HttpService } from '@nestjs/axios';
+import { Test, TestingModule } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Job } from 'bullmq';
+import { MockProxy, mock } from 'jest-mock-extended';
+import { of } from 'rxjs';
+import { DataSource } from 'typeorm';
+
+import { BlockchainTransaction, Channel, WebhookRecord } from '../../models';
+
+import { WebhookTransactionTask } from '.';
+import { TokenCategory } from '@zkpay/core';
+import { encode, GetChannelService } from '../../channels';
+import { ConfigModule } from '@nestjs/config';
+
+describe('WebhookTransactionTask', () => {
+  let dataSource: DataSource;
+  let httpService: MockProxy<HttpService>;
+  let task: WebhookTransactionTask;
+
+  beforeEach(async () => {
+    httpService = mock<HttpService>();
+    const module: TestingModule = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env.example' }),
+        TypeOrmModule.forRoot({
+          type: 'sqlite',
+          database: ':memory:',
+          autoLoadEntities: true,
+          synchronize: true,
+        }),
+        TypeOrmModule.forFeature([
+          BlockchainTransaction,
+          Channel,
+          WebhookRecord,
+        ]),
+      ],
+      providers: [
+        {
+          provide: HttpService,
+          useValue: httpService,
+        },
+        GetChannelService,
+        WebhookTransactionTask,
+      ],
+    }).compile();
+
+    dataSource = module.get<DataSource>(DataSource);
+    task = module.get(WebhookTransactionTask);
+  });
+
+  describe('process', () => {
+    const chainId = 11155111;
+    const job: Job = {
+      id: faker.string.uuid(),
+      data: {},
+    } as any;
+    let channel: Channel;
+    let transaction: BlockchainTransaction;
+
+    beforeEach(async () => {
+      await dataSource.manager.save(Channel, {
+        chainId,
+        targetAddress: '0x12',
+        contractAddress: '0x34',
+        metadata: {
+          webhookUrl: 'http://merchant.com/webhook',
+        },
+      });
+      [channel] = await dataSource.manager.find(Channel);
+
+      await dataSource.manager.save(BlockchainTransaction, {
+        chainId,
+        blockNumber: 999_999,
+        hash: '0xabc123',
+        from: '0x56',
+        to: channel.contractAddress,
+        tokenContractAddress: '0x78',
+        amount: '5000000',
+        timestamp: new Date('2025-03-03T03:03:03.333Z').getTime(),
+      });
+      [transaction] = await dataSource.manager.find(BlockchainTransaction);
+
+      httpService.post.mockReturnValue(
+        of({
+          status: 200,
+          data: 'OK',
+        } as any)
+      );
+    });
+
+    describe('unable to find coresponding webhook transaction', () => {
+      beforeEach(async () => {
+        job.data.id = faker.string.uuid();
+      });
+
+      it('does nothing', async () => {
+        await task.process(job);
+
+        expect(httpService.post).not.toHaveBeenCalled();
+        await expect(dataSource.manager.count(WebhookRecord)).resolves.toEqual(
+          0
+        );
+      });
+    });
+
+    describe('channel does not have webhookUrl config', () => {
+      let anotherTransaction: BlockchainTransaction;
+
+      beforeEach(async () => {
+        const otherChannel = await dataSource.manager.save(Channel, {
+          chainId,
+          targetAddress: faker.finance.ethereumAddress(),
+          contractAddress: faker.finance.ethereumAddress(),
+        });
+        anotherTransaction = await dataSource.manager.save(
+          BlockchainTransaction,
+          {
+            chainId,
+            blockNumber: faker.number.int(),
+            hash: '0xabc123',
+            from: faker.finance.ethereumAddress(),
+            to: otherChannel.contractAddress,
+            tokenContractAddress: faker.finance.ethereumAddress(),
+            amount: '5000000',
+            timestamp: Date.now(),
+          }
+        );
+
+        job.data.id = anotherTransaction.id;
+      });
+
+      it('does nothing', async () => {
+        await task.process(job);
+
+        expect(httpService.post).not.toHaveBeenCalled();
+        await expect(dataSource.manager.count(WebhookRecord)).resolves.toEqual(
+          0
+        );
+      });
+    });
+
+    describe('valid task', () => {
+      beforeEach(async () => {
+        job.data.id = transaction.id;
+      });
+
+      it('calls registered webhook with expected payload', async () => {
+        await task.process(job);
+
+        expect(httpService.post).toHaveBeenCalledWith(
+          channel.getWebhookUrl(),
+          {
+            id: encode(channel),
+            chainId,
+            contractAddress: channel.contractAddress,
+            targetAddress: channel.targetAddress,
+            webhookUrl: channel.getWebhookUrl(),
+            transactions: [
+              {
+                block: transaction.blockNumber,
+                from: transaction.from,
+                to: transaction.to,
+                hash: transaction.hash,
+                amount: transaction.amount,
+                timestamp: transaction.timestamp,
+                token: {
+                  address: transaction.tokenContractAddress,
+                  category: TokenCategory.ERC20,
+                },
+              },
+            ],
+          },
+          {
+            headers: {
+              'x-signature':
+                '0x60e2d02358e42225f02d20af16c4b234d10bde1e631e171ce4d2b1b57bfa521a6a2cadc2a7b3fd16f8d571f9ff0e97d98d8eb7efca3151aaa31f58a1b684b8691b',
+            },
+          }
+        );
+      });
+
+      it('persists webhook response', async () => {
+        await task.process(job);
+
+        await expect(dataSource.manager.count(WebhookRecord)).resolves.toEqual(
+          1
+        );
+        const [record] = await dataSource.manager.find(WebhookRecord);
+        expect(record.responseStatus).toEqual(200);
+        expect(record.responseData).toEqual('"OK"');
+        expect(record.referenceId).toEqual(transaction.id);
+      });
+    });
+  });
+});

@@ -9,6 +9,7 @@ import { Channel } from '../models';
 import { CronInitiatorModule } from './cron-initiator.module';
 import { BlockProcessorTaskModule } from './block-processor';
 import { LatestBlockProcessorTaskModule } from './latest-block-processor/module';
+import { WebhookTransactionModule } from './webhook-transaction';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { LatestBlockProcessorTaskModule } from './latest-block-processor/module'
     CronInitiatorModule,
     LatestBlockProcessorTaskModule,
     BlockProcessorTaskModule,
+    WebhookTransactionModule,
   ],
   providers: [ChannelAddressGeneratorTask],
 })

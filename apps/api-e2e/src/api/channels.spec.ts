@@ -8,7 +8,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { faker } from '@faker-js/faker';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
-import { ChannelController, ChannelService } from '@app/api/src/channels';
+import {
+  ChannelController,
+  ChannelService,
+  GetChannelService,
+} from '@app/api/src/channels';
 import { validateWebhookUrl } from '@app/api/src/utils';
 import { ConfigModule } from '@nestjs/config';
 import {
@@ -60,6 +64,7 @@ describe('Channels (e2e)', () => {
       ],
       controllers: [ChannelController],
       providers: [
+        GetChannelService,
         ChannelService,
         {
           provide: getQueueToken(TaskQueue.ChannelAddress),

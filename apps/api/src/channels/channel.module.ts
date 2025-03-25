@@ -7,6 +7,7 @@ import { HttpModule } from '@nestjs/axios';
 import { BlockscoutAdapterService } from '../adaptors';
 import { BullModule } from '@nestjs/bullmq';
 import { TaskQueue } from '../tasks/constants';
+import { GetChannelService } from './get-channel.service';
 
 @Module({
   imports: [
@@ -15,6 +16,6 @@ import { TaskQueue } from '../tasks/constants';
     HttpModule,
   ],
   controllers: [ChannelController],
-  providers: [ChannelService, BlockscoutAdapterService],
+  providers: [GetChannelService, ChannelService, BlockscoutAdapterService],
 })
 export class ChannelModule {}
