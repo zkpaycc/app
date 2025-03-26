@@ -49,7 +49,7 @@ jobs:
         run: |
           # Use both version and commit hash for unique tagging
           VERSION=${{ steps.package-version.outputs.VERSION }}
-          SHORT_SHA=${GITHUB_SHA:0:16}
+          SHORT_SHA=${GITHUB_SHA:0:8}
           IMAGE_TAG="$ECR_REGISTRY/$ECR_REPOSITORY:${VERSION}-${SHORT_SHA}"
           
           echo "Building Docker image with tag: $IMAGE_TAG"
