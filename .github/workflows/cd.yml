@@ -1,9 +1,11 @@
 name: Deploy to ECS
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: ['ci']
+    branches: [main]
+    types:
+      - completed
 
 env:
   AWS_REGION: us-east-1
@@ -51,17 +53,17 @@ jobs:
           VERSION=${{ steps.package-version.outputs.VERSION }}
           SHORT_SHA=${GITHUB_SHA:0:8}
           IMAGE_TAG="$ECR_REGISTRY/$ECR_REPOSITORY:${VERSION}-${SHORT_SHA}"
-          
+
           echo "Building Docker image with tag: $IMAGE_TAG"
           docker build \
             --platform linux/amd64 \
             --target production \
             -t $IMAGE_TAG \
             -f $DOCKERFILE_PATH .
-          
+
           echo "Pushing image to ECR"
           docker push $IMAGE_TAG
-          
+
           # Set outputs for subsequent steps
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "SHORT_SHA=$SHORT_SHA" >> $GITHUB_OUTPUT
@@ -116,14 +118,14 @@ jobs:
             --cli-input-json "$UPDATED_TASK_DEF" \
             --query 'taskDefinition.taskDefinitionArn' \
             --output text)
-          
+
           echo "New Task Definition ARN: $NEW_TASK_DEF_ARN"
           echo "TASK_DEF_ARN=$NEW_TASK_DEF_ARN" >> $GITHUB_OUTPUT
 
       - name: Deploy to ECS service
         run: |
           TASK_DEF_ARN=${{ steps.update-task-definition.outputs.TASK_DEF_ARN }}
-          
+
           echo "Updating ECS service $SERVICE_NAME with new task definition"
           aws ecs update-service \
             --cluster $CLUSTER_NAME \
@@ -137,5 +139,5 @@ jobs:
           aws ecs wait services-stable \
             --cluster $CLUSTER_NAME \
             --services $SERVICE_NAME
-          
+
           echo "Deployment completed successfully"
