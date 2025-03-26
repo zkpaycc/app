@@ -51,7 +51,7 @@ export default function PaymentContainer({
           />
           <div className="p-6 space-y-6">
             <AmountDisplay paymentData={paymentData} />
-            <QRCodeDisplay address={address} amount={askingAmount} tokenAddress={token.address} />
+            <QRCodeDisplay chainId={config.chainId} address={address} amount={askingAmount} tokenAddress={token.address} />
             <PaymentAddress address={address} />
             <PaymentSummary paymentData={paymentData} />
             <TransactionList

@@ -2,19 +2,21 @@ import React from 'react';
 import QRCode from 'react-qr-code';
 
 type QRCodeDisplayProps = {
+  chainId: number;
   address: string;
   amount: string;
   tokenAddress?: string;
 };
 
 const QRCodeDisplay: React.FC<QRCodeDisplayProps> = ({
+  chainId,
   address,
   amount,
   tokenAddress,
 }) => {
   const code = tokenAddress
-    ? `ethereum:${address}/transfer?address=${tokenAddress}&uint256=${amount}`
-    : `ethereum:${address}?value=${amount}`;
+    ? `ethereum:${tokenAddress}@${chainId}/transfer?address=${address}&uint256=${amount}`
+    : `ethereum:${address}@${chainId}?value=${amount}`;
 
   return (
     <div className="flex justify-center mb-6">
