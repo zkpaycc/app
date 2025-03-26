@@ -43,6 +43,7 @@ export const processBlockJobOptions: JobsOptions = {
 
 export const webhookJobOptions: JobsOptions = {
   ...{
+    delay: 1000,
     attempts: 3,
     backoff: {
       type: 'exponential',
