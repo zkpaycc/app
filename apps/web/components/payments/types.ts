@@ -1,12 +1,13 @@
-import { Transaction } from '@zkpay/core';
+import { ChannelPaymentStatus, Transaction } from '@zkpay/core';
 
-export type TransactionStatus =
-  | 'waiting'
-  | 'partial'
-  | 'pending'
-  | 'received'
-  | 'confirming'
-  | 'confirmed';
+export enum OnChainTransactionStatus {
+  Confirming = 'confirming',
+  Confirmed = 'confirmed',
+}
+
+export type TransactionDisplayStatus =
+  | ChannelPaymentStatus
+  | OnChainTransactionStatus;
 
 export type Token = {
   currency: string;
@@ -23,7 +24,7 @@ export type PaymentData = {
   remainingAmount: string;
   readableRemainingAmount: string;
   referenceCode: string;
-  status: TransactionStatus;
+  status: TransactionDisplayStatus;
   transactions: Transaction[];
 };
 

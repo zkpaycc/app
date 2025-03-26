@@ -166,7 +166,7 @@ describe('ChannelService', () => {
     });
 
     describe('valid inputs', () => {
-      it('returns channel data for existing channel with linked transactions', async () => {
+      it('returns channel data for existing channel', async () => {
         const result = await service.get(validId);
 
         const channel = await dataSource
@@ -179,6 +179,7 @@ describe('ChannelService', () => {
           targetAddress: destination.toLowerCase(),
           contractAddress: null, // expect contract address not to generated yet
           amount: '10000000',
+          status: 'active',
           tokenAddress: payload.tokenAddress,
           webhookUrl: payload.webhookUrl,
           redirectUrl: payload.redirectUrl,
@@ -188,7 +189,7 @@ describe('ChannelService', () => {
         expect(result.contractAddress).toEqual(channel?.contractAddress);
       });
 
-      describe('channel has some incomming transactions', () => {
+      describe('channel has some incoming transactions (native and requested tokens), however received token does not match the requested amount', () => {
         const fromAddress = faker.finance.ethereumAddress();
         const channelPaymentAddress = faker.finance.ethereumAddress();
 
@@ -223,8 +224,7 @@ describe('ChannelService', () => {
                 hash: '0xdef456',
                 from: fromAddress,
                 to: channelPaymentAddress,
-                tokenContractAddress: payload.tokenAddress,
-                amount: '2000000',
+                amount: '8000000',
                 timestamp: Date.now(),
               },
             ]
@@ -233,9 +233,10 @@ describe('ChannelService', () => {
           await dataSource.manager.save(transactions);
         });
 
-        it('returns channel data with linked transactions ', async () => {
+        it('returns channel with partial status & link transactions', async () => {
           const result = await service.get(validId);
 
+          expect(result.status).toEqual('partial');
           expect(result.transactions).toMatchObject([
             {
               block: 7962650,
@@ -253,7 +254,62 @@ describe('ChannelService', () => {
               hash: '0xdef456',
               from: fromAddress,
               to: channelPaymentAddress,
-              amount: '2000000',
+              amount: '8000000',
+              token: {
+                address: null,
+                category: TokenCategory.Native,
+              },
+            },
+          ]);
+        });
+      });
+
+      describe('The channel has incoming transactions that fully cover the requested amount', () => {
+        const fromAddress = faker.finance.ethereumAddress();
+        const channelPaymentAddress = faker.finance.ethereumAddress();
+
+        beforeEach(async () => {
+          await dataSource.manager.update(
+            Channel,
+            {},
+            { contractAddress: channelPaymentAddress }
+          );
+
+          const block = dataSource.manager.create(Block, {
+            number: 7962650,
+            chainId: payload.chainId,
+            status: BlockStatus.Completed,
+          });
+          const transactions = dataSource.manager.create(
+            BlockchainTransaction,
+            [
+              {
+                chainId: payload.chainId,
+                blockNumber: block.number,
+                hash: '0xabc123',
+                from: fromAddress,
+                to: channelPaymentAddress,
+                tokenContractAddress: payload.tokenAddress,
+                amount: '10000000',
+                timestamp: Date.now(),
+              },
+            ]
+          );
+          await dataSource.manager.save(block);
+          await dataSource.manager.save(transactions);
+        });
+
+        it('returns channel with received status & link transactions ', async () => {
+          const result = await service.get(validId);
+
+          expect(result.status).toEqual('received');
+          expect(result.transactions).toMatchObject([
+            {
+              block: 7962650,
+              hash: '0xabc123',
+              from: fromAddress,
+              to: channelPaymentAddress,
+              amount: '10000000',
               token: {
                 address: payload.tokenAddress,
                 category: TokenCategory.ERC20,

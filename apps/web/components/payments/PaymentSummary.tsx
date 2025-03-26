@@ -32,9 +32,8 @@ export default function PaymentSummary({ paymentData }: PaymentSummaryProps) {
         <div className="flex justify-between items-center text-sm pt-2 border-t border-gray-100">
           <span className="text-gray-500">Status:</span>
           <span className="font-medium">
-            {paymentData.status === 'waiting' && 'Waiting for payment'}
+            {paymentData.status === 'active' && 'Waiting for payment'}
             {paymentData.status === 'partial' && 'Partially paid'}
-            {paymentData.status === 'pending' && 'Transaction detected'}
             {paymentData.status === 'received' && 'Payment received'}
             {paymentData.status === 'confirming' && 'Confirming transactions'}
             {paymentData.status === 'confirmed' && 'Payment confirmed'}

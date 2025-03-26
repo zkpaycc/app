@@ -19,7 +19,7 @@ export default function AmountDisplay({ paymentData }: AmountDisplayProps) {
         <div className="text-3xl font-bold text-indigo-900">
           {paymentData.status === 'partial'
             ? paymentData.readableRemainingAmount
-            : paymentData.status === 'waiting'
+            : paymentData.status === 'active'
               ? paymentData.readableAmount
               : paymentData.readableReceivedAmount} {currency}
         </div>

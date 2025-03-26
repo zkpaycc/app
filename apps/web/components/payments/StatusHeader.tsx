@@ -1,25 +1,25 @@
 import { motion } from 'framer-motion';
-import { TransactionStatus } from './types';
+import { TransactionDisplayStatus } from './types';
 
 type StatusHeaderProps = {
-  status: TransactionStatus;
+  status: TransactionDisplayStatus;
   progressPercentage: number;
 };
 
-export const getStatusConfig = (status: TransactionStatus) => {
+export const getStatusConfig = (status: TransactionDisplayStatus) => {
   switch (status) {
-    case 'waiting':
+    case 'active':
       return { color: 'bg-yellow-500', text: 'Waiting for payment' };
     case 'partial':
       return { color: 'bg-blue-400', text: 'Partially paid' };
-    case 'pending':
-      return { color: 'bg-blue-500', text: 'Transaction pending' };
     case 'received':
       return { color: 'bg-blue-600', text: 'Payment received' };
     case 'confirming':
       return { color: 'bg-purple-500', text: 'Confirming transactions' };
     case 'confirmed':
       return { color: 'bg-green-500', text: 'Payment confirmed' };
+    default:
+      return { color: 'bg-gray-500', text: 'Unknown status' };
   }
 };
 

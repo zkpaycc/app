@@ -42,13 +42,13 @@ console.log(\`Payment channel created: \${channel.id}\`);`,
     typescript: `// Check payment status
 const channel = await zkpay.getChannel('11145hV4uG2macsFfi4y5Yi98Zqo6inEmoX9ZiHnHg');
 
-if (paymentStatus.status === 'completed') {
-  console.log('Payment completed!');
-  console.log(\`Transaction hash: \${paymentStatus.transactionHash}\`);
-} else if (paymentStatus.status === 'pending') {
-  console.log('Payment is pending confirmation...');
+if (channel.status === 'received') {
+  console.log('Payment received!');
+  console.log(\`Transaction hash: \${channel.transactionHash}\`);
+} else if (channel.status === 'partial') {
+  console.log('Payment is partially received...');
 } else {
-  console.log(\`Payment failed or expired: \${paymentStatus.status}\`);
+  console.log(\`Payment is pending: \${channel.status}\`);
 }`,
   },
   webhook: {
