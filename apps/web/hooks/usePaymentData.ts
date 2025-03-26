@@ -99,13 +99,14 @@ const computeDisplayingStatus = (
   transactions: Transaction[],
   currentBlock?: number
 ): TransactionDisplayStatus => {
-  if (transactions.length <= 0 || currentBlock === undefined) return status;
+  if (status != ChannelPaymentStatus.Received || currentBlock === undefined)
+    return status;
 
   const allConfirmed = transactions.every(
     (tx) => currentBlock - tx.block >= CONFIRMATION_THRESHOLD
   );
   return allConfirmed
-    ? OnChainTransactionStatus.confirmed
+    ? OnChainTransactionStatus.Confirmed
     : OnChainTransactionStatus.Confirming;
 };
 

@@ -2,7 +2,7 @@ import { ChannelPaymentStatus, Transaction } from '@zkpay/core';
 
 export enum OnChainTransactionStatus {
   Confirming = 'confirming',
-  confirmed = 'confirmed',
+  Confirmed = 'confirmed',
 }
 
 export type TransactionDisplayStatus =
