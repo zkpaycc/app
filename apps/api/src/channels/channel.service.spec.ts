@@ -189,7 +189,7 @@ describe('ChannelService', () => {
         expect(result.contractAddress).toEqual(channel?.contractAddress);
       });
 
-      describe('The channel has some incoming transactions (native and requested tokens), however received token does not match the requested amount', () => {
+      describe('channel has some incoming transactions (native and requested tokens), however received token does not match the requested amount', () => {
         const fromAddress = faker.finance.ethereumAddress();
         const channelPaymentAddress = faker.finance.ethereumAddress();
 

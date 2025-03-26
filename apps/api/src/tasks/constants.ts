@@ -43,7 +43,7 @@ export const processBlockJobOptions: JobsOptions = {
 
 export const webhookJobOptions: JobsOptions = {
   ...{
-    delay: 1000,
+    delay: 1000, // delay 1s to make sure coresponding transaction saved properly before processing
     attempts: 3,
     backoff: {
       type: 'exponential',
