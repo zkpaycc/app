@@ -1,6 +1,6 @@
 export enum TokenCategory {
-  Native = 'Native',
-  ERC20 = 'ERC20',
+  Native = 'native',
+  ERC20 = 'erc20',
 }
 
 export type Token = {
