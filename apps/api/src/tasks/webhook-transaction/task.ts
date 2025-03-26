@@ -8,9 +8,8 @@ import { DataSource } from 'typeorm';
 import { BlockchainTransaction, Channel, WebhookRecord } from '../../models';
 import { TaskQueue } from '../constants';
 import { GetChannelService, encode } from '../../channels';
-import { Wallet } from 'ethers';
-import { ConfigService } from '@nestjs/config';
 import { stringify } from 'safe-stable-stringify';
+import { OperationWalletService } from '../../services/operation-wallet';
 
 @Processor(TaskQueue.WebhookTransaction, {
   concurrency: 5,
@@ -23,9 +22,9 @@ export class WebhookTransactionTask extends WorkerHost {
   private readonly logger = new Logger(WebhookTransactionTask.name);
 
   constructor(
-    private readonly configService: ConfigService,
     private readonly dataSource: DataSource,
     private readonly httpService: HttpService,
+    private readonly walletService: OperationWalletService,
     private readonly channelService: GetChannelService
   ) {
     super();
@@ -33,7 +32,6 @@ export class WebhookTransactionTask extends WorkerHost {
 
   async process(job: Job): Promise<any> {
     this.logger.log(`start ${job.id} payload: ${JSON.stringify(job.data)}`);
-    const mnemonic = this.configService.getOrThrow('MNEMONIC_PHRASE');
 
     const data = await this.getChannel(job.data.id);
     if (!data) {
@@ -51,11 +49,10 @@ export class WebhookTransactionTask extends WorkerHost {
     const payload = JSON.parse(stringData);
     this.logger.log(`trigger webhook ${url}: ${stringData}`);
 
-    const wallet = Wallet.fromPhrase(mnemonic);
     const { status: responseStatus, data: responseData } = await firstValueFrom(
       this.httpService.post(url, payload, {
         headers: {
-          'x-signature': wallet.signMessageSync(stringData),
+          'x-signature': this.walletService.sign(stringData),
         },
       })
     );
