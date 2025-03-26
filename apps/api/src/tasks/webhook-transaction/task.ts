@@ -35,11 +35,6 @@ export class WebhookTransactionTask extends WorkerHost {
 
     const data = await this.getChannel(job.data.id);
     if (!data) {
-      this.logger.warn(
-        `${job.id} there is no linked webhook for transaction ${JSON.stringify(
-          data
-        )}`
-      );
       return;
     }
 
@@ -82,11 +77,20 @@ export class WebhookTransactionTask extends WorkerHost {
         'channel.chainId = transaction.chainId AND channel.contractAddress = transaction.to'
       )
       .where('transaction.id = :transactionId', { transactionId })
-      .andWhere("channel.metadata->>'webhookUrl' IS NOT NULL")
       .getOne();
 
     if (!channel) {
-      return channel;
+      this.logger.warn(`Channel not found: ${transactionId}`);
+      return null;
+    }
+
+    if (!channel.getWebhookUrl()) {
+      this.logger.warn(
+        `Channel does not have webhook config: ${JSON.stringify(
+          channel.metadata
+        )}`
+      );
+      return null;
     }
 
     const id = encode(channel);

@@ -2,13 +2,15 @@ import { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   PaymentData,
   Token,
-  TransactionStatus,
+  TransactionDisplayStatus,
+  OnChainTransactionStatus,
 } from '../components/payments/types';
 import { API_CONFIG } from '@/app/config';
 import {
   fromBaseUnits,
   getChainConfigOrThrow,
   ChainConfig,
+  ChannelPaymentStatus,
   Transaction,
   constructContract,
 } from '@zkpay/core';
@@ -26,6 +28,7 @@ interface RawPaymentData {
   targetAddress: string;
   tokenAddress?: string;
   amount: string;
+  status: ChannelPaymentStatus;
   referenceId: string;
   transactions?: Transaction[];
 }
@@ -91,20 +94,19 @@ const getToken = async (
   }
 };
 
-const calculateStatus = (
-  totalAmount: bigint,
-  receivedAmount: bigint,
+const computeDisplayingStatus = (
+  status: ChannelPaymentStatus,
   transactions: Transaction[],
   currentBlock?: number
-): TransactionStatus => {
-  if (transactions.length === 0) return 'waiting';
-  if (receivedAmount < totalAmount) return 'partial';
-  if (currentBlock === undefined) return 'received';
+): TransactionDisplayStatus => {
+  if (transactions.length <= 0 || currentBlock === undefined) return status;
 
   const allConfirmed = transactions.every(
     (tx) => currentBlock - tx.block >= CONFIRMATION_THRESHOLD
   );
-  return allConfirmed ? 'confirmed' : 'confirming';
+  return allConfirmed
+    ? OnChainTransactionStatus.confirmed
+    : OnChainTransactionStatus.Confirming;
 };
 
 const transformPaymentData = async (
@@ -114,7 +116,11 @@ const transformPaymentData = async (
 ): Promise<PaymentData> => {
   const token = await getToken(config, data);
   const transactions =
-    data.transactions?.filter((t) => t.token.address == token.address) || []; // NOTE: do not use === as null === undefined > false
+    data.transactions?.filter(
+      (t) =>
+        t.to == data.contractAddress && // only care about incomming transactions
+        t.token.address == token.address // NOTE: do not use === as null === undefined > false
+    ) || [];
   const totalAmount = BigInt(data.amount) || 0n;
   const receivedAmount = transactions.reduce(
     (sum: bigint, tx: Transaction) => sum + BigInt(tx.amount),
@@ -123,9 +129,8 @@ const transformPaymentData = async (
   const remainingAmount =
     totalAmount > receivedAmount ? totalAmount - receivedAmount : 0n;
 
-  const status = calculateStatus(
-    totalAmount,
-    receivedAmount,
+  const status = computeDisplayingStatus(
+    data.status,
     transactions,
     currentBlock
   );

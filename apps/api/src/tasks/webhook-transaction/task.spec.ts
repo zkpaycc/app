@@ -24,7 +24,11 @@ describe('WebhookTransactionTask', () => {
     httpService = mock<HttpService>();
     const module: TestingModule = await Test.createTestingModule({
       imports: [
-        ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env.example' }),
+        ConfigModule.forRoot({
+          cache: false,
+          isGlobal: true,
+          envFilePath: '.env.example',
+        }),
         TypeOrmModule.forRoot({
           type: 'sqlite',
           database: ':memory:',
@@ -67,6 +71,8 @@ describe('WebhookTransactionTask', () => {
         targetAddress: '0x12',
         contractAddress: '0x34',
         metadata: {
+          amount: '5000000',
+          tokenAddress: '0x78',
           webhookUrl: 'http://merchant.com/webhook',
         },
       });
@@ -155,10 +161,13 @@ describe('WebhookTransactionTask', () => {
           channel.getWebhookUrl(),
           {
             id: encode(channel),
+            amount: '5000000',
             chainId,
             contractAddress: channel.contractAddress,
+            status: 'received',
             targetAddress: channel.targetAddress,
             webhookUrl: channel.getWebhookUrl(),
+            tokenAddress: '0x78',
             transactions: [
               {
                 block: transaction.blockNumber,
@@ -177,7 +186,7 @@ describe('WebhookTransactionTask', () => {
           {
             headers: {
               'x-signature':
-                '0x65f06634e142795d9aadcd5c6f23a2a6eff00fc91a6f78d7699c99d845557ead53f2cdf817d04649b1f8d10ce774fb6afa37290bdd4c95bbb8ab5ebaf8054e821b',
+                '0x9cf3794712cb05d956c003961580a7291dcfbe8327cd403f8dc2b790e4f3c8fb081c471e72958a772ab030827ea8995d17a6805009869f9888df87bba63b953a1b',
             },
           }
         );

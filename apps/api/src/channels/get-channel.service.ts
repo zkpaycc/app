@@ -3,7 +3,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { decode, TokenCategory, Transaction } from '@zkpay/core';
+import {
+  ChannelPaymentStatus,
+  decode,
+  TokenCategory,
+  Transaction,
+} from '@zkpay/core';
 import { ChannelResponse } from './dto';
 import { DataSource } from 'typeorm';
 import { Channel } from '../models/channel.model';
@@ -35,15 +40,46 @@ export class GetChannelService {
       throw new NotFoundException(`Channel ${id} not found!`);
     }
 
+    const transactions = await this.getTransactions(channel);
+    const status = this.computeStatus(channel, transactions);
+
     const data = {
       id,
       chainId,
       targetAddress: target,
       contractAddress: channel.contractAddress,
+      status,
+      transactions,
     };
-    const transactions = await this.getTransactions(channel);
 
-    return { ...data, ...channel.metadata, ...{ transactions } };
+    return { ...data, ...channel.metadata };
+  }
+
+  private computeStatus(
+    channel: Channel,
+    transactions: Transaction[]
+  ): ChannelPaymentStatus {
+    const inTransactions = transactions.filter(
+      (t) =>
+        t.to == channel.contractAddress && // only care about incomming transactions
+        t.token.address == channel.getTokenAddress() // NOTE: do not use === as null === undefined > false
+    );
+
+    if (inTransactions.length <= 0) {
+      return ChannelPaymentStatus.Active;
+    }
+
+    const requestedAmount = channel.getAmount()
+      ? BigInt(channel.getAmount())
+      : 0n;
+    const receivedAmount = inTransactions.reduce(
+      (sum: bigint, tx: Transaction) => sum + BigInt(tx.amount),
+      0n
+    );
+
+    if (receivedAmount < requestedAmount) return ChannelPaymentStatus.Partial;
+
+    return ChannelPaymentStatus.Received;
   }
 
   private safeDecode(id: string) {

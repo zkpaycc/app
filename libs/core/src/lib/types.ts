@@ -17,3 +17,9 @@ export type Transaction = {
   token: Token;
   timestamp: number;
 };
+
+export enum ChannelPaymentStatus {
+  Active = 'active',
+  Partial = 'partial',
+  Received = 'received',
+}

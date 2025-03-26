@@ -1,10 +1,12 @@
-import { Transaction } from '@zkpay/core';
+import { ChannelPaymentStatus, Transaction } from '@zkpay/core';
 
 export type ChannelResponse = {
   id: string;
   chainId: number;
   targetAddress: string;
   contractAddress: string;
+
+  status: ChannelPaymentStatus;
 
   tokenAddress?: string;
   amount?: string;
