@@ -13,6 +13,7 @@ import { WebhookTransactionTask } from '.';
 import { TokenCategory } from '@zkpay/core';
 import { encode, GetChannelService } from '../../channels';
 import { ConfigModule } from '@nestjs/config';
+import { OperationWalletService } from '../../services/operation-wallet';
 
 describe('WebhookTransactionTask', () => {
   let dataSource: DataSource;
@@ -41,6 +42,7 @@ describe('WebhookTransactionTask', () => {
           provide: HttpService,
           useValue: httpService,
         },
+        OperationWalletService,
         GetChannelService,
         WebhookTransactionTask,
       ],

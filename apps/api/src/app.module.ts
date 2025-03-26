@@ -7,6 +7,7 @@ import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { TasksModule } from './tasks';
 import { AppService } from './app.service';
+import { OperationWalletService } from './services/operation-wallet';
 
 @Module({
   imports: [
@@ -17,6 +18,6 @@ import { AppService } from './app.service';
     ChannelModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [OperationWalletService, AppService],
 })
 export class AppModule {}
