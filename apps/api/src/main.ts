@@ -2,7 +2,12 @@ import { loadSecretsJSONIfPresent } from './loadSecrets';
 // make sure loadSecretsJSONIfPresent called before anything else
 loadSecretsJSONIfPresent();
 
-import { ConsoleLogger, Logger, ValidationPipe } from '@nestjs/common';
+import {
+  ConsoleLogger,
+  Logger,
+  ValidationPipe,
+  VersioningType,
+} from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
@@ -19,6 +24,9 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     })
   );
+  app.enableVersioning({
+    type: VersioningType.URI,
+  });
   app.enableCors({ origin: '*' });
   const port = process.env.PORT || 3990;
   await app.listen(port);

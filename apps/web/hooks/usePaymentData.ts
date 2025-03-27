@@ -181,7 +181,7 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
 
     try {
       const response = await fetch(
-        `${API_CONFIG.baseUrl}/public/channels/${id}`,
+        `${API_CONFIG.baseUrl}/v1/public/channels/${id}`,
         {
           mode: 'cors',
           headers: { 'Content-Type': 'application/json' },
