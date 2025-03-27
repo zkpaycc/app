@@ -28,6 +28,7 @@ export class AddBlocksTransactions1742658562934 implements MigrationInterface {
         CREATE INDEX IF NOT EXISTS transactions_chain_id_block_number_idx ON transactions (chain_id, block_number);
         CREATE INDEX IF NOT EXISTS transactions_from_address_idx ON transactions (from_address);
         CREATE INDEX IF NOT EXISTS transactions_to_address_idx ON transactions (to_address);
+        CREATE INDEX IF NOT EXISTS transactions_created_at_idx ON transactions (created_at);
 
         CREATE UNIQUE INDEX transactions_unique_idx ON transactions (hash, from_address, to_address, COALESCE(token_contract_address, ''));
 

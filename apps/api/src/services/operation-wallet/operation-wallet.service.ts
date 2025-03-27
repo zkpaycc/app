@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { HDNodeWallet, Wallet } from 'ethers';
+import { HDNodeWallet, TransactionRequest, Wallet } from 'ethers';
+import { SigningService } from '../../tasks/settlement';
 
 @Injectable()
-export class OperationWalletService {
+export class OperationWalletService implements SigningService {
   private wallet: HDNodeWallet;
 
   constructor(config: ConfigService) {
@@ -12,10 +13,14 @@ export class OperationWalletService {
   }
 
   getAddress() {
-    return this.wallet.address;
+    return Promise.resolve(this.wallet.address);
   }
 
-  sign(message: string | Uint8Array) {
-    return this.wallet.signMessageSync(message);
+  signMessage(message: string | Uint8Array): Promise<string> {
+    return this.wallet.signMessage(message);
+  }
+
+  signTransaction(transaction: TransactionRequest): Promise<string> {
+    return this.wallet.signTransaction(transaction);
   }
 }

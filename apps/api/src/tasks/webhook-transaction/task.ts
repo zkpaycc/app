@@ -47,7 +47,7 @@ export class WebhookTransactionTask extends WorkerHost {
     const { status: responseStatus, data: responseData } = await firstValueFrom(
       this.httpService.post(url, payload, {
         headers: {
-          'x-signature': this.walletService.sign(stringData),
+          'x-signature': await this.walletService.signMessage(stringData),
         },
       })
     );

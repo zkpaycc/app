@@ -10,6 +10,7 @@ import { CronInitiatorModule } from './cron-initiator.module';
 import { BlockProcessorTaskModule } from './block-processor';
 import { LatestBlockProcessorTaskModule } from './latest-block-processor/module';
 import { WebhookTransactionModule } from './webhook-transaction';
+import { SettlementModule } from './settlement';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { WebhookTransactionModule } from './webhook-transaction';
     LatestBlockProcessorTaskModule,
     BlockProcessorTaskModule,
     WebhookTransactionModule,
+    SettlementModule,
   ],
   providers: [ChannelAddressGeneratorTask],
 })
