@@ -3,7 +3,11 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 
-import { TaskQueue, defaultJobOptions } from './constants';
+import {
+  TaskQueue,
+  defaultJobOptions,
+  settlementJobOptions,
+} from './constants';
 import { config } from '@zkpay/core';
 
 @Injectable()
@@ -12,7 +16,9 @@ export class CronInitiatorService implements OnApplicationBootstrap {
 
   constructor(
     @InjectQueue(TaskQueue.LatestBlockProcessor)
-    private readonly latestBlockProcessor: Queue
+    private readonly latestBlockProcessor: Queue,
+    @InjectQueue(TaskQueue.AutoSettlement)
+    private readonly settlementQueue: Queue
   ) {}
 
   // app's lifecycle: will be called on application bootstrap.
@@ -28,11 +34,12 @@ export class CronInitiatorService implements OnApplicationBootstrap {
   }
 
   private async initBusinessCrons() {
-    await this.initCronFetchingBlockNumber();
+    await this.initLatestBlockProcessorCron();
+    await this.initAutoSettlementCron();
   }
 
-  private async initCronFetchingBlockNumber() {
-    this.logger.log('[initCronFetchingBlockNumber] running ...');
+  private async initLatestBlockProcessorCron() {
+    this.logger.log('[initLatestBlockProcessorCron] running ...');
 
     for (const chain of config.chains) {
       await this.latestBlockProcessor.upsertJobScheduler(
@@ -47,6 +54,22 @@ export class CronInitiatorService implements OnApplicationBootstrap {
       );
     }
 
-    this.logger.log('[initCronFetchingBlockNumber] End!');
+    this.logger.log('[initLatestBlockProcessorCron] End!');
+  }
+
+  private async initAutoSettlementCron() {
+    this.logger.log('[initAutoSettlementCron] running ...');
+
+    await this.settlementQueue.upsertJobScheduler(
+      `auto-settlement-cron`,
+      {
+        pattern: '*/1 * * * *',
+      },
+      {
+        opts: settlementJobOptions,
+      }
+    );
+
+    this.logger.log('[initAutoSettlementCron] End!');
   }
 }

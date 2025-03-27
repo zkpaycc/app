@@ -6,6 +6,7 @@ export enum TaskQueue {
   Chain97BlockProcessor = 'chain-97-block-processor',
   Chain11155111BlockProcessor = 'chain-11155111-block-processor',
   WebhookTransaction = 'webhook-transaction',
+  AutoSettlement = 'auto-settlement',
 }
 
 export const defaultJobOptions: JobsOptions = {
@@ -49,6 +50,13 @@ export const webhookJobOptions: JobsOptions = {
       type: 'exponential',
       delay: 10_000,
     },
+  },
+  ...defaultJobOptions,
+};
+
+export const settlementJobOptions: JobsOptions = {
+  ...{
+    attempts: 1, // automatic settlement should only perform once, give up on fail to prevent burning gas.
   },
   ...defaultJobOptions,
 };

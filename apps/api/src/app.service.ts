@@ -12,7 +12,7 @@ export class AppService {
   async getAppInfo() {
     return {
       version: this.getAppVersion(),
-      operation: this.walletService.getAddress(),
+      operation: await this.walletService.getAddress(),
     };
   }
 

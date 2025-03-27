@@ -1,0 +1,185 @@
+import { faker } from '@faker-js/faker';
+import { Test, TestingModule } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Job } from 'bullmq';
+import { MockProxy, mock } from 'jest-mock-extended';
+import { DataSource } from 'typeorm';
+
+import {
+  BlockchainTransaction,
+  Channel,
+  SettlementCheckpoint,
+} from '../../models';
+
+import { Vault } from '@zkpay/core';
+import { GetChannelService } from '../../channels';
+import { SettlementTask } from './task';
+import { VaultFactory } from './vault.factory';
+
+describe('SettlementTask', () => {
+  let dataSource: DataSource;
+  let task: SettlementTask;
+  let vault: MockProxy<Vault>;
+
+  beforeEach(async () => {
+    vault = mock<Vault>();
+    const module: TestingModule = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot({
+          type: 'sqlite',
+          database: ':memory:',
+          autoLoadEntities: true,
+          synchronize: true,
+        }),
+        TypeOrmModule.forFeature([
+          BlockchainTransaction,
+          Channel,
+          SettlementCheckpoint,
+        ]),
+      ],
+      providers: [
+        GetChannelService,
+        {
+          provide: VaultFactory,
+          useValue: {
+            issue: () => vault,
+          },
+        },
+        SettlementTask,
+      ],
+    }).compile();
+
+    dataSource = module.get<DataSource>(DataSource);
+    task = module.get(SettlementTask);
+  });
+
+  describe('process', () => {
+    const chainId = 11155111;
+    const job: Job = {
+      id: faker.string.uuid(),
+    } as any;
+    let channel1: Channel;
+    let channel2: Channel;
+    let channel3: Channel;
+
+    beforeEach(async () => {
+      await dataSource.manager.save(
+        Channel,
+        Array.from({ length: 3 }, (_, i) => ({
+          chainId,
+          targetAddress: '0x12',
+          contractAddress: `0xabc${i}`,
+          metadata: {
+            amount: '5000000',
+            tokenAddress: '0x78',
+            webhookUrl: 'http://merchant.com/webhook',
+          },
+        }))
+      );
+      [channel1, channel2, channel3] = await dataSource.manager.find(Channel);
+
+      await dataSource.manager.save(BlockchainTransaction, {
+        chainId,
+        blockNumber: 222,
+        hash: '0xabc123',
+        from: '0x56',
+        to: channel1.contractAddress,
+        tokenContractAddress: '0x78',
+        amount: '10000000', // more than enough
+        timestamp: new Date('2025-01-01T03:03:03.333Z').getTime(),
+        createdAt: new Date('2025-01-01T03:03:03.333Z'),
+      });
+      await dataSource.manager.save(BlockchainTransaction, {
+        chainId,
+        blockNumber: 222,
+        hash: '0xabc456',
+        from: '0x56',
+        to: channel2.contractAddress,
+        tokenContractAddress: '0x78',
+        amount: '2000000', // partial
+        timestamp: new Date('2025-02-02T03:03:03.333Z').getTime(),
+        createdAt: new Date('2025-02-02T03:03:03.333Z'),
+      });
+      await dataSource.manager.save(BlockchainTransaction, {
+        chainId,
+        blockNumber: 333,
+        hash: '0xabc789',
+        from: '0x56',
+        to: channel3.contractAddress,
+        tokenContractAddress: '0x78',
+        amount: '5000000', // received
+        timestamp: new Date('2025-03-03T03:03:03.333Z').getTime(),
+        createdAt: new Date('2025-03-03T03:03:03.333Z'),
+      });
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2025-03-28T03:03:03.333Z')); // Set specific date
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    describe('there is no existing checkpoint', () => {
+      it('settles for all received channel', async () => {
+        await task.process(job);
+
+        expect(vault.collect).toHaveBeenCalledTimes(2);
+        const tokens = ['0x78'];
+        expect(vault.collect).toHaveBeenCalledWith(
+          '14DJRPvv1zVshLtNiU',
+          tokens
+        );
+        expect(vault.collect).toHaveBeenCalledWith(
+          '14DJRPvv1zVshLtNiW',
+          tokens
+        );
+      });
+
+      it('saves new checkpoint', async () => {
+        await task.process(job);
+
+        const lastCheckPoint = await dataSource.manager
+          .createQueryBuilder(SettlementCheckpoint, 'checkpoint')
+          .orderBy('checkpoint.timestamp', 'DESC')
+          .getOne()
+          .then((c) => c?.timestamp);
+
+        expect(lastCheckPoint).toEqual('2025-03-28 03:03:03.333');
+      });
+    });
+
+    describe('there is existing checkpoint', () => {
+      beforeEach(async () => {
+        await dataSource.manager.save(SettlementCheckpoint, {
+          timestamp: new Date('2025-02-28T03:03:03.333Z'),
+        });
+      });
+
+      it('settles only for channels having transactions newer than the last checkpoint', async () => {
+        await task.process(job);
+
+        expect(vault.collect).toHaveBeenCalledTimes(1);
+        const tokens = ['0x78'];
+        expect(vault.collect).toHaveBeenCalledWith(
+          '14DJRPvv1zVshLtNiW',
+          tokens
+        );
+      });
+
+      it('saves new checkpoint', async () => {
+        await task.process(job);
+
+        const lastCheckPoint = await dataSource.manager
+          .createQueryBuilder(SettlementCheckpoint, 'checkpoint')
+          .orderBy('checkpoint.timestamp', 'DESC')
+          .getOne()
+          .then((c) => c?.timestamp);
+
+        expect(lastCheckPoint).toEqual('2025-03-28 03:03:03.333');
+      });
+    });
+  });
+});

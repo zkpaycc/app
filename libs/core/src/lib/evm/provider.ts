@@ -1,5 +1,5 @@
-import { ethers, Interface, InterfaceAbi } from 'ethers';
-import { getChainConfigOrThrow } from './config/index.js';
+import { ethers, Interface, InterfaceAbi, Signer } from 'ethers';
+import { getChainConfigOrThrow } from '../config/index.js';
 
 const providers: Record<number, ethers.JsonRpcProvider> = {};
 export class RetryJsonRpcProvider extends ethers.JsonRpcProvider {
@@ -76,7 +76,12 @@ export const getProvider = (
 export const constructContract = (
   chainId: number,
   address: string,
-  abi: Interface | InterfaceAbi
+  abi: Interface | InterfaceAbi,
+  signer?: Signer
 ): ethers.Contract => {
-  return new ethers.Contract(address, abi, getProvider(chainId));
+  const provider = getProvider(chainId);
+  if (signer) {
+    return new ethers.Contract(address, abi, signer);
+  }
+  return new ethers.Contract(address, abi, provider);
 };
