@@ -129,11 +129,11 @@ describe('SettlementTask', () => {
         expect(vault.collect).toHaveBeenCalledTimes(2);
         const tokens = ['0x78'];
         expect(vault.collect).toHaveBeenCalledWith(
-          '14DJRPvv1zVshLtNiU',
+          '2dMoon4cj6agJzha55Xv',
           tokens
         );
         expect(vault.collect).toHaveBeenCalledWith(
-          '14DJRPvv1zVshLtNiW',
+          '2dMoon4cj6agJzha55Xx',
           tokens
         );
       });
@@ -164,7 +164,7 @@ describe('SettlementTask', () => {
         expect(vault.collect).toHaveBeenCalledTimes(1);
         const tokens = ['0x78'];
         expect(vault.collect).toHaveBeenCalledWith(
-          '14DJRPvv1zVshLtNiW',
+          '2dMoon4cj6agJzha55Xx',
           tokens
         );
       });

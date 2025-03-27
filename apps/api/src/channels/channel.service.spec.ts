@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { faker } from '@faker-js/faker';
-import { decode, encode, TokenCategory } from '@zkpay/core';
+import { decode, TokenCategory } from '@zkpay/core';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MockProxy, mock } from 'jest-mock-extended';
 
@@ -17,6 +17,7 @@ import { TaskQueue } from '../tasks/constants';
 import { Block, BlockStatus, BlockchainTransaction } from '../models';
 import { validateWebhookUrl } from '../utils';
 import { GetChannelService } from './get-channel.service';
+import { rawEncode } from './utils';
 
 jest.mock('../utils', () => ({
   validateWebhookUrl: jest.fn(),
@@ -354,7 +355,7 @@ describe('ChannelService', () => {
 
     describe('invalid inputs', () => {
       it('throws NotFoundException for non-existent channel', async () => {
-        const invalidId = encode({
+        const invalidId = rawEncode({
           chainId,
           target: destination,
           salt: ethers.toBeHex(999), // Non-existent ID
@@ -364,7 +365,7 @@ describe('ChannelService', () => {
       });
 
       it('throws BadRequestException for invalid salt exceeding MAX_BIGSERIAL', async () => {
-        const invalidId = encode({
+        const invalidId = rawEncode({
           chainId,
           target: destination,
           salt: ethers.toBeHex(MAX_BIGSERIAL + 1n), // Exceeds typical bigint serial max
@@ -376,7 +377,7 @@ describe('ChannelService', () => {
       });
 
       it("throws NotFoundException when chainId doesn't match", async () => {
-        const invalidId = encode({
+        const invalidId = rawEncode({
           chainId: 9999, // Different chainId
           target: destination,
           salt: ethers.toBeHex(1),

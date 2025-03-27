@@ -12,6 +12,7 @@ import {
   ChannelController,
   ChannelService,
   GetChannelService,
+  rawEncode,
 } from '@app/api/src/channels';
 import { validateWebhookUrl } from '@app/api/src/utils';
 import { ConfigModule } from '@nestjs/config';
@@ -22,7 +23,7 @@ import {
   BlockStatus,
 } from '@app/api/src/models';
 import { ethers } from 'ethers';
-import { encode, TokenCategory } from '@zkpay/core';
+import { TokenCategory } from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
@@ -101,7 +102,7 @@ describe('Channels (e2e)', () => {
         await expect(request).resolves.toMatchObject({
           status: 201,
           data: {
-            id: '13bYBmGAL8oTH5sbmazHmWYW3tY98w9oseHYgnozPNsz',
+            id: '2KFEXXPXJuhLUTg5o52GfRsYQvPkY3jZjxkB4oXAYKRU48',
           },
         });
 
@@ -368,7 +369,7 @@ describe('Channels (e2e)', () => {
       describe('non-existent channel', () => {
         it('rejects with not found', async () => {
           // Create a valid-looking ID with different parameters
-          const differentId = encode({
+          const differentId = rawEncode({
             chainId: 11155111,
             target: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
             salt: ethers.toBeHex(999999), // Non-existent ID
@@ -389,7 +390,7 @@ describe('Channels (e2e)', () => {
 
       describe('salt exceeds MAX_BIGSERIAL', () => {
         it('rejects with bad request', async () => {
-          const bigSaltId = encode({
+          const bigSaltId = rawEncode({
             chainId: 11155111,
             target: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
             salt: ethers.toBeHex(BigInt('9223372036854775808')),
@@ -410,7 +411,7 @@ describe('Channels (e2e)', () => {
 
       describe('mismatched channel parameters', () => {
         it('rejects with not found when chainId differs', async () => {
-          const differentChainId = encode({
+          const differentChainId = rawEncode({
             chainId: 1, // Different chainId
             target: '0xEf52a8eECF0c1B363dda7d8c09e188cD2CA94104',
             salt: ethers.toBeHex(createdChannel.id),
