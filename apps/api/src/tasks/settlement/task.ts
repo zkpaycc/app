@@ -102,6 +102,7 @@ export class SettlementTask extends WorkerHost {
     for (const channel of channels) {
       try {
         await this.settleForChannel(channel);
+        this.logger.log(`Settled ${channel.id}`);
       } catch (error) {
         // NOTE: simply ignore on failure to prevent burning gas fee
         // manual process required for this case later.
