@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Param, Post, Version } from '@nestjs/common';
 import { ChannelService } from './channel.service';
-import { CreateChannelPayload } from './dto';
+import { ChannelResponse, CreateChannelPayload } from './dto';
 import { ConfigService } from '@nestjs/config';
+import { CreateChannelResponse } from './dto/create-channel.response';
+import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 
 @Controller({ path: 'public/channels' })
 export class ChannelController {
@@ -10,6 +12,9 @@ export class ChannelController {
     private readonly service: ChannelService
   ) {}
 
+  @ApiCreatedResponse({
+    type: CreateChannelResponse,
+  })
   @Post()
   @Version('1')
   async create(@Body() payload: CreateChannelPayload) {
@@ -19,6 +24,9 @@ export class ChannelController {
     return { id, url };
   }
 
+  @ApiOkResponse({
+    type: ChannelResponse,
+  })
   @Get('/:id')
   @Version('1')
   get(@Param('id') id: string) {

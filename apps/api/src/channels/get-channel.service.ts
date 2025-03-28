@@ -47,12 +47,13 @@ export class GetChannelService {
       id,
       chainId,
       targetAddress: target,
+      amount: channel.getAmount(),
       contractAddress: channel.contractAddress,
       status,
       transactions,
     };
 
-    return { ...data, ...channel.metadata };
+    return { ...channel.metadata, ...data };
   }
 
   private computeStatus(
