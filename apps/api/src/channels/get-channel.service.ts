@@ -99,14 +99,7 @@ export class GetChannelService {
     const redirectUrl = channel.getRedirectUrl();
     if (!redirectUrl) return undefined;
 
-    // Escape special regex characters in the placeholder
-    const escapedPlaceholder = placeholderIdOnURL.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      '\\$&'
-    );
-    const placeholderRegex = new RegExp(escapedPlaceholder, 'g');
-
-    return redirectUrl.replace(placeholderRegex, id);
+    return redirectUrl.split(placeholderIdOnURL).join(id.toString());
   }
 
   private async getTransactions(channel: Channel): Promise<Transaction[]> {
