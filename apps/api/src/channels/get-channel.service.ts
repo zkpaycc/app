@@ -14,6 +14,7 @@ import { DataSource } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { BlockchainTransaction } from '../models';
+import { placeholderIdOnURL } from './constants';
 
 @Injectable()
 export class GetChannelService {
@@ -40,6 +41,7 @@ export class GetChannelService {
       throw new NotFoundException(`Channel ${id} not found!`);
     }
 
+    const redirectUrl = this.getRedirectURL(channel, id);
     const transactions = await this.getTransactions(channel);
     const status = this.computeStatus(channel, transactions);
 
@@ -50,6 +52,7 @@ export class GetChannelService {
       amount: channel.getAmount(),
       contractAddress: channel.contractAddress,
       status,
+      redirectUrl,
       transactions,
     };
 
@@ -90,6 +93,20 @@ export class GetChannelService {
     } catch (_) {
       throw new BadRequestException(`Channel ${id} is invalid`);
     }
+  }
+
+  private getRedirectURL(channel: Channel, id: string) {
+    const redirectUrl = channel.getRedirectUrl();
+    if (!redirectUrl) return undefined;
+
+    // Escape special regex characters in the placeholder
+    const escapedPlaceholder = placeholderIdOnURL.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      '\\$&'
+    );
+    const placeholderRegex = new RegExp(escapedPlaceholder, 'g');
+
+    return redirectUrl.replace(placeholderRegex, id);
   }
 
   private async getTransactions(channel: Channel): Promise<Transaction[]> {

@@ -13,6 +13,7 @@ import {
   ChannelController,
   ChannelService,
   GetChannelService,
+  placeholderIdOnURL,
   rawEncode,
 } from '@app/api/src/channels';
 import { validateWebhookUrl } from '@app/api/src/utils';
@@ -47,7 +48,7 @@ describe('Channels (e2e)', () => {
     amount: '10000000',
     tokenAddress: faker.finance.ethereumAddress(),
     webhookUrl: faker.internet.url(),
-    redirectUrl: faker.internet.url(),
+    redirectUrl: `https://merchant.com/payment/${placeholderIdOnURL}/success`,
   };
 
   beforeEach(async () => {
@@ -231,6 +232,29 @@ describe('Channels (e2e)', () => {
           expect(channelCount).toEqual(0);
         });
       });
+
+      describe('redirectUrl does not contains placeholder for id', () => {
+        it('rejects with bad request', async () => {
+          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+            ...payload,
+            redirectUrl: faker.internet.url(),
+          });
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+              data: {
+                message: [
+                  'redirectUrl must contain "ZKPAY-ID-PLACEHOLDER" for proper payment ID substitution',
+                ],
+              },
+            },
+          });
+
+          const channelCount = await dataSource.getRepository(Channel).count();
+          expect(channelCount).toEqual(0);
+        });
+      });
     });
   });
 
@@ -264,7 +288,7 @@ describe('Channels (e2e)', () => {
             amount: payload.amount,
             tokenAddress: payload.tokenAddress,
             webhookUrl: payload.webhookUrl,
-            redirectUrl: payload.redirectUrl,
+            redirectUrl: `https://merchant.com/payment/${createdChannelId}/success`,
           },
         });
       });

@@ -26,7 +26,7 @@ export class Channel {
   createdAt: Date;
 
   getAmount = () => this.metadata['amount'] as string;
-  getTokenAddress = () => this.metadata['tokenAddress'] as string | null;
-  getRedirectUrl = () => this.metadata['redirectUrl'] as string | null;
-  getWebhookUrl = () => this.metadata['webhookUrl'] as string | null;
+  getTokenAddress = () => this.metadata['tokenAddress'] as string | undefined;
+  getRedirectUrl = () => this.metadata['redirectUrl'] as string | undefined;
+  getWebhookUrl = () => this.metadata['webhookUrl'] as string | undefined;
 }

@@ -1,12 +1,15 @@
 import {
+  Contains,
   IsNotEmpty,
   IsNumberString,
   IsObject,
   IsOptional,
   IsString,
   IsUrl,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { placeholderIdOnURL } from '../constants';
 
 export class CreateChannelPayload {
   @ApiProperty({
@@ -57,11 +60,15 @@ export class CreateChannelPayload {
 
   @ApiPropertyOptional({
     description: `A URL to which users will be redirected after completing the payment.  
-    **Note:** The placeholder **ZKPAY-ID-PLACEHOLDER** in the URL will be dynamically replaced with the actual payment ID.`,
-    example: 'https://merchant.com/payment/ZKPAY-ID-PLACEHOLDER/success',
+    **Note:** The placeholder **${placeholderIdOnURL}** in the URL will be dynamically replaced with the actual payment ID.`,
+    example: `https://merchant.com/payment/${placeholderIdOnURL}/success`,
   })
   @IsOptional()
   @IsUrl()
+  @Contains(placeholderIdOnURL, {
+    message: `redirectUrl must contain "${placeholderIdOnURL}" for proper payment ID substitution`,
+  })
+  @ValidateIf((o) => o.redirectUrl !== undefined)
   redirectUrl?: string;
 
   @ApiPropertyOptional({
