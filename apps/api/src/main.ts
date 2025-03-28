@@ -36,7 +36,7 @@ async function bootstrap() {
     .build();
   const documentFactory = () => SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, documentFactory, {
-    jsonDocumentUrl: 'swagger/json',
+    jsonDocumentUrl: 'docs-json',
   });
 
   const port = process.env.PORT || 3990;

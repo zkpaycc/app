@@ -21,7 +21,7 @@ export class ChannelResponse {
   })
   targetAddress: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: `The smart contract address that directly receives user payments.  
     This address will be visible in the payment URL and is designed to only forward received funds exclusively to the **targetAddress**.`,
     example: '0xabcdefabcdefabcdefabcdefabcdefabcdef',
