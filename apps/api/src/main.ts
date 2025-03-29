@@ -2,15 +2,11 @@ import { loadSecretsJSONIfPresent } from './loadSecrets';
 // make sure loadSecretsJSONIfPresent called before anything else
 loadSecretsJSONIfPresent();
 
-import {
-  ConsoleLogger,
-  Logger,
-  ValidationPipe,
-  VersioningType,
-} from '@nestjs/common';
+import { ConsoleLogger, Logger, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { validationPipe } from './utils/pipes';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -18,13 +14,7 @@ async function bootstrap() {
       json: true,
     }),
   });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: true,
-    })
-  );
+  app.useGlobalPipes(validationPipe);
   app.enableVersioning({
     type: VersioningType.URI,
   });
