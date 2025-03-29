@@ -20,8 +20,6 @@ export type ChainConfig = {
   currency: string;
   decimals: number;
   contract: string;
-  masterFactoryContract: string;
-  masterForwarderContract: string;
   erc20Tokens: ERC20Token[]
 };
 

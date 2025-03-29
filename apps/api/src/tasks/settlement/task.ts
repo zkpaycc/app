@@ -12,12 +12,17 @@ import { TaskQueue } from '../constants';
 import { encode, GetChannelService } from '../../channels';
 import { ChannelPaymentStatus } from '@zkpay/core';
 import { VaultFactory } from './vault.factory';
+import { groupBy } from 'lodash';
+import { ConfigService } from '@nestjs/config';
+
+const defaultBatchSize = 20;
 
 @Processor(TaskQueue.AutoSettlement)
 export class SettlementTask extends WorkerHost {
   private readonly logger = new Logger(SettlementTask.name);
 
   constructor(
+    private readonly configService: ConfigService,
     private readonly dataSource: DataSource,
     private readonly channelService: GetChannelService,
     private readonly factory: VaultFactory
@@ -68,7 +73,7 @@ export class SettlementTask extends WorkerHost {
     });
   }
 
-  async getChannelsByCheckpoint(
+  private async getChannelsByCheckpoint(
     lastCheckPoint: Date | undefined,
     newCheckPoint: Date
   ): Promise<Channel[]> {
@@ -98,32 +103,93 @@ export class SettlementTask extends WorkerHost {
     return queryBuilder.getMany();
   }
 
-  async settle(channels: Channel[]) {
-    for (const channel of channels) {
+  private async settle(channels: Channel[]) {
+    const channelsByChainId = groupBy(channels, 'chainId');
+    for (const chainId in channelsByChainId) {
+      const channelsInGroup = channelsByChainId[chainId].map(this.normalize);
+      const channelsToProcess = await this.filterForValidChannels(
+        channelsInGroup
+      );
+
       try {
-        await this.settleForChannel(channel);
-        this.logger.log(`Settled ${channel.id}`);
+        if (channelsToProcess.length == 0) {
+          continue;
+        } else if (channelsToProcess.length == 1) {
+          await this.settleForChannel(channelsToProcess[0]);
+          this.logger.log(`Settled ${JSON.stringify(channelsToProcess)}`);
+        } else {
+          await this.settleForChannels(channelsToProcess);
+          this.logger.log(`Settled ${JSON.stringify(channelsToProcess)}`);
+        }
       } catch (error) {
         // NOTE: simply ignore on failure to prevent burning gas fee
         // manual process required for this case later.
         this.logger.error(
-          `Settlement failed ${channel.id}: `,
+          `Settlement failed ${JSON.stringify(channelsToProcess)}: `,
           (error as any).message
         );
       }
     }
   }
 
-  async settleForChannel(channel: Channel) {
-    const id = encode(channel);
-    const { status } = await this.channelService.get(id);
-
-    if (status != ChannelPaymentStatus.Received) {
-      throw new Error(`Channel ${channel.id} is not ready for settlement!`);
-    }
-
+  private async settleForChannel(
+    channel: Channel & { channelPaymentId: string }
+  ) {
     const tokenAddress = channel.getTokenAddress();
     const tokens = tokenAddress ? [tokenAddress] : [];
-    await this.factory.issue(channel.chainId).collect(id, tokens);
+    await this.factory
+      .issue(channel.chainId)
+      .sweep({ id: channel.channelPaymentId, tokens });
+  }
+
+  private async settleForChannels(
+    channels: (Channel & { channelPaymentId: string })[]
+  ) {
+    const batchSize =
+      this.configService.get('SETTLEMENT_BATCH_SIZE') || defaultBatchSize;
+
+    // Process channels in batches
+    for (let i = 0; i < channels.length; i += batchSize) {
+      const batch = channels.slice(i, i + batchSize);
+
+      const chainId = channels[0].chainId;
+      const vault = this.factory.issue(chainId);
+      await vault.batchSweep(
+        batch.map((c) => {
+          const tokenAddress = c.getTokenAddress();
+          const tokens = tokenAddress ? [tokenAddress] : [];
+          return { id: c.channelPaymentId, tokens };
+        }),
+        true
+      );
+    }
+  }
+
+  private async isValidToProcess(id: string) {
+    const { status } = await this.channelService.get(id);
+
+    return status == ChannelPaymentStatus.Received;
+  }
+
+  private async filterForValidChannels(
+    channels: (Channel & { channelPaymentId: string })[]
+  ) {
+    const channelsToProcess = [];
+    for (const channel of channels) {
+      const valid = await this.isValidToProcess(channel.channelPaymentId);
+      if (valid) {
+        channelsToProcess.push(channel);
+      } else {
+        this.logger.warn(
+          `Channel ${channel.id} is not ready for settlement, skip!`
+        );
+      }
+    }
+
+    return channelsToProcess;
+  }
+
+  private normalize(channel: Channel): Channel & { channelPaymentId: string } {
+    return { ...channel, channelPaymentId: encode(channel) };
   }
 }

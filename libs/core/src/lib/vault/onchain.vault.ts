@@ -1,10 +1,7 @@
 import { decode } from '../encoding.js';
 import { getChainConfigOrThrow } from '../config/index.js';
 import { constructContract } from '../evm/provider.js';
-
-const CONTRACT_ABI = [
-  'function computeForwarderAddress(address destination, uint256 salt) external view returns (address)',
-];
+import { ABI } from './contract.js';
 
 export const computeAddressOnChain = async (id: string): Promise<string> => {
   const { chainId, target, salt } = decode(id);
@@ -13,6 +10,6 @@ export const computeAddressOnChain = async (id: string): Promise<string> => {
   return constructContract(
     chainId,
     config.contract,
-    CONTRACT_ABI
+    ABI
   ).computeForwarderAddress(target, salt);
 };
