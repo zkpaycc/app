@@ -186,7 +186,7 @@ describe('WebhookTransactionTask', () => {
           {
             headers: {
               'x-signature':
-                '0x185e819865a73804def4ffe9b4c9b7fd081f0f35ffbc42be7e2f1a13f1608f561e29d1508d3eb2bdaa3701b9953bf6d8db69c66e74edabcf618d632334061c021c',
+                '0xb164fc9a8de8993380f81ba28eabc545494af9b006756e3a3c7d80bdc4b61f566c47770f5b0abdea0d128c4d4514b052235dd4728720e503737f18d53888e1781c',
             },
           }
         );

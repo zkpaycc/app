@@ -3,6 +3,7 @@ import {
   ContractType,
   encode as coreEncode,
   CURRENT_VERSION,
+  VirtualMachine,
 } from '@zkpay/core';
 import { ethers } from 'ethers';
 import { Channel } from '../models';
@@ -12,6 +13,7 @@ export const rawEncode = (
 ): string =>
   coreEncode({
     version: CURRENT_VERSION,
+    vm: VirtualMachine.EVM,
     chainId: contract.chainId,
     type: ContractType.Sweep,
     target: contract.target,
@@ -21,6 +23,7 @@ export const rawEncode = (
 export const encode = (channel: Channel): string =>
   coreEncode({
     version: CURRENT_VERSION,
+    vm: VirtualMachine.EVM,
     chainId: channel.chainId,
     type: ContractType.Sweep,
     target: channel.targetAddress,

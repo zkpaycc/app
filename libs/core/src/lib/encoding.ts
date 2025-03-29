@@ -5,8 +5,13 @@ export enum ContractType {
   Sweep = 1,
 }
 
+export enum VirtualMachine {
+  EVM = 1,
+}
+
 export type Contract = {
   version: number;
+  vm: VirtualMachine;
   chainId: number;
   type: ContractType;
   target: string;
@@ -23,6 +28,14 @@ export const CURRENT_VERSION = 1;
 export const encode = (contract: Contract): string => {
   if (contract.version > MAX_1BYTE_VALUE || contract.version < 0) {
     throw new Error(`Version must be between 0 and ${MAX_1BYTE_VALUE}`);
+  }
+
+  if (
+    contract.vm > MAX_1BYTE_VALUE ||
+    contract.vm < 0 ||
+    !Object.values(VirtualMachine).includes(contract.vm)
+  ) {
+    throw new Error(`Invalid VM: ${contract.vm}`);
   }
 
   if (contract.chainId > MAX_CHAIN_ID || contract.chainId < 0) {
@@ -46,6 +59,7 @@ export const encode = (contract: Contract): string => {
 
   // Prepare components
   const versionArray = new Uint8Array([contract.version]);
+  const vmArray = new Uint8Array([contract.vm]);
   const chainIdArray = new Uint8Array(4);
   new DataView(chainIdArray.buffer).setUint32(0, contract.chainId, false);
   const typeArray = new Uint8Array([contract.type]);
@@ -57,9 +71,10 @@ export const encode = (contract: Contract): string => {
     false
   );
 
-  // Combine in order: version, chainId, type, target, salt
+  // Combine in order: version, vm, chainId, type, target, salt
   const combined = new Uint8Array([
     ...versionArray,
+    ...vmArray,
     ...chainIdArray,
     ...typeArray,
     ...addressArray,
@@ -72,8 +87,8 @@ export const encode = (contract: Contract): string => {
 export const decode = (encoded: string): Contract => {
   const combined = bs58.decode(encoded);
 
-  // Minimum length: version(1) + chainId(4) + type(1) + salt(8) = 14
-  if (combined.length < 14) {
+  // Minimum length: version(1) + vm(1) + chainId(4) + type(1) + salt(8) = 15
+  if (combined.length < 15) {
     throw new Error('Encoded data too short');
   }
 
@@ -85,8 +100,16 @@ export const decode = (encoded: string): Contract => {
 
   // Extract components
   const version = combined[0];
-  const chainId = dataView.getUint32(1, false);
-  const typeValue = combined[5]; // version(1) + chainId(4) = offset 5
+  const vmValue = combined[1]; // version(1) = offset 1
+
+  // Validate vm is a valid VM
+  if (!Object.values(VirtualMachine).includes(vmValue)) {
+    throw new Error(`Invalid VM decoded: ${vmValue}`);
+  }
+  const vm = vmValue as VirtualMachine;
+
+  const chainId = dataView.getUint32(2, false); // version(1) + vm(1) = offset 2
+  const typeValue = combined[6]; // version(1) + vm(1) + chainId(4) = offset 6
 
   // Validate type is a valid ContractType
   if (!Object.values(ContractType).includes(typeValue)) {
@@ -95,7 +118,7 @@ export const decode = (encoded: string): Contract => {
   const type = typeValue as ContractType;
 
   const saltStart = combined.length - SALT_BYTES;
-  const addressArray = combined.slice(6, saltStart); // version(1) + chainId(4) + type(1) = offset 6
+  const addressArray = combined.slice(7, saltStart); // version(1) + vm(1) + chainId(4) + type(1) = offset 7
 
   if (addressArray.length > ADDRESS_MAX_BYTES) {
     throw new Error(`Target address exceeds ${ADDRESS_MAX_BYTES} bytes`);
@@ -108,6 +131,7 @@ export const decode = (encoded: string): Contract => {
 
   return {
     version,
+    vm,
     chainId,
     type,
     target: address,
