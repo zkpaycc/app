@@ -20,11 +20,9 @@
   "dependencies": {
     "bs58": "^6.0.0",
     "ethers": "^6.13.5",
-    "lodash": "^4.17.21",
     "tslib": "^2.3.0"
   },
   "devDependencies": {
-    "@types/lodash": "^4.17.16",
     "jest-mock-extended": "^4.0.0-beta1"
   }
 }
