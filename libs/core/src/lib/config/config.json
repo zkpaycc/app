@@ -10,9 +10,7 @@
         "url": "https://testnet.bscscan.com",
         "type": "etherscan"
       },
-      "contract": "0x14719E81a38A3F38e76C91F510d6Ec415C66788e",
-      "masterFactoryContract": "0x484b4aC5C8C742ebFa05bEA84565A7607afb727a",
-      "masterForwarderContract": "0x992682Bf5EE5bE40cEb20a1EF07825FE4a653F56",
+      "contract": "0xfdac6e773F2A50B26C8E8f8c9D403BFEB8FAe7fB",
       "decimals": 18,
       "erc20Tokens": []
     },
@@ -26,9 +24,7 @@
         "type": "blockscout"
       },
       "currency": "SepoliaETH",
-      "contract": "0xbc638e552b3D948E342847B39144A85eA650f962",
-      "masterFactoryContract": "0x825f7eEF9641A7D7c7C06755ae61a54180dfCcdc",
-      "masterForwarderContract": "0x055B753ddD0085af522DF2d0683857d599543B98",
+      "contract": "0xfdac6e773F2A50B26C8E8f8c9D403BFEB8FAe7fB",
       "decimals": 18,
       "erc20Tokens": []
     }
