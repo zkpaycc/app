@@ -156,7 +156,7 @@ describe('SettlementTask', () => {
         expect(vault.sweep).toHaveBeenCalledTimes(1);
         const tokens = ['0x78'];
         expect(vault.sweep).toHaveBeenCalledWith({
-          id: '2dMoon4cj6agJzha55Xy',
+          id: '8C2cyifAys8AdJndmrpSP',
           tokens,
         });
       });
@@ -181,9 +181,9 @@ describe('SettlementTask', () => {
         expect(vault.batchSweep).toHaveBeenCalledTimes(1);
         expect(vault.batchSweep).toHaveBeenCalledWith(
           [
-            { id: '2dMoon4cj6agJzha55Xv', tokens: ['0x78'] },
-            { id: '2dMoon4cj6agJzha55Xx', tokens: ['0x78'] },
-            { id: '2dMoon4cj6agJzha55Xy', tokens: ['0x78'] },
+            { id: '8C2cyifAys8AdJndmrpSL', tokens: ['0x78'] },
+            { id: '8C2cyifAys8AdJndmrpSN', tokens: ['0x78'] },
+            { id: '8C2cyifAys8AdJndmrpSP', tokens: ['0x78'] },
           ],
           true
         );
@@ -213,13 +213,13 @@ describe('SettlementTask', () => {
         expect(vault.batchSweep).toHaveBeenCalledTimes(2);
         expect(vault.batchSweep).toHaveBeenCalledWith(
           [
-            { id: '2dMoon4cj6agJzha55Xv', tokens: ['0x78'] },
-            { id: '2dMoon4cj6agJzha55Xx', tokens: ['0x78'] },
+            { id: '8C2cyifAys8AdJndmrpSL', tokens: ['0x78'] },
+            { id: '8C2cyifAys8AdJndmrpSN', tokens: ['0x78'] },
           ],
           true
         );
         expect(vault.batchSweep).toHaveBeenCalledWith(
-          [{ id: '2dMoon4cj6agJzha55Xy', tokens: ['0x78'] }],
+          [{ id: '8C2cyifAys8AdJndmrpSP', tokens: ['0x78'] }],
           true
         );
       });
