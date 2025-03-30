@@ -9,7 +9,7 @@ import { ethers } from 'ethers';
 import { Channel } from '../models';
 
 export const rawEncode = (
-  contract: Omit<Contract, 'version' | 'type'>
+  contract: Omit<Contract, 'version' | 'vm' | 'type'>
 ): string =>
   coreEncode({
     version: CURRENT_VERSION,
