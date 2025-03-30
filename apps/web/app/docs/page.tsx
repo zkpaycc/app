@@ -3,13 +3,13 @@ import DocContent from '@/components/docs/doc-content';
 
 export const metadata: Metadata = {
   title: 'zkpay - Developer Documentation',
-  description: 'Technical documentation for integrating with zkpay\'s decentralized cryptocurrency payment infrastructure using our API endpoints or TypeScript SDK.',
+  description: 'Integrate zkpay’s decentralized cryptocurrency payment infrastructure using our API or TypeScript SDK—no accounts or API keys required.',
 };
 
 export default function Documentation() {
   return (
-    <main className="bg-white">
-      {/* Hero section */}
+    <main className="bg-gray-50">
+      {/* Hero Section */}
       <div className="bg-gradient-to-r from-indigo-700 via-blue-700 to-indigo-800">
         <div className="max-w-7xl mx-auto px-4 py-24 sm:px-6 lg:px-8">
           <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
@@ -20,7 +20,6 @@ export default function Documentation() {
           </p>
         </div>
       </div>
-
       <DocContent />
     </main>
   );

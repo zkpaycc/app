@@ -11,7 +11,7 @@ const steps = [
 npm install @zkpay/sdk
 
 // Import in your application
-import { Merchant } from '@zkpay/sdk';`
+import { Merchant, chains } from "@zkpay/sdk";`
   },
   {
     number: 2,
@@ -19,9 +19,9 @@ import { Merchant } from '@zkpay/sdk';`
     description: "Set payment parameters, and customize the checkout experience to match your business needs.",
     code: `// Configure payment options
 const merchant = new Merchant({
-  merchantAddress: '0x1234...',
-  confirmations: 2,
-  redirectUrl: 'http://your-store.com/thank-you'
+  merchantAddress: "0xYourMerchantAddress",
+  redirectUrl: "https://yourdomain.com/webhook",
+  webhookUrl: "https://yourdomain.com/order/ZKPAY-ID-PLACEHOLDER/success",
 });`
   },
   {
@@ -30,12 +30,12 @@ const merchant = new Merchant({
     description: "Generate payment requests and receive funds directly to your wallet. Monitor transactions in real-time without any intermediary controlling your funds.",
     code: `// Create a payment request
 const payment = await merchant.createPayment({
-  amount: '250.00',
-  currency: 'USDT',
+  chain: chains.sepolia,
+  currency: "USDT",
+  amount: "250.00",
   metadata: {
-    orderId: 'ORDER-123',
-    customer: 'customer@example.com'
-  }
+    referenceId: "ORDER#1233456",
+  },
 });
 // Funds go directly to your wallet`
   }
