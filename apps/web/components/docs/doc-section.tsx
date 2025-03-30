@@ -1,4 +1,4 @@
-'use client'
+'use client';
 
 import { useState } from 'react';
 import { Tab } from '@headlessui/react';
@@ -26,23 +26,21 @@ export default function DocSection({ activeSection }: DocSectionProps) {
   if (activeSection === 'initialization') {
     return (
       <>
-        <h2 className="text-3xl font-bold text-gray-900">Initialization & Setup</h2>
-        <p>
-          To get started with zkpay, you will need to create a payment channel that defines the transaction parameters.
-          No account creation or API keys are required—simply specify your merchant address and payment details.
+        <h2 className="text-3xl font-semibold text-gray-900">Initialization & Setup</h2>
+        <p className="mt-2">
+          Create a payment channel to accept cryptocurrency payments with zkpay. No account or API keys are needed—just provide your merchant address and payment details.
         </p>
-
-        <div className="mt-8">
+        <p className="mt-2 text-sm text-gray-500">
+          Note: The API expects amounts in the smallest unit (e.g., wei or token decimals), while the SDK uses human-readable values (e.g., "100.00" USDC).
+        </p>
+        <div className="mt-6 transition-opacity duration-300">
           <Tab.Group>
-            <Tab.List className="flex space-x-1 rounded-xl bg-indigo-50 p-1">
+            <Tab.List className="flex space-x-2 bg-gray-100 p-1 rounded-lg">
               <Tab
                 className={({ selected }) =>
                   classNames(
-                    'w-full rounded-lg py-2.5 text-sm font-medium leading-5',
-                    'ring-white ring-opacity-60 ring-offset-2 ring-offset-indigo-400 focus:outline-none',
-                    selected
-                      ? 'bg-white shadow text-indigo-700'
-                      : 'text-gray-600 hover:bg-white/[0.12] hover:text-indigo-600'
+                    'w-full py-2 text-sm font-medium rounded-md transition-colors duration-200',
+                    selected ? 'bg-white text-indigo-700 shadow' : 'text-gray-600 hover:bg-gray-200'
                   )
                 }
               >
@@ -51,74 +49,63 @@ export default function DocSection({ activeSection }: DocSectionProps) {
               <Tab
                 className={({ selected }) =>
                   classNames(
-                    'w-full rounded-lg py-2.5 text-sm font-medium leading-5',
-                    'ring-white ring-opacity-60 ring-offset-2 ring-offset-indigo-400 focus:outline-none',
-                    selected
-                      ? 'bg-white shadow text-indigo-700'
-                      : 'text-gray-600 hover:bg-white/[0.12] hover:text-indigo-600'
+                    'w-full py-2 text-sm font-medium rounded-md transition-colors duration-200',
+                    selected ? 'bg-white text-indigo-700 shadow' : 'text-gray-600 hover:bg-gray-200'
                   )
                 }
               >
                 TypeScript
               </Tab>
             </Tab.List>
-            <Tab.Panels className="mt-2 relative">
-              <Tab.Panel className="rounded-xl bg-gray-900 p-3">
-                <div className="absolute top-4 right-4 z-10">
-                  <button
-                    onClick={() => copyToClipboard(codeExamples.initialization.curl, 'initialization-curl')}
-                    className="text-gray-400 hover:text-white p-1"
-                    aria-label="Copy to clipboard"
-                  >
-                    {copied === 'initialization-curl' ? (
-                      <CheckIcon className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <ClipboardIcon className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
+            <Tab.Panels className="mt-4 relative">
+              <Tab.Panel className="bg-gray-900 p-4 rounded-lg">
+                <button
+                  onClick={() => copyToClipboard(codeExamples.initialization.curl, 'init-curl')}
+                  className="absolute top-4 right-4 text-gray-400 hover:text-white transition-transform duration-200"
+                >
+                  {copied === 'init-curl' ? (
+                    <CheckIcon className="h-5 w-5 text-green-500" />
+                  ) : (
+                    <ClipboardIcon className="h-5 w-5" />
+                  )}
+                </button>
                 <CodeBlock
                   text={codeExamples.initialization.curl}
                   language="bash"
                   showLineNumbers={false}
                   theme={atomOneDark}
+                  customStyle={{ maxWidth: '100%', overflowX: 'auto' }}
                 />
               </Tab.Panel>
-              <Tab.Panel className="rounded-xl bg-gray-900 p-3">
-                <div className="absolute top-4 right-4 z-10">
-                  <button
-                    onClick={() => copyToClipboard(codeExamples.initialization.typescript, 'initialization-ts')}
-                    className="text-gray-400 hover:text-white p-1"
-                    aria-label="Copy to clipboard"
-                  >
-                    {copied === 'initialization-ts' ? (
-                      <CheckIcon className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <ClipboardIcon className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
+              <Tab.Panel className="bg-gray-900 p-4 rounded-lg">
+                <button
+                  onClick={() => copyToClipboard(codeExamples.initialization.typescript, 'init-ts')}
+                  className="absolute top-4 right-4 text-gray-400 hover:text-white transition-transform duration-200"
+                >
+                  {copied === 'init-ts' ? (
+                    <CheckIcon className="h-5 w-5 text-green-500" />
+                  ) : (
+                    <ClipboardIcon className="h-5 w-5" />
+                  )}
+                </button>
                 <CodeBlock
                   text={codeExamples.initialization.typescript}
                   language="typescript"
                   showLineNumbers={false}
                   theme={atomOneDark}
+                  customStyle={{ maxWidth: '100%', overflowX: 'auto' }}
                 />
               </Tab.Panel>
             </Tab.Panels>
           </Tab.Group>
         </div>
-
-        <h3 className="text-xl font-semibold text-gray-900 mt-8">Response</h3>
-        <p>
-          After creating a payment channel, you will receive a response containing the id and payment URL:
-        </p>
-
-        <div className="bg-gray-900 rounded-xl p-3 mt-4">
+        <h3 className="text-xl font-medium text-gray-900 mt-6">Response</h3>
+        <p className="mt-2">You’ll receive a channel ID and URL to share with customers:</p>
+        <div className="mt-4 bg-gray-900 p-4 rounded-lg max-w-full overflow-x-auto">
           <CodeBlock
             text={`{
-  "id": "11145hV4uG2macsFfi4y5Yi98Zqo6inEmoX9ZiHnHg",
-  "url": "https://zkpay.cc/payments/11145hV4uG2macsFfi4y5Yi98Zqo6inEmoX9ZiHnHg",
+  "id": "6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y",
+  "url": "https://zkpay.cc/payments/6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y",
 }`}
             language="json"
             showLineNumbers={false}
@@ -132,22 +119,18 @@ export default function DocSection({ activeSection }: DocSectionProps) {
   if (activeSection === 'checkStatus') {
     return (
       <>
-        <h2 className="text-3xl font-bold text-gray-900">Checking Payment Status</h2>
-        <p>
-          You can query the status of a payment channel at any time to determine if it has been completed or still pending. This allows you to update your application's state accordingly.
+        <h2 className="text-3xl font-semibold text-gray-900">Checking Payment Status</h2>
+        <p className="mt-2">
+          Query a payment channel’s status to track its progress—whether it’s still active, partially paid, or fully received.
         </p>
-
-        <div className="mt-8">
+        <div className="mt-6 transition-opacity duration-300">
           <Tab.Group>
-            <Tab.List className="flex space-x-1 rounded-xl bg-indigo-50 p-1">
+            <Tab.List className="flex space-x-2 bg-gray-100 p-1 rounded-lg">
               <Tab
                 className={({ selected }) =>
                   classNames(
-                    'w-full rounded-lg py-2.5 text-sm font-medium leading-5',
-                    'ring-white ring-opacity-60 ring-offset-2 ring-offset-indigo-400 focus:outline-none',
-                    selected
-                      ? 'bg-white shadow text-indigo-700'
-                      : 'text-gray-600 hover:bg-white/[0.12] hover:text-indigo-600'
+                    'w-full py-2 text-sm font-medium rounded-md transition-colors duration-200',
+                    selected ? 'bg-white text-indigo-700 shadow' : 'text-gray-600 hover:bg-gray-200'
                   )
                 }
               >
@@ -156,102 +139,81 @@ export default function DocSection({ activeSection }: DocSectionProps) {
               <Tab
                 className={({ selected }) =>
                   classNames(
-                    'w-full rounded-lg py-2.5 text-sm font-medium leading-5',
-                    'ring-white ring-opacity-60 ring-offset-2 ring-offset-indigo-400 focus:outline-none',
-                    selected
-                      ? 'bg-white shadow text-indigo-700'
-                      : 'text-gray-600 hover:bg-white/[0.12] hover:text-indigo-600'
+                    'w-full py-2 text-sm font-medium rounded-md transition-colors duration-200',
+                    selected ? 'bg-white text-indigo-700 shadow' : 'text-gray-600 hover:bg-gray-200'
                   )
                 }
               >
                 TypeScript
               </Tab>
             </Tab.List>
-            <Tab.Panels className="mt-2 relative">
-              <Tab.Panel className="rounded-xl bg-gray-900 p-3">
-                <div className="absolute top-4 right-4 z-10">
-                  <button
-                    onClick={() => copyToClipboard(codeExamples.checkStatus.curl, 'status-curl')}
-                    className="text-gray-400 hover:text-white p-1"
-                    aria-label="Copy to clipboard"
-                  >
-                    {copied === 'status-curl' ? (
-                      <CheckIcon className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <ClipboardIcon className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
+            <Tab.Panels className="mt-4 relative">
+              <Tab.Panel className="bg-gray-900 p-4 rounded-lg">
+                <button
+                  onClick={() => copyToClipboard(codeExamples.checkStatus.curl, 'status-curl')}
+                  className="absolute top-4 right-4 text-gray-400 hover:text-white transition-transform duration-200"
+                >
+                  {copied === 'status-curl' ? (
+                    <CheckIcon className="h-5 w-5 text-green-500" />
+                  ) : (
+                    <ClipboardIcon className="h-5 w-5" />
+                  )}
+                </button>
                 <CodeBlock
                   text={codeExamples.checkStatus.curl}
                   language="bash"
                   showLineNumbers={false}
                   theme={atomOneDark}
+                  customStyle={{ maxWidth: '100%', overflowX: 'auto' }}
                 />
               </Tab.Panel>
-              <Tab.Panel className="rounded-xl bg-gray-900 p-3">
-                <div className="absolute top-4 right-4 z-10">
-                  <button
-                    onClick={() => copyToClipboard(codeExamples.checkStatus.typescript, 'status-ts')}
-                    className="text-gray-400 hover:text-white p-1"
-                    aria-label="Copy to clipboard"
-                  >
-                    {copied === 'status-ts' ? (
-                      <CheckIcon className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <ClipboardIcon className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
+              <Tab.Panel className="bg-gray-900 p-4 rounded-lg">
+                <button
+                  onClick={() => copyToClipboard(codeExamples.checkStatus.typescript, 'status-ts')}
+                  className="absolute top-4 right-4 text-gray-400 hover:text-white transition-transform duration-200"
+                >
+                  {copied === 'status-ts' ? (
+                    <CheckIcon className="h-5 w-5 text-green-500" />
+                  ) : (
+                    <ClipboardIcon className="h-5 w-5" />
+                  )}
+                </button>
                 <CodeBlock
                   text={codeExamples.checkStatus.typescript}
                   language="typescript"
                   showLineNumbers={false}
                   theme={atomOneDark}
+                  customStyle={{ maxWidth: '100%', overflowX: 'auto' }}
                 />
               </Tab.Panel>
             </Tab.Panels>
           </Tab.Group>
         </div>
-
-        <h3 className="text-xl font-semibold text-gray-900 mt-8">Response</h3>
-        <p>
-          The status endpoint returns the current state of the payment channel:
-        </p>
-
-        <div className="bg-gray-900 rounded-xl p-3 mt-4">
+        <h3 className="text-xl font-medium text-gray-900 mt-6">Response</h3>
+        <p className="mt-2">The status endpoint returns the current state of the payment channel:</p>
+        <div className="mt-4 bg-gray-900 p-4 rounded-lg max-w-full overflow-x-auto">
           <CodeBlock
             text={`{
-    "id": "11145hV4uG2macsFfi4y5Yi98Zqo6inEmoX9ZiHnHg",
-    "chainId": 1,
-    "targetAddress": "0x2b8e0c111c4d661b1a1f7614016f969df80bc945",
-    "amount": "1000000",
-    "referenceId": "ORDER#123456",
-    "customerEmail": "customer@example.com",
-    "transactions": []
+  "id": "6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y",
+  "chainId": 11155111,
+  "targetAddress": "0xd10A6AE6eBa017FAb5b29fA7f895a61Da64A8f00",
+  "amount": "100000000000000",
+  "status": "active",
+  "referenceId": "ORDER#123456",
+  "transactions": []
 }`}
             language="json"
             showLineNumbers={false}
             theme={atomOneDark}
           />
         </div>
-
-        <div className="bg-blue-50 border-l-4 border-blue-500 p-4 mt-8">
-          <div className="flex">
-            <div className="ml-3">
-              <h3 className="text-sm font-medium text-blue-800">Note</h3>
-              <div className="text-sm text-blue-700">
-                <p>
-                  Payment status can be one of the following:
-                </p>
-                <ul className="list-disc list-inside mt-2">
-                  <li><strong>pending</strong>: The payment channel is active but not yet completed</li>
-                  <li><strong>partial</strong>: The payment channel received a partial amount that does not fully cover the initial requested amount</li>
-                  <li><strong>completed</strong>: The payment has been successfully processed</li>
-                </ul>
-              </div>
-            </div>
-          </div>
+        <div className="mt-6 p-4 bg-blue-50 border-l-4 border-blue-500 rounded-r-lg">
+          <h3 className="text-sm font-medium text-blue-800">Payment Statuses</h3>
+          <ul className="mt-2 text-sm text-blue-700 list-disc list-inside">
+            <li><strong>active</strong>: Waiting for payment.</li>
+            <li><strong>partial</strong>: Partially paid but not yet fully covered.</li>
+            <li><strong>received</strong>: Fully paid and completed.</li>
+          </ul>
         </div>
       </>
     );
@@ -260,40 +222,84 @@ export default function DocSection({ activeSection }: DocSectionProps) {
   if (activeSection === 'webhook') {
     return (
       <>
-        <h2 className="text-3xl font-bold text-gray-900">Webhook Integration</h2>
-        <p>
-          Webhooks allow your application to receive real-time notifications about payment events.
-          This is more efficient than polling the status endpoint and ensures you don't miss any updates.
+        <h2 className="text-3xl font-semibold text-gray-900">Webhook Integration</h2>
+        <p className="mt-2">
+          Receive real-time updates about payment events through webhooks—more efficient than polling the status endpoint.
         </p>
 
-        <div className="mt-8">
-          <div className="absolute top-4 right-4 z-10">
-            <button
-              onClick={() => copyToClipboard(codeExamples.webhook.typescript, 'webhook-ts')}
-              className="text-gray-400 hover:text-white p-1"
-              aria-label="Copy to clipboard"
-            >
-              {copied === 'webhook-ts' ? (
-                <CheckIcon className="h-5 w-5 text-green-500" />
-              ) : (
-                <ClipboardIcon className="h-5 w-5" />
-              )}
-            </button>
-          </div>
+        <h3 className="text-xl font-medium text-gray-900 mt-6">Using TypeScript SDK</h3>
+        <p className="mt-2">
+          If you’re using the zkpay TypeScript SDK, signature verification is built-in:
+        </p>
+        <div className="mt-4 bg-gray-900 p-4 rounded-lg relative">
+          <button
+            onClick={() => copyToClipboard(codeExamples.webhook.typescript, 'webhook-ts')}
+            className="absolute top-4 right-4 text-gray-400 hover:text-white transition-transform duration-200"
+          >
+            {copied === 'webhook-ts' ? (
+              <CheckIcon className="h-5 w-5 text-green-500" />
+            ) : (
+              <ClipboardIcon className="h-5 w-5" />
+            )}
+          </button>
           <CodeBlock
             text={codeExamples.webhook.typescript}
             language="typescript"
             showLineNumbers={false}
             theme={atomOneDark}
+            customStyle={{ maxWidth: '100%', overflowX: 'auto' }}
           />
         </div>
 
-        <h3 className="text-xl font-semibold text-gray-900 mt-8">Webhook Event Types</h3>
-        <p>
-          zkpay can send the following event types to your webhook endpoint:
+        <h3 className="text-xl font-medium text-gray-900 mt-6">Manual Verification (Other Platforms)</h3>
+        <p className="mt-2">
+          For platforms without the SDK, verify the webhook signature by checking the message signed by the operator address:
         </p>
+        <div className="mt-4 p-4 bg-blue-50 border-l-4 border-blue-500 rounded-r-lg">
+          <h3 className="text-sm font-medium text-blue-800">Note</h3>
+          <p className="mt-2 text-sm text-blue-700">
+            Any Ethereum-compatible library (e.g., <code className="bg-blue-100 px-1 rounded">ethers.js</code>, <code className="bg-blue-100 px-1 rounded">viem</code>, <code className="bg-blue-100 px-1 rounded">web3j</code>) can verify this signature using its standard message verification method. Use that if available.
+          </p>
+        </div>
+        <ol className="mt-2 list-decimal list-inside text-gray-700">
+          <li>
+            Fetch the operator address from <code className="bg-gray-100 px-1 rounded">https://api.zkpay.cc/</code>. Example response:
+            <div className="mt-2 bg-gray-900 p-4 rounded-lg max-w-full overflow-x-auto">
+              <CodeBlock
+                text={`{"version":"0.1.1-c1c12a5a","operator":"0xd10A6AE6eBa017FAb5b29fA7f895a61Da64A8f00"}`}
+                language="json"
+                showLineNumbers={false}
+                theme={atomOneDark}
+              />
+            </div>
+          </li>
+          <li>
+            Verify the signature. Following is an example in Python with <code className="bg-gray-100 px-1 rounded">eth_account</code>:
+            <div className="mt-2 bg-gray-900 p-4 rounded-lg relative">
+              <button
+                onClick={() => copyToClipboard(codeExamples.webhook.manual, 'webhook-manual')}
+                className="absolute top-4 right-4 text-gray-400 hover:text-white transition-transform duration-200"
+              >
+                {copied === 'webhook-manual' ? (
+                  <CheckIcon className="h-5 w-5 text-green-500" />
+                ) : (
+                  <ClipboardIcon className="h-5 w-5" />
+                )}
+              </button>
+              <CodeBlock
+                text={codeExamples.webhook.manual}
+                language="python"
+                showLineNumbers={false}
+                theme={atomOneDark}
+                customStyle={{ maxWidth: '100%', overflowX: 'auto' }}
+              />
+            </div>
+          </li>
+        </ol>
 
-        <div className="mt-4 overflow-hidden shadow ring-1 ring-black ring-opacity-5 sm:rounded-lg">
+        <h3 className="text-xl font-medium text-gray-900 mt-6">Webhook Event Types</h3>
+        <p className="mt-2">zkpay sends the following events to your webhook endpoint:</p>
+        <div className="mt-4 overflow-hidden shadow ring-1 ring-black ring-opacity-5 rounded-lg">
           <table className="min-w-full divide-y divide-gray-300">
             <thead className="bg-gray-50">
               <tr>
@@ -304,32 +310,28 @@ export default function DocSection({ activeSection }: DocSectionProps) {
             <tbody className="divide-y divide-gray-200 bg-white">
               <tr>
                 <td className="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-6">partial</td>
-                <td className="px-3 py-4 text-sm text-gray-500">Fired when there is a new incomming transaction but not fully covered your requested amount</td>
+                <td className="px-3 py-4 text-sm text-gray-500">A partial payment has been received.</td>
               </tr>
               <tr>
-                <td className="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-6">completed</td>
-                <td className="px-3 py-4 text-sm text-gray-500">Fired when a payment is successfully completed</td>
+                <td className="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-6">received</td>
+                <td className="px-3 py-4 text-sm text-gray-500">The full payment has been received.</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 mt-8">
-          <div className="flex">
-            <div className="ml-3">
-              <h3 className="text-sm font-medium text-yellow-800">Important Security Note</h3>
-              <div className="text-sm text-yellow-700">
-                <p>
-                  Always verify webhook signatures to confirm that requests are originating from zkpay. The signature can be found in the
-                  <code className="font-mono bg-yellow-100 px-1 rounded">zkpay-signature</code> header of each webhook request.
-                </p>
-                <br />
-                <p>
-                  For added security, we recommend not solely trusting our content. The payment address is a genuine on-chain address, which can be publicly verified using any blockchain explorer's APIs.
-                </p>
-              </div>
-            </div>
-          </div>
+        <div className="mt-6 p-4 bg-yellow-50 border-l-4 border-yellow-400 rounded-r-lg">
+          <h3 className="text-sm font-medium text-yellow-800">Security Note</h3>
+          <p className="mt-2 text-sm text-yellow-700">
+            Verify webhook signatures using the <code className="bg-yellow-100 px-1 rounded">x-signature</code> header to ensure authenticity. For added trust, verify payments on-chain using a blockchain explorer.
+          </p>
+        </div>
+
+        <div className="mt-6 p-4 bg-yellow-50 border-l-4 border-yellow-400 rounded-r-lg">
+          <h3 className="text-sm font-medium text-yellow-800">Integration Note</h3>
+          <p className="mt-2 text-sm text-yellow-700">
+            System might send multiple webhook requests for a single payment channel event, handle duplication carefully
+          </p>
         </div>
       </>
     );

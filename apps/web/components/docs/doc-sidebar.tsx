@@ -1,4 +1,4 @@
-'use client'
+'use client';
 
 function classNames(...classes: string[]) {
   return classes.filter(Boolean).join(' ');
@@ -19,7 +19,7 @@ export default function DocSidebar({ activeSection, setActiveSection }: DocSideb
           activeSection === 'initialization'
             ? 'bg-indigo-50 text-indigo-700 border-l-4 border-indigo-500'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50',
-          'group w-full flex items-center pl-3 pr-2 py-2 font-medium rounded-r-md'
+          'group w-full flex items-center pl-3 pr-2 py-2 font-medium rounded-r-md transition-colors duration-200'
         )}
       >
         Initialization & Setup
@@ -30,7 +30,7 @@ export default function DocSidebar({ activeSection, setActiveSection }: DocSideb
           activeSection === 'checkStatus'
             ? 'bg-indigo-50 text-indigo-700 border-l-4 border-indigo-500'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50',
-          'group w-full flex items-center pl-3 pr-2 py-2 font-medium rounded-r-md'
+          'group w-full flex items-center pl-3 pr-2 py-2 font-medium rounded-r-md transition-colors duration-200'
         )}
       >
         Checking Payment Status
@@ -41,7 +41,7 @@ export default function DocSidebar({ activeSection, setActiveSection }: DocSideb
           activeSection === 'webhook'
             ? 'bg-indigo-50 text-indigo-700 border-l-4 border-indigo-500'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50',
-          'group w-full flex items-center pl-3 pr-2 py-2 font-medium rounded-r-md'
+          'group w-full flex items-center pl-3 pr-2 py-2 font-medium rounded-r-md transition-colors duration-200'
         )}
       >
         Webhook Integration
@@ -52,15 +52,23 @@ export default function DocSidebar({ activeSection, setActiveSection }: DocSideb
         href="https://github.com/zkpaycc"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-gray-600 hover:text-gray-900 hover:bg-gray-50 group flex items-center pl-3 pr-2 py-2 font-medium rounded-md"
+        className="text-gray-600 hover:text-gray-900 hover:bg-gray-50 group flex items-center pl-3 pr-2 py-2 font-medium rounded-md transition-colors duration-200"
       >
         GitHub Repository
       </a>
       <a
         href="/faq"
-        className="text-gray-600 hover:text-gray-900 hover:bg-gray-50 group flex items-center pl-3 pr-2 py-2 font-medium rounded-md"
+        className="text-gray-600 hover:text-gray-900 hover:bg-gray-50 group flex items-center pl-3 pr-2 py-2 font-medium rounded-md transition-colors duration-200"
       >
         FAQ
+      </a>
+      <a
+        href="https://api.zkpay.cc/docs"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-gray-600 hover:text-gray-900 hover:bg-gray-50 group flex items-center pl-3 pr-2 py-2 font-medium rounded-md transition-colors duration-200"
+      >
+        API Reference
       </a>
     </nav>
   );

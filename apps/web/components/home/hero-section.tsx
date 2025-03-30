@@ -3,18 +3,14 @@ import Button from '../ui/button';
 import CodeBlock from './code-block';
 
 const HERO_CODE_EXAMPLE = `// Simple payment integration example
-import { createPayment } from '@zkpay/sdk';
-
-const payment = await createPayment({
-  amount: '100',
-  currency: 'USDC',
-  recipient: '0x3F...',
+const payment = await merchant.createPayment({
+  chain: chains.mainnet,
+  currency: "ETH",
+  amount: "0.01",
   metadata: {
-    orderId: 'ORDER-123',
-    customer: 'customer@example.com'
-  }
+    referenceId: "ORDER#1233456",
+  },
 });
-
 // No accounts. No custody. Just code.`;
 
 export default function HeroSection() {

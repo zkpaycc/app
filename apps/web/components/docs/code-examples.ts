@@ -1,75 +1,109 @@
 export const codeExamples = {
   initialization: {
-    curl: `curl -X POST https://api.zkpay.cc/v1/channels \\
+    curl: `curl -X POST https://api.zkpay.cc/v1/public/channels \\
   -H "Content-Type: application/json" \\
   -d '{
-    "chainId": 1,
-    "targetAddress": "0x2b8E0c111c4D661b1A1F7614016f969df80Bc945",
-    "amount": "100000000",
-    "tokenAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-    "redirectUrl": "http://your-store.com/thank-you",
-    "referenceId": "ORDER#123456",
+    "chainId": 11155111,
+    "targetAddress": "0xYourMerchantAddress",
+    "amount": "100000000000000",
     "metadata": {
-      "customerEmail": "customer@example.com"
+      "referenceId": "ORDER#1233456"
     }
   }'`,
-    typescript: `import { zkpay } from '@zkpay/sdk';
+    typescript: `import { Merchant, chains } from "@zkpay/sdk";
 
-// Initialize the SDK with your merchant address
-const merchant = new zkpay.Merchant({
-  merchantAddress: '0x2b8E0c111c4D661b1A1F7614016f969df80Bc945',
-  confirmations: 2,
-  redirectUrl: 'http://your-store.com/thank-you',
-  webhookUrl: 'http://your-store.com/payment/webhook'
+const merchant = new Merchant({
+  merchantAddress: "0xYourMerchantAddress",
+  redirectUrl: "https://yourdomain.com/webhook",
+  webhookUrl: "https://yourdomain.com/order/ZKPAY-ID-PLACEHOLDER/success",
 });
 
-// Create a new payment channel
-const channel = await merchant.createChannel({
-  chainId: 1,
-  amount: '100.00', // the SDK already wrap the value and calculate smallest unit amount internally for you
-  currency: 'USDC',
-  referenceId: 'ORDER#123456',
+const payment = await merchant.createPayment({
+  chain: chains.sepolia,
+  currency: "ETH",
+  amount: "0.0001",
   metadata: {
-    customerEmail: 'customer@example.com'
-  }
+    referenceId: "ORDER#1233456",
+  },
 });
 
-console.log(\`Payment channel created: \${channel.id}\`);`,
+console.log("Payment channel URL:", payment.url);`,
   },
   checkStatus: {
-    curl: `curl -X GET https://api.zkpay.cc/v1/channel/11145hV4uG2macsFfi4y5Yi98Zqo6inEmoX9ZiHnHg \\
+    curl: `curl -X GET https://api.zkpay.cc/v1/public/channels/6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y \\
   -H "Content-Type: application/json"`,
-    typescript: `// Check payment status
-const channel = await zkpay.getChannel('11145hV4uG2macsFfi4y5Yi98Zqo6inEmoX9ZiHnHg');
+    typescript: `
+const channel = await merchant.getPayment('6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y');
 
 if (channel.status === 'received') {
-  console.log('Payment received!');
+  console.log('Payment fully received!');
   console.log(\`Transaction hash: \${channel.transactionHash}\`);
 } else if (channel.status === 'partial') {
-  console.log('Payment is partially received...');
+  console.log('Payment partially received...');
 } else {
-  console.log(\`Payment is pending: \${channel.status}\`);
+  console.log('Payment still active, awaiting funds...');
 }`,
   },
   webhook: {
-    typescript: `// In your webhook handler (Express.js example):
-app.post('/payment/webhook', express.json(), (req, res) => {
-  const signature = req.headers['zkpay-signature'];
-  
+    typescript: `import { verifySignature } from '@zkpay/sdk';
+import express from 'express';
+
+const app = express();
+app.use(express.json());
+
+app.post('/payment/webhook', async (req, res) => {
+  const signature = req.headers['x-signature'];
+  const payload = req.body;
+
   // Verify webhook signature
-  if (zkpay.verifyWebhookSignature(req.body, signature, 'whsec_your_webhook_secret')) {
-    const event = req.body;
-    
-    if (event.type === 'completed') {
-      // Handle successful payment
-      const { id, transactionHash, amount } = event.data;
-      console.log(\`Payment \${id} completed: \${amount}\`);
-    }
-    
-    res.status(200).send('Webhook received');
-  } else {
-    res.status(400).send('Invalid signature');
+  const isValid = await verifySignature(payload, signature);
+  if (!isValid) {
+    return res.status(400).send('Invalid signature');
   }
-});`,
+
+  const event = payload;
+  if (event.type === 'received') {
+    console.log(\`Payment \${event.data.id} fully received: \${event.data.amount}\`);
+  } else if (event.type === 'partial') {
+    console.log(\`Partial payment for \${event.data.id}: \${event.data.amount}\`);
+  }
+
+  res.status(200).send('Webhook received');
+});
+
+app.listen(3000, () => console.log('Webhook server running on port 3000'));`,
+    manual: `from eth_account import Account
+import requests
+from flask import Flask, request, Response
+
+app = Flask(__name__)
+
+@app.route('/webhook', methods=['POST'])
+def verify_webhook():
+    signature = request.headers.get('x-signature')
+    payload = request.get_json()
+
+    # Step 1: Fetch operator address
+    response = requests.get('https://api.zkpay.cc/')
+    operator = response.json()['operator']  # e.g., "0xd10A6AE6eBa017FAb5b29fA7f895a61Da64A8f00"
+
+    # Step 2: Verify signature
+    message = f"\\x19Ethereum Signed Message:\\n{len(str(payload))}{str(payload)}"
+    recovered_address = Account.recover_message(message, signature=signature)
+
+    if recovered_address.lower() == operator.lower():
+        print("Signature verified!")
+        event = payload
+        if event['type'] == 'received':
+            print(f"Payment {event['data']['id']} fully received: {event['data']['amount']}")
+        elif event['type'] == 'partial':
+            print(f"Partial payment for {event['data']['id']}: {event['data']['amount']}")
+        return Response("Webhook received", status=200)
+    else:
+        print("Invalid signature")
+        return Response("Invalid signature", status=400)
+
+if __name__ == '__main__':
+    app.run(port=3000, debug=True)`,
   },
 };
