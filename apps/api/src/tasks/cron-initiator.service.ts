@@ -45,7 +45,7 @@ export class CronInitiatorService implements OnApplicationBootstrap {
       await this.latestBlockProcessor.upsertJobScheduler(
         `cron-${chain.chainId}-process-latest-block`,
         {
-          pattern: '*/1 * * * *',
+          every: 10_000, // 10s
         },
         {
           data: { chainId: chain.chainId },
@@ -63,7 +63,7 @@ export class CronInitiatorService implements OnApplicationBootstrap {
     await this.settlementQueue.upsertJobScheduler(
       `auto-settlement-cron`,
       {
-        pattern: '*/1 * * * *',
+        every: 60_000, // 60s
       },
       {
         opts: settlementJobOptions,

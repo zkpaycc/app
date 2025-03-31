@@ -44,7 +44,7 @@ export class BlockProcessorService {
         return;
       }
 
-      await this.persistTransactions(manager, data, transactions);
+      await this.processTransactions(manager, data, transactions);
 
       await manager.update(
         Block,
@@ -106,7 +106,7 @@ export class BlockProcessorService {
     });
   }
 
-  private async persistTransactions(
+  private async processTransactions(
     manager: EntityManager,
     data: { chainId: number; block: number },
     transactions: Transaction[]
@@ -134,24 +134,44 @@ export class BlockProcessorService {
       } to ${JSON.stringify(addresses)}`
     );
 
-    const inTransactions = transactions
-      .filter((t) => t.from != t.to && addresses.includes(t.to.toLowerCase()))
-      .map((t) =>
+    const recordedTransactions = await this.persistTransactions(
+      manager,
+      matchingChannels,
+      transactions
+    );
+    await this.onNewTransactions(recordedTransactions);
+  }
+
+  private persistTransactions(
+    manager: EntityManager,
+    matchingChannels: Channel[],
+    transactions: Transaction[]
+  ): Promise<BlockchainTransaction[]> {
+    const results: BlockchainTransaction[] = [];
+    for (const transaction of transactions) {
+      if (transaction.from == transaction.to) continue;
+
+      const channel = matchingChannels.find(
+        (c) => c.contractAddress.toLowerCase() === transaction.to.toLowerCase()
+      );
+      if (!channel) continue;
+
+      results.push(
         manager.create(BlockchainTransaction, {
-          chainId: data.chainId,
-          blockNumber: t.block,
-          hash: t.hash,
-          from: t.from,
-          to: t.to,
-          amount: t.amount,
-          tokenContractAddress: t.token.address,
-          type: t.token.category,
-          timestamp: t.timestamp,
+          chainId: channel.chainId,
+          blockNumber: transaction.block,
+          hash: transaction.hash,
+          channelId: channel.id,
+          from: transaction.from,
+          to: transaction.to,
+          amount: transaction.amount,
+          tokenContractAddress: transaction.token.address,
+          type: transaction.token.category,
+          timestamp: transaction.timestamp,
         })
       );
-
-    const recordedTransactions = await manager.save(inTransactions);
-    await this.onNewTransactions(recordedTransactions);
+    }
+    return manager.save(results);
   }
 
   private async onNewTransactions(transactions: BlockchainTransaction[]) {

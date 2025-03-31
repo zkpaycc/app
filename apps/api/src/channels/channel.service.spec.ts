@@ -18,6 +18,7 @@ import { Block, BlockStatus, BlockchainTransaction } from '../models';
 import { validateWebhookUrl } from '../utils';
 import { GetChannelService } from './get-channel.service';
 import { rawEncode } from './utils';
+import { StreamService } from '../services/stream';
 
 jest.mock('../utils', () => ({
   validateWebhookUrl: jest.fn(),
@@ -62,6 +63,10 @@ describe('ChannelService', () => {
         {
           provide: getQueueToken(TaskQueue.ChannelAddress),
           useValue: channelAddressTaskQueue,
+        },
+        {
+          provide: StreamService,
+          useValue: mock<StreamService>(),
         },
       ],
     }).compile();
@@ -160,10 +165,12 @@ describe('ChannelService', () => {
   });
 
   describe('get', () => {
+    let channel: Channel;
     let validId: string;
 
     beforeEach(async () => {
       validId = await service.create(payload);
+      [channel] = await dataSource.manager.find(Channel);
     });
 
     describe('valid inputs', () => {
@@ -213,6 +220,7 @@ describe('ChannelService', () => {
                 chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xabc123',
+                channelId: channel.id,
                 from: fromAddress,
                 to: channelPaymentAddress,
                 tokenContractAddress: payload.tokenAddress,
@@ -223,6 +231,7 @@ describe('ChannelService', () => {
                 chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xdef456',
+                channelId: channel.id,
                 from: fromAddress,
                 to: channelPaymentAddress,
                 amount: '8000000',
@@ -288,6 +297,7 @@ describe('ChannelService', () => {
                 chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xabc123',
+                channelId: channel.id,
                 from: fromAddress,
                 to: channelPaymentAddress,
                 tokenContractAddress: payload.tokenAddress,

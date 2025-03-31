@@ -19,6 +19,9 @@ export class BlockchainTransaction {
   @Column({ nullable: false })
   hash: string;
 
+  @Column({ name: 'channel_id', nullable: false })
+  channelId: number;
+
   @Column({ name: 'from_address', nullable: false })
   from: string;
   @Column({ name: 'to_address', nullable: false })

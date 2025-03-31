@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { getChainConfigOrThrow } from '@zkpay/core';
 import { ChannelResponse, CreateChannelPayload } from './dto';
 import { DataSource } from 'typeorm';
@@ -10,12 +10,17 @@ import { Queue } from 'bullmq';
 import { validateWebhookUrl } from '../utils';
 import { GetChannelService } from './get-channel.service';
 import { encode } from './utils';
+import { concat, from, map, Observable } from 'rxjs';
+import { StreamService } from '../services/stream';
 
 @Injectable()
 export class ChannelService {
+  private readonly logger = new Logger(ChannelService.name);
+
   constructor(
-    private dataSource: DataSource,
-    private getChannelService: GetChannelService,
+    private readonly dataSource: DataSource,
+    private readonly getChannelService: GetChannelService,
+    private readonly streamService: StreamService,
     @InjectQueue(TaskQueue.ChannelAddress)
     private readonly addressQueue: Queue
   ) {}
@@ -48,6 +53,40 @@ export class ChannelService {
       this.enqueueAddressGeneration(id);
     }
     return record;
+  }
+
+  streamChannelEvents(id: string): Observable<unknown> {
+    const { salt: channelId } = this.getChannelService.safeDecode(id);
+
+    const initial = from(this.get(id)).pipe(map((data) => ({ data })));
+    const stream = new Observable((observer) => {
+      let unsubscribe: () => void;
+
+      this.streamService
+        .subscribeToChannel(Number(channelId), async (_) => {
+          try {
+            observer.next({ data: await this.get(id) });
+          } catch (error) {
+            observer.error(error);
+            this.logger.error('stream error:', (error as Error).message);
+          }
+        })
+        .then((unsubFn) => {
+          unsubscribe = unsubFn;
+        })
+        .catch((error) => {
+          observer.error(error);
+        });
+
+      return () => {
+        if (unsubscribe) {
+          unsubscribe();
+        }
+        observer.complete();
+      };
+    });
+
+    return concat(initial, stream);
   }
 
   private validateChainId(chainId: number) {

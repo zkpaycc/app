@@ -86,12 +86,12 @@ export class GetChannelService {
     return ChannelPaymentStatus.Received;
   }
 
-  private safeDecode(id: string) {
+  safeDecode(id: string) {
     try {
       return decode(id);
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (_) {
-      throw new BadRequestException(`Channel ${id} is invalid`);
+      throw new NotFoundException(`Channel ${id} is invalid`);
     }
   }
 

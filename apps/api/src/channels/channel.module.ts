@@ -8,6 +8,7 @@ import { BlockscoutAdapterService } from '../adaptors';
 import { BullModule } from '@nestjs/bullmq';
 import { TaskQueue } from '../tasks/constants';
 import { GetChannelService } from './get-channel.service';
+import { StreamService } from '../services/stream';
 
 @Module({
   imports: [
@@ -16,6 +17,11 @@ import { GetChannelService } from './get-channel.service';
     HttpModule,
   ],
   controllers: [ChannelController],
-  providers: [GetChannelService, ChannelService, BlockscoutAdapterService],
+  providers: [
+    GetChannelService,
+    ChannelService,
+    BlockscoutAdapterService,
+    StreamService,
+  ],
 })
 export class ChannelModule {}

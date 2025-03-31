@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import {
   PaymentData,
   Token,
@@ -42,7 +42,6 @@ const fetchTokenInfoOnChain = async (
   chainId: number,
   tokenAddress: string
 ): Promise<Token> => {
-  // Check cache first
   const cacheKey = `${chainId}-${tokenAddress.toLowerCase()}`;
   if (tokenCache[cacheKey]) {
     return tokenCache[cacheKey];
@@ -57,39 +56,30 @@ const fetchTokenInfoOnChain = async (
 
   const tokenInfo: Token = {
     currency: symbol,
-    decimals: Number(decimals), // ethers v6 returns bigint for numbers, convert to number
+    decimals: Number(decimals),
     address: tokenAddress,
   };
 
-  // Cache the result
   tokenCache[cacheKey] = tokenInfo;
   return tokenInfo;
 };
 
-/**
- * Gets token information either from config or on-chain
- */
 const getToken = async (
   config: ChainConfig,
   data: RawPaymentData
 ): Promise<Token> => {
-  // If no token address, return the native token info
   if (!data.tokenAddress) return config;
 
   const normalizedTokenAddress = data.tokenAddress.toLowerCase();
-
-  // Try to find in config first
   const configToken = config.erc20Tokens.find(
     (t) => t.contractAddress.toLowerCase() === normalizedTokenAddress
   );
 
   if (configToken) return configToken;
 
-  // If not in config, try to fetch on-chain
   try {
     return await fetchTokenInfoOnChain(config.chainId, data.tokenAddress);
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  } catch (_) {
+  } catch {
     throw new Error(`Requested token ${data.tokenAddress} is invalid!`);
   }
 };
@@ -99,7 +89,7 @@ const computeDisplayingStatus = (
   transactions: Transaction[],
   currentBlock?: number
 ): TransactionDisplayStatus => {
-  if (status != ChannelPaymentStatus.Received || currentBlock === undefined)
+  if (status !== ChannelPaymentStatus.Received || currentBlock === undefined)
     return status;
 
   const allConfirmed = transactions.every(
@@ -136,14 +126,13 @@ const transformPaymentData = async (
     currentBlock
   );
 
-  // Transform amounts to human-readable format
   const formattedTransactions = transactions.map((tx) => ({
     ...tx,
     amount: fromBaseUnits(tx.amount, token.decimals),
   }));
 
   return {
-    token: token,
+    token,
     amount: data.amount,
     readableAmount: fromBaseUnits(data.amount, token.decimals),
     receivedAmount: receivedAmount.toString(),
@@ -167,87 +156,122 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
     null
   );
   const [paymentData, setPaymentData] = useState<PaymentData | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<boolean>(false);
+  const [isConnected, setIsConnected] = useState<boolean>(false);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const reconnectAttemptsRef = useRef(0);
 
-  // Fetch raw payment data from the API
-  const fetchRawPaymentData = useCallback(async () => {
+  const normalizePaymentData = useCallback(async () => {
+    if (!rawPaymentData) return;
+
+    try {
+      const config = getChainConfigOrThrow(rawPaymentData.chainId);
+      const data = await transformPaymentData(
+        config,
+        rawPaymentData,
+        currentBlock
+      );
+      setPaymentData(data);
+      setError(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to normalize payment data'
+      );
+      console.error('Normalization error:', err);
+    }
+  }, [rawPaymentData, currentBlock]);
+
+  const setupEventSource = useCallback(() => {
     if (!id) return;
 
     setIsLoading(true);
     setError(null);
     setNotFound(false);
 
-    try {
-      const response = await fetch(
-        `${API_CONFIG.baseUrl}/v1/public/channels/${id}`,
-        {
-          mode: 'cors',
-          headers: { 'Content-Type': 'application/json' },
-        }
-      );
+    eventSourceRef.current = new EventSource(
+      `${API_CONFIG.baseUrl}/v1/public/channels/${id}/stream`
+    );
 
-      if (!response.ok) {
-        if (response.status === 404) {
+    eventSourceRef.current.onopen = () => {
+      setIsConnected(true);
+      reconnectAttemptsRef.current = 0;
+      console.log('SSE connection established');
+    };
+
+    eventSourceRef.current.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (!data.chainId) {
+          throw new Error('Invalid payment data structure');
+        }
+        setRawPaymentData(data);
+      } catch (err) {
+        console.error('SSE parsing error:', err);
+        setError('Failed to parse payment data');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    eventSourceRef.current.onerror = (err) => {
+      setIsConnected(false);
+      console.error('SSE error:', err);
+
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+      }
+
+      if (err instanceof ErrorEvent) {
+        if (err.message.includes('404')) {
           setNotFound(true);
           return;
         }
-        throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      const data: RawPaymentData = await response.json();
-      setRawPaymentData(data); // Store raw payment data
-    } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : 'Failed to load payment data';
-      setError(errorMessage);
-      setIsLoading(false);
-      console.error('Error fetching payment data:', err);
-    }
+      // Exponential backoff with max 30s delay
+      const delay = Math.min(
+        1000 * Math.pow(2, reconnectAttemptsRef.current),
+        30000
+      );
+      reconnectAttemptsRef.current += 1;
+
+      setTimeout(() => {
+        if (reconnectAttemptsRef.current < 3) {
+          setupEventSource();
+        } else {
+          setError('Unable to init connection!');
+          setIsLoading(false);
+        }
+      }, delay);
+    };
   }, [id]);
 
-  // Normalize raw payment data based on currentBlock
-  const normalizePaymentData = useCallback(() => {
-    if (!rawPaymentData) return;
-
-    const config = getChainConfigOrThrow(rawPaymentData.chainId);
-    transformPaymentData(config, rawPaymentData, currentBlock)
-      .then((data) => {
-        setPaymentData(data);
-      })
-      .catch((error) => {
-        setError(error.message);
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
-  }, [rawPaymentData, currentBlock]);
-
-  // Polling effect for fetching raw payment data
   useEffect(() => {
-    fetchRawPaymentData();
+    setupEventSource();
 
-    const intervalId = setInterval(
-      fetchRawPaymentData,
-      API_CONFIG.pollingInterval
-    );
-    return () => clearInterval(intervalId);
-  }, [fetchRawPaymentData]);
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      reconnectAttemptsRef.current = 0;
+    };
+  }, [setupEventSource]);
 
-  // Effect to normalize payment data when currentBlock updates
   useEffect(() => {
     normalizePaymentData();
-  }, [normalizePaymentData, currentBlock]);
+  }, [normalizePaymentData]);
 
-  // Memoize the return object to prevent unnecessary re-renders
   return useMemo(
     () => ({
       paymentData,
       isLoading,
       error,
       notFound,
+      isConnected,
     }),
-    [paymentData, isLoading, error, notFound]
+    [paymentData, isLoading, error, notFound, isConnected]
   );
 };

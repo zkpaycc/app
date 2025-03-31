@@ -9,7 +9,7 @@ import { ChainConfig, getChainConfig } from '@zkpay/core';
 import { ChainQueue } from './chain.queue';
 import { EVMProviderFactory } from '../../services/transaction-parser';
 
-export const latestBlockGap = 2;
+export const latestBlockGap = 0;
 export const blocksToProcessAtOnce = 300;
 
 @Processor(TaskQueue.LatestBlockProcessor, {
