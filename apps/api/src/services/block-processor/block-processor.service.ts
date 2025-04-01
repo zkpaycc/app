@@ -8,10 +8,18 @@ import {
   Channel,
 } from '../../models';
 import { isExecuteUnderTest } from '../../configs';
-import { Transaction } from '@zkpay/core';
-import { TaskQueue, webhookJobOptions } from '../../tasks/constants';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
+import {
+  getChainConfigOrThrow,
+  Transaction,
+  TransactionStatus,
+} from '@zkpay/core';
+import {
+  TaskQueue,
+  verifyTxnJobOptions,
+  webhookJobOptions,
+} from '../../tasks/constants';
+import { InjectFlowProducer } from '@nestjs/bullmq';
+import { FlowProducer } from 'bullmq';
 
 @Injectable()
 export class BlockProcessorService {
@@ -20,8 +28,7 @@ export class BlockProcessorService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly factory: TransactionParserFactory,
-    @InjectQueue(TaskQueue.WebhookTransaction)
-    private readonly webhookQueue: Queue
+    @InjectFlowProducer('default') private readonly flow: FlowProducer
   ) {}
 
   async process(data: { chainId: number; block: number }) {
@@ -165,6 +172,7 @@ export class BlockProcessorService {
           from: transaction.from,
           to: transaction.to,
           amount: transaction.amount,
+          status: TransactionStatus.Pending,
           tokenContractAddress: transaction.token.address,
           type: transaction.token.category,
           timestamp: transaction.timestamp,
@@ -175,11 +183,26 @@ export class BlockProcessorService {
   }
 
   private async onNewTransactions(transactions: BlockchainTransaction[]) {
-    await this.webhookQueue.addBulk(
+    if (transactions.length < 0) return;
+
+    const config = getChainConfigOrThrow(transactions[0].chainId);
+    await this.flow.addBulk(
       transactions.map((transaction) => ({
         name: transaction.id,
+        queueName: TaskQueue.WebhookTransaction,
         data: { id: transaction.id },
         opts: webhookJobOptions,
+        children: [
+          {
+            name: transaction.id,
+            data: { id: transaction.id },
+            queueName: TaskQueue.VerifyTransaction,
+            opts: {
+              ...verifyTxnJobOptions,
+              delay: config.confirmations * config.blockInterval,
+            },
+          },
+        ],
       }))
     );
   }

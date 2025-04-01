@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { faker } from '@faker-js/faker';
-import { decode, TokenCategory } from '@zkpay/core';
+import { decode, TokenCategory, TransactionStatus } from '@zkpay/core';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MockProxy, mock } from 'jest-mock-extended';
 
@@ -226,6 +226,7 @@ describe('ChannelService', () => {
                 tokenContractAddress: payload.tokenAddress,
                 amount: '5000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Confirmed,
               },
               {
                 chainId: payload.chainId,
@@ -236,6 +237,7 @@ describe('ChannelService', () => {
                 to: channelPaymentAddress,
                 amount: '8000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Pending,
               },
             ]
           );
@@ -303,6 +305,7 @@ describe('ChannelService', () => {
                 tokenContractAddress: payload.tokenAddress,
                 amount: '10000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Confirmed,
               },
             ]
           );

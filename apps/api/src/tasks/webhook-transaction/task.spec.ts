@@ -10,7 +10,7 @@ import { DataSource } from 'typeorm';
 import { BlockchainTransaction, Channel, WebhookRecord } from '../../models';
 
 import { WebhookTransactionTask } from '.';
-import { TokenCategory } from '@zkpay/core';
+import { TokenCategory, TransactionStatus } from '@zkpay/core';
 import { encode, GetChannelService } from '../../channels';
 import { ConfigModule } from '@nestjs/config';
 import { OperationWalletService } from '../../services/operation-wallet';
@@ -88,6 +88,7 @@ describe('WebhookTransactionTask', () => {
         tokenContractAddress: '0x78',
         amount: '5000000',
         timestamp: new Date('2025-03-03T03:03:03.333Z').getTime(),
+        status: TransactionStatus.Confirmed,
       });
       [transaction] = await dataSource.manager.find(BlockchainTransaction);
 
@@ -135,6 +136,7 @@ describe('WebhookTransactionTask', () => {
             tokenContractAddress: faker.finance.ethereumAddress(),
             amount: '5000000',
             timestamp: Date.now(),
+            status: TransactionStatus.Confirmed,
           }
         );
 

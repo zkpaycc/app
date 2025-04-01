@@ -44,7 +44,7 @@ export default function PaymentPage({ id }: PaymentPageProps) {
   }, [id]);
 
   const { address, loading: isLoadingAddress } = usePaymentAddress(id);
-  const { currentBlock } = useLatestBlock(state.config?.wsRPC);
+  const { currentBlock } = useLatestBlock(state.config?.rpc?.ws);
   const { paymentData, isLoading, error, notFound } = usePaymentData(
     id,
     currentBlock

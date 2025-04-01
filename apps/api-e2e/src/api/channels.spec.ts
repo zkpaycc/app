@@ -25,7 +25,7 @@ import {
   BlockStatus,
 } from '@app/api/src/models';
 import { ethers } from 'ethers';
-import { TokenCategory } from '@zkpay/core';
+import { TokenCategory, TransactionStatus } from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
@@ -327,6 +327,7 @@ describe('Channels (e2e)', () => {
                 tokenContractAddress: payload.tokenAddress,
                 amount: '5000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Confirmed,
               },
               {
                 chainId: payload.chainId,
@@ -338,6 +339,7 @@ describe('Channels (e2e)', () => {
                 tokenContractAddress: payload.tokenAddress,
                 amount: '2000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Pending,
               },
             ]
           );

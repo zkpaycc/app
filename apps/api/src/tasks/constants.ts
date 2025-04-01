@@ -5,6 +5,7 @@ export enum TaskQueue {
   LatestBlockProcessor = 'latest-block-processor',
   Chain97BlockProcessor = 'chain-97-block-processor',
   Chain11155111BlockProcessor = 'chain-11155111-block-processor',
+  VerifyTransaction = 'verify-transaction',
   WebhookTransaction = 'webhook-transaction',
   AutoSettlement = 'auto-settlement',
 }
@@ -44,11 +45,21 @@ export const processBlockJobOptions: JobsOptions = {
 
 export const webhookJobOptions: JobsOptions = {
   ...{
-    delay: 1000, // delay 1s to make sure coresponding transaction saved properly before processing
     attempts: 3,
     backoff: {
       type: 'exponential',
       delay: 10_000,
+    },
+  },
+  ...defaultJobOptions,
+};
+
+export const verifyTxnJobOptions: JobsOptions = {
+  ...{
+    attempts: 20,
+    backoff: {
+      type: 'exponential',
+      delay: 5_000,
     },
   },
   ...defaultJobOptions,

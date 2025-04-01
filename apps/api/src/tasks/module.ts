@@ -11,6 +11,7 @@ import { BlockProcessorTaskModule } from './block-processor';
 import { LatestBlockProcessorTaskModule } from './latest-block-processor/module';
 import { WebhookTransactionModule } from './webhook-transaction';
 import { SettlementModule } from './settlement';
+import { VerifyTransactionModule } from './verify-transaction';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { SettlementModule } from './settlement';
     LatestBlockProcessorTaskModule,
     BlockProcessorTaskModule,
     WebhookTransactionModule,
+    VerifyTransactionModule,
     SettlementModule,
   ],
   providers: [ChannelAddressGeneratorTask],

@@ -17,8 +17,12 @@
     {
       "chainId": 11155111,
       "name": "Ethereum Sepolia",
-      "wsRPC": "wss://ethereum-sepolia-rpc.publicnode.com",
-      "httpRPC": "https://ethereum-sepolia-rpc.publicnode.com",
+      "confirmations": 6,
+      "blockInterval": 12000,
+      "rpc": {
+        "ws": "wss://ethereum-sepolia-rpc.publicnode.com",
+        "http": "https://ethereum-sepolia-rpc.publicnode.com"
+      },
       "explorer": {
         "url": "https://eth-sepolia.blockscout.com",
         "type": "blockscout"

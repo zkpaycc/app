@@ -17,18 +17,22 @@ import {
   Channel,
 } from '../../models';
 import { TokenCategory, Transaction } from '@zkpay/core';
-import { getQueueToken } from '@nestjs/bullmq';
-import { TaskQueue, webhookJobOptions } from '../../tasks/constants';
-import { Queue } from 'bullmq';
+import { getFlowProducerToken } from '@nestjs/bullmq';
+import {
+  TaskQueue,
+  verifyTxnJobOptions,
+  webhookJobOptions,
+} from '../../tasks/constants';
+import { FlowProducer } from 'bullmq';
 
 describe('BlockProcessorService', () => {
   const parser = mock<TransactionParser>();
   let dataSource: DataSource;
-  let webhookQueue: MockProxy<Queue>;
+  let flowProducer: MockProxy<FlowProducer>;
   let service: BlockProcessorService;
 
   beforeEach(async () => {
-    webhookQueue = mock<Queue>();
+    flowProducer = mock<FlowProducer>();
     const factory = mock<TransactionParserFactory>();
     factory.issue.mockReturnValue(parser);
 
@@ -45,8 +49,8 @@ describe('BlockProcessorService', () => {
       ],
       providers: [
         {
-          provide: getQueueToken(TaskQueue.WebhookTransaction),
-          useValue: webhookQueue,
+          provide: getFlowProducerToken(),
+          useValue: flowProducer,
         },
         {
           provide: TransactionParserFactory,
@@ -227,16 +231,40 @@ describe('BlockProcessorService', () => {
             BlockchainTransaction
           );
 
-          expect(webhookQueue.addBulk).toHaveBeenCalledWith([
+          expect(flowProducer.addBulk).toHaveBeenCalledWith([
             {
               name: transaction1.id,
+              queueName: TaskQueue.WebhookTransaction,
               data: { id: transaction1.id },
               opts: webhookJobOptions,
+              children: [
+                {
+                  name: transaction1.id,
+                  data: { id: transaction1.id },
+                  queueName: TaskQueue.VerifyTransaction,
+                  opts: {
+                    ...verifyTxnJobOptions,
+                    delay: 72000,
+                  },
+                },
+              ],
             },
             {
               name: transaction2.id,
+              queueName: TaskQueue.WebhookTransaction,
               data: { id: transaction2.id },
               opts: webhookJobOptions,
+              children: [
+                {
+                  name: transaction2.id,
+                  data: { id: transaction2.id },
+                  queueName: TaskQueue.VerifyTransaction,
+                  opts: {
+                    ...verifyTxnJobOptions,
+                    delay: 72000,
+                  },
+                },
+              ],
             },
           ]);
         });

@@ -63,7 +63,7 @@ export const getProvider = (
 
   if (!providers[config.chainId]) {
     providers[config.chainId] = new RetryJsonRpcProvider(
-      config.httpRPC,
+      config.rpc.http,
       config.chainId,
       maxRetries,
       initialDelayMs

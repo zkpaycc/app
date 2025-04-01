@@ -8,6 +8,12 @@ export type Token = {
   address?: string;
 };
 
+export enum TransactionStatus {
+  Pending = 'pending',
+  Drop = 'drop', // chain reorganizations
+  Confirmed = 'confirmed',
+}
+
 export type Transaction = {
   block: number;
   hash: string;
