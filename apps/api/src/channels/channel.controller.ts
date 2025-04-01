@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, Version } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Sse,
+  Version,
+} from '@nestjs/common';
 import { ChannelService } from './channel.service';
 import { ChannelResponse, CreateChannelPayload } from './dto';
 import { ConfigService } from '@nestjs/config';
@@ -31,5 +39,11 @@ export class ChannelController {
   @Version('1')
   get(@Param('id') id: string) {
     return this.service.get(id);
+  }
+
+  @Sse(':id/stream')
+  @Version('1')
+  streamEvents(@Param('id') id: string) {
+    return this.service.streamChannelEvents(id);
   }
 }

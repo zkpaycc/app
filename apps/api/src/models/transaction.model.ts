@@ -3,6 +3,7 @@ import {
   CreateDateColumn,
   Entity,
   PrimaryGeneratedColumn,
+  UpdateDateColumn,
 } from 'typeorm';
 
 @Entity('transactions')
@@ -19,6 +20,9 @@ export class BlockchainTransaction {
   @Column({ nullable: false })
   hash: string;
 
+  @Column({ name: 'channel_id', nullable: false })
+  channelId: number;
+
   @Column({ name: 'from_address', nullable: false })
   from: string;
   @Column({ name: 'to_address', nullable: false })
@@ -32,6 +36,12 @@ export class BlockchainTransaction {
 
   @Column({ nullable: false })
   timestamp: number;
+
+  @Column({ nullable: false })
+  status: string;
+
+  @UpdateDateColumn({ name: 'updated_at' })
+  updatedAt: Date;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

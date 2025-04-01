@@ -8,9 +8,10 @@ import {
   decode,
   TokenCategory,
   Transaction,
+  TransactionStatus,
 } from '@zkpay/core';
 import { ChannelResponse } from './dto';
-import { DataSource } from 'typeorm';
+import { DataSource, Not } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { BlockchainTransaction } from '../models';
@@ -86,12 +87,12 @@ export class GetChannelService {
     return ChannelPaymentStatus.Received;
   }
 
-  private safeDecode(id: string) {
+  safeDecode(id: string) {
     try {
       return decode(id);
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (_) {
-      throw new BadRequestException(`Channel ${id} is invalid`);
+      throw new NotFoundException(`Channel ${id} is invalid`);
     }
   }
 
@@ -107,7 +108,12 @@ export class GetChannelService {
 
     const results = await this.dataSource
       .getRepository(BlockchainTransaction)
-      .find({ where: { to: channel.contractAddress } });
+      .find({
+        where: {
+          to: channel.contractAddress,
+          status: Not(TransactionStatus.Dropped),
+        },
+      });
 
     return results.map((r) => ({
       block: r.blockNumber,

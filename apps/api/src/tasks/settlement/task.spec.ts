@@ -11,7 +11,7 @@ import {
   SettlementCheckpoint,
 } from '../../models';
 
-import { Vault } from '@zkpay/core';
+import { TransactionStatus, Vault } from '@zkpay/core';
 import { GetChannelService } from '../../channels';
 import { SettlementTask } from './task';
 import { VaultFactory } from './vault.factory';
@@ -92,10 +92,12 @@ describe('SettlementTask', () => {
         chainId,
         blockNumber: 222,
         hash: '0xabc123',
+        channelId: channel1.id,
         from: '0x56',
         to: channel1.contractAddress,
         tokenContractAddress: '0x78',
         amount: '10000000', // more than enough
+        status: TransactionStatus.Confirmed,
         timestamp: new Date('2025-01-01T03:03:03.333Z').getTime(),
         createdAt: new Date('2025-01-01T03:03:03.333Z'),
       });
@@ -103,10 +105,12 @@ describe('SettlementTask', () => {
         chainId,
         blockNumber: 222,
         hash: '0xabc456',
+        channelId: channel2.id,
         from: '0x56',
         to: channel2.contractAddress,
         tokenContractAddress: '0x78',
         amount: '2000000', // partial
+        status: TransactionStatus.Confirmed,
         timestamp: new Date('2025-02-02T03:03:03.333Z').getTime(),
         createdAt: new Date('2025-02-02T03:03:03.333Z'),
       });
@@ -114,10 +118,12 @@ describe('SettlementTask', () => {
         chainId,
         blockNumber: 333,
         hash: '0xabc789',
+        channelId: channel3.id,
         from: '0x56',
         to: channel3.contractAddress,
         tokenContractAddress: '0x78',
         amount: '5000000', // received
+        status: TransactionStatus.Confirmed,
         timestamp: new Date('2025-03-03T03:03:03.333Z').getTime(),
         createdAt: new Date('2025-03-03T03:03:03.333Z'),
       });
@@ -125,10 +131,12 @@ describe('SettlementTask', () => {
         chainId,
         blockNumber: 444,
         hash: '0xdef101',
+        channelId: channel4.id,
         from: '0x56',
         to: channel4.contractAddress,
         tokenContractAddress: '0x78',
         amount: '8000000', // received
+        status: TransactionStatus.Confirmed,
         timestamp: new Date('2025-03-10T03:03:03.333Z').getTime(),
         createdAt: new Date('2025-03-10T03:03:03.333Z'),
       });

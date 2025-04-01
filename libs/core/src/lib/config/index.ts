@@ -11,11 +11,17 @@ export type Explorer = {
   type: string;
 }
 
+export type RPC = {
+  ws: string;
+  http: string;
+}
+
 export type ChainConfig = {
   chainId: number;
   name: string;
-  wsRPC: string;
-  httpRPC: string;
+  confirmations: number;
+  blockInterval: number;
+  rpc: RPC;
   explorer: Explorer;
   currency: string;
   decimals: number;

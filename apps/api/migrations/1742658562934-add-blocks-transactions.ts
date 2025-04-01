@@ -16,16 +16,20 @@ export class AddBlocksTransactions1742658562934 implements MigrationInterface {
             chain_id INTEGER NOT NULL,
             block_number BIGINT NOT NULL,
             hash TEXT NOT NULL,
+            channel_id BIGINT NOT NULL REFERENCES channels(id),
             from_address CITEXT NOT NULL,
             to_address CITEXT NOT NULL,
             token_contract_address TEXT,
             amount NUMERIC(50, 0) NOT NULL,
             timestamp BIGINT NOT NULL,
+            status TEXT NOT NULL,
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
             FOREIGN KEY (chain_id, block_number) REFERENCES blocks (chain_id, number)
         );
 
         CREATE INDEX IF NOT EXISTS transactions_chain_id_block_number_idx ON transactions (chain_id, block_number);
+        CREATE INDEX IF NOT EXISTS transactions_channel_id_idx ON transactions (channel_id);
         CREATE INDEX IF NOT EXISTS transactions_from_address_idx ON transactions (from_address);
         CREATE INDEX IF NOT EXISTS transactions_to_address_idx ON transactions (to_address);
         CREATE INDEX IF NOT EXISTS transactions_created_at_idx ON transactions (created_at);
@@ -55,13 +59,16 @@ export class AddBlocksTransactions1742658562934 implements MigrationInterface {
         END;
         $$ LANGUAGE plpgsql;
 
-        CREATE TRIGGER transactions_new_record_trigger AFTER INSERT ON transactions FOR EACH ROW EXECUTE FUNCTION notify_new_record();
+        CREATE OR REPLACE TRIGGER transactions_record_change_trigger
+            AFTER INSERT OR UPDATE ON transactions
+            FOR EACH ROW 
+            EXECUTE FUNCTION notify_new_record();
     `);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-        DROP TRIGGER IF EXISTS transactions_new_record_trigger ON transactions;
+        DROP TRIGGER IF EXISTS transactions_record_change_trigger ON transactions;
         DROP FUNCTION IF EXISTS notify_new_record;
 
         DROP TABLE IF EXISTS transactions;

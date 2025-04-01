@@ -25,11 +25,12 @@ import {
   BlockStatus,
 } from '@app/api/src/models';
 import { ethers } from 'ethers';
-import { TokenCategory } from '@zkpay/core';
+import { TokenCategory, TransactionStatus } from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
 import { MockProxy, mock } from 'jest-mock-extended';
+import { StreamService } from '@app/api/src/services/stream';
 
 jest.mock('@app/api/src/utils', () => ({
   validateWebhookUrl: jest.fn(),
@@ -72,6 +73,10 @@ describe('Channels (e2e)', () => {
         {
           provide: getQueueToken(TaskQueue.ChannelAddress),
           useValue: channelAddressTaskQueue,
+        },
+        {
+          provide: StreamService,
+          useValue: mock<StreamService>(),
         },
       ],
     }).compile();
@@ -316,21 +321,25 @@ describe('Channels (e2e)', () => {
                 chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xabc123',
+                channelId: createdChannel.id,
                 from: fromAddress,
                 to: channelPaymentAddress,
                 tokenContractAddress: payload.tokenAddress,
                 amount: '5000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Confirmed,
               },
               {
                 chainId: payload.chainId,
                 blockNumber: block.number,
                 hash: '0xdef456',
+                channelId: createdChannel.id,
                 from: fromAddress,
                 to: channelPaymentAddress,
                 tokenContractAddress: payload.tokenAddress,
                 amount: '2000000',
                 timestamp: Date.now(),
+                status: TransactionStatus.Pending,
               },
             ]
           );
@@ -378,7 +387,7 @@ describe('Channels (e2e)', () => {
 
     describe('invalid request', () => {
       describe('invalid channel id format', () => {
-        it('rejects with bad request', async () => {
+        it('rejects with not found request', async () => {
           const invalidId = 'invalid-id';
 
           const request = axios.get(
@@ -387,7 +396,7 @@ describe('Channels (e2e)', () => {
 
           await expect(request).rejects.toMatchObject({
             response: {
-              status: 400,
+              status: 404,
               data: { message: `Channel ${invalidId} is invalid` },
             },
           });
