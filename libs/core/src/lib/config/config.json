@@ -4,8 +4,12 @@
       "chainId": 97,
       "name": "BSC Testnet",
       "currency": "BNB",
-      "wsRPC": "wss://bsc-testnet-rpc.publicnode.com",
-      "httpRPC": "https://bsc-testnet-rpc.publicnode.com",
+      "confirmations": 6,
+      "blockInterval": 3000,
+      "rpc": {
+        "ws": "wss://bsc-testnet-rpc.publicnode.com",
+        "http": "https://bsc-testnet-rpc.publicnode.com"
+      },
       "explorer": {
         "url": "https://testnet.bscscan.com",
         "type": "etherscan"
