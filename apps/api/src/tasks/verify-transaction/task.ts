@@ -38,18 +38,19 @@ export class VerifyTransactionTask extends WorkerHost {
     const tx = await this.factory
       .issue(transaction.chainId)
       .getTransaction(transaction.hash);
+
     if (!tx || !tx.blockNumber) {
-      this.datasource.manager.update(
+      await this.datasource.manager.update(
         BlockchainTransaction,
         { id: transaction.id },
-        { status: TransactionStatus.Drop }
+        { status: TransactionStatus.Dropped }
       );
       throw new Error(
         `Transaction ${transaction.hash} was removed from chain (reorg).`
       );
     }
 
-    this.datasource.manager.update(
+    await this.datasource.manager.update(
       BlockchainTransaction,
       { id: transaction.id },
       { status: TransactionStatus.Confirmed }

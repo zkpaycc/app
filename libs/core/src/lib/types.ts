@@ -10,7 +10,7 @@ export type Token = {
 
 export enum TransactionStatus {
   Pending = 'pending',
-  Drop = 'drop', // chain reorganizations
+  Dropped = 'dropped', // chain reorganizations
   Confirmed = 'confirmed',
 }
 

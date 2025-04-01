@@ -111,7 +111,7 @@ export class GetChannelService {
       .find({
         where: {
           to: channel.contractAddress,
-          status: Not(TransactionStatus.Drop),
+          status: Not(TransactionStatus.Dropped),
         },
       });
 
