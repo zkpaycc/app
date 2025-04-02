@@ -1,9 +1,12 @@
 import {
   Body,
   Controller,
+  createParamDecorator,
+  ExecutionContext,
   Get,
   Param,
   Post,
+  Query,
   Sse,
   UseInterceptors,
   Version,
@@ -13,22 +16,38 @@ import {
   ChannelResponse,
   CreateChannelPayload,
   SignedCreateChannelPayload,
+  GetChannelQuery,
+  ChannelListResponse,
 } from './dto';
 import { ConfigService } from '@nestjs/config';
 import {
   ApiBody,
   ApiExcludeEndpoint,
   ApiExtraModels,
+  ApiHeader,
   ApiOkResponse,
+  ApiQuery,
   getSchemaPath,
 } from '@nestjs/swagger';
-import { TransformPayloadInterceptor } from './interceptors';
+import {
+  TransformQueryInterceptor,
+  TransformPayloadInterceptor,
+} from './interceptors';
+import { GetChannelService } from './get-channel.service';
+
+export const InternalQuery = createParamDecorator(
+  (data: unknown, ctx: ExecutionContext) => {
+    const request = ctx.switchToHttp().getRequest();
+    return request.query;
+  }
+);
 
 @Controller({ path: 'public/channels' })
 export class ChannelController {
   constructor(
     private readonly config: ConfigService,
-    private readonly service: ChannelService
+    private readonly service: ChannelService,
+    private readonly getChannelService: GetChannelService
   ) {}
 
   @ApiExtraModels(CreateChannelPayload, SignedCreateChannelPayload)
@@ -50,6 +69,29 @@ export class ChannelController {
     const appUrl = this.config.getOrThrow('APP_URL');
     const url = appUrl + '/payments/' + id;
     return { id, url };
+  }
+
+  @ApiExtraModels(GetChannelQuery)
+  @ApiQuery({
+    name: 'query',
+    description: 'Base64-encoded of "GetChannelQuery" (schema) + expiredAt.',
+    type: String,
+    required: true,
+  })
+  @ApiHeader({
+    name: 'signature',
+    description:
+      'Signature of the query where signature = ethers.signMessage(query).',
+    required: true,
+  })
+  @ApiOkResponse({
+    type: ChannelListResponse,
+  })
+  @Get()
+  @Version('1')
+  @UseInterceptors(TransformQueryInterceptor)
+  index(@Query() _query: never, @InternalQuery() query: GetChannelQuery) {
+    return this.getChannelService.find(query);
   }
 
   @ApiOkResponse({

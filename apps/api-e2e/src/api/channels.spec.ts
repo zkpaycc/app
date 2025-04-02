@@ -9,9 +9,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { faker } from '@faker-js/faker';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
+import * as qs from 'qs';
 import {
   ChannelController,
   ChannelService,
+  encode,
   GetChannelService,
   placeholderIdOnURL,
   rawEncode,
@@ -25,7 +27,12 @@ import {
   BlockStatus,
 } from '@app/api/src/models';
 import { BaseWallet, ethers, Wallet } from 'ethers';
-import { TokenCategory, TransactionStatus, config } from '@zkpay/core';
+import {
+  ChannelPaymentStatus,
+  TokenCategory,
+  TransactionStatus,
+  config,
+} from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
@@ -409,6 +416,118 @@ describe('Channels (e2e)', () => {
 
           const channelCount = await dataSource.getRepository(Channel).count();
           expect(channelCount).toEqual(0);
+        });
+      });
+    });
+  });
+
+  describe('GET /v1/public/channels', () => {
+    const query = { limit: 10 };
+    let channel1: Channel;
+    let channel2: Channel;
+    let channel3: Channel;
+    let requester: BaseWallet;
+
+    beforeEach(async () => {
+      const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
+      requester = Wallet.fromPhrase(mnemonic);
+
+      const newPayload = { ...payload, expiredAt: Date.now() + 100_000 };
+      const base64Payload = Buffer.from(JSON.stringify(newPayload)).toString(
+        'base64'
+      );
+      const signature = requester.signMessageSync(base64Payload);
+      const signedPayload = {
+        payload: base64Payload,
+        signature,
+      };
+
+      // Given there are 3 channels created
+      // 1st: anonymous creator
+      await axios.post(`${serverUrl}/v1/public/channels`, payload);
+      // 2nd: creator = requester
+      await axios.post(`${serverUrl}/v1/public/channels`, signedPayload);
+      // 3rd: creator = requester
+      await axios.post(`${serverUrl}/v1/public/channels`, signedPayload);
+
+      [channel1, channel2, channel3] = await dataSource.manager.find(Channel);
+    });
+
+    describe('no signature', () => {
+      it('rejects with bad request', async () => {
+        const queryString = qs.stringify(query, {
+          arrayFormat: 'indices',
+          encode: false,
+        });
+        const request = axios.get(
+          `${serverUrl}/v1/public/channels?${queryString}`
+        );
+
+        await expect(request).rejects.toMatchObject({
+          response: {
+            status: 400,
+            data: {
+              message: `Signed query and signature required!`,
+            },
+          },
+        });
+      });
+    });
+
+    describe('signature provided', () => {
+      let base64Query: string;
+      let signature: string;
+
+      beforeEach(() => {
+        base64Query = Buffer.from(
+          JSON.stringify({ ...query, expiredAt: Date.now() + 10_000 })
+        ).toString('base64');
+        signature = requester.signMessageSync(base64Query);
+      });
+      it('returns query channels created by requester', async () => {
+        const request = axios.get(
+          `${serverUrl}/v1/public/channels?query=${base64Query}`,
+          {
+            headers: {
+              signature,
+            },
+          }
+        );
+
+        await expect(request).resolves.toMatchObject({
+          status: 200,
+          data: {
+            items: [
+              {
+                id: encode(channel2),
+                chainId: payload.chainId,
+                targetAddress: payload.targetAddress,
+                contractAddress: channel2.contractAddress,
+                amount: payload.amount,
+                status: ChannelPaymentStatus.Active,
+                tokenAddress: payload.tokenAddress,
+                webhookUrl: payload.webhookUrl,
+                redirectUrl: `https://merchant.com/payment/${encode(
+                  channel2
+                )}/success`,
+                transactions: [],
+              },
+              {
+                id: encode(channel3),
+                chainId: payload.chainId,
+                targetAddress: payload.targetAddress,
+                contractAddress: channel3.contractAddress,
+                amount: payload.amount,
+                status: ChannelPaymentStatus.Active,
+                tokenAddress: payload.tokenAddress,
+                webhookUrl: payload.webhookUrl,
+                redirectUrl: `https://merchant.com/payment/${encode(
+                  channel3
+                )}/success`,
+                transactions: [],
+              },
+            ],
+          },
         });
       });
     });

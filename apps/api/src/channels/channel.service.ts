@@ -49,7 +49,7 @@ export class ChannelService {
   }
 
   async get(id: string): Promise<ChannelResponse> {
-    const record = await this.getChannelService.get(id);
+    const record = await this.getChannelService.findById(id);
     if (!record.contractAddress) {
       this.enqueueAddressGeneration(id);
     }

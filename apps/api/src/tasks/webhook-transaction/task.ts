@@ -95,6 +95,6 @@ export class WebhookTransactionTask extends WorkerHost {
 
     const id = encode(channel);
 
-    return await this.channelService.get(id);
+    return await this.channelService.findById(id);
   }
 }
