@@ -143,7 +143,9 @@ describe('Channels (e2e)', () => {
           await expect(request).rejects.toMatchObject({
             response: {
               status: 400,
-              data: { message: 'Chain 0 is not supported!' },
+              data: {
+                message: 'Chain 0 is not in the supported list: 97,11155111!',
+              },
             },
           });
 

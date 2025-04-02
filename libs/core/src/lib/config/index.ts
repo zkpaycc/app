@@ -36,10 +36,10 @@ export type AppConfig = {
 export const config: AppConfig = Object.freeze(configData);
 export const getChainConfig = (chainId: number) => config.chains.find((chain) => chain.chainId === chainId);
 export const getChainConfigOrThrow = (chainId: number): ChainConfig => {
-  const config = getChainConfig(chainId);
-  if (!config) {
-      throw new Error(`Chain ${chainId} is not supported!`);
+  const chainConfig = getChainConfig(chainId);
+  if (!chainConfig) {
+      throw new Error(`Chain ${chainId} is not in the supported list: ${config.chains.map(c => c.chainId)}!`);
   }
 
-  return config;
+  return chainConfig;
 }
