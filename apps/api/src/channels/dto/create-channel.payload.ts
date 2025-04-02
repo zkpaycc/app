@@ -12,6 +12,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { placeholderIdOnURL } from '../constants';
 
 export class CreateChannelPayload {
+  @IsOptional()
+  requester?: string;
+
   @ApiProperty({
     description: `The blockchain network identifier (chain ID) on which the payment channel will be created.  
     Refer to: [Chainlist](https://chainlist.org) for a list of supported chain IDs.`,
@@ -80,4 +83,24 @@ export class CreateChannelPayload {
   @IsOptional()
   @IsObject()
   metadata?: Record<string, unknown>;
+}
+
+export class SignedCreateChannelPayload {
+  @ApiProperty({
+    description: `Base64 encode of the "CreateChannelPayload" and one extra **required** property: expiredAt.`,
+    example:
+      'eyJjaGFpbklkIjoxMTE1NTExMSwidGFyZ2V0QWRkcmVzcyI6IjB4ZWY1MmE4ZWVjZjBjMWIzNjNkZGE3ZDhjMDllMTg4Y2QyY2E5NDEwNCIsImFtb3VudCI6IjEwMDAwMDAwIiwidG9rZW5BZGRyZXNzIjoiMHgxZDJjNDhiZmQwZjlkZDFmMTljZWU0NzU2MmIzZTgzZTM5N2IxMTlmIiwid2ViaG9va1VybCI6Imh0dHBzOi8vZmVhcmxlc3Mtd2FybWluZy5uYW1lIiwicmVkaXJlY3RVcmwiOiJodHRwczovL21lcmNoYW50LmNvbS9wYXltZW50L1pLUEFZLUlELVBMQUNFSE9MREVSL3N1Y2Nlc3MiLCJleHBpcmVkQXQiOjE3NDM1OTcwNzc4MDR9',
+  })
+  @IsNotEmpty()
+  @IsString()
+  payload: string;
+
+  @ApiProperty({
+    description: `Signature of the payload where signature = ethers.signMessage(payload).`,
+    example:
+      '0x68175677cd23599745cc1b1a95e85bbd8e2cecfddb7b42706e0c08f505cfaf431ffce8c4b5b49166ad06ccc5f945f010f3aff8b22fa041805e2a3bf9dac741041c',
+  })
+  @IsNotEmpty()
+  @IsString()
+  signature: string;
 }

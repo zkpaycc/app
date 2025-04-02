@@ -10,6 +10,9 @@ export class Channel {
   @PrimaryGeneratedColumn('increment')
   id: number;
 
+  @Column({ name: 'creator_address', nullable: true })
+  creatorAddress: string;
+
   @Column({ name: 'chain_id' })
   chainId: number;
 

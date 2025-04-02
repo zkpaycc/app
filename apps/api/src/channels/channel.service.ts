@@ -33,6 +33,7 @@ export class ChannelService {
     await this.validateWebhookUrlIfPresent(webhookUrl);
 
     const channel = await this.dataSource.manager.save(Channel, {
+      creatorAddress: payload.requester,
       chainId,
       targetAddress,
       metadata: {
