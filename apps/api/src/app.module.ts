@@ -13,13 +13,13 @@ import { RedisModule } from '@nestjs-modules/ioredis';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    TypeOrmModule.forRoot(typeormConfig),
     RedisModule.forRootAsync({
       useFactory: () => ({
         type: 'single',
         url: process.env.REDIS_URL,
       }),
     }),
-    TypeOrmModule.forRoot(typeormConfig),
     BullModule.forRoot(bullConfig),
     TasksModule,
     ChannelModule,
