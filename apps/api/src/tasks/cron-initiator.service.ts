@@ -28,7 +28,7 @@ export class CronInitiatorService implements OnApplicationBootstrap {
 
   // app's scheduler: this is application level scheduler (per nestjs instance)
   // Its main purpose is to ensure that Bull's scheduler exists (due to our Redis's memory configuration, which might discard data under certain situations).
-  @Cron(CronExpression.EVERY_6_HOURS)
+  @Cron(CronExpression.EVERY_5_MINUTES)
   async handleAppCron() {
     await this.initBusinessCrons();
   }
@@ -43,7 +43,7 @@ export class CronInitiatorService implements OnApplicationBootstrap {
 
     for (const chain of config.chains) {
       await this.latestBlockProcessor.upsertJobScheduler(
-        `cron-${chain.chainId}-process-latest-block`,
+        `latest-block-${chain.chainId}-processor-cron`,
         {
           every: 10_000, // 10s
         },
