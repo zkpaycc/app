@@ -6,6 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { verifyMessage } from 'ethers';
+import { CreateChannelPayload } from '../dto';
 
 @Injectable()
 export class TransformPayloadInterceptor implements NestInterceptor {
@@ -25,7 +26,7 @@ export class TransformPayloadInterceptor implements NestInterceptor {
           throw new Error(`Request is expired!`);
         }
 
-        const payload = data.payload;
+        const payload = data.payload as CreateChannelPayload;
         payload.requester = requester;
         request.body = payload;
       } catch (e) {

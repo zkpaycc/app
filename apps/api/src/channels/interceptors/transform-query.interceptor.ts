@@ -6,6 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { verifyMessage } from 'ethers';
+import { GetChannelQuery } from '../dto';
 
 @Injectable()
 export class TransformQueryInterceptor implements NestInterceptor {
@@ -29,7 +30,7 @@ export class TransformQueryInterceptor implements NestInterceptor {
         }
 
         // 3. Create new query object
-        const newQuery = {
+        const newQuery: GetChannelQuery = {
           ...data.query, // Spread original decoded data
           creatorAddress: requester,
         };
