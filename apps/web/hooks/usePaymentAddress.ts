@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { computeAddressOnChain } from '@zkpay/core';
+import { computeAddress } from '@zkpay/core';
 
 export function usePaymentAddress(id: string) {
   const [address, setPaymentAddress] = useState<string | null>();
@@ -10,7 +10,7 @@ export function usePaymentAddress(id: string) {
       setLoading(true);
 
       try {
-        const address = await computeAddressOnChain(id);
+        const address = await computeAddress(id);
         setPaymentAddress(address);
       } catch (error) {
         console.error(`Unable to load address: `, error);

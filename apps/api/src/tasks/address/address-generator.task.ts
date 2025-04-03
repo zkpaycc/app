@@ -1,7 +1,7 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Repository } from 'typeorm';
-import { computeAddressOnChain, decode } from '@zkpay/core';
+import { computeAddress, decode } from '@zkpay/core';
 import { Job } from 'bullmq';
 
 import { TaskQueue } from '../constants';
@@ -25,7 +25,7 @@ export class ChannelAddressGeneratorTask extends WorkerHost {
     const id: string = job.data.id;
     const { chainId, target, salt } = decode(id);
 
-    const contractAddress = await computeAddressOnChain(id);
+    const contractAddress = await computeAddress(id);
     await this.repository.update(
       { id: Number(salt), chainId, targetAddress: target },
       { contractAddress }

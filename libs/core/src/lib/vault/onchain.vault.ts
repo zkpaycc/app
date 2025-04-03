@@ -3,7 +3,7 @@ import { getChainConfigOrThrow } from '../config/index.js';
 import { constructContract } from '../evm/provider.js';
 import { ABI } from './contract.js';
 
-export const computeAddressOnChain = async (id: string): Promise<string> => {
+export const computeAddress = async (id: string): Promise<string> => {
   const { chainId, target, salt } = decode(id);
   const config = getChainConfigOrThrow(chainId);
 
