@@ -7,7 +7,7 @@ COPY . .
 
 # Merge dependencies
 RUN node apps/api/merge-deps.js
-RUN npm ci --force
+RUN npm install
 
 RUN NX_DAEMON=false npx nx sync
 # Build the core library
@@ -27,7 +27,7 @@ COPY --from=development /app/apps/api/dist ./apps/api/dist
 COPY --from=development /app/package*.json ./
 
 # Install production dependencies
-RUN npm ci --production --force
+RUN npm install --production
 
 # Set environment
 ENV NODE_ENV=production
