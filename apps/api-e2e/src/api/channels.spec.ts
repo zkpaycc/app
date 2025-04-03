@@ -144,7 +144,8 @@ describe('Channels (e2e)', () => {
 
       describe('create with requester signature', () => {
         let requester: BaseWallet;
-        let signedPayload: { payload: string; signature: string };
+        let newPayload: object;
+        let signature: string;
 
         beforeEach(() => {
           const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
@@ -153,20 +154,18 @@ describe('Channels (e2e)', () => {
 
         describe('expiredAt is not set', () => {
           beforeEach(() => {
-            const base64Payload = Buffer.from(JSON.stringify(payload)).toString(
-              'base64'
-            );
-            const signature = requester.signMessageSync(base64Payload);
-            signedPayload = {
-              payload: base64Payload,
-              signature,
-            };
+            const base64Payload = Buffer.from(
+              JSON.stringify({ payload })
+            ).toString('base64');
+            newPayload = { payload: base64Payload };
+            signature = requester.signMessageSync(base64Payload);
           });
 
           it('rejects with bad request', async () => {
             const request = axios.post(
               `${serverUrl}/v1/public/channels`,
-              signedPayload
+              newPayload,
+              { headers: { signature } }
             );
 
             await expect(request).rejects.toMatchObject({
@@ -187,21 +186,19 @@ describe('Channels (e2e)', () => {
 
         describe('expiredAt is in the past', () => {
           beforeEach(() => {
-            const newPayload = { ...payload, expiredAt: Date.now() - 10_000 };
+            const rawPayload = { payload, expiredAt: Date.now() - 10_000 };
             const base64Payload = Buffer.from(
-              JSON.stringify(newPayload)
+              JSON.stringify(rawPayload)
             ).toString('base64');
-            const signature = requester.signMessageSync(base64Payload);
-            signedPayload = {
-              payload: base64Payload,
-              signature,
-            };
+            newPayload = { payload: base64Payload };
+            signature = requester.signMessageSync(base64Payload);
           });
 
           it('rejects with bad request', async () => {
             const request = axios.post(
               `${serverUrl}/v1/public/channels`,
-              signedPayload
+              newPayload,
+              { headers: { signature } }
             );
 
             await expect(request).rejects.toMatchObject({
@@ -222,21 +219,19 @@ describe('Channels (e2e)', () => {
 
         describe('expiredAt is in the future', () => {
           beforeEach(() => {
-            const newPayload = { ...payload, expiredAt: Date.now() + 10_000 };
+            const rawPayload = { payload, expiredAt: Date.now() + 10_000 };
             const base64Payload = Buffer.from(
-              JSON.stringify(newPayload)
+              JSON.stringify(rawPayload)
             ).toString('base64');
-            const signature = requester.signMessageSync(base64Payload);
-            signedPayload = {
-              payload: base64Payload,
-              signature,
-            };
+            newPayload = { payload: base64Payload };
+            signature = requester.signMessageSync(base64Payload);
           });
 
           it('returns newly created channel id & payment url', async () => {
             const request = axios.post(
               `${serverUrl}/v1/public/channels`,
-              signedPayload
+              newPayload,
+              { headers: { signature } }
             );
 
             await expect(request).resolves.toMatchObject({
@@ -432,23 +427,27 @@ describe('Channels (e2e)', () => {
       const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
       requester = Wallet.fromPhrase(mnemonic);
 
-      const newPayload = { ...payload, expiredAt: Date.now() + 100_000 };
+      const newPayload = { payload, expiredAt: Date.now() + 100_000 };
       const base64Payload = Buffer.from(JSON.stringify(newPayload)).toString(
         'base64'
       );
       const signature = requester.signMessageSync(base64Payload);
-      const signedPayload = {
-        payload: base64Payload,
-        signature,
-      };
 
       // Given there are 3 channels created
       // 1st: anonymous creator
       await axios.post(`${serverUrl}/v1/public/channels`, payload);
       // 2nd: creator = requester
-      await axios.post(`${serverUrl}/v1/public/channels`, signedPayload);
+      await axios.post(
+        `${serverUrl}/v1/public/channels`,
+        { payload: base64Payload },
+        { headers: { signature } }
+      );
       // 3rd: creator = requester
-      await axios.post(`${serverUrl}/v1/public/channels`, signedPayload);
+      await axios.post(
+        `${serverUrl}/v1/public/channels`,
+        { payload: base64Payload },
+        { headers: { signature } }
+      );
 
       [channel1, channel2, channel3] = await dataSource.manager.find(Channel);
     });
@@ -480,7 +479,7 @@ describe('Channels (e2e)', () => {
 
       beforeEach(() => {
         base64Query = Buffer.from(
-          JSON.stringify({ ...query, expiredAt: Date.now() + 10_000 })
+          JSON.stringify({ query, expiredAt: Date.now() + 10_000 })
         ).toString('base64');
         signature = requester.signMessageSync(base64Query);
       });

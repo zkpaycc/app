@@ -30,10 +30,9 @@ export class TransformQueryInterceptor implements NestInterceptor {
 
         // 3. Create new query object
         const newQuery = {
-          ...data, // Spread original decoded data
+          ...data.query, // Spread original decoded data
           creatorAddress: requester,
         };
-        delete newQuery.expiredAt;
 
         // This bypasses the read-only restriction:
         Object.defineProperty(request, 'query', {

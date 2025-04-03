@@ -11,12 +11,12 @@ import { verifyMessage } from 'ethers';
 export class TransformPayloadInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.switchToHttp().getRequest();
-    const body = request.body;
+    const { body, headers } = request;
 
-    if (body.payload && body.signature) {
+    if (body?.payload && headers?.signature) {
       try {
         const decoded = Buffer.from(body.payload, 'base64').toString('utf8');
-        const requester = verifyMessage(body.payload, body.signature);
+        const requester = verifyMessage(body.payload, headers?.signature);
         const data = JSON.parse(decoded);
         if (
           !data.expiredAt ||
@@ -25,9 +25,9 @@ export class TransformPayloadInterceptor implements NestInterceptor {
           throw new Error(`Request is expired!`);
         }
 
-        delete data.expiredAt;
-        data.requester = requester;
-        request.body = data;
+        const payload = data.payload;
+        payload.requester = requester;
+        request.body = payload;
       } catch (e) {
         const message = (e as Error)?.message || 'unknown';
         throw new BadRequestException(`Invalid payload: ${message}`);

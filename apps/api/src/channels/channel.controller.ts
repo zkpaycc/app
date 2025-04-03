@@ -51,6 +51,12 @@ export class ChannelController {
   ) {}
 
   @ApiExtraModels(CreateChannelPayload, SignedCreateChannelPayload)
+  @ApiHeader({
+    name: 'signature',
+    description:
+      'Required for SignedCreateChannelPayload where signature = ethers.signMessage(base64({ payload: CreateChannelPayload, expiredAt: timestamp })).',
+    required: false,
+  })
   @ApiBody({
     description:
       'Accepts either CreateChannelPayload OR SignedCreateChannelPayload',
@@ -74,14 +80,14 @@ export class ChannelController {
   @ApiExtraModels(GetChannelQuery)
   @ApiQuery({
     name: 'query',
-    description: 'Base64-encoded of "GetChannelQuery" (schema) + expiredAt.',
+    description: 'base64({ query: GetChannelQuery, expiredAt: timestamp })',
     type: String,
     required: true,
   })
   @ApiHeader({
     name: 'signature',
     description:
-      'Signature of the query where signature = ethers.signMessage(query).',
+      'Signature of the query where signature = ethers.signMessage(base64({ query: GetChannelQuery, expiredAt: timestamp })).',
     required: true,
   })
   @ApiOkResponse({
