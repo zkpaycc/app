@@ -203,10 +203,16 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
     eventSourceRef.current.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
-        if (!data.chainId) {
+        if (data.ping) {
+          console.log('SSE ping:', data.ping);
+          return;
+        }
+
+        const channel = data.channel;
+        if (!channel?.chainId) {
           throw new Error('Invalid payment data structure');
         }
-        setRawPaymentData(data);
+        setRawPaymentData(channel);
       } catch (err) {
         console.error('SSE parsing error:', err);
         setError('Failed to parse payment data');
