@@ -10,7 +10,16 @@ import { Queue } from 'bullmq';
 import { validateWebhookUrl } from '../utils';
 import { GetChannelService } from './get-channel.service';
 import { encode } from './utils';
-import { concat, from, map, Observable } from 'rxjs';
+import {
+  Observable,
+  from,
+  concat,
+  interval,
+  merge,
+  defer,
+  Subject,
+} from 'rxjs';
+import { map, takeUntil, finalize, share } from 'rxjs/operators';
 import { StreamService } from '../services/stream';
 
 @Injectable()
@@ -59,35 +68,53 @@ export class ChannelService {
   streamChannelEvents(id: string): Observable<unknown> {
     const { salt: channelId } = this.getChannelService.safeDecode(id);
 
-    const initial = from(this.get(id)).pipe(map((data) => ({ data })));
-    const stream = new Observable((observer) => {
+    // 1. Initial Data Fetch
+    const initial$ = from(this.get(id)).pipe(
+      map((data) => ({ data: { channel: data } }))
+    );
+
+    // 2. Shared teardown trigger
+    const teardown$ = new Subject<void>();
+
+    // 3. Real-time Data Stream (SINGLE SOURCE)
+    const dataStream$ = defer(() => {
       let unsubscribe: () => void;
 
-      this.streamService
-        .subscribeToChannel(Number(channelId), async (_) => {
-          try {
-            observer.next({ data: await this.get(id) });
-          } catch (error) {
-            observer.error(error);
-            this.logger.error('stream error:', (error as Error).message);
-          }
-        })
-        .then((unsubFn) => {
-          unsubscribe = unsubFn;
-        })
-        .catch((error) => {
-          observer.error(error);
-        });
-
-      return () => {
-        if (unsubscribe) {
-          unsubscribe();
-        }
-        observer.complete();
-      };
+      return new Observable<{ data: any }>((subscriber) => {
+        this.streamService
+          .subscribeToChannel(Number(channelId), async (_) => {
+            try {
+              const data = await this.get(id);
+              subscriber.next({ data: { channel: data } });
+            } catch (error) {
+              this.logger.error('stream error:', (error as Error)?.message);
+              subscriber.error(error);
+            }
+          })
+          .then((unsubFn) => (unsubscribe = unsubFn));
+      }).pipe(
+        finalize(() => {
+          unsubscribe?.();
+          teardown$.next(); // Signal cleanup to other streams
+        }),
+        share() // Critical for single subscription
+      );
     });
 
-    return concat(initial, stream);
+    // 4. Ping Stream (dependent on dataStream$ but doesn't trigger subscription)
+    const pingStream$ = interval(30000).pipe(
+      map(() => ({ data: { ping: new Date().toISOString() } })),
+      takeUntil(teardown$) // Stops when dataStream$ finalizes
+    );
+
+    // 5. Combined Stream (merge AFTER ensuring single subscription)
+    return concat(
+      initial$,
+      merge(
+        dataStream$, // Only subscribed to here
+        pingStream$
+      )
+    );
   }
 
   private validateChainId(chainId: number) {
