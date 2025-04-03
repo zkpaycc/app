@@ -27,7 +27,6 @@ export class ChannelResponse {
     example: '0xabcdefabcdefabcdefabcdefabcdefabcdef',
   })
   contractAddress: string;
-  
 
   @ApiProperty({
     description: `The current status of the payment channel:  
@@ -70,4 +69,11 @@ export class ChannelResponse {
     type: () => [Object],
   })
   transactions: Transaction[];
+}
+
+export class ChannelListResponse {
+  @ApiProperty({
+    type: [ChannelResponse],
+  })
+  items: ChannelResponse[];
 }

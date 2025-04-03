@@ -166,7 +166,7 @@ export class SettlementTask extends WorkerHost {
   }
 
   private async isValidToProcess(id: string) {
-    const { status } = await this.channelService.get(id);
+    const { status } = await this.channelService.findById(id);
 
     return status == ChannelPaymentStatus.Received;
   }

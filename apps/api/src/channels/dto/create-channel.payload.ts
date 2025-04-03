@@ -12,6 +12,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { placeholderIdOnURL } from '../constants';
 
 export class CreateChannelPayload {
+  @IsOptional()
+  requester?: string;
+
   @ApiProperty({
     description: `The blockchain network identifier (chain ID) on which the payment channel will be created.  
     Refer to: [Chainlist](https://chainlist.org) for a list of supported chain IDs.`,
@@ -80,4 +83,13 @@ export class CreateChannelPayload {
   @IsOptional()
   @IsObject()
   metadata?: Record<string, unknown>;
+}
+
+export class SignedCreateChannelPayload {
+  @ApiProperty({
+    description: `base64({ payload: CreateChannelPayload, expiredAt: timestamp })`,
+  })
+  @IsNotEmpty()
+  @IsString()
+  payload: string;
 }

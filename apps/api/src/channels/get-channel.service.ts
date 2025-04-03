@@ -10,18 +10,62 @@ import {
   Transaction,
   TransactionStatus,
 } from '@zkpay/core';
-import { ChannelResponse } from './dto';
+import { ChannelResponse, GetChannelQuery } from './dto';
 import { DataSource, Not } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { BlockchainTransaction } from '../models';
 import { placeholderIdOnURL } from './constants';
+import { paginate, Pagination } from 'nestjs-typeorm-paginate';
+import { encode } from './utils';
 
 @Injectable()
 export class GetChannelService {
   constructor(private dataSource: DataSource) {}
 
-  async get(id: string): Promise<ChannelResponse> {
+  async find(query: GetChannelQuery): Promise<Pagination<ChannelResponse>> {
+    let queryBuilder = this.dataSource
+      .getRepository(Channel)
+      .createQueryBuilder('channel')
+      .leftJoinAndMapMany(
+        'channel.transactions',
+        BlockchainTransaction,
+        'transaction',
+        'transaction.channelId = channel.id'
+      );
+
+    if (query.creatorAddress) {
+      queryBuilder = queryBuilder.where({
+        creatorAddress: query.creatorAddress,
+      });
+    }
+    if (query.contractAddress) {
+      queryBuilder = queryBuilder.where({
+        contractAddress: query.contractAddress,
+      });
+    }
+    if (query.targetAddress) {
+      queryBuilder = queryBuilder.where({
+        targetAddress: query.targetAddress,
+      });
+    }
+
+    const { items, meta, links } = await paginate<
+      Channel & { transactions: BlockchainTransaction[] }
+    >(queryBuilder as any, { page: query.page, limit: query.limit });
+
+    return new Pagination(
+      items.map((item) => {
+        const transactions = item.transactions.map(this.normalizeTransaction);
+        const id = encode(item);
+        return this.normalize(id, item, transactions);
+      }),
+      meta,
+      links
+    );
+  }
+
+  async findById(id: string): Promise<ChannelResponse> {
     const { chainId, target, salt } = this.safeDecode(id);
 
     const saltId = Number(salt);
@@ -42,14 +86,22 @@ export class GetChannelService {
       throw new NotFoundException(`Channel ${id} not found!`);
     }
 
-    const redirectUrl = this.getRedirectURL(channel, id);
     const transactions = await this.getTransactions(channel);
+    return this.normalize(id, channel, transactions);
+  }
+
+  private normalize(
+    id: string,
+    channel: Channel,
+    transactions: Transaction[]
+  ): ChannelResponse {
+    const redirectUrl = this.getRedirectURL(channel, id);
     const status = this.computeStatus(channel, transactions);
 
     const data = {
       id,
-      chainId,
-      targetAddress: target,
+      chainId: channel.chainId,
+      targetAddress: channel.targetAddress,
       amount: channel.getAmount(),
       contractAddress: channel.contractAddress,
       status,
@@ -115,19 +167,25 @@ export class GetChannelService {
         },
       });
 
-    return results.map((r) => ({
-      block: r.blockNumber,
-      hash: r.hash,
-      from: r.from,
-      to: r.to,
-      amount: r.amount,
+    return results.map(this.normalizeTransaction);
+  }
+
+  private normalizeTransaction(
+    transaction: BlockchainTransaction
+  ): Transaction {
+    return {
+      block: transaction.blockNumber,
+      hash: transaction.hash,
+      from: transaction.from,
+      to: transaction.to,
+      amount: transaction.amount,
       token: {
-        address: r.tokenContractAddress,
-        category: r.tokenContractAddress
+        address: transaction.tokenContractAddress,
+        category: transaction.tokenContractAddress
           ? TokenCategory.ERC20
           : TokenCategory.Native,
       },
-      timestamp: r.timestamp,
-    }));
+      timestamp: transaction.timestamp,
+    };
   }
 }

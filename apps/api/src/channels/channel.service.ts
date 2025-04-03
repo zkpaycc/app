@@ -33,6 +33,7 @@ export class ChannelService {
     await this.validateWebhookUrlIfPresent(webhookUrl);
 
     const channel = await this.dataSource.manager.save(Channel, {
+      creatorAddress: payload.requester,
       chainId,
       targetAddress,
       metadata: {
@@ -48,7 +49,7 @@ export class ChannelService {
   }
 
   async get(id: string): Promise<ChannelResponse> {
-    const record = await this.getChannelService.get(id);
+    const record = await this.getChannelService.findById(id);
     if (!record.contractAddress) {
       this.enqueueAddressGeneration(id);
     }

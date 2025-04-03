@@ -9,23 +9,30 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { faker } from '@faker-js/faker';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
+import * as qs from 'qs';
 import {
   ChannelController,
   ChannelService,
+  encode,
   GetChannelService,
   placeholderIdOnURL,
   rawEncode,
 } from '@app/api/src/channels';
 import { validateWebhookUrl } from '@app/api/src/utils';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import {
   Channel,
   Block,
   BlockchainTransaction,
   BlockStatus,
 } from '@app/api/src/models';
-import { ethers } from 'ethers';
-import { TokenCategory, TransactionStatus } from '@zkpay/core';
+import { BaseWallet, ethers, Wallet } from 'ethers';
+import {
+  ChannelPaymentStatus,
+  TokenCategory,
+  TransactionStatus,
+  config,
+} from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
@@ -38,6 +45,7 @@ jest.mock('@app/api/src/utils', () => ({
 
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
+  let configService: ConfigService;
   let app: INestApplication;
   let serverUrl: string;
 
@@ -57,7 +65,7 @@ describe('Channels (e2e)', () => {
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
-        ConfigModule.forRoot({ isGlobal: true }),
+        ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env.example' }),
         TypeOrmModule.forRoot({
           type: 'sqlite',
           database: ':memory:',
@@ -81,6 +89,7 @@ describe('Channels (e2e)', () => {
       ],
     }).compile();
 
+    configService = moduleFixture.get(ConfigService);
     dataSource = moduleFixture.get(DataSource);
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(
@@ -129,10 +138,150 @@ describe('Channels (e2e)', () => {
           webhookUrl: payload.webhookUrl,
           redirectUrl: payload.redirectUrl,
         });
+
+        expect(channel.creatorAddress).toBeNull(); // should not assign creatorAddress in this case, ever!
+      });
+
+      describe('create with requester signature', () => {
+        let requester: BaseWallet;
+        let newPayload: object;
+        let signature: string;
+
+        beforeEach(() => {
+          const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
+          requester = Wallet.fromPhrase(mnemonic);
+        });
+
+        describe('expiredAt is not set', () => {
+          beforeEach(() => {
+            const base64Payload = Buffer.from(
+              JSON.stringify({ payload })
+            ).toString('base64');
+            newPayload = { payload: base64Payload };
+            signature = requester.signMessageSync(base64Payload);
+          });
+
+          it('rejects with bad request', async () => {
+            const request = axios.post(
+              `${serverUrl}/v1/public/channels`,
+              newPayload,
+              { headers: { signature } }
+            );
+
+            await expect(request).rejects.toMatchObject({
+              response: {
+                status: 400,
+                data: {
+                  message: `Invalid payload: Request is expired!`,
+                },
+              },
+            });
+
+            const channelCount = await dataSource
+              .getRepository(Channel)
+              .count();
+            expect(channelCount).toEqual(0);
+          });
+        });
+
+        describe('expiredAt is in the past', () => {
+          beforeEach(() => {
+            const rawPayload = { payload, expiredAt: Date.now() - 10_000 };
+            const base64Payload = Buffer.from(
+              JSON.stringify(rawPayload)
+            ).toString('base64');
+            newPayload = { payload: base64Payload };
+            signature = requester.signMessageSync(base64Payload);
+          });
+
+          it('rejects with bad request', async () => {
+            const request = axios.post(
+              `${serverUrl}/v1/public/channels`,
+              newPayload,
+              { headers: { signature } }
+            );
+
+            await expect(request).rejects.toMatchObject({
+              response: {
+                status: 400,
+                data: {
+                  message: `Invalid payload: Request is expired!`,
+                },
+              },
+            });
+
+            const channelCount = await dataSource
+              .getRepository(Channel)
+              .count();
+            expect(channelCount).toEqual(0);
+          });
+        });
+
+        describe('expiredAt is in the future', () => {
+          beforeEach(() => {
+            const rawPayload = { payload, expiredAt: Date.now() + 10_000 };
+            const base64Payload = Buffer.from(
+              JSON.stringify(rawPayload)
+            ).toString('base64');
+            newPayload = { payload: base64Payload };
+            signature = requester.signMessageSync(base64Payload);
+          });
+
+          it('returns newly created channel id & payment url', async () => {
+            const request = axios.post(
+              `${serverUrl}/v1/public/channels`,
+              newPayload,
+              { headers: { signature } }
+            );
+
+            await expect(request).resolves.toMatchObject({
+              status: 201,
+              data: {
+                id: '6oyWE4vmpBdrPsvacg6QAvrX2ZDSwAZvWJ6Mri6z28ohno2',
+              },
+            });
+
+            const [channel] = await dataSource.getRepository(Channel).find();
+
+            expect(channel.chainId).toEqual(payload.chainId);
+            expect(channel.targetAddress.toLowerCase()).toEqual(
+              payload.targetAddress.toLowerCase()
+            );
+            expect(channel.contractAddress).toBeNull(); // expect contract address not to generated yet
+            expect(channel.metadata).toMatchObject({
+              amount: payload.amount,
+              tokenAddress: payload.tokenAddress,
+              webhookUrl: payload.webhookUrl,
+              redirectUrl: payload.redirectUrl,
+            });
+            expect(channel.creatorAddress).toEqual(requester.address); // expect creator to set.
+          });
+        });
       });
     });
 
     describe('invalid request', () => {
+      describe('attach requester into payload', () => {
+        it('rejects with bad request', async () => {
+          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+            ...payload,
+            requester: faker.finance.ethereumAddress(),
+          });
+
+          await expect(request).rejects.toMatchObject({
+            response: {
+              status: 400,
+              data: {
+                message: `"requester" is not allowed!`,
+              },
+            },
+          });
+
+          const channelCount = await dataSource.getRepository(Channel).count();
+          expect(channelCount).toEqual(0);
+        });
+      });
+
       describe('network is not supported', () => {
         it('rejects with bad request', async () => {
           const request = axios.post(`${serverUrl}/v1/public/channels`, {
@@ -144,7 +293,9 @@ describe('Channels (e2e)', () => {
             response: {
               status: 400,
               data: {
-                message: 'Chain 0 is not in the supported list: 97,11155111!',
+                message: `Chain 0 is not in the supported list: ${config.chains.map(
+                  (c) => c.chainId
+                )}!`,
               },
             },
           });
@@ -260,6 +411,122 @@ describe('Channels (e2e)', () => {
 
           const channelCount = await dataSource.getRepository(Channel).count();
           expect(channelCount).toEqual(0);
+        });
+      });
+    });
+  });
+
+  describe('GET /v1/public/channels', () => {
+    const query = { limit: 10 };
+    let channel1: Channel;
+    let channel2: Channel;
+    let channel3: Channel;
+    let requester: BaseWallet;
+
+    beforeEach(async () => {
+      const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
+      requester = Wallet.fromPhrase(mnemonic);
+
+      const newPayload = { payload, expiredAt: Date.now() + 100_000 };
+      const base64Payload = Buffer.from(JSON.stringify(newPayload)).toString(
+        'base64'
+      );
+      const signature = requester.signMessageSync(base64Payload);
+
+      // Given there are 3 channels created
+      // 1st: anonymous creator
+      await axios.post(`${serverUrl}/v1/public/channels`, payload);
+      // 2nd: creator = requester
+      await axios.post(
+        `${serverUrl}/v1/public/channels`,
+        { payload: base64Payload },
+        { headers: { signature } }
+      );
+      // 3rd: creator = requester
+      await axios.post(
+        `${serverUrl}/v1/public/channels`,
+        { payload: base64Payload },
+        { headers: { signature } }
+      );
+
+      [channel1, channel2, channel3] = await dataSource.manager.find(Channel);
+    });
+
+    describe('no signature', () => {
+      it('rejects with bad request', async () => {
+        const queryString = qs.stringify(query, {
+          arrayFormat: 'indices',
+          encode: false,
+        });
+        const request = axios.get(
+          `${serverUrl}/v1/public/channels?${queryString}`
+        );
+
+        await expect(request).rejects.toMatchObject({
+          response: {
+            status: 400,
+            data: {
+              message: `Signed query and signature required!`,
+            },
+          },
+        });
+      });
+    });
+
+    describe('signature provided', () => {
+      let base64Query: string;
+      let signature: string;
+
+      beforeEach(() => {
+        base64Query = Buffer.from(
+          JSON.stringify({ query, expiredAt: Date.now() + 10_000 })
+        ).toString('base64');
+        signature = requester.signMessageSync(base64Query);
+      });
+      it('returns query channels created by requester', async () => {
+        const request = axios.get(
+          `${serverUrl}/v1/public/channels?query=${base64Query}`,
+          {
+            headers: {
+              signature,
+            },
+          }
+        );
+
+        await expect(request).resolves.toMatchObject({
+          status: 200,
+          data: {
+            items: [
+              {
+                id: encode(channel2),
+                chainId: payload.chainId,
+                targetAddress: payload.targetAddress,
+                contractAddress: channel2.contractAddress,
+                amount: payload.amount,
+                status: ChannelPaymentStatus.Active,
+                tokenAddress: payload.tokenAddress,
+                webhookUrl: payload.webhookUrl,
+                redirectUrl: `https://merchant.com/payment/${encode(
+                  channel2
+                )}/success`,
+                transactions: [],
+              },
+              {
+                id: encode(channel3),
+                chainId: payload.chainId,
+                targetAddress: payload.targetAddress,
+                contractAddress: channel3.contractAddress,
+                amount: payload.amount,
+                status: ChannelPaymentStatus.Active,
+                tokenAddress: payload.tokenAddress,
+                webhookUrl: payload.webhookUrl,
+                redirectUrl: `https://merchant.com/payment/${encode(
+                  channel3
+                )}/success`,
+                transactions: [],
+              },
+            ],
+          },
         });
       });
     });
