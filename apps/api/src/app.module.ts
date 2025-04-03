@@ -9,10 +9,12 @@ import { TasksModule } from './tasks';
 import { AppService } from './app.service';
 import { OperationWalletService } from './services/operation-wallet';
 import { RedisModule } from '@nestjs-modules/ioredis';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRoot(typeormConfig),
     RedisModule.forRootAsync({
       useFactory: () => ({
