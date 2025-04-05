@@ -6,7 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { CreateChannelPayload } from '../dto';
-import { authenticatedAddress } from '../../api/auth';
+import { authenticatedAddress } from '../../auth';
 
 @Injectable()
 export class TransformPayloadInterceptor implements NestInterceptor {

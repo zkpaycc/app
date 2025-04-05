@@ -10,14 +10,14 @@ import {
   Transaction,
   TransactionStatus,
 } from '@zkpay/core';
-import { ChannelResponse, GetChannelQuery } from './dto';
+import { ChannelResponse, GetChannelQuery } from '../api/channels/dto';
 import { DataSource, Not } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
 import { BlockchainTransaction } from '../models';
-import { placeholderIdOnURL } from './constants';
+import { placeholderIdOnURL } from '../api/channels/constants';
 import { paginate, Pagination } from 'nestjs-typeorm-paginate';
-import { encode } from './utils';
+import { encode } from '../api/channels/utils';
 
 @Injectable()
 export class GetChannelService {

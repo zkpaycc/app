@@ -191,7 +191,7 @@ export const usePaymentData = (id: string, currentBlock?: number) => {
     setNotFound(false);
 
     eventSourceRef.current = new EventSource(
-      `${API_CONFIG.baseUrl}/v1/public/channels/${id}/stream`
+      `${API_CONFIG.baseUrl}/v1/channels/${id}/stream`
     );
 
     eventSourceRef.current.onopen = () => {

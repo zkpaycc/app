@@ -6,21 +6,21 @@ import { decode, TokenCategory, TransactionStatus } from '@zkpay/core';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MockProxy, mock } from 'jest-mock-extended';
 
-import { Channel } from '../models/channel.model';
+import { Channel } from '../../models/channel.model';
 import { ChannelService } from './channel.service';
 import { CreateChannelPayload } from './dto/create-channel.payload';
 import { ethers } from 'ethers';
-import { MAX_BIGSERIAL } from '../constants';
+import { MAX_BIGSERIAL } from '../../constants';
 import { Queue } from 'bullmq';
 import { getQueueToken } from '@nestjs/bullmq';
-import { TaskQueue } from '../tasks/constants';
-import { Block, BlockStatus, BlockchainTransaction } from '../models';
-import { validateWebhookUrl } from '../utils';
-import { GetChannelService } from './get-channel.service';
+import { TaskQueue } from '../../tasks/constants';
+import { Block, BlockStatus, BlockchainTransaction } from '../../models';
+import { validateWebhookUrl } from '../../utils';
+import { GetChannelService } from '../../services';
 import { rawEncode } from './utils';
-import { StreamService } from '../services/stream';
+import { StreamService } from '../../services/stream';
 
-jest.mock('../utils', () => ({
+jest.mock('../../utils', () => ({
   validateWebhookUrl: jest.fn(),
 }));
 

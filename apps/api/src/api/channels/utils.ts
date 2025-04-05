@@ -6,7 +6,7 @@ import {
   VirtualMachine,
 } from '@zkpay/core';
 import { ethers } from 'ethers';
-import { Channel } from '../models';
+import { Channel } from '../../models';
 
 export const rawEncode = (
   contract: Omit<Contract, 'version' | 'vm' | 'type'>

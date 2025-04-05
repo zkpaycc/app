@@ -9,7 +9,8 @@ import {
   SettlementCheckpoint,
 } from '../../models';
 import { TaskQueue } from '../constants';
-import { encode, GetChannelService } from '../../channels';
+import { encode } from '../../api/channels';
+import { GetChannelService } from '../../services';
 import { ChannelPaymentStatus } from '@zkpay/core';
 import { VaultFactory } from './vault.factory';
 import { groupBy } from 'lodash';

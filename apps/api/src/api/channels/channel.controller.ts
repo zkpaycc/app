@@ -26,14 +26,14 @@ import {
   ApiOkResponse,
   ApiOperation,
 } from '@nestjs/swagger';
-import { GetChannelService } from './get-channel.service';
-import { AuthGuard, AuthGuardOptional } from '../api/auth';
+import { GetChannelService } from '../../services';
+import { AuthGuard, AuthGuardOptional } from '../auth';
 import {
   TransformPayloadInterceptor,
   TransformQueryInterceptor,
 } from './interceptors';
 
-@Controller({ path: 'public/channels' })
+@Controller({ path: 'channels' })
 export class ChannelController {
   constructor(
     private readonly config: ConfigService,
@@ -46,7 +46,8 @@ export class ChannelController {
   })
   @ApiHeader({
     name: 'authorization',
-    description: 'Optional — enables future queries tied to your wallet address.',
+    description:
+      'Optional — enables future queries tied to your wallet address.',
     required: false,
   })
   @ApiCreatedResponse({

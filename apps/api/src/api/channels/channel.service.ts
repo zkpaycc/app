@@ -2,13 +2,13 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { getChainConfigOrThrow } from '@zkpay/core';
 import { ChannelResponse, CreateChannelPayload } from './dto';
 import { DataSource } from 'typeorm';
-import { Channel } from '../models/channel.model';
+import { Channel } from '../../models/channel.model';
 import { ethers } from 'ethers';
-import { generateAddressJobOptions, TaskQueue } from '../tasks/constants';
+import { generateAddressJobOptions, TaskQueue } from '../../tasks/constants';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { validateWebhookUrl } from '../utils';
-import { GetChannelService } from './get-channel.service';
+import { validateWebhookUrl } from '../../utils';
+import { GetChannelService } from '../../services';
 import { encode } from './utils';
 import {
   Observable,
@@ -20,7 +20,7 @@ import {
   Subject,
 } from 'rxjs';
 import { map, takeUntil, finalize, share } from 'rxjs/operators';
-import { StreamService } from '../services/stream';
+import { StreamService } from '../../services/stream';
 
 @Injectable()
 export class ChannelService {

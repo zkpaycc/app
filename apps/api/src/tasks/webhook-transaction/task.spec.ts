@@ -11,7 +11,8 @@ import { BlockchainTransaction, Channel, WebhookRecord } from '../../models';
 
 import { WebhookTransactionTask } from '.';
 import { TokenCategory, TransactionStatus } from '@zkpay/core';
-import { encode, GetChannelService } from '../../channels';
+import { encode } from '../../api/channels';
+import { GetChannelService } from '../../services';
 import { ConfigModule } from '@nestjs/config';
 import { OperationWalletService } from '../../services/operation-wallet';
 

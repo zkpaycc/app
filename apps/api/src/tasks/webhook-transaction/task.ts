@@ -7,7 +7,8 @@ import { DataSource } from 'typeorm';
 
 import { BlockchainTransaction, Channel, WebhookRecord } from '../../models';
 import { TaskQueue } from '../constants';
-import { GetChannelService, encode } from '../../channels';
+import { encode } from '../../api/channels';
+import { GetChannelService } from '../../services';
 import { stringify } from 'safe-stable-stringify';
 import { OperationWalletService } from '../../services/operation-wallet';
 

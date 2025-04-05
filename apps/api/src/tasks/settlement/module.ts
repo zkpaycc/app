@@ -8,7 +8,7 @@ import {
 } from '../../models';
 
 import { SettlementTask } from './task';
-import { GetChannelService } from '../../channels';
+import { GetChannelService } from '../../services';
 import { VaultFactory } from './vault.factory';
 import { OperationWalletService } from '../../services/operation-wallet';
 
