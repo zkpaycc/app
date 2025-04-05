@@ -63,7 +63,7 @@ export default function TransactionList({ config, transactions, currency, curren
                     <ArrowTopRightOnSquareIcon className="ml-2 h-4 w-4" />
                   </a>
                   <div className="text-xs text-gray-500">
-                    {new Date(tx.timestamp).toLocaleString()}
+                    {new Date(tx.timestamp * 1000).toLocaleString()}
                   </div>
                 </div>
                 <div className="text-right">
