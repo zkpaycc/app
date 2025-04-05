@@ -14,10 +14,10 @@ import {
   ChannelController,
   ChannelService,
   encode,
-  GetChannelService,
   placeholderIdOnURL,
   rawEncode,
-} from '@app/api/src/channels';
+} from '@app/api/src/api/channels';
+import { GetChannelService } from '@app/api/src/services';
 import { validateWebhookUrl } from '@app/api/src/utils';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import {
@@ -147,10 +147,10 @@ describe('Channels (e2e)', () => {
     await app.close();
   });
 
-  describe('POST /v1/public/channels', () => {
+  describe('POST /v1/channels', () => {
     describe('valid request', () => {
       it('returns newly created channel id & payment url', async () => {
-        const request = axios.post(`${serverUrl}/v1/public/channels`, payload);
+        const request = axios.post(`${serverUrl}/v1/channels`, payload);
 
         await expect(request).resolves.toMatchObject({
           status: 201,
@@ -188,11 +188,9 @@ describe('Channels (e2e)', () => {
           });
 
           it('rejects with unauthorized request', async () => {
-            const request = axios.post(
-              `${serverUrl}/v1/public/channels`,
-              payload,
-              { headers: { authorization } }
-            );
+            const request = axios.post(`${serverUrl}/v1/channels`, payload, {
+              headers: { authorization },
+            });
 
             await expect(request).rejects.toMatchObject({
               response: {
@@ -212,11 +210,9 @@ describe('Channels (e2e)', () => {
 
         describe('token is valid', () => {
           it('returns newly created channel id & payment url', async () => {
-            const request = axios.post(
-              `${serverUrl}/v1/public/channels`,
-              payload,
-              { headers: { authorization } }
-            );
+            const request = axios.post(`${serverUrl}/v1/channels`, payload, {
+              headers: { authorization },
+            });
 
             await expect(request).resolves.toMatchObject({
               status: 201,
@@ -247,7 +243,7 @@ describe('Channels (e2e)', () => {
     describe('invalid request', () => {
       describe('attach requester into payload', () => {
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             requester: faker.finance.ethereumAddress(),
           });
@@ -268,7 +264,7 @@ describe('Channels (e2e)', () => {
 
       describe('network is not supported', () => {
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             chainId: 0,
           });
@@ -291,7 +287,7 @@ describe('Channels (e2e)', () => {
 
       describe('invalid address', () => {
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             targetAddress: '0xinvalid',
           });
@@ -309,7 +305,7 @@ describe('Channels (e2e)', () => {
 
       describe('empty amount', () => {
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             amount: '',
           });
@@ -327,7 +323,7 @@ describe('Channels (e2e)', () => {
 
       describe('invalid amount number', () => {
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             amount: '99.99',
           });
@@ -358,7 +354,7 @@ describe('Channels (e2e)', () => {
         });
 
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             webhookUrl: invalidUrl,
           });
@@ -377,7 +373,7 @@ describe('Channels (e2e)', () => {
 
       describe('redirectUrl does not contains placeholder for id', () => {
         it('rejects with bad request', async () => {
-          const request = axios.post(`${serverUrl}/v1/public/channels`, {
+          const request = axios.post(`${serverUrl}/v1/channels`, {
             ...payload,
             redirectUrl: faker.internet.url(),
           });
@@ -400,7 +396,7 @@ describe('Channels (e2e)', () => {
     });
   });
 
-  describe('GET /v1/public/channels', () => {
+  describe('GET /v1/channels', () => {
     const query = { limit: 10 };
     const queryString = qs.stringify(query, {
       arrayFormat: 'indices',
@@ -413,13 +409,13 @@ describe('Channels (e2e)', () => {
     beforeEach(async () => {
       // Given there are 3 channels created
       // 1st: anonymous creator
-      await axios.post(`${serverUrl}/v1/public/channels`, payload);
+      await axios.post(`${serverUrl}/v1/channels`, payload);
       // 2nd: creator = requester
-      await axios.post(`${serverUrl}/v1/public/channels`, payload, {
+      await axios.post(`${serverUrl}/v1/channels`, payload, {
         headers: { authorization },
       });
       // 3rd: creator = requester
-      await axios.post(`${serverUrl}/v1/public/channels`, payload, {
+      await axios.post(`${serverUrl}/v1/channels`, payload, {
         headers: { authorization },
       });
 
@@ -428,9 +424,7 @@ describe('Channels (e2e)', () => {
 
     describe('no valid authentication token', () => {
       it('rejects with unauthorized request', async () => {
-        const request = axios.get(
-          `${serverUrl}/v1/public/channels?${queryString}`
-        );
+        const request = axios.get(`${serverUrl}/v1/channels?${queryString}`);
 
         await expect(request).rejects.toMatchObject({
           response: {
@@ -445,10 +439,9 @@ describe('Channels (e2e)', () => {
 
     describe('valid authentication token', () => {
       it('returns query channels created by requester', async () => {
-        const request = axios.get(
-          `${serverUrl}/v1/public/channels?${queryString}`,
-          { headers: { authorization } }
-        );
+        const request = axios.get(`${serverUrl}/v1/channels?${queryString}`, {
+          headers: { authorization },
+        });
 
         await expect(request).resolves.toMatchObject({
           status: 200,
@@ -489,15 +482,12 @@ describe('Channels (e2e)', () => {
     });
   });
 
-  describe('GET /v1/public/channels/:id', () => {
+  describe('GET /v1/channels/:id', () => {
     let createdChannelId: string;
     let createdChannel: Channel;
 
     beforeEach(async () => {
-      const response = await axios.post(
-        `${serverUrl}/v1/public/channels`,
-        payload
-      );
+      const response = await axios.post(`${serverUrl}/v1/channels`, payload);
       createdChannelId = response.data.id;
 
       [createdChannel] = await dataSource.getRepository(Channel).find();
@@ -506,7 +496,7 @@ describe('Channels (e2e)', () => {
     describe('valid request', () => {
       it('returns channel details', async () => {
         const request = axios.get(
-          `${serverUrl}/v1/public/channels/${createdChannelId}`
+          `${serverUrl}/v1/channels/${createdChannelId}`
         );
 
         await expect(request).resolves.toMatchObject({
@@ -575,7 +565,7 @@ describe('Channels (e2e)', () => {
 
         it('returns channel data with linked transactions ', async () => {
           const request = axios.get(
-            `${serverUrl}/v1/public/channels/${createdChannelId}`
+            `${serverUrl}/v1/channels/${createdChannelId}`
           );
 
           await expect(request).resolves.toMatchObject({
@@ -616,9 +606,7 @@ describe('Channels (e2e)', () => {
         it('rejects with not found request', async () => {
           const invalidId = 'invalid-id';
 
-          const request = axios.get(
-            `${serverUrl}/v1/public/channels/${invalidId}`
-          );
+          const request = axios.get(`${serverUrl}/v1/channels/${invalidId}`);
 
           await expect(request).rejects.toMatchObject({
             response: {
@@ -638,9 +626,7 @@ describe('Channels (e2e)', () => {
             salt: ethers.toBeHex(999999), // Non-existent ID
           });
 
-          const request = axios.get(
-            `${serverUrl}/v1/public/channels/${differentId}`
-          );
+          const request = axios.get(`${serverUrl}/v1/channels/${differentId}`);
 
           await expect(request).rejects.toMatchObject({
             response: {
@@ -659,9 +645,7 @@ describe('Channels (e2e)', () => {
             salt: ethers.toBeHex(BigInt('9223372036854775808')),
           });
 
-          const request = axios.get(
-            `${serverUrl}/v1/public/channels/${bigSaltId}`
-          );
+          const request = axios.get(`${serverUrl}/v1/channels/${bigSaltId}`);
 
           await expect(request).rejects.toMatchObject({
             response: {
@@ -681,7 +665,7 @@ describe('Channels (e2e)', () => {
           });
 
           const request = axios.get(
-            `${serverUrl}/v1/public/channels/${differentChainId}`
+            `${serverUrl}/v1/channels/${differentChainId}`
           );
 
           await expect(request).rejects.toMatchObject({

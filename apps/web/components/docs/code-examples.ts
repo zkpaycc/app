@@ -1,6 +1,6 @@
 export const codeExamples = {
   initialization: {
-    curl: `curl -X POST https://api.zkpay.cc/v1/public/channels \\
+    curl: `curl -X POST https://api.zkpay.cc/v1/channels \\
   -H "Content-Type: application/json" \\
   -d '{
     "chainId": 11155111,
@@ -30,7 +30,7 @@ const payment = await merchant.createPayment({
 console.log("Payment channel URL:", payment.url);`,
   },
   checkStatus: {
-    curl: `curl -X GET https://api.zkpay.cc/v1/public/channels/6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y \\
+    curl: `curl -X GET https://api.zkpay.cc/v1/channels/6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y \\
   -H "Content-Type: application/json"`,
     typescript: `
 const channel = await merchant.getPayment('6oyWE4vmosa6kmdP2aGvcnckH8KKQbqatxf5enrhfF8tY1Y');

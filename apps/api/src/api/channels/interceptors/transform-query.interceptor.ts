@@ -5,7 +5,7 @@ import {
   CallHandler,
 } from '@nestjs/common';
 import { GetChannelQuery } from '../dto';
-import { authenticatedAddress } from '../../api/auth';
+import { authenticatedAddress } from '../../auth';
 
 @Injectable()
 export class TransformQueryInterceptor implements NestInterceptor {

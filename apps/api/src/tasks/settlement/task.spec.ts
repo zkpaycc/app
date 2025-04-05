@@ -12,7 +12,7 @@ import {
 } from '../../models';
 
 import { TransactionStatus, Vault } from '@zkpay/core';
-import { GetChannelService } from '../../channels';
+import { GetChannelService } from '../../services';
 import { SettlementTask } from './task';
 import { VaultFactory } from './vault.factory';
 import { ConfigService } from '@nestjs/config';

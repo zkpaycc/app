@@ -5,7 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { BlockchainTransaction, Channel, WebhookRecord } from '../../models';
 
 import { WebhookTransactionTask } from './task';
-import { GetChannelService } from '../../channels';
+import { GetChannelService } from '../../services';
 import { OperationWalletService } from '../../services/operation-wallet';
 
 @Module({
