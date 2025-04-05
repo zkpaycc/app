@@ -38,6 +38,9 @@ import { TaskQueue } from '@app/api/src/tasks/constants';
 import { Queue } from 'bullmq';
 import { MockProxy, mock } from 'jest-mock-extended';
 import { StreamService } from '@app/api/src/services/stream';
+import { AuthModule } from '@app/api/src/api/auth';
+import { AuthService } from '@app/api/src/api/auth';
+import { SiweMessage } from 'siwe';
 
 jest.mock('@app/api/src/utils', () => ({
   validateWebhookUrl: jest.fn(),
@@ -46,8 +49,12 @@ jest.mock('@app/api/src/utils', () => ({
 describe('Channels (e2e)', () => {
   let dataSource: DataSource;
   let configService: ConfigService;
+  let authService: AuthService;
   let app: INestApplication;
   let serverUrl: string;
+
+  let requester: BaseWallet;
+  let authorization: string;
 
   let channelAddressTaskQueue: MockProxy<Queue>;
 
@@ -73,6 +80,7 @@ describe('Channels (e2e)', () => {
           synchronize: true,
         }),
         TypeOrmModule.forFeature([Channel, Block, BlockchainTransaction]),
+        AuthModule,
       ],
       controllers: [ChannelController],
       providers: [
@@ -91,6 +99,7 @@ describe('Channels (e2e)', () => {
 
     configService = moduleFixture.get(ConfigService);
     dataSource = moduleFixture.get(DataSource);
+    authService = moduleFixture.get(AuthService);
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(
       new ValidationPipe({
@@ -109,7 +118,32 @@ describe('Channels (e2e)', () => {
     (validateWebhookUrl as jest.Mock).mockResolvedValue(true);
   });
 
+  beforeEach(async () => {
+    const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
+    requester = Wallet.fromPhrase(mnemonic);
+
+    const domain = 'https://zkpay.cc';
+    const message = new SiweMessage({
+      version: '1',
+      chainId: payload.chainId,
+      domain: domain.replace(/^https?:\/\//, ''),
+      uri: domain + '/auth',
+      address: requester.address,
+      nonce: Math.random().toString(36).substring(2, 15),
+      issuedAt: new Date().toISOString(),
+      expirationTime: new Date(Date.now() + 10_000).toISOString(),
+    });
+
+    const signature = requester.signMessageSync(message.prepareMessage());
+    const { token } = await authService.verifySiweAndGenerateToken(
+      message.prepareMessage(),
+      signature
+    );
+    authorization = token;
+  });
+
   afterEach(async () => {
+    jest.clearAllMocks();
     await app.close();
   });
 
@@ -142,37 +176,29 @@ describe('Channels (e2e)', () => {
         expect(channel.creatorAddress).toBeNull(); // should not assign creatorAddress in this case, ever!
       });
 
-      describe('create with requester signature', () => {
-        let requester: BaseWallet;
-        let newPayload: object;
-        let signature: string;
-
-        beforeEach(() => {
-          const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
-          requester = Wallet.fromPhrase(mnemonic);
-        });
-
-        describe('expiredAt is not set', () => {
+      describe('create with authentication token', () => {
+        describe('token is expired', () => {
           beforeEach(() => {
-            const base64Payload = Buffer.from(
-              JSON.stringify({ payload })
-            ).toString('base64');
-            newPayload = { payload: base64Payload };
-            signature = requester.signMessageSync(base64Payload);
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(Date.now() + 50_000)); // message expired at this point
           });
 
-          it('rejects with bad request', async () => {
+          afterEach(() => {
+            jest.useRealTimers();
+          });
+
+          it('rejects with unauthorized request', async () => {
             const request = axios.post(
               `${serverUrl}/v1/public/channels`,
-              newPayload,
-              { headers: { signature } }
+              payload,
+              { headers: { authorization } }
             );
 
             await expect(request).rejects.toMatchObject({
               response: {
-                status: 400,
+                status: 401,
                 data: {
-                  message: `Invalid payload: Request is expired!`,
+                  message: `Unauthorized`,
                 },
               },
             });
@@ -184,54 +210,12 @@ describe('Channels (e2e)', () => {
           });
         });
 
-        describe('expiredAt is in the past', () => {
-          beforeEach(() => {
-            const rawPayload = { payload, expiredAt: Date.now() - 10_000 };
-            const base64Payload = Buffer.from(
-              JSON.stringify(rawPayload)
-            ).toString('base64');
-            newPayload = { payload: base64Payload };
-            signature = requester.signMessageSync(base64Payload);
-          });
-
-          it('rejects with bad request', async () => {
-            const request = axios.post(
-              `${serverUrl}/v1/public/channels`,
-              newPayload,
-              { headers: { signature } }
-            );
-
-            await expect(request).rejects.toMatchObject({
-              response: {
-                status: 400,
-                data: {
-                  message: `Invalid payload: Request is expired!`,
-                },
-              },
-            });
-
-            const channelCount = await dataSource
-              .getRepository(Channel)
-              .count();
-            expect(channelCount).toEqual(0);
-          });
-        });
-
-        describe('expiredAt is in the future', () => {
-          beforeEach(() => {
-            const rawPayload = { payload, expiredAt: Date.now() + 10_000 };
-            const base64Payload = Buffer.from(
-              JSON.stringify(rawPayload)
-            ).toString('base64');
-            newPayload = { payload: base64Payload };
-            signature = requester.signMessageSync(base64Payload);
-          });
-
+        describe('token is valid', () => {
           it('returns newly created channel id & payment url', async () => {
             const request = axios.post(
               `${serverUrl}/v1/public/channels`,
-              newPayload,
-              { headers: { signature } }
+              payload,
+              { headers: { authorization } }
             );
 
             await expect(request).resolves.toMatchObject({
@@ -418,79 +402,52 @@ describe('Channels (e2e)', () => {
 
   describe('GET /v1/public/channels', () => {
     const query = { limit: 10 };
+    const queryString = qs.stringify(query, {
+      arrayFormat: 'indices',
+      encode: false,
+    });
     let channel1: Channel;
     let channel2: Channel;
     let channel3: Channel;
-    let requester: BaseWallet;
 
     beforeEach(async () => {
-      const mnemonic = configService.getOrThrow('MNEMONIC_PHRASE');
-      requester = Wallet.fromPhrase(mnemonic);
-
-      const newPayload = { payload, expiredAt: Date.now() + 100_000 };
-      const base64Payload = Buffer.from(JSON.stringify(newPayload)).toString(
-        'base64'
-      );
-      const signature = requester.signMessageSync(base64Payload);
-
       // Given there are 3 channels created
       // 1st: anonymous creator
       await axios.post(`${serverUrl}/v1/public/channels`, payload);
       // 2nd: creator = requester
-      await axios.post(
-        `${serverUrl}/v1/public/channels`,
-        { payload: base64Payload },
-        { headers: { signature } }
-      );
+      await axios.post(`${serverUrl}/v1/public/channels`, payload, {
+        headers: { authorization },
+      });
       // 3rd: creator = requester
-      await axios.post(
-        `${serverUrl}/v1/public/channels`,
-        { payload: base64Payload },
-        { headers: { signature } }
-      );
+      await axios.post(`${serverUrl}/v1/public/channels`, payload, {
+        headers: { authorization },
+      });
 
       [channel1, channel2, channel3] = await dataSource.manager.find(Channel);
     });
 
-    describe('no signature', () => {
-      it('rejects with bad request', async () => {
-        const queryString = qs.stringify(query, {
-          arrayFormat: 'indices',
-          encode: false,
-        });
+    describe('no valid authentication token', () => {
+      it('rejects with unauthorized request', async () => {
         const request = axios.get(
           `${serverUrl}/v1/public/channels?${queryString}`
         );
 
         await expect(request).rejects.toMatchObject({
           response: {
-            status: 400,
+            status: 401,
             data: {
-              message: `Signed query and signature required!`,
+              message: `Unauthorized`,
             },
           },
         });
       });
     });
 
-    describe('signature provided', () => {
-      let base64Query: string;
-      let signature: string;
-
-      beforeEach(() => {
-        base64Query = Buffer.from(
-          JSON.stringify({ query, expiredAt: Date.now() + 10_000 })
-        ).toString('base64');
-        signature = requester.signMessageSync(base64Query);
-      });
+    describe('valid authentication token', () => {
       it('returns query channels created by requester', async () => {
         const request = axios.get(
-          `${serverUrl}/v1/public/channels?query=${base64Query}`,
-          {
-            headers: {
-              signature,
-            },
-          }
+          `${serverUrl}/v1/public/channels?${queryString}`,
+          { headers: { authorization } }
         );
 
         await expect(request).resolves.toMatchObject({

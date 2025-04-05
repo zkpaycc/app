@@ -1,4 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsEthereumAddress,
   IsInt,
@@ -12,6 +13,7 @@ export class GetChannelQuery {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Type(() => Number)
   page = 1;
 
   @ApiPropertyOptional({ type: Number })
@@ -19,6 +21,7 @@ export class GetChannelQuery {
   @IsInt()
   @Min(1)
   @Max(30)
+  @Type(() => Number)
   limit = 10;
 
   @IsOptional()
@@ -29,7 +32,7 @@ export class GetChannelQuery {
   @IsEthereumAddress()
   contractAddress?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: `The recipient address where funds will be settled. This is typically the merchant's wallet address.`,
     example: '0xd10A6AE6eBa017FAb5b29fA7f895a61Da64A8f00',
   })

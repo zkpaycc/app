@@ -1,4 +1,3 @@
-import { IsNotEmpty } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateChannelResponse {
@@ -7,7 +6,6 @@ export class CreateChannelResponse {
     This ID can be used to retrieve payment channel details via the relevant API endpoint.`,
     example: '111114FzkJ37568tQw',
   })
-  @IsNotEmpty()
   id: string;
 
   @ApiProperty({
@@ -15,6 +13,5 @@ export class CreateChannelResponse {
     This link should be presented to the payer for transaction processing.`,
     example: 'https://zkpay.cc/payments/111114FzkJ37568tQw',
   })
-  @IsNotEmpty()
   url: string;
 }

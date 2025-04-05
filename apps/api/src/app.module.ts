@@ -10,6 +10,7 @@ import { AppService } from './app.service';
 import { OperationWalletService } from './services/operation-wallet';
 import { RedisModule } from '@nestjs-modules/ioredis';
 import { ScheduleModule } from '@nestjs/schedule';
+import { AuthModule } from './api/auth';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     }),
     BullModule.forRoot(bullConfig),
     TasksModule,
+    AuthModule,
     ChannelModule,
   ],
   controllers: [AppController],
