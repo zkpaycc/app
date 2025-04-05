@@ -84,12 +84,3 @@ export class CreateChannelPayload {
   @IsObject()
   metadata?: Record<string, unknown>;
 }
-
-export class SignedCreateChannelPayload {
-  @ApiProperty({
-    description: `base64({ payload: CreateChannelPayload, expiredAt: timestamp })`,
-  })
-  @IsNotEmpty()
-  @IsString()
-  payload: string;
-}

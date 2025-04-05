@@ -1,13 +1,12 @@
 import {
   Body,
   Controller,
-  createParamDecorator,
-  ExecutionContext,
   Get,
   Param,
   Post,
   Query,
   Sse,
+  UseGuards,
   UseInterceptors,
   Version,
 } from '@nestjs/common';
@@ -15,32 +14,24 @@ import { ChannelService } from './channel.service';
 import {
   ChannelResponse,
   CreateChannelPayload,
-  SignedCreateChannelPayload,
   GetChannelQuery,
   ChannelListResponse,
+  CreateChannelResponse,
 } from './dto';
 import { ConfigService } from '@nestjs/config';
 import {
-  ApiBody,
+  ApiCreatedResponse,
   ApiExcludeEndpoint,
-  ApiExtraModels,
   ApiHeader,
   ApiOkResponse,
-  ApiQuery,
-  getSchemaPath,
+  ApiOperation,
 } from '@nestjs/swagger';
-import {
-  TransformQueryInterceptor,
-  TransformPayloadInterceptor,
-} from './interceptors';
 import { GetChannelService } from './get-channel.service';
-
-export const InternalQuery = createParamDecorator(
-  (data: unknown, ctx: ExecutionContext) => {
-    const request = ctx.switchToHttp().getRequest();
-    return request.query;
-  }
-);
+import { AuthGuard, AuthGuardOptional } from '../api/auth';
+import {
+  TransformPayloadInterceptor,
+  TransformQueryInterceptor,
+} from './interceptors';
 
 @Controller({ path: 'public/channels' })
 export class ChannelController {
@@ -50,23 +41,18 @@ export class ChannelController {
     private readonly getChannelService: GetChannelService
   ) {}
 
-  @ApiExtraModels(CreateChannelPayload, SignedCreateChannelPayload)
+  @ApiOperation({
+    summary: 'Create a new payment channel.',
+  })
   @ApiHeader({
-    name: 'signature',
-    description:
-      'Required for SignedCreateChannelPayload where signature = ethers.signMessage(base64({ payload: CreateChannelPayload, expiredAt: timestamp })).',
+    name: 'authorization',
+    description: 'Optional — enables future queries tied to your wallet address.',
     required: false,
   })
-  @ApiBody({
-    description:
-      'Accepts either CreateChannelPayload OR SignedCreateChannelPayload',
-    schema: {
-      oneOf: [
-        { $ref: getSchemaPath(CreateChannelPayload) },
-        { $ref: getSchemaPath(SignedCreateChannelPayload) },
-      ],
-    },
+  @ApiCreatedResponse({
+    type: CreateChannelResponse,
   })
+  @UseGuards(AuthGuardOptional)
   @Post()
   @Version('1')
   @UseInterceptors(TransformPayloadInterceptor)
@@ -77,29 +63,29 @@ export class ChannelController {
     return { id, url };
   }
 
-  @ApiExtraModels(GetChannelQuery)
-  @ApiQuery({
-    name: 'query',
-    description: 'base64({ query: GetChannelQuery, expiredAt: timestamp })',
-    type: String,
-    required: true,
+  @ApiOperation({
+    summary:
+      '[Address Authorization Required] Query payment channels created by your address.',
   })
   @ApiHeader({
-    name: 'signature',
-    description:
-      'Signature of the query where signature = ethers.signMessage(base64({ query: GetChannelQuery, expiredAt: timestamp })).',
+    name: 'authorization',
     required: true,
   })
   @ApiOkResponse({
     type: ChannelListResponse,
   })
+  @UseGuards(AuthGuard)
   @Get()
   @Version('1')
   @UseInterceptors(TransformQueryInterceptor)
-  index(@Query() _query: never, @InternalQuery() query: GetChannelQuery) {
+  index(@Query() query: GetChannelQuery) {
     return this.getChannelService.find(query);
   }
 
+  @ApiOperation({
+    summary:
+      'Fetch payment channel details — accessible to anyone with the ID.',
+  })
   @ApiOkResponse({
     type: ChannelResponse,
   })
