@@ -24,6 +24,7 @@ import {
   ApiExcludeEndpoint,
   ApiHeader,
   ApiOkResponse,
+  ApiOperation,
 } from '@nestjs/swagger';
 import { GetChannelService } from './get-channel.service';
 import { AuthGuard, AuthGuardOptional } from '../api/auth';
@@ -40,9 +41,12 @@ export class ChannelController {
     private readonly getChannelService: GetChannelService
   ) {}
 
+  @ApiOperation({
+    summary: 'Create a new payment channel.',
+  })
   @ApiHeader({
     name: 'authorization',
-    description: 'Optional — enables future queries tied to your wallet.',
+    description: 'Optional — enables future queries tied to your wallet address.',
     required: false,
   })
   @ApiCreatedResponse({
@@ -59,6 +63,10 @@ export class ChannelController {
     return { id, url };
   }
 
+  @ApiOperation({
+    summary:
+      '[Address Authorization Required] Query payment channels created by your address.',
+  })
   @ApiHeader({
     name: 'authorization',
     required: true,
@@ -74,6 +82,10 @@ export class ChannelController {
     return this.getChannelService.find(query);
   }
 
+  @ApiOperation({
+    summary:
+      'Fetch payment channel details — accessible to anyone with the ID.',
+  })
   @ApiOkResponse({
     type: ChannelResponse,
   })
