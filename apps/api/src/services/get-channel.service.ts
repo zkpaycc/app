@@ -107,6 +107,7 @@ export class GetChannelService {
       status,
       redirectUrl,
       transactions,
+      createdAt: channel.createdAt.toISOString(),
     };
 
     return { ...channel.metadata, ...data };
