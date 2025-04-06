@@ -69,6 +69,12 @@ export class ChannelResponse {
     type: () => [Object],
   })
   transactions: Transaction[];
+
+  @ApiProperty({
+    description: `Payment channel creation time.`,
+    example: '2025-03-03T03:03:00.000Z',
+  })
+  createdAt: string;
 }
 
 export class ChannelListResponse {

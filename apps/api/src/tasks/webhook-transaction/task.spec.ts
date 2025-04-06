@@ -76,6 +76,7 @@ describe('WebhookTransactionTask', () => {
           tokenAddress: '0x78',
           webhookUrl: 'http://merchant.com/webhook',
         },
+        createdAt: new Date('2025-03-03T03:03:00.000Z'),
       });
       [channel] = await dataSource.manager.find(Channel);
 
@@ -169,6 +170,7 @@ describe('WebhookTransactionTask', () => {
             amount: '5000000',
             chainId,
             contractAddress: channel.contractAddress,
+            createdAt: '2025-03-03T03:03:00.000Z',
             status: 'received',
             targetAddress: channel.targetAddress,
             webhookUrl: channel.getWebhookUrl(),
@@ -191,7 +193,7 @@ describe('WebhookTransactionTask', () => {
           {
             headers: {
               'x-signature':
-                '0xb164fc9a8de8993380f81ba28eabc545494af9b006756e3a3c7d80bdc4b61f566c47770f5b0abdea0d128c4d4514b052235dd4728720e503737f18d53888e1781c',
+                '0x32989547a089d52e251aa900f2b8af14a56f37bb781120aa802c02e17e02185965fade985d2c1f59fe4777ffcd2fd78f21f3837f05f55ef00fdcb1719d929e7c1b',
             },
           }
         );
