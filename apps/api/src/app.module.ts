@@ -8,20 +8,20 @@ import { BullModule } from '@nestjs/bullmq';
 import { TasksModule } from './tasks';
 import { AppService } from './app.service';
 import { OperationWalletService } from './services/operation-wallet';
-import { RedisModule } from '@nestjs-modules/ioredis';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AuthModule } from './api/auth';
+import { RedisModule } from './services/redis';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
     TypeOrmModule.forRoot(typeormConfig),
-    RedisModule.forRootAsync({
-      useFactory: () => ({
-        type: 'single',
-        url: process.env.REDIS_URL,
-      }),
+    RedisModule.forRoot({
+      connectionUrl: process.env.REDIS_URL!,
+      options: {
+        maxRetriesPerRequest: null,
+      },
     }),
     BullModule.forRoot(bullConfig),
     TasksModule,
