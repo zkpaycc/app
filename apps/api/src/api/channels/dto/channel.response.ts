@@ -63,6 +63,12 @@ export class ChannelResponse {
   })
   redirectUrl?: string;
 
+  @ApiPropertyOptional({
+    description: `The referenceId is treated as a special metadata key. If provided in the creation payload's metadata, it will appear as a top-level field in the response instead of being nested within metadata.`,
+    example: 'ORDER-12345',
+  })
+  referenceId?: string;
+
   @ApiProperty({
     description: `A list of transactions related to this payment channel.  
     Each transaction includes details such as the block, hash, sender, recipient, amount, token, and timestamp.`,
@@ -75,6 +81,9 @@ export class ChannelResponse {
     example: '2025-03-03T03:03:00.000Z',
   })
   createdAt: string;
+
+  @ApiPropertyOptional()
+  metadata?: Record<string, unknown>;
 }
 
 export class ChannelListResponse {
