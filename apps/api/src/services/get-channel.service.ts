@@ -116,7 +116,7 @@ export class GetChannelService {
       createdAt: channel.createdAt.toISOString(),
     };
 
-    return { ...channel.metadata, ...data };
+    return { ...channel.getNormalizedMetadata(), ...data };
   }
 
   private computeStatus(

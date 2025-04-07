@@ -32,4 +32,24 @@ export class Channel {
   getTokenAddress = () => this.metadata['tokenAddress'] as string | undefined;
   getRedirectUrl = () => this.metadata['redirectUrl'] as string | undefined;
   getWebhookUrl = () => this.metadata['webhookUrl'] as string | undefined;
+  getReferenceId = () => this.metadata['referenceId'] as string | undefined;
+  getNormalizedMetadata = () => {
+    const {
+      amount,
+      tokenAddress,
+      redirectUrl,
+      webhookUrl,
+      referenceId,
+      ...rest
+    } = this.metadata || {};
+    const hasMetadata = rest && Object.keys(rest).length > 0;
+    return {
+      amount: this.getAmount(),
+      tokenAddress: this.getTokenAddress(),
+      redirectUrl: this.getRedirectUrl(),
+      webhookUrl: this.getWebhookUrl(),
+      referenceId: typeof referenceId === 'string' ? referenceId : undefined,
+      metadata: hasMetadata ? rest : undefined,
+    };
+  };
 }
