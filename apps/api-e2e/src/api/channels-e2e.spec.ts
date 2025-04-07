@@ -58,6 +58,7 @@ describe('Channels (e2e)', () => {
 
   let channelAddressTaskQueue: MockProxy<Queue>;
 
+  const referenceId = faker.string.uuid();
   const payload = {
     chainId: 11155111,
     targetAddress: '0xef52a8eecf0c1b363dda7d8c09e188cd2ca94104',
@@ -65,6 +66,11 @@ describe('Channels (e2e)', () => {
     tokenAddress: faker.finance.ethereumAddress(),
     webhookUrl: faker.internet.url(),
     redirectUrl: `https://merchant.com/payment/${placeholderIdOnURL}/success`,
+    metadata: {
+      referenceId: referenceId,
+      title: 'Test Payment',
+      description: 'Test Payment Description',
+    },
   };
 
   beforeEach(async () => {
@@ -171,6 +177,9 @@ describe('Channels (e2e)', () => {
           tokenAddress: payload.tokenAddress,
           webhookUrl: payload.webhookUrl,
           redirectUrl: payload.redirectUrl,
+          referenceId,
+          title: payload.metadata.title,
+          description: payload.metadata.description,
         });
 
         expect(channel.creatorAddress).toBeNull(); // should not assign creatorAddress in this case, ever!
@@ -459,7 +468,12 @@ describe('Channels (e2e)', () => {
                 redirectUrl: `https://merchant.com/payment/${encode(
                   channel2
                 )}/success`,
+                referenceId,
                 transactions: [],
+                metadata: {
+                  title: payload.metadata.title,
+                  description: payload.metadata.description,
+                },
               },
               {
                 id: encode(channel3),
@@ -473,7 +487,12 @@ describe('Channels (e2e)', () => {
                 redirectUrl: `https://merchant.com/payment/${encode(
                   channel3
                 )}/success`,
+                referenceId,
                 transactions: [],
+                metadata: {
+                  title: payload.metadata.title,
+                  description: payload.metadata.description,
+                },
               },
             ],
           },
@@ -510,6 +529,13 @@ describe('Channels (e2e)', () => {
             tokenAddress: payload.tokenAddress,
             webhookUrl: payload.webhookUrl,
             redirectUrl: `https://merchant.com/payment/${createdChannelId}/success`,
+            referenceId,
+            status: ChannelPaymentStatus.Active,
+            transactions: [],
+            metadata: {
+              title: payload.metadata.title,
+              description: payload.metadata.description,
+            },
           },
         });
       });
