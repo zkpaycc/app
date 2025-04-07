@@ -10,7 +10,11 @@ import {
   Transaction,
   TransactionStatus,
 } from '@zkpay/core';
-import { ChannelResponse, GetChannelQuery } from '../api/channels/dto';
+import {
+  ChannelResponse,
+  GetChannelQuery,
+  OrderDirection,
+} from '../api/channels/dto';
 import { DataSource, Not } from 'typeorm';
 import { Channel } from '../models/channel.model';
 import { MAX_BIGSERIAL } from '../constants';
@@ -24,6 +28,7 @@ export class GetChannelService {
   constructor(private dataSource: DataSource) {}
 
   async find(query: GetChannelQuery): Promise<Pagination<ChannelResponse>> {
+    const direction = query?.order?.direction || OrderDirection.Desc;
     let queryBuilder = this.dataSource
       .getRepository(Channel)
       .createQueryBuilder('channel')
@@ -32,7 +37,8 @@ export class GetChannelService {
         BlockchainTransaction,
         'transaction',
         'transaction.channelId = channel.id'
-      );
+      )
+      .orderBy({ 'channel.createdAt': direction });
 
     if (query.creatorAddress) {
       queryBuilder = queryBuilder.where({

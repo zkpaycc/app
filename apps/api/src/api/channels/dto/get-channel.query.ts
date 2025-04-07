@@ -1,12 +1,30 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsEnum,
   IsEthereumAddress,
   IsInt,
   IsOptional,
   Max,
   Min,
+  ValidateNested,
 } from 'class-validator';
+
+export enum OrderDirection {
+  Asc = 'ASC',
+  Desc = 'DESC',
+}
+
+export class ChannelOrderQuery {
+  @ApiPropertyOptional({
+    name: 'order[direction]',
+    enum: OrderDirection,
+    default: OrderDirection.Desc,
+  })
+  @IsOptional()
+  @IsEnum(OrderDirection)
+  direction = OrderDirection.Desc;
+}
 
 export class GetChannelQuery {
   @ApiPropertyOptional({ type: Number })
@@ -39,4 +57,12 @@ export class GetChannelQuery {
   @IsOptional()
   @IsEthereumAddress()
   targetAddress?: string;
+
+  @ApiPropertyOptional({
+    description: `Order results based on creation date.`,
+    example: 'DESC',
+  })
+  @ValidateNested()
+  @Type(() => ChannelOrderQuery)
+  order?: ChannelOrderQuery;
 }
