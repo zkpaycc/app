@@ -1,4 +1,4 @@
-import { InjectRedis } from '@nestjs-modules/ioredis';
+import { InjectRedis } from '../redis';
 import { Injectable, Logger } from '@nestjs/common';
 import Redis from 'ioredis';
 import { performance } from 'perf_hooks';

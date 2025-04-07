@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import createSubscriber, { Subscriber } from 'pg-listen';
 import { Redis } from 'ioredis';
-import { InjectRedis } from '@nestjs-modules/ioredis';
+import { InjectRedis } from '../redis';
 
 const channelName = 'new_transactions';
 
