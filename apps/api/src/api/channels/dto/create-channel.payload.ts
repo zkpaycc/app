@@ -76,8 +76,7 @@ export class CreateChannelPayload {
 
   @ApiPropertyOptional({
     description: `Custom metadata that can be attached to this payment channel.  
-    - The special key **referenceId** (if provided) will be displayed on the payment page.  
-    - **Note:** The metadata object will be flattened to the top level, so avoid using reserved properties (e.g., \`id\`, \`status\`, \`amount\`, etc.) at the top level to prevent unintended overrides.`,
+    - **Note:** The special key **referenceId** (if provided) will be displayed on the payment page.`,
     example: { referenceId: 'ORDER12345', customData: { userId: 9876 } },
   })
   @IsOptional()
