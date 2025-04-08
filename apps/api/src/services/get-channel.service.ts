@@ -28,7 +28,7 @@ export class GetChannelService {
   constructor(private dataSource: DataSource) {}
 
   async find(query: GetChannelQuery): Promise<Pagination<ChannelResponse>> {
-    const direction = query?.order?.direction || OrderDirection.Desc;
+    const direction = query?.order || OrderDirection.Desc;
     let queryBuilder = this.dataSource
       .getRepository(Channel)
       .createQueryBuilder('channel')
