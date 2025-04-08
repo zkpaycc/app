@@ -7,23 +7,11 @@ import {
   IsOptional,
   Max,
   Min,
-  ValidateNested,
 } from 'class-validator';
 
 export enum OrderDirection {
   Asc = 'ASC',
   Desc = 'DESC',
-}
-
-export class ChannelOrderQuery {
-  @ApiPropertyOptional({
-    name: 'order[direction]',
-    enum: OrderDirection,
-    default: OrderDirection.Desc,
-  })
-  @IsOptional()
-  @IsEnum(OrderDirection)
-  direction = OrderDirection.Desc;
 }
 
 export class GetChannelQuery {
@@ -59,10 +47,11 @@ export class GetChannelQuery {
   targetAddress?: string;
 
   @ApiPropertyOptional({
-    description: `Order results based on creation date.`,
-    example: 'DESC',
+    description: `Order payment channels based on creation date.`,
+    enum: OrderDirection,
+    default: OrderDirection.Desc,
   })
-  @ValidateNested()
-  @Type(() => ChannelOrderQuery)
-  order?: ChannelOrderQuery;
+  @IsOptional()
+  @IsEnum(OrderDirection)
+  order = OrderDirection.Desc;
 }

@@ -406,11 +406,7 @@ describe('Channels (e2e)', () => {
   });
 
   describe('GET /v1/channels', () => {
-    const query = { limit: 10 };
-    const queryString = qs.stringify(query, {
-      arrayFormat: 'indices',
-      encode: false,
-    });
+    let queryString: string;
     let channel1: Channel;
     let channel2: Channel;
     let channel3: Channel;
@@ -429,6 +425,24 @@ describe('Channels (e2e)', () => {
       });
 
       [channel1, channel2, channel3] = await dataSource.manager.find(Channel);
+
+      // fixed creation time for testing
+      dataSource.manager.update(
+        Channel,
+        { id: channel2.id },
+        { createdAt: new Date('2025-03-02T03:03:03.333Z') }
+      );
+      dataSource.manager.update(
+        Channel,
+        { id: channel3.id },
+        { createdAt: new Date('2025-03-03T03:03:03.333Z') }
+      );
+
+      const query = { limit: 10 };
+      queryString = qs.stringify(query, {
+        arrayFormat: 'indices',
+        encode: false,
+      });
     });
 
     describe('no valid authentication token', () => {
@@ -457,25 +471,6 @@ describe('Channels (e2e)', () => {
           data: {
             items: [
               {
-                id: encode(channel2),
-                chainId: payload.chainId,
-                targetAddress: payload.targetAddress,
-                contractAddress: channel2.contractAddress,
-                amount: payload.amount,
-                status: ChannelPaymentStatus.Active,
-                tokenAddress: payload.tokenAddress,
-                webhookUrl: payload.webhookUrl,
-                redirectUrl: `https://merchant.com/payment/${encode(
-                  channel2
-                )}/success`,
-                referenceId,
-                transactions: [],
-                metadata: {
-                  title: payload.metadata.title,
-                  description: payload.metadata.description,
-                },
-              },
-              {
                 id: encode(channel3),
                 chainId: payload.chainId,
                 targetAddress: payload.targetAddress,
@@ -494,8 +489,59 @@ describe('Channels (e2e)', () => {
                   description: payload.metadata.description,
                 },
               },
+              {
+                id: encode(channel2),
+                chainId: payload.chainId,
+                targetAddress: payload.targetAddress,
+                contractAddress: channel2.contractAddress,
+                amount: payload.amount,
+                status: ChannelPaymentStatus.Active,
+                tokenAddress: payload.tokenAddress,
+                webhookUrl: payload.webhookUrl,
+                redirectUrl: `https://merchant.com/payment/${encode(
+                  channel2
+                )}/success`,
+                referenceId,
+                transactions: [],
+                metadata: {
+                  title: payload.metadata.title,
+                  description: payload.metadata.description,
+                },
+              },
             ],
           },
+        });
+      });
+
+      it('returns channels created by the requester, ordered by creation time in descending order', async () => {
+        const {
+          data: { items },
+        } = await axios.get(`${serverUrl}/v1/channels?${queryString}`, {
+          headers: { authorization },
+        });
+
+        expect(items[0].id).toEqual(encode(channel3));
+        expect(items[1].id).toEqual(encode(channel2));
+      });
+
+      describe('order ASC', () => {
+        beforeEach(() => {
+          const query = { limit: 10, order: 'ASC' };
+          queryString = qs.stringify(query, {
+            arrayFormat: 'indices',
+            encode: false,
+          });
+        });
+
+        it('returns channels created by the requester, ordered by creation time in ascending order', async () => {
+          const {
+            data: { items },
+          } = await axios.get(`${serverUrl}/v1/channels?${queryString}`, {
+            headers: { authorization },
+          });
+
+          expect(items[0].id).toEqual(encode(channel2));
+          expect(items[1].id).toEqual(encode(channel3));
         });
       });
     });
