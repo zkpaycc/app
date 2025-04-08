@@ -47,7 +47,7 @@ export class GetChannelQuery {
   targetAddress?: string;
 
   @ApiPropertyOptional({
-    description: `Order results based on creation date.`,
+    description: `Order payment channels based on creation date.`,
     enum: OrderDirection,
     default: OrderDirection.Desc,
   })
