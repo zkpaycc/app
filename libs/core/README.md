@@ -1,11 +1,3 @@
-# core
+# @zkpay/core
 
-This library was generated with [Nx](https://nx.dev).
-
-## Building
-
-Run `nx build core` to build the library.
-
-## Running unit tests
-
-Run `nx test core` to execute the unit tests via [Jest](https://jestjs.io).
+This is a low-level library. For higher-level abstractions and easier integration, see our open-source [@zkpay/sdk](https://github.com/zkpaycc/ts-sdk).
