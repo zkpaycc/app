@@ -2,7 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
-import { config } from '@zkpay/core';
+import { evmConfig } from '@zkpay/core';
 import {
   TaskQueue,
   defaultJobOptions,
@@ -70,7 +70,7 @@ export class CronInitiatorService implements OnApplicationBootstrap {
   }
 
   private async initLatestBlockProcessorCron() {
-    for (const chain of config.chains) {
+    for (const chain of evmConfig.chains) {
       await this.latestBlockProcessor.upsertJobScheduler(
         `latest-block-${chain.chainId}-processor-cron`,
         { every: 10_000 },

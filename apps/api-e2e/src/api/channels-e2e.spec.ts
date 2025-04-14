@@ -31,7 +31,7 @@ import {
   ChannelPaymentStatus,
   TokenCategory,
   TransactionStatus,
-  config,
+  evmConfig,
 } from '@zkpay/core';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TaskQueue } from '@app/api/src/tasks/constants';
@@ -282,7 +282,7 @@ describe('Channels (e2e)', () => {
             response: {
               status: 400,
               data: {
-                message: `Chain 0 is not in the supported list: ${config.chains.map(
+                message: `Chain 0 is not in the supported list: ${evmConfig.chains.map(
                   (c) => c.chainId
                 )}!`,
               },

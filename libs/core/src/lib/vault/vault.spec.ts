@@ -4,11 +4,13 @@ import { Vault } from './vault.js';
 import { constructContract, getProvider } from '../evm/provider.js';
 import { decode } from '../encoding.js';
 import { getChainConfigOrThrow } from '../config/index.js';
+import { computeAddress } from './onchain.vault.js';
 
 // Mock external dependencies
 jest.mock('../evm/provider.js');
 jest.mock('../config/index.js');
 jest.mock('../encoding.js');
+jest.mock('./onchain.vault.js');
 
 describe('Vault', () => {
   let mockSigner: MockProxy<Signer>;
@@ -66,28 +68,14 @@ describe('Vault', () => {
 
   describe('computeAddress', () => {
     beforeEach(() => {
-      (decode as jest.Mock).mockReturnValue({
-        chainId: testChainId,
-        target: testTarget,
-        salt: testSalt,
-      });
+      (computeAddress as jest.Mock).mockReturnValue(testVaultAddress);
     });
 
-    it('computes vault address correctly', async () => {
+    it('delegates to compute address', async () => {
       const vault = new Vault();
       const address = await vault.computeAddress(testId);
 
-      expect(decode).toHaveBeenCalledWith(testId);
-      expect(getChainConfigOrThrow).toHaveBeenCalledWith(testChainId);
-      expect(constructContract).toHaveBeenCalledWith(
-        testChainId,
-        '0xContractAddress',
-        expect.any(Array)
-      );
-      expect(mockVaultContract.computeForwarderAddress).toHaveBeenCalledWith(
-        testTarget,
-        testSalt
-      );
+      expect(computeAddress).toHaveBeenCalledWith(testId);
       expect(address).toBe(testVaultAddress);
     });
   });
