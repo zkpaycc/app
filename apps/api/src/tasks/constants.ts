@@ -4,6 +4,7 @@ export enum TaskQueue {
   ChannelAddress = 'channel-address',
   LatestBlockProcessor = 'latest-block-processor',
   Chain97BlockProcessor = 'chain-97-block-processor',
+  Chain84532BlockProcessor = 'chain-84532-block-processor',
   Chain11155111BlockProcessor = 'chain-11155111-block-processor',
   VerifyTransaction = 'verify-transaction',
   WebhookTransaction = 'webhook-transaction',

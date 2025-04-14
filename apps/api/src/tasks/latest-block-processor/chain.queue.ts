@@ -8,6 +8,8 @@ export class ChainQueue {
   constructor(
     @InjectQueue(TaskQueue.Chain97BlockProcessor)
     private readonly chain97: Queue,
+    @InjectQueue(TaskQueue.Chain84532BlockProcessor)
+    private readonly chain84532: Queue,
     @InjectQueue(TaskQueue.Chain11155111BlockProcessor)
     private readonly chain11155111: Queue
   ) {}
@@ -16,6 +18,8 @@ export class ChainQueue {
     switch (chainId) {
       case 97:
         return this.chain97;
+      case 84532:
+        return this.chain84532;
       case 11155111:
         return this.chain11155111;
       default:
