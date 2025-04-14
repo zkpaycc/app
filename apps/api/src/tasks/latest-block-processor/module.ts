@@ -14,6 +14,7 @@ import { EVMProviderFactory } from '../../services/transaction-parser';
     BullModule.registerQueue(
       { name: TaskQueue.LatestBlockProcessor },
       { name: TaskQueue.Chain97BlockProcessor },
+      { name: TaskQueue.Chain84532BlockProcessor },
       { name: TaskQueue.Chain11155111BlockProcessor }
     ),
   ],

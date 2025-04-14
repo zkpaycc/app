@@ -3,6 +3,7 @@ import { getChainConfigOrThrow } from '../config/index.js';
 import { Contract, decode } from '../encoding.js';
 import { constructContract, getProvider } from '../evm/provider.js';
 import { ABI } from './contract.js';
+import { computeAddress as computeOnChainAddress } from './onchain.vault.js';
 
 const erc20ABI = ['function balanceOf(address owner) view returns (uint256)'];
 
@@ -15,14 +16,7 @@ export class Vault {
   constructor(private readonly signer?: Signer) {}
 
   computeAddress(id: string): Promise<string> {
-    const { chainId, target, salt } = decode(id);
-    const config = getChainConfigOrThrow(chainId);
-
-    return constructContract(
-      chainId,
-      config.contract,
-      ABI
-    ).computeForwarderAddress(target, salt);
+    return computeOnChainAddress(id);
   }
 
   async sweep(rawRequest: SweepRequest, waitForTx = false) {
