@@ -53,7 +53,7 @@ resource "aws_ecs_service" "api" {
   network_configuration {
     subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.ecs.id]
-    assign_public_ip = true
+    assign_public_ip = false # Disable public IP
   }
 
   load_balancer {
@@ -63,4 +63,53 @@ resource "aws_ecs_service" "api" {
   }
 
   depends_on = [aws_lb_listener.https]
+}
+
+# VPC Endpoints for ECS to access AWS services without public IPs
+resource "aws_vpc_endpoint" "ecr_dkr" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.${var.aws_region}.ecr.dkr"
+  vpc_endpoint_type   = "Interface"
+  security_group_ids  = [aws_security_group.ecs.id]
+  subnet_ids          = aws_subnet.public[*].id
+  private_dns_enabled = true
+  tags = {
+    Name = "api-ecr-dkr-endpoint"
+  }
+}
+
+resource "aws_vpc_endpoint" "ecr_api" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.${var.aws_region}.ecr.api"
+  vpc_endpoint_type   = "Interface"
+  security_group_ids  = [aws_security_group.ecs.id]
+  subnet_ids          = aws_subnet.public[*].id
+  private_dns_enabled = true
+  tags = {
+    Name = "api-ecr-api-endpoint"
+  }
+}
+
+resource "aws_vpc_endpoint" "ssm" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.${var.aws_region}.ssm" # Fixed typo from previous response
+  vpc_endpoint_type   = "Interface"
+  security_group_ids  = [aws_security_group.ecs.id]
+  subnet_ids          = aws_subnet.public[*].id
+  private_dns_enabled = true
+  tags = {
+    Name = "api-ssm-endpoint"
+  }
+}
+
+resource "aws_vpc_endpoint" "logs" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.${var.aws_region}.logs"
+  vpc_endpoint_type   = "Interface"
+  security_group_ids  = [aws_security_group.ecs.id]
+  subnet_ids          = aws_subnet.public[*].id
+  private_dns_enabled = true
+  tags = {
+    Name = "api-logs-endpoint"
+  }
 }
