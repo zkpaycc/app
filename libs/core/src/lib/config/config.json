@@ -6,42 +6,6 @@
         "type": "evm",
         "chains": [
           {
-            "chainId": 97,
-            "name": "BSC Testnet",
-            "currency": "BNB",
-            "confirmations": 10,
-            "blockInterval": 3000,
-            "rpc": {
-              "ws": "wss://bsc-testnet-rpc.publicnode.com",
-              "http": "https://bsc-testnet-rpc.publicnode.com"
-            },
-            "explorer": {
-              "url": "https://testnet.bscscan.com",
-              "type": "etherscan"
-            },
-            "contract": "0xAC5D1BD2A2b62a2bfdB348b439249FD31C717eee",
-            "decimals": 18,
-            "erc20Tokens": []
-          },
-          {
-            "chainId": 84532,
-            "name": "Base Sepolia Testnet",
-            "currency": "SepoliaETH",
-            "confirmations": 10,
-            "blockInterval": 2000,
-            "rpc": {
-              "ws": "wss://base-sepolia-rpc.publicnode.com",
-              "http": "https://base-sepolia-rpc.publicnode.com"
-            },
-            "explorer": {
-              "url": "https://sepolia-explorer.base.org",
-              "type": "blockscout"
-            },
-            "contract": "0xAC5D1BD2A2b62a2bfdB348b439249FD31C717eee",
-            "decimals": 18,
-            "erc20Tokens": []
-          },
-          {
             "chainId": 11155111,
             "name": "Ethereum Sepolia",
             "currency": "SepoliaETH",
