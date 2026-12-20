@@ -330,7 +330,10 @@ export class RegisterPaymentRequestDto {
   @ApiPropertyOptional({ description: 'Deposit address derived locally by caller for mismatch check' })
   deposit_address?: string;
 
-  @ApiPropertyOptional({ enum: ['single', 'reusable', 'per_customer'] })
+  @ApiPropertyOptional({
+    description: 'Payment kind (open enum; known launch values: single, reusable, per_customer)',
+    example: 'single',
+  })
   kind?: string;
 
   @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } })
@@ -372,6 +375,105 @@ export class CreateOrderRequestDto {
 
   @ApiPropertyOptional()
   due_date?: string;
+}
+
+export class OrderFiatDto {
+  @ApiProperty({ example: 'USD' })
+  currency!: string;
+
+  @ApiProperty({ example: '25.00' })
+  total!: string;
+}
+
+export class OrderResponseDto {
+  @ApiProperty({ example: '01H9X3Y5Z7K2' })
+  handle!: string;
+
+  @ApiProperty({ example: 'open' })
+  status!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  label!: string | null;
+
+  @ApiProperty({ type: [Object] })
+  line_items!: unknown[];
+
+  @ApiProperty({ type: OrderFiatDto, nullable: true })
+  fiat!: OrderFiatDto | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  due_date!: string | null;
+
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, nullable: true })
+  customer?: Record<string, unknown> | null;
+
+  @ApiProperty({ type: [PaymentResponseDto] })
+  payments!: PaymentResponseDto[];
+
+  @ApiProperty({ example: 'https://pay.zkpay.cc/o/01H9X3Y5Z7K2' })
+  short_url!: string;
+
+  @ApiProperty()
+  created_at!: string;
+}
+
+export class OrderListResponseDto {
+  @ApiProperty({ type: [OrderResponseDto] })
+  data!: OrderResponseDto[];
+
+  @ApiProperty({ type: String, nullable: true })
+  next_cursor!: string | null;
+}
+
+export class ForwardPaymentItemDto {
+  @ApiProperty()
+  digest!: string;
+
+  @ApiProperty()
+  ref!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  merchant_reference!: string | null;
+}
+
+export class ForwardLedgerItemDto {
+  @ApiProperty()
+  network!: string;
+
+  @ApiProperty()
+  tx_hash!: string;
+
+  @ApiProperty()
+  asset!: string;
+
+  @ApiProperty()
+  destination!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  swept_by!: string | null;
+
+  @ApiProperty()
+  block_time!: string;
+
+  @ApiProperty()
+  gross_amount!: string;
+
+  @ApiProperty()
+  fee_amount!: string;
+
+  @ApiProperty()
+  net_amount!: string;
+
+  @ApiProperty({ type: [ForwardPaymentItemDto] })
+  payments!: ForwardPaymentItemDto[];
+}
+
+export class ForwardListResponseDto {
+  @ApiProperty({ type: [ForwardLedgerItemDto] })
+  data!: ForwardLedgerItemDto[];
+
+  @ApiProperty({ type: String, nullable: true })
+  next_cursor!: string | null;
 }
 
 export class ValidateDestinationRequestDto {

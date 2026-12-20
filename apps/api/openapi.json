@@ -342,6 +342,212 @@
         ],
         "type": "object"
       },
+      "ForwardLedgerItemDto": {
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "block_time": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "fee_amount": {
+            "type": "string"
+          },
+          "gross_amount": {
+            "type": "string"
+          },
+          "net_amount": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/ForwardPaymentItemDto"
+            },
+            "type": "array"
+          },
+          "swept_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tx_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "tx_hash",
+          "asset",
+          "destination",
+          "swept_by",
+          "block_time",
+          "gross_amount",
+          "fee_amount",
+          "net_amount",
+          "payments"
+        ],
+        "type": "object"
+      },
+      "ForwardListResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ForwardLedgerItemDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ForwardPaymentItemDto": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "merchant_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "ref",
+          "merchant_reference"
+        ],
+        "type": "object"
+      },
+      "OrderFiatDto": {
+        "properties": {
+          "currency": {
+            "example": "USD",
+            "type": "string"
+          },
+          "total": {
+            "example": "25.00",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "total"
+        ],
+        "type": "object"
+      },
+      "OrderListResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OrderResponseDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "OrderResponseDto": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "customer": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fiat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderFiatDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handle": {
+            "example": "01H9X3Y5Z7K2",
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line_items": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentResponseDto"
+            },
+            "type": "array"
+          },
+          "short_url": {
+            "example": "https://pay.zkpay.cc/o/01H9X3Y5Z7K2",
+            "type": "string"
+          },
+          "status": {
+            "example": "open",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "status",
+          "label",
+          "line_items",
+          "fiat",
+          "due_date",
+          "payments",
+          "short_url",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "PayerSettlementDto": {
         "properties": {
           "asset": {
@@ -946,11 +1152,8 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
-              "single",
-              "reusable",
-              "per_customer"
-            ],
+            "description": "Payment kind (open enum; known launch values: single, reusable, per_customer)",
+            "example": "single",
             "type": "string"
           },
           "merchant_reference": {
@@ -1696,6 +1899,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForwardListResponseDto"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -1915,6 +2125,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -1938,6 +2155,13 @@
         },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -1962,6 +2186,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            },
             "description": ""
           }
         },

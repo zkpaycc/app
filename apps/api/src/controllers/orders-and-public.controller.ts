@@ -11,7 +11,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   OrderEntity,
   OrderPaymentEntity,
@@ -33,7 +33,12 @@ import { formatSolanaAddress } from '@zkpay/family-solana';
 import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
-import { CreateOrderRequestDto, ValidateDestinationRequestDto } from '../openapi/dto.js';
+import {
+  CreateOrderRequestDto,
+  OrderListResponseDto,
+  OrderResponseDto,
+  ValidateDestinationRequestDto,
+} from '../openapi/dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -135,6 +140,7 @@ export class OrdersAndPublicController {
   @HttpCode(201)
   @ApiOperation({ summary: 'Group 1 to 10 registered payment IDs under a 12-char Crockford handle' })
   @ApiBody({ type: CreateOrderRequestDto })
+  @ApiResponse({ status: 201, type: OrderResponseDto })
   async createOrder(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const ownerScope = tryGetOwnerScope(req);
     if (!Array.isArray(body['payments']) || body['payments'].length < 1 || body['payments'].length > 10) {
@@ -286,6 +292,7 @@ export class OrdersAndPublicController {
   @Scopes('payments:read')
   @Get('v2/orders')
   @ApiOperation({ summary: 'List caller merchant orders' })
+  @ApiResponse({ status: 200, type: OrderListResponseDto })
   async listOrders(
     @Req() req: ZkpayRequest,
     @Query('limit') limitRaw?: string,
@@ -305,6 +312,7 @@ export class OrdersAndPublicController {
   @Scopes('payments:read')
   @Get('v2/orders/:handle')
   @ApiOperation({ summary: 'Read public order view by handle (customer visible to owner only)' })
+  @ApiResponse({ status: 200, type: OrderResponseDto })
   async getOrder(@Req() req: ZkpayRequest, @Param('handle') handle: string) {
     if (!HANDLE_RE.test(handle)) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Order not found.');

@@ -56,6 +56,7 @@ import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import {
+  ForwardListResponseDto,
   PaymentListResponseDto,
   PaymentResponseDto,
   RegisterPaymentRequestDto,
@@ -1392,6 +1393,7 @@ export class PaymentsController {
   @ApiQuery({ name: 'format', required: false, enum: ['json', 'csv'] })
   @ApiQuery({ name: 'limit', required: false })
   @ApiQuery({ name: 'cursor', required: false })
+  @ApiResponse({ status: 200, type: ForwardListResponseDto })
   async listForwards(
     @Req() req: ZkpayRequest,
     @Res() res: Response,
