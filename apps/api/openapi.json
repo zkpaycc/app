@@ -1,0 +1,3054 @@
+{
+  "components": {
+    "schemas": {
+      "ApiErrorBodyDto": {
+        "properties": {
+          "code": {
+            "example": "invalid_id",
+            "type": "string",
+            "x-known-values": [
+              "action_signature_invalid",
+              "action_signature_required",
+              "asset_not_supported",
+              "delivery_in_progress",
+              "deposit_mismatch",
+              "destination_invalid",
+              "destination_not_pinned",
+              "destination_rejects_native",
+              "endpoint_inactive",
+              "endpoint_unreachable",
+              "forbidden",
+              "idempotency_conflict",
+              "internal_error",
+              "invalid_envelope_version",
+              "invalid_id",
+              "invalid_key",
+              "invalid_request",
+              "kind_not_supported",
+              "network_not_active",
+              "no_merchant",
+              "not_found",
+              "owner_not_removable",
+              "payment_already_registered",
+              "quote_expired",
+              "rate_limited",
+              "rates_unavailable",
+              "recover_network_invalid",
+              "request_too_large",
+              "role_not_allowed",
+              "service_unavailable",
+              "siwe_chain_unsupported",
+              "siwe_invalid",
+              "transaction_not_found",
+              "transaction_not_to_deposit",
+              "unauthorized",
+              "unknown_term",
+              "unsupported_anchor",
+              "unsupported_family",
+              "unsupported_scheme",
+              "wallet_already_linked",
+              "webhook_url_not_allowed",
+              "webhook_url_requires_endpoint"
+            ]
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "message": {
+            "example": "The id text mixes upper and lower case.",
+            "type": "string"
+          },
+          "param": {
+            "example": "id",
+            "type": "string"
+          },
+          "request_id": {
+            "example": "req_01JF9Q2Z8K3M4N5P6R7S8T9V0W",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ApiErrorEnvelopeDto": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApiErrorBodyDto"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "CreateActionChallengeRequestDto": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "params"
+        ],
+        "type": "object"
+      },
+      "CreateApiKeyRequestDto": {
+        "properties": {
+          "action_nonce": {
+            "type": "string"
+          },
+          "action_signature": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "test_mode": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "scopes",
+          "test_mode",
+          "action_nonce",
+          "action_signature"
+        ],
+        "type": "object"
+      },
+      "CreateMerchantRequestDto": {
+        "properties": {
+          "alert_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "CreateOrderRequestDto": {
+        "properties": {
+          "customer": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "due_date": {
+            "type": "string"
+          },
+          "fiat": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "label": {
+            "type": "string"
+          },
+          "line_items": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "payments": {
+            "description": "1 to 10 registered payment digests or IDs",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "payments"
+        ],
+        "type": "object"
+      },
+      "CreateSessionRequestDto": {
+        "properties": {
+          "family": {
+            "enum": [
+              "eip155",
+              "solana",
+              "sui"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "signed_message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "CreateWebhookEndpointRequestDto": {
+        "properties": {
+          "action_nonce": {
+            "type": "string"
+          },
+          "action_signature": {
+            "type": "string"
+          },
+          "envelope_version": {
+            "example": 2,
+            "type": "number"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "action_nonce",
+          "action_signature"
+        ],
+        "type": "object"
+      },
+      "DestinationChangeEventDataDto": {
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/DestinationChangeItemDto"
+          },
+          "merchant_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "merchant_id",
+          "change"
+        ],
+        "type": "object"
+      },
+      "DestinationChangeItemDto": {
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "change",
+              "retire"
+            ],
+            "type": "string"
+          },
+          "applied_at": {
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "new": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "old": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "family",
+          "old",
+          "new",
+          "signed_by",
+          "applied_at"
+        ],
+        "type": "object"
+      },
+      "DestinationChangedWebhookEnvelopeDto": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DestinationChangeEventDataDto"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+            "type": "string"
+          },
+          "object": {
+            "example": "event",
+            "type": "string"
+          },
+          "type": {
+            "example": "destination.changed",
+            "type": "string"
+          },
+          "version": {
+            "example": 2,
+            "type": "number"
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "type",
+          "version",
+          "created_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ForwardLedgerItemDto": {
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "block_time": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "fee_amount": {
+            "type": "string"
+          },
+          "gross_amount": {
+            "type": "string"
+          },
+          "net_amount": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/ForwardPaymentItemDto"
+            },
+            "type": "array"
+          },
+          "swept_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tx_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "tx_hash",
+          "asset",
+          "destination",
+          "swept_by",
+          "block_time",
+          "gross_amount",
+          "fee_amount",
+          "net_amount",
+          "payments"
+        ],
+        "type": "object"
+      },
+      "ForwardListResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ForwardLedgerItemDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ForwardPaymentItemDto": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "merchant_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "ref",
+          "merchant_reference"
+        ],
+        "type": "object"
+      },
+      "OrderFiatDto": {
+        "properties": {
+          "currency": {
+            "example": "USD",
+            "type": "string"
+          },
+          "total": {
+            "example": "25.00",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "total"
+        ],
+        "type": "object"
+      },
+      "OrderListResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OrderResponseDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "OrderResponseDto": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "customer": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fiat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderFiatDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handle": {
+            "example": "01H9X3Y5Z7K2",
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line_items": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentResponseDto"
+            },
+            "type": "array"
+          },
+          "short_url": {
+            "example": "https://pay.zkpay.cc/o/01H9X3Y5Z7K2",
+            "type": "string"
+          },
+          "status": {
+            "example": "open",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "status",
+          "label",
+          "line_items",
+          "fiat",
+          "due_date",
+          "payments",
+          "short_url",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PayerSettlementDto": {
+        "properties": {
+          "asset": {
+            "example": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "type": "string"
+          },
+          "block_time": {
+            "example": "2025-12-31T10:23:00Z",
+            "type": "string"
+          },
+          "fee_amount": {
+            "example": "500000",
+            "type": "string"
+          },
+          "kind": {
+            "example": "swept",
+            "type": "string"
+          },
+          "merchant_amount": {
+            "example": "99500000",
+            "type": "string"
+          },
+          "network": {
+            "example": "eip155:8453",
+            "type": "string"
+          },
+          "swept_by": {
+            "example": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tx_hash": {
+            "example": "0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c",
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "tx_hash",
+          "asset",
+          "merchant_amount",
+          "fee_amount",
+          "kind",
+          "swept_by",
+          "block_time"
+        ],
+        "type": "object"
+      },
+      "PayerTransferDto": {
+        "properties": {
+          "amount": {
+            "example": "100000000",
+            "type": "string"
+          },
+          "asset": {
+            "example": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "type": "string"
+          },
+          "block_number": {
+            "example": "40211455",
+            "type": "string"
+          },
+          "block_time": {
+            "example": "2025-12-31T10:22:07Z",
+            "type": "string"
+          },
+          "confirmations": {
+            "example": 12,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "confirmations_required": {
+            "example": 12,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "from": {
+            "example": "eip155:8453:0x2222222222222222222222222222222222222222",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "match": {
+            "example": "expected",
+            "type": "string"
+          },
+          "network": {
+            "example": "eip155:8453",
+            "type": "string"
+          },
+          "source": {
+            "example": "log:12",
+            "type": "string"
+          },
+          "status": {
+            "example": "confirmed",
+            "type": "string"
+          },
+          "tx_hash": {
+            "example": "0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c",
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "tx_hash",
+          "source",
+          "asset",
+          "amount",
+          "from",
+          "status",
+          "confirmations",
+          "confirmations_required",
+          "block_number",
+          "block_time",
+          "match"
+        ],
+        "type": "object"
+      },
+      "PaymentEventDataDto": {
+        "properties": {
+          "payment": {
+            "$ref": "#/components/schemas/PaymentEventPaymentDto"
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/PayerSettlementDto"
+          },
+          "transfer": {
+            "$ref": "#/components/schemas/PayerTransferDto"
+          }
+        },
+        "required": [
+          "payment"
+        ],
+        "type": "object"
+      },
+      "PaymentEventPaymentDto": {
+        "properties": {
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_status": {
+            "example": "waiting",
+            "type": "string"
+          },
+          "anchor": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deposit_address": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "destination_retired_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "exceptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "example": "single",
+            "type": "string"
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "network": {
+            "example": "eip155:8453",
+            "type": "string"
+          },
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PaymentOwnerBlockDto"
+          },
+          "quote_expiry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received": {
+            "$ref": "#/components/schemas/ReceivedTotalsDto"
+          },
+          "redirect_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "scheme": {
+            "example": "eip155/1",
+            "type": "string"
+          },
+          "sequence": {
+            "example": 3,
+            "type": "number"
+          },
+          "settlement_status": {
+            "example": "none",
+            "type": "string"
+          },
+          "settlements": {
+            "items": {
+              "$ref": "#/components/schemas/PayerSettlementDto"
+            },
+            "type": "array"
+          },
+          "status": {
+            "example": "waiting",
+            "type": "string"
+          },
+          "tolerance_bps": {
+            "example": 0,
+            "type": "number"
+          },
+          "transfers": {
+            "items": {
+              "$ref": "#/components/schemas/PayerTransferDto"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "digest",
+          "ref",
+          "scheme",
+          "network",
+          "anchor",
+          "destination",
+          "deposit_address",
+          "asset",
+          "amount",
+          "quote_expiry",
+          "kind",
+          "livemode",
+          "status",
+          "amount_status",
+          "settlement_status",
+          "destination_retired_at",
+          "tolerance_bps",
+          "received",
+          "transfers",
+          "settlements",
+          "exceptions",
+          "metadata",
+          "redirect_url",
+          "order",
+          "created_at",
+          "sequence"
+        ],
+        "type": "object"
+      },
+      "PaymentListResponseDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentResponseDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "PaymentOwnerBlockDto": {
+        "properties": {
+          "deliveries_url": {
+            "example": "/v2/events?payment=3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437",
+            "type": "string"
+          },
+          "merchant_reference": {
+            "example": "order-4411",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order_customer": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "refund_tx_hash": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registered_via": {
+            "example": "api_key:Ab3dE6gH",
+            "type": "string"
+          },
+          "resolution": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "merchant_reference",
+          "registered_via",
+          "resolution",
+          "refund_tx_hash",
+          "order_customer",
+          "deliveries_url"
+        ],
+        "type": "object"
+      },
+      "PaymentResponseDto": {
+        "properties": {
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_status": {
+            "example": "waiting",
+            "type": "string"
+          },
+          "anchor": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deposit_address": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "destination_retired_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "exceptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "example": "single",
+            "type": "string"
+          },
+          "livemode": {
+            "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "network": {
+            "example": "eip155:8453",
+            "type": "string"
+          },
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PaymentOwnerBlockDto"
+          },
+          "quote_expiry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received": {
+            "$ref": "#/components/schemas/ReceivedTotalsDto"
+          },
+          "redirect_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "scheme": {
+            "example": "eip155/1",
+            "type": "string"
+          },
+          "settlement_status": {
+            "example": "none",
+            "type": "string"
+          },
+          "settlements": {
+            "items": {
+              "$ref": "#/components/schemas/PayerSettlementDto"
+            },
+            "type": "array"
+          },
+          "status": {
+            "example": "waiting",
+            "type": "string"
+          },
+          "tolerance_bps": {
+            "example": 0,
+            "type": "number"
+          },
+          "transfers": {
+            "items": {
+              "$ref": "#/components/schemas/PayerTransferDto"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "digest",
+          "ref",
+          "scheme",
+          "network",
+          "anchor",
+          "destination",
+          "deposit_address",
+          "asset",
+          "amount",
+          "quote_expiry",
+          "kind",
+          "livemode",
+          "status",
+          "amount_status",
+          "settlement_status",
+          "destination_retired_at",
+          "tolerance_bps",
+          "received",
+          "transfers",
+          "settlements",
+          "exceptions",
+          "metadata",
+          "redirect_url",
+          "order",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PaymentWebhookEnvelopeDto": {
+        "properties": {
+          "created_at": {
+            "example": "2025-12-31T10:22:31Z",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PaymentEventDataDto"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+            "type": "string"
+          },
+          "object": {
+            "example": "event",
+            "type": "string"
+          },
+          "type": {
+            "example": "payment.confirmed",
+            "type": "string",
+            "x-known-values": [
+              "destination.changed",
+              "payment.confirmed",
+              "payment.deferred",
+              "payment.forwarded",
+              "payment.overpaid",
+              "payment.partial",
+              "payment.seen",
+              "payment.wrong_asset",
+              "payment.wrong_network",
+              "webhook.ping"
+            ]
+          },
+          "version": {
+            "example": 2,
+            "type": "number"
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "type",
+          "version",
+          "created_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ReceivedTotalsDto": {
+        "properties": {
+          "confirmed": {
+            "example": "100000000",
+            "type": "string"
+          },
+          "pending": {
+            "example": "0",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmed",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "RegisterPaymentRequestDto": {
+        "properties": {
+          "deposit_address": {
+            "description": "Deposit address derived locally by caller for mismatch check",
+            "type": "string"
+          },
+          "id": {
+            "description": "Canonical bech32m v2 payment ID (zkpay1...)",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Payment kind (open enum; known launch values: single, reusable, per_customer)",
+            "example": "single",
+            "type": "string"
+          },
+          "merchant_reference": {
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "redirect_url": {
+            "type": "string"
+          },
+          "webhook_url": {
+            "description": "Anonymous callers only; authenticated accounts register webhook endpoints",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "ResolutionRequestDto": {
+        "properties": {
+          "refund_tx_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolution": {
+            "enum": [
+              "marked_paid",
+              "refunded",
+              "ignored",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "type": "object"
+      },
+      "ValidateDestinationRequestDto": {
+        "properties": {
+          "assets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "destination": {
+            "example": "eip155:8453:0x1111111111111111111111111111111111111111",
+            "type": "string"
+          }
+        },
+        "required": [
+          "destination",
+          "assets"
+        ],
+        "type": "object"
+      },
+      "WebhookPingEnvelopeDto": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/WebhookPingEventDataDto"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+            "type": "string"
+          },
+          "object": {
+            "example": "event",
+            "type": "string"
+          },
+          "type": {
+            "example": "webhook.ping",
+            "type": "string"
+          },
+          "version": {
+            "example": 2,
+            "type": "number"
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "type",
+          "version",
+          "created_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "WebhookPingEventDataDto": {
+        "properties": {
+          "endpoint_id": {
+            "type": "string"
+          },
+          "merchant_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "merchant_id",
+          "endpoint_id"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "bearerFormat": "JWT",
+        "description": "Merchant API key (`zk_live_...` / `zk_test_...`) or operational wallet session JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {},
+    "description": "zkpay v2 HTTP API and EIP-712 Webhook specification (clean-slate v2, open enums, CAIP-2/10/19).",
+    "title": "zkpay API v2",
+    "version": "2.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/solana/tx/{digest}": {
+      "get": {
+        "operationId": "OrdersAndPublicController_getSolanaTxMeta",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Solana Pay Transaction Request metadata (short 64-hex digest URL)",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      },
+      "post": {
+        "operationId": "OrdersAndPublicController_postSolanaTx",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Build Solana Pay Transaction Request response for registered Solana payment",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/livez": {
+      "get": {
+        "operationId": "HealthController_livez",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/o/{handle}": {
+      "get": {
+        "operationId": "OrdersAndPublicController_redirectOrder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "302 redirect from short order handle to hosted /o#<id1>,<id2>,...",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/r/{digest}": {
+      "get": {
+        "operationId": "OrdersAndPublicController_redirectPayment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "302 redirect from short digest link to hosted /p/<id>",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "HealthController_readyz",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "Readiness probe (Postgres + latest migration + Redis)",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/v2/api-keys": {
+      "get": {
+        "operationId": "MerchantsController_listApiKeys",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List API keys (never returns secrets)",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      },
+      "post": {
+        "operationId": "MerchantsController_createApiKey",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiKeyRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a scoped zk_live_ or zk_test_ API key (shown once)",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/api-keys/{id}": {
+      "delete": {
+        "operationId": "MerchantsController_revokeApiKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke an API key immediately (idempotent)",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/auth/actions": {
+      "post": {
+        "operationId": "AuthController_createActionChallenge",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateActionChallengeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Issue a fresh single-use challenge for an owner-signed sensitive action",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v2/auth/nonce": {
+      "get": {
+        "operationId": "AuthController_getNonce",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "example": "eip155",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "address",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Issue a single-use CAIP-122 sign-in nonce (eip155, solana, sui)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v2/auth/session": {
+      "delete": {
+        "operationId": "AuthController_deleteSession",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Log out and add session jti to Redis denylist",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "post": {
+        "operationId": "AuthController_createSession",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Verify CAIP-122 signature and issue v2 Bearer JWT session",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v2/destinations": {
+      "get": {
+        "operationId": "MerchantsController_listDestinations",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List pinned payout destinations for this merchant",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      },
+      "post": {
+        "operationId": "MerchantsController_setDestination",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Add or immediately replace a pinned payout destination (owner action signature required, D-171)",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/destinations/changes": {
+      "get": {
+        "operationId": "MerchantsController_listDestinationChanges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List append-only destination change audit history",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/destinations/validate": {
+      "post": {
+        "operationId": "OrdersAndPublicController_validateDest",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateDestinationRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Validate a payout destination and asset list per family (D-111)",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/v2/destinations/{id}/retire": {
+      "post": {
+        "operationId": "MerchantsController_retireDestination",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Retire a payout destination immediately and flag existing IDs with destination_retired_at",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/events": {
+      "get": {
+        "operationId": "WebhooksController_listEvents",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "payment",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endpoint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List merchant events with delivery status (OwnerScope + D-175 isolated)",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    },
+    "/v2/events/{id}": {
+      "get": {
+        "operationId": "WebhooksController_getEvent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read one merchant event, exact rendered bodies, and all delivery attempts",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    },
+    "/v2/events/{id}/resend": {
+      "post": {
+        "operationId": "WebhooksController_resendEvent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "summary": "Resend an event with a fresh 72h delivery window (owner session only)",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    },
+    "/v2/exports": {
+      "get": {
+        "operationId": "PaymentsController_exportPayments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Export caller merchant payments in CSV or JSON (OwnerScope + D-175 isolated)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/forwards": {
+      "get": {
+        "operationId": "PaymentsController_listForwards",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForwardListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Owner-scoped Forwards (Payouts) reconciliation ledger (JSON or CSV)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/incidents/address-mismatch": {
+      "post": {
+        "operationId": "OrdersAndPublicController_reportAddressMismatch",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Report checkout address cross-check mismatch metric (writes nothing to DB)",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/v2/merchant/settings": {
+      "get": {
+        "operationId": "MerchantsController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read merchant tolerance, fiat currency, and price-hold defaults",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      },
+      "patch": {
+        "operationId": "MerchantsController_patchSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update merchant tolerance, fiat currency, or price-hold defaults",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/merchants": {
+      "post": {
+        "operationId": "MerchantsController_createMerchant",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMerchantRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a merchant account for the signed-in operational owner wallet",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/merchants/me": {
+      "get": {
+        "operationId": "MerchantsController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read current merchant profile and operational wallet role",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      },
+      "patch": {
+        "operationId": "MerchantsController_patchMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update optional alert email (owner action signature required)",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/merchants/me/onboarding": {
+      "post": {
+        "operationId": "MerchantsController_completeOnboarding",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Batch-pin initial payout destinations and optional starter test+live API keys in one signature",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/merchants/me/wallets": {
+      "get": {
+        "operationId": "MerchantsController_listWallets",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List active operational wallets linked to this merchant",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      },
+      "post": {
+        "operationId": "MerchantsController_inviteWallet",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a 24h single-use invite to link a staff operational wallet",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/merchants/me/wallets/{id}": {
+      "delete": {
+        "operationId": "MerchantsController_removeWallet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Remove a staff wallet (action signature sent in headers)",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/minimums": {
+      "get": {
+        "operationId": "HealthController_getMinimums",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Effective sweep thresholds and guidance minimums per (network, asset)",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/v2/orders": {
+      "get": {
+        "operationId": "OrdersAndPublicController_listOrders",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "List caller merchant orders",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      },
+      "post": {
+        "operationId": "OrdersAndPublicController_createOrder",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrderRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Group 1 to 10 registered payment IDs under a 12-char Crockford handle",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/v2/orders/{handle}": {
+      "get": {
+        "operationId": "OrdersAndPublicController_getOrder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Read public order view by handle (customer visible to owner only)",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/v2/payments": {
+      "get": {
+        "operationId": "PaymentsController_listPayments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "merchant_reference",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "List caller merchant payments (OwnerScope + D-175 mode isolated)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      },
+      "post": {
+        "operationId": "PaymentsController_registerPayment",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterPaymentRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Register a locally-minted v2 payment ID for monitoring and sweeping",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/payments/{key}": {
+      "get": {
+        "operationId": "PaymentsController_getPayment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Read a payment by canonical ID or 64-hex digest",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/payments/{key}/prefund": {
+      "post": {
+        "operationId": "PaymentsController_requestPrefund",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Request deposit pre-funding (e.g., Solana deposit ATA creation)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/payments/{key}/recover": {
+      "post": {
+        "operationId": "PaymentsController_recoverWrongNetwork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Record a wrong-network EVM transfer from chain receipt (never auto-forwards)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/payments/{key}/resolution": {
+      "post": {
+        "operationId": "PaymentsController_setResolution",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolutionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Record or clear manual merchant resolution (with optional refund_tx_hash)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/payments/{key}/stream": {
+      "get": {
+        "operationId": "PaymentsController_streamPayment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Stream live payer projection updates over Server-Sent Events (SSE)",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/quotes": {
+      "get": {
+        "operationId": "OrdersAndPublicController_getQuotes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fiat",
+            "required": true,
+            "schema": {
+              "example": "USD",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount",
+            "required": true,
+            "schema": {
+              "example": "25.00",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "assets",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Fiat-to-asset quotes (USD stablecoins 1:1 peg first; 503 rates_unavailable if oracle down)",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/v2/registry": {
+      "get": {
+        "operationId": "HealthController_getRegistry",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Return exact loaded registry snapshot bytes with SHA-256 header",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/v2/risk/destination": {
+      "get": {
+        "operationId": "OrdersAndPublicController_checkDestinationRisk",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "family",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Cached, fail-open public threat-intel scam lookup for checkout warning banner (D-160)",
+        "tags": [
+          "Orders, Validation & Public Utilities"
+        ]
+      }
+    },
+    "/v2/transfers": {
+      "get": {
+        "operationId": "PaymentsController_lookupTransfers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tx_hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Look up recorded transfers by (network, tx_hash) without leaking IDs",
+        "tags": [
+          "Payments & Forwards"
+        ]
+      }
+    },
+    "/v2/wallet-invites/{id}": {
+      "get": {
+        "operationId": "MerchantsController_getWalletInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read a pending staff wallet invite for the signed-in wallet",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/wallet-invites/{id}/accept": {
+      "post": {
+        "operationId": "MerchantsController_acceptWalletInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Accept a pending staff wallet invite with a fresh wallet signature",
+        "tags": [
+          "Merchants & Auth Admin"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints": {
+      "get": {
+        "operationId": "WebhooksController_listEndpoints",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List active/verifying/failing/disabled webhook endpoints",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      },
+      "post": {
+        "operationId": "WebhooksController_createEndpoint",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookEndpointRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Register a merchant webhook endpoint (verifies via relay-dispatched webhook.ping)",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints/{id}": {
+      "delete": {
+        "operationId": "WebhooksController_deleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      },
+      "patch": {
+        "operationId": "WebhooksController_patchEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update endpoint URL, event types, or envelope version",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints/{id}/enable": {
+      "post": {
+        "operationId": "WebhooksController_enableEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Re-enable a failing or disabled endpoint via relay verification ping",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints/{id}/ping": {
+      "post": {
+        "operationId": "WebhooksController_sendTestPing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "summary": "Send a test webhook.ping event through the relay outbox",
+        "tags": [
+          "Webhooks & Events"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "Production (live + testnet via strict key mode isolation)",
+      "url": "https://api.zkpay.cc"
+    }
+  ],
+  "tags": [],
+  "webhooks": {
+    "destination.changed": {
+      "post": {
+        "operationId": "WebhooksDocsController_destinationChanged",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestinationChangedWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Owner signed an immediate payout destination add, change, or retire (D-171)",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.confirmed": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentConfirmed",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Confirmed payment met expected amount (or reusable arrival confirmed)",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.deferred": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentDeferred",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Finalized sweep merchant leg deferred; funds remain safely at deposit",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.forwarded": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentForwarded",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Finalized sweep merchant leg reached destination",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.overpaid": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentOverpaid",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Confirmed total exceeds expected amount",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.partial": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentPartial",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Confirmed transfer leaves payment below expected lower bound",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.seen": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentSeen",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "First unconfirmed transfer detected at deposit",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.wrong_asset": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentWrongAsset",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Confirmed transfer of another registry asset arrived at deposit",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "payment.wrong_network": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentWrongNetwork",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Confirmed transfer arrived on another network of the same family",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "webhook.ping": {
+      "post": {
+        "operationId": "WebhooksDocsController_webhookPing",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPingEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "summary": "Endpoint verification or dashboard test ping signed and delivered by relay",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    }
+  }
+}

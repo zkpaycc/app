@@ -69,3 +69,32 @@ export function formatFamilyRawBytes(family: string, raw: Uint8Array): string {
   }
   return `0x${Buffer.from(raw).toString('hex')}`;
 }
+
+/**
+ * RFC 8785 JSON Canonicalization Scheme (JCS) over JSON primitives, arrays, and objects
+ * used to compute deterministic `params_hash` for owner action signatures (`AUTH-04`).
+ * Keys are sorted by UTF-16 code units (standard JS `<` / `>` comparison per RFC 8785).
+ */
+export function canonicalizeJcs(value: unknown): string {
+  if (value === null) return 'null';
+  if (typeof value === 'boolean' || typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new RangeError('Non-finite numbers are not valid in JCS');
+    }
+    return Object.is(value, -0) ? '0' : JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJcs(item)).join(',')}]`;
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj)
+      .filter((k) => obj[k] !== undefined)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeJcs(obj[k])}`).join(',')}}`;
+  }
+  throw new RangeError(`Unsupported value type "${typeof value}" in JCS`);
+}

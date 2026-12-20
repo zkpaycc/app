@@ -82,6 +82,13 @@ jobs:
         working-directory: app
         run: pnpm build
 
+      - name: Verify OpenAPI 3.1.0 zero-drift and additive compatibility (API-07, WH-01)
+        working-directory: app
+        run: |
+          pnpm openapi:generate
+          git diff --exit-code apps/api/openapi.json
+          node apps/api/dist/openapi/compat.js apps/api/openapi.json apps/api/openapi.json
+
       - name: Typecheck (prod + tests)
         working-directory: app
         run: pnpm typecheck

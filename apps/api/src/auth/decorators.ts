@@ -1,0 +1,73 @@
+import { SetMetadata } from '@nestjs/common';
+import { createOwnerScope, type OwnerScope } from '@app/db';
+import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
+import type { ApiKeyScope, Role, ZkpayRequest } from '../common/http.types.js';
+
+export const AUTH_ACCESS_META_KEY = 'zkpay:auth:access';
+export const AUTH_SCOPES_META_KEY = 'zkpay:auth:scopes';
+
+export type RouteAccessMeta =
+  | { readonly mode: 'public' }
+  | { readonly mode: 'session' }
+  | { readonly mode: 'owner'; readonly roles: readonly Role[] };
+
+/** Anyone may call the route (a bad Bearer credential is still rejected with 401). */
+export const Public = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'public' } satisfies RouteAccessMeta);
+
+/** Any valid v2 session (with or without a merchant account); never API keys. */
+export const Session = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'session' } satisfies RouteAccessMeta);
+
+/** Authenticated merchant session holding one of `roles` (or an API key if `@Scopes` is also set). */
+export const Owner = (...roles: Role[]): MethodDecorator & ClassDecorator =>
+  SetMetadata(AUTH_ACCESS_META_KEY, {
+    mode: 'owner',
+    roles: roles.length > 0 ? roles : (['owner', 'staff'] as const),
+  } satisfies RouteAccessMeta);
+
+/** Allows API keys carrying EVERY listed scope alongside `@Owner` (or `@Public`). */
+export const Scopes = (...scopes: ApiKeyScope[]): MethodDecorator & ClassDecorator =>
+  SetMetadata(AUTH_SCOPES_META_KEY, scopes);
+
+/**
+ * Extracts a branded `OwnerScope` from a verified request (`AUTH-03`).
+ * Returns `null` if the caller is anonymous or has no merchant account.
+ */
+export function tryGetOwnerScope(req: ZkpayRequest): OwnerScope | null {
+  if (req.auth.kind === 'api_key') {
+    return createOwnerScope({
+      merchantId: req.auth.merchantId,
+      role: null,
+      via: 'api_key',
+      testMode: req.auth.testMode,
+    });
+  }
+  if (req.auth.kind === 'session' && req.auth.merchantId !== null) {
+    return createOwnerScope({
+      merchantId: req.auth.merchantId,
+      role: req.auth.role,
+      via: 'session',
+      testMode: null,
+    });
+  }
+  return null;
+}
+
+/**
+ * Requires a branded `OwnerScope`, throwing `401` / `403 no_merchant` if absent.
+ */
+export function requireOwnerScope(req: ZkpayRequest): OwnerScope {
+  const scope = tryGetOwnerScope(req);
+  if (scope === null) {
+    if (req.auth.kind === 'session') {
+      throw new ApiDomainError(
+        403,
+        API_ERROR_CODES.noMerchant,
+        'This wallet has no linked merchant account.',
+      );
+    }
+    throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Authentication required.');
+  }
+  return scope;
+}
