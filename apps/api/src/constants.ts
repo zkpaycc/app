@@ -1,1 +1,0 @@
-export const MAX_BIGSERIAL = BigInt('9223372036854775807');

@@ -1,0 +1,28 @@
+{
+  "name": "@app/db",
+  "version": "2.0.0-next.0",
+  "private": true,
+  "type": "module",
+  "license": "BUSL-1.1",
+  "engines": { "node": ">=26" },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "migrate": "node dist/cli-migrate.js up",
+    "migrate:revert": "node dist/cli-migrate.js down",
+    "lint-migrations": "node dist/tools/lint-migrations.js",
+    "seed": "node dist/seed/seed.js"
+  },
+  "dependencies": {
+    "@app/domain": "workspace:*",
+    "@noble/hashes": "2.5.1",
+    "@zkpay/core": "link:../../../ts-sdk/packages/core",
+    "@zkpay/registry": "link:../../../ts-sdk/packages/registry",
+    "pg": "8.23.1",
+    "reflect-metadata": "0.2.2",
+    "typeorm": "1.1.4"
+  }
+}

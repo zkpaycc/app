@@ -1,0 +1,94 @@
+import { monotonicFactory } from 'ulid';
+
+const nextUlid = monotonicFactory();
+
+/** Generates a `req_<ULID>` request identifier (`05-backend/README.md`). */
+export function generateRequestId(): string {
+  return `req_${nextUlid()}`;
+}
+
+/** Generates an `evt_<ULID>` event identifier (`API-03`, `WH-01`). */
+export function generateEventId(): string {
+  return `evt_${nextUlid()}`;
+}
+
+export const API_ERROR_CODES = Object.freeze({
+  invalidRequest: 'invalid_request',
+  invalidId: 'invalid_id',
+  invalidKey: 'invalid_key',
+  requestTooLarge: 'request_too_large',
+  unsupportedFamily: 'unsupported_family',
+  unsupportedScheme: 'unsupported_scheme',
+  unsupportedAnchor: 'unsupported_anchor',
+  networkNotActive: 'network_not_active',
+  assetNotSupported: 'asset_not_supported',
+  quoteExpired: 'quote_expired',
+  unknownTerm: 'unknown_term',
+  destinationInvalid: 'destination_invalid',
+  destinationRejectsNative: 'destination_rejects_native',
+  destinationNotPinned: 'destination_not_pinned',
+  kindNotSupported: 'kind_not_supported',
+  webhookUrlNotAllowed: 'webhook_url_not_allowed',
+  webhookUrlRequiresEndpoint: 'webhook_url_requires_endpoint',
+  endpointUnreachable: 'endpoint_unreachable',
+  depositMismatch: 'deposit_mismatch',
+  paymentAlreadyRegistered: 'payment_already_registered',
+  idempotencyConflict: 'idempotency_conflict',
+  unauthorized: 'unauthorized',
+  siweInvalid: 'siwe_invalid',
+  siweChainUnsupported: 'siwe_chain_unsupported',
+  forbidden: 'forbidden',
+  noMerchant: 'no_merchant',
+  walletAlreadyLinked: 'wallet_already_linked',
+  notFound: 'not_found',
+  rateLimited: 'rate_limited',
+  ratesUnavailable: 'rates_unavailable',
+  serviceUnavailable: 'service_unavailable',
+  internalError: 'internal_error',
+} as const);
+
+export interface ApiErrorEnvelope {
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly param?: string;
+    readonly request_id: string;
+    readonly details?: Readonly<Record<string, unknown>>;
+  };
+}
+
+export class ApiDomainError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly param: string | undefined;
+  readonly details: Readonly<Record<string, unknown>> | undefined;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    opts?: {
+      readonly param?: string;
+      readonly details?: Readonly<Record<string, unknown>>;
+    },
+  ) {
+    super(message);
+    this.name = 'ApiDomainError';
+    this.status = status;
+    this.code = code;
+    this.param = opts?.param;
+    this.details = opts?.details;
+  }
+
+  toEnvelope(requestId: string): ApiErrorEnvelope {
+    return {
+      error: {
+        code: this.code,
+        message: this.message,
+        ...(this.param !== undefined ? { param: this.param } : {}),
+        request_id: requestId,
+        ...(this.details !== undefined ? { details: this.details } : {}),
+      },
+    };
+  }
+}
