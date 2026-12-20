@@ -13,12 +13,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@app/chain": "workspace:*",
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
+    "@app/notify": "workspace:*",
     "@app/signing": "workspace:*",
     "ioredis": "6.2.0",
     "pg": "8.23.1",
-    "typeorm": "1.1.4"
+    "typeorm": "1.1.4",
+    "viem": "2.58.14"
   }
 }

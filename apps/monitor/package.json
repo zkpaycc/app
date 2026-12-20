@@ -16,6 +16,7 @@
     "@app/chain": "workspace:*",
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
+    "@app/http": "workspace:*",
     "@zkpay/core": "link:../../../ts-sdk/packages/core",
     "@zkpay/family-evm": "link:../../../ts-sdk/packages/family-evm",
     "@zkpay/family-solana": "link:../../../ts-sdk/packages/family-solana",

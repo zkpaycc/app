@@ -33,6 +33,7 @@
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
     "@app/monitor": "workspace:*",
+    "@app/notify": "workspace:*",
     "@app/relay": "workspace:*",
     "@app/signing": "workspace:*",
     "@app/sweeper": "workspace:*",

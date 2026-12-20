@@ -1587,7 +1587,20 @@
     "/v2/destinations": {
       "get": {
         "operationId": "MerchantsController_listDestinations",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "retired"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""

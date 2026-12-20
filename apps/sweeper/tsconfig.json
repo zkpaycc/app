@@ -9,6 +9,7 @@
   "references": [
     { "path": "../../libs/domain" },
     { "path": "../../libs/db" },
+    { "path": "../../libs/http" },
     { "path": "../../libs/chain" },
     { "path": "../../libs/signing" }
   ]

@@ -203,6 +203,9 @@ importers:
       '@app/monitor':
         specifier: workspace:*
         version: link:apps/monitor
+      '@app/notify':
+        specifier: workspace:*
+        version: link:libs/notify
       '@app/relay':
         specifier: workspace:*
         version: link:apps/relay
@@ -447,6 +450,9 @@ importers:
       '@app/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@app/http':
+        specifier: workspace:*
+        version: link:../../libs/http
       '@zkpay/core':
         specifier: link:../../../ts-sdk/packages/core
         version: link:../../../ts-sdk/packages/core
@@ -480,6 +486,9 @@ importers:
 
   apps/relay:
     dependencies:
+      '@app/chain':
+        specifier: workspace:*
+        version: link:../../libs/chain
       '@app/db':
         specifier: workspace:*
         version: link:../../libs/db
@@ -489,6 +498,9 @@ importers:
       '@app/http':
         specifier: workspace:*
         version: link:../../libs/http
+      '@app/notify':
+        specifier: workspace:*
+        version: link:../../libs/notify
       '@app/signing':
         specifier: workspace:*
         version: link:../../libs/signing
@@ -501,6 +513,9 @@ importers:
       typeorm:
         specifier: 1.1.4
         version: 1.1.4(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)(supports-color@7.2.0)(ts-node@10.9.2(@types/node@26.6.12)(@typescript/typescript6@6.0.2))
+      viem:
+        specifier: 2.58.14
+        version: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
 
   apps/sweeper:
     dependencies:
@@ -513,6 +528,9 @@ importers:
       '@app/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@app/http':
+        specifier: workspace:*
+        version: link:../../libs/http
       '@app/signing':
         specifier: workspace:*
         version: link:../../libs/signing
@@ -636,6 +654,15 @@ importers:
       undici:
         specifier: 8.14.1
         version: 8.14.1
+
+  libs/notify:
+    dependencies:
+      '@app/db':
+        specifier: workspace:*
+        version: link:../db
+      typeorm:
+        specifier: 1.1.4
+        version: 1.1.4(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)(supports-color@7.2.0)(ts-node@10.9.2(@types/node@26.6.12)(@typescript/typescript6@6.0.2))
 
   libs/signing:
     dependencies:

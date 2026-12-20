@@ -41,7 +41,10 @@ describe('4-process runtime probes & heartbeats (API-01)', () => {
       JWT_SECRET: 'x'.repeat(48),
       IP_HASH_PEPPER: 'f'.repeat(64),
     });
-    const monitor = await startMonitorProcess({ ...baseEnv, PROBE_PORT: '0' });
+    const monitor = await startMonitorProcess(
+      { ...baseEnv, PROBE_PORT: '0' },
+      { adapterOverrides: {} },
+    );
     const sweeper = await startSweeperProcess({ ...baseEnv, PROBE_PORT: '0' });
     const relay = await startRelayProcess({ ...baseEnv, PROBE_PORT: '0' });
 

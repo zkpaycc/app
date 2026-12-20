@@ -22,6 +22,14 @@ export const WEBHOOK_DOMAIN = Object.freeze({
   version: '1',
 } as const);
 
+export const WEBHOOK_TYPES = Object.freeze({
+  Webhook: [
+    { name: 'id', type: 'string' },
+    { name: 'timestamp', type: 'uint64' },
+    { name: 'bodyHash', type: 'bytes32' },
+  ],
+} as const);
+
 const DOMAIN_TYPEHASH = keccak_256(
   TEXT_ENCODER.encode('EIP712Domain(string name,string version)'),
 );

@@ -12,6 +12,7 @@
     { "path": "./libs/db" },
     { "path": "./libs/http" },
     { "path": "./libs/chain" },
+    { "path": "./libs/notify" },
     { "path": "./libs/signing" },
     { "path": "./apps/api" },
     { "path": "./apps/monitor" },
