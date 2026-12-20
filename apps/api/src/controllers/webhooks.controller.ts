@@ -1,0 +1,824 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
+import { ApiBody, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  DeliveryEntity,
+  WebhookEndpointEntity,
+  getOwnerEndpoint,
+  getOwnerEvent,
+  getOwnerPaymentByDigest,
+  listOwnerEndpoints,
+  listOwnerEvents,
+} from '@app/db';
+import {
+  API_ERROR_CODES,
+  ApiDomainError,
+  KNOWN_EVENT_TYPES,
+  formatUtcSeconds,
+  generateEventId,
+  renderEvent,
+} from '@app/domain';
+import { SsrfHttpError, validateAndResolveWebhookUrl } from '@app/http';
+import { decodeId, digest as computeDigest } from '@zkpay/core';
+import type { Response } from 'express';
+import { AuthService } from '../auth/auth.service.js';
+import { Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
+import type { ZkpayRequest } from '../common/http.types.js';
+import { CreateWebhookEndpointRequestDto } from '../openapi/dto.js';
+import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
+
+const KNOWN_EVENT_SET = new Set<string>(KNOWN_EVENT_TYPES);
+const PING_WAIT_TIMEOUT_MS = 5_000;
+const RESEND_LIMIT_PER_HOUR = 60;
+
+interface PingOutcomeMessage {
+  readonly ok: boolean;
+  readonly status_code?: number;
+  readonly error?: string;
+}
+
+function parseOptionalDigestHex(input: string): Buffer {
+  const clean = input.replace(/^0x/i, '').toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(clean)) {
+    return Buffer.from(clean, 'hex');
+  }
+  try {
+    const decoded = decodeId(input);
+    return Buffer.from(computeDigest(decoded.payload));
+  } catch {
+    throw new ApiDomainError(400, API_ERROR_CODES.invalidKey, 'Invalid payment digest or ID.', {
+      param: 'payment',
+    });
+  }
+}
+
+@ApiTags('Webhooks & Events')
+@Controller('v2')
+export class WebhooksController {
+  constructor(
+    @Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService,
+    private readonly authService: AuthService,
+  ) {}
+
+  private async validateEndpointUrl(url: string): Promise<void> {
+    try {
+      await validateAndResolveWebhookUrl(url, {
+        allowHttpLocalhost: this.runtime.allowHttpWebhookLocalhost,
+        nodeEnv: this.runtime.config.NODE_ENV,
+      });
+    } catch (err) {
+      if (err instanceof SsrfHttpError) {
+        throw new ApiDomainError(
+          422,
+          API_ERROR_CODES.webhookUrlNotAllowed,
+          'Webhook URL failed SSRF safety validation.',
+          { param: 'url' },
+        );
+      }
+      throw err;
+    }
+  }
+
+  private validateEventTypes(raw: unknown): string[] | null {
+    if (raw === undefined || raw === null) return null;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      throw new ApiDomainError(
+        400,
+        API_ERROR_CODES.invalidRequest,
+        'types must be a non-empty array of known event types or null.',
+        { param: 'types' },
+      );
+    }
+    const unique = new Set<string>();
+    for (const item of raw) {
+      if (typeof item !== 'string' || !KNOWN_EVENT_SET.has(item)) {
+        throw new ApiDomainError(
+          400,
+          API_ERROR_CODES.invalidRequest,
+          `Unknown event type "${String(item)}".`,
+          { param: 'types' },
+        );
+      }
+      if (unique.has(item)) {
+        throw new ApiDomainError(
+          400,
+          API_ERROR_CODES.invalidRequest,
+          `Duplicate event type "${item}".`,
+          { param: 'types' },
+        );
+      }
+      unique.add(item);
+    }
+    return [...unique].sort();
+  }
+
+  /**
+   * Waits up to `waitMs` for `relay` to sign and deliver the enqueued `webhook.ping` event
+   * and report its outcome on Redis channel `webhook:ping:<eventId>` (`D-167`, `WH-05`).
+   * `apps/api` holds ZERO Cloud KMS IAM permissions and never signs webhooks itself.
+   */
+  private async waitForRelayPing(
+    eventId: string,
+    waitMs = PING_WAIT_TIMEOUT_MS,
+  ): Promise<PingOutcomeMessage | null> {
+    const channel = `webhook:ping:${eventId}`;
+    // Check if relay already stored a fast result key before we subscribed
+    try {
+      const existing = await this.runtime.redis.get(channel);
+      if (existing !== null) {
+        return JSON.parse(existing) as PingOutcomeMessage;
+      }
+    } catch {
+      return null;
+    }
+
+    const sub = this.runtime.subscriberRedis;
+    if (sub === undefined) {
+      // Poll DB/Redis key briefly when no dedicated pub/sub client is wired
+      const deadline = Date.now() + Math.min(waitMs, 500);
+      while (Date.now() < deadline) {
+        try {
+          const val = await this.runtime.redis.get(channel);
+          if (val !== null) return JSON.parse(val) as PingOutcomeMessage;
+        } catch {
+          return null;
+        }
+        await new Promise<void>((r) => {
+          setTimeout(r, 50);
+        });
+      }
+      return null;
+    }
+
+    return new Promise<PingOutcomeMessage | null>((resolve) => {
+      let settled = false;
+      const done = (result: PingOutcomeMessage | null): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        sub.off('message', onMessage);
+        void sub.unsubscribe(channel).catch(() => {});
+        resolve(result);
+      };
+
+      const onMessage = (ch: string, payload: string): void => {
+        if (ch !== channel) return;
+        try {
+          done(JSON.parse(payload) as PingOutcomeMessage);
+        } catch {
+          done(null);
+        }
+      };
+
+      const timer = setTimeout(() => {
+        done(null);
+      }, waitMs);
+
+      sub.on('message', onMessage);
+      sub
+        .subscribe(channel)
+        .then(async () => {
+          const lateCheck = await this.runtime.redis.get(channel).catch(() => null);
+          if (lateCheck !== null) {
+            try {
+              done(JSON.parse(lateCheck) as PingOutcomeMessage);
+            } catch {
+              // ignore
+            }
+          }
+        })
+        .catch(() => {
+          done(null);
+        });
+    });
+  }
+
+  private formatEndpoint(e: WebhookEndpointEntity) {
+    return {
+      id: e.id,
+      url: e.url,
+      pending_url: e.pendingUrl,
+      envelope_version: e.envelopeVersion,
+      status: e.status,
+      types: e.types,
+      failing_since: e.failingSince !== null ? formatUtcSeconds(e.failingSince) : null,
+      disabled_at: e.disabledAt !== null ? formatUtcSeconds(e.disabledAt) : null,
+      created_at: formatUtcSeconds(e.createdAt),
+      updated_at: formatUtcSeconds(e.updatedAt),
+    };
+  }
+
+  @Owner('owner')
+  @Post('webhook-endpoints')
+  @ApiOperation({
+    summary: 'Register a merchant webhook endpoint (verifies via relay-dispatched webhook.ping)',
+  })
+  @ApiBody({ type: CreateWebhookEndpointRequestDto })
+  async createEndpoint(
+    @Req() req: ZkpayRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const scope = requireOwnerScope(req);
+    const url = typeof body['url'] === 'string' ? body['url'].trim() : '';
+    const types = this.validateEventTypes(body['types']);
+    const envelopeVersion =
+      body['envelope_version'] !== undefined ? Number(body['envelope_version']) : 2;
+    if (envelopeVersion !== 2) {
+      throw new ApiDomainError(
+        422,
+        API_ERROR_CODES.invalidEnvelopeVersion,
+        'Only envelope_version 2 is supported at launch.',
+        { param: 'envelope_version' },
+      );
+    }
+
+    await this.validateEndpointUrl(url);
+
+    const actionParams: Record<string, unknown> = { url };
+    if (types !== null) actionParams['types'] = types;
+    if (body['envelope_version'] !== undefined) actionParams['envelope_version'] = envelopeVersion;
+
+    const actionPayload = await this.authService.verifyAndConsumeAction(
+      req,
+      'webhook_endpoint.create',
+      actionParams,
+    );
+
+    const { endpoint, eventId } = await this.runtime.dataSource.transaction(async (mgr) => {
+      await this.authService.recordActionSignature(mgr, actionPayload);
+      const ep = await mgr.getRepository(WebhookEndpointEntity).save({
+        merchantId: scope.merchantId,
+        paymentDigest: null,
+        url,
+        envelopeVersion: 2,
+        status: 'verifying',
+        types,
+      });
+
+      const evtId = generateEventId();
+      await mgr.query(
+        `
+        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+        VALUES ($1, 'webhook.ping', NULL, $2, $3::jsonb, $4)
+        `,
+        [
+          evtId,
+          scope.merchantId,
+          JSON.stringify({ merchant_id: scope.merchantId, endpoint_id: ep.id }),
+          `webhook.ping:${evtId}`,
+        ],
+      );
+      await mgr.query(`NOTIFY zkpay_events`);
+      return { endpoint: ep, eventId: evtId };
+    });
+
+    const outcome = await this.waitForRelayPing(eventId);
+    if (outcome !== null && !outcome.ok) {
+      // Revert unverified endpoint row so unreachable URLs are never saved (`WH-05`)
+      await this.runtime.dataSource.query(
+        `UPDATE webhook_endpoints SET deleted_at = now(), status = 'disabled' WHERE id = $1 AND status = 'verifying'`,
+        [endpoint.id],
+      );
+      throw new ApiDomainError(
+        422,
+        API_ERROR_CODES.endpointUnreachable,
+        'Webhook endpoint verification ping did not return a 2xx response.',
+      );
+    }
+
+    const refreshed =
+      (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
+
+    void this.runtime.sendOwnerEmailBestEffort({
+      merchantId: scope.merchantId,
+      template: 'endpoint_created',
+      vars: { endpoint_id: refreshed.id, url: refreshed.url },
+    });
+
+    const httpStatus = outcome?.ok === true || refreshed.status === 'active' ? 201 : 202;
+    res.status(httpStatus);
+    return this.formatEndpoint(refreshed);
+  }
+
+  @Owner('owner', 'staff')
+  @Get('webhook-endpoints')
+  @ApiOperation({ summary: 'List active/verifying/failing/disabled webhook endpoints' })
+  async listEndpoints(@Req() req: ZkpayRequest) {
+    const scope = requireOwnerScope(req);
+    const rows = await listOwnerEndpoints(this.runtime.dataSource.manager, scope);
+    return {
+      data: rows.map((e) => this.formatEndpoint(e)),
+      next_cursor: null,
+    };
+  }
+
+  @Owner('owner')
+  @Patch('webhook-endpoints/:id')
+  @ApiOperation({ summary: 'Update endpoint URL, event types, or envelope version' })
+  async patchEndpoint(
+    @Req() req: ZkpayRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Param('id') endpointId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const scope = requireOwnerScope(req);
+    const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
+    if (endpoint === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Webhook endpoint not found.');
+    }
+
+    const actionParams: Record<string, unknown> = { endpoint_id: endpointId };
+    let newUrl: string | undefined;
+    if (body['url'] !== undefined) {
+      newUrl = typeof body['url'] === 'string' ? body['url'].trim() : '';
+      await this.validateEndpointUrl(newUrl);
+      actionParams['url'] = newUrl;
+    }
+    let hasTypes = false;
+    let newTypes: string[] | null = endpoint.types;
+    if (body['types'] !== undefined) {
+      hasTypes = true;
+      newTypes = this.validateEventTypes(body['types']);
+      actionParams['types'] = newTypes;
+    }
+    if (body['envelope_version'] !== undefined) {
+      const ver = Number(body['envelope_version']);
+      if (ver !== 2 || ver < endpoint.envelopeVersion) {
+        throw new ApiDomainError(
+          422,
+          API_ERROR_CODES.invalidEnvelopeVersion,
+          'Invalid or downgraded envelope_version.',
+          { param: 'envelope_version' },
+        );
+      }
+      actionParams['envelope_version'] = ver;
+    }
+
+    const actionPayload = await this.authService.verifyAndConsumeAction(
+      req,
+      'webhook_endpoint.update',
+      actionParams,
+    );
+
+    const urlChanged = newUrl !== undefined && newUrl !== endpoint.url;
+
+    const pingEventId = await this.runtime.dataSource.transaction(async (mgr) => {
+      await this.authService.recordActionSignature(mgr, actionPayload);
+      if (hasTypes) endpoint.types = newTypes;
+      if (urlChanged && newUrl !== undefined) {
+        endpoint.pendingUrl = newUrl;
+      }
+      endpoint.updatedAt = new Date();
+      await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
+
+      if (!urlChanged) return null;
+
+      const evtId = generateEventId();
+      await mgr.query(
+        `
+        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+        VALUES ($1, 'webhook.ping', NULL, $2, $3::jsonb, $4)
+        `,
+        [
+          evtId,
+          scope.merchantId,
+          JSON.stringify({ merchant_id: scope.merchantId, endpoint_id: endpoint.id }),
+          `webhook.ping:${evtId}`,
+        ],
+      );
+      await mgr.query(`NOTIFY zkpay_events`);
+      return evtId;
+    });
+
+    if (pingEventId !== null) {
+      const outcome = await this.waitForRelayPing(pingEventId);
+      if (outcome !== null && !outcome.ok) {
+        await this.runtime.dataSource.query(
+          `UPDATE webhook_endpoints SET pending_url = NULL WHERE id = $1`,
+          [endpoint.id],
+        );
+        throw new ApiDomainError(
+          422,
+          API_ERROR_CODES.endpointUnreachable,
+          'New webhook URL failed verification ping.',
+        );
+      }
+      const refreshed =
+        (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
+      void this.runtime.sendOwnerEmailBestEffort({
+        merchantId: scope.merchantId,
+        template: 'endpoint_changed',
+        vars: { endpoint_id: refreshed.id },
+      });
+      res.status(outcome?.ok === true ? 200 : 202);
+      return this.formatEndpoint(refreshed);
+    }
+
+    void this.runtime.sendOwnerEmailBestEffort({
+      merchantId: scope.merchantId,
+      template: 'endpoint_changed',
+      vars: { endpoint_id: endpoint.id },
+    });
+    res.status(200);
+    return this.formatEndpoint(endpoint);
+  }
+
+  @Owner('owner')
+  @Post('webhook-endpoints/:id/enable')
+  @ApiOperation({ summary: 'Re-enable a failing or disabled endpoint via relay verification ping' })
+  async enableEndpoint(
+    @Req() req: ZkpayRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Param('id') endpointId: string,
+  ) {
+    const scope = requireOwnerScope(req);
+    const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
+    if (endpoint === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Webhook endpoint not found.');
+    }
+
+    const actionPayload = await this.authService.verifyAndConsumeAction(
+      req,
+      'webhook_endpoint.enable',
+      { endpoint_id: endpointId },
+    );
+
+    const eventId = await this.runtime.dataSource.transaction(async (mgr) => {
+      await this.authService.recordActionSignature(mgr, actionPayload);
+      endpoint.status = 'verifying';
+      endpoint.updatedAt = new Date();
+      await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
+
+      const evtId = generateEventId();
+      await mgr.query(
+        `
+        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+        VALUES ($1, 'webhook.ping', NULL, $2, $3::jsonb, $4)
+        `,
+        [
+          evtId,
+          scope.merchantId,
+          JSON.stringify({ merchant_id: scope.merchantId, endpoint_id: endpoint.id }),
+          `webhook.ping:${evtId}`,
+        ],
+      );
+      await mgr.query(`NOTIFY zkpay_events`);
+      return evtId;
+    });
+
+    const outcome = await this.waitForRelayPing(eventId);
+    if (outcome !== null && !outcome.ok) {
+      throw new ApiDomainError(
+        422,
+        API_ERROR_CODES.endpointUnreachable,
+        'Endpoint failed re-enable verification ping.',
+      );
+    }
+
+    const refreshed =
+      (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
+    res.status(outcome?.ok === true ? 200 : 202);
+    return this.formatEndpoint(refreshed);
+  }
+
+  @Owner('owner')
+  @Delete('webhook-endpoints/:id')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)',
+  })
+  async deleteEndpoint(
+    @Req() req: ZkpayRequest,
+    @Param('id') endpointId: string,
+  ): Promise<void> {
+    const scope = requireOwnerScope(req);
+    const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
+    if (endpoint === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Webhook endpoint not found.');
+    }
+
+    const actionPayload = await this.authService.verifyAndConsumeAction(
+      req,
+      'webhook_endpoint.delete',
+      { endpoint_id: endpointId },
+    );
+
+    await this.runtime.dataSource.transaction(async (mgr) => {
+      await this.authService.recordActionSignature(mgr, actionPayload);
+      endpoint.deletedAt = new Date();
+      endpoint.status = 'disabled';
+      endpoint.updatedAt = new Date();
+      await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
+      await mgr.query(
+        `UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE endpoint_id = $1 AND status = 'pending'`,
+        [endpoint.id],
+      );
+    });
+
+    void this.runtime.sendOwnerEmailBestEffort({
+      merchantId: scope.merchantId,
+      template: 'endpoint_deleted',
+      vars: { endpoint_id: endpoint.id },
+    });
+  }
+
+  @Owner('owner', 'staff')
+  @Post('webhook-endpoints/:id/ping')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Send a test webhook.ping event through the relay outbox' })
+  async sendTestPing(@Req() req: ZkpayRequest, @Param('id') endpointId: string) {
+    const scope = requireOwnerScope(req);
+    const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
+    if (endpoint === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Webhook endpoint not found.');
+    }
+
+    const eventId = generateEventId();
+    await this.runtime.dataSource.transaction(async (mgr) => {
+      await mgr.query(
+        `
+        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+        VALUES ($1, 'webhook.ping', NULL, $2, $3::jsonb, $4)
+        `,
+        [
+          eventId,
+          scope.merchantId,
+          JSON.stringify({ merchant_id: scope.merchantId, endpoint_id: endpoint.id }),
+          `webhook.ping:${eventId}`,
+        ],
+      );
+      await mgr.query(`NOTIFY zkpay_events`);
+    });
+
+    return { event_id: eventId, endpoint_id: endpoint.id, status: 'queued' };
+  }
+
+  // ------------------------------------------------------------------
+  // Event log & owner-only resend (`WH-05`)
+  // ------------------------------------------------------------------
+
+  @Owner('owner', 'staff')
+  @Scopes('payments:read')
+  @Get('events')
+  @ApiOperation({ summary: 'List merchant events with delivery status (OwnerScope + D-175 isolated)' })
+  @ApiQuery({ name: 'payment', required: false })
+  @ApiQuery({ name: 'endpoint', required: false })
+  @ApiQuery({ name: 'type', required: false })
+  @ApiQuery({ name: 'limit', required: false })
+  @ApiQuery({ name: 'cursor', required: false })
+  async listEvents(
+    @Req() req: ZkpayRequest,
+    @Query('payment') payment?: string,
+    @Query('endpoint') endpoint?: string,
+    @Query('type') type?: string,
+    @Query('limit') limitRaw?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const scope = requireOwnerScope(req);
+    if (payment !== undefined && endpoint !== undefined) {
+      throw new ApiDomainError(
+        400,
+        API_ERROR_CODES.invalidRequest,
+        'Specify at most one of "payment" or "endpoint".',
+      );
+    }
+
+    let paymentDigest: Buffer | undefined;
+    if (payment !== undefined && payment.length > 0) {
+      paymentDigest = parseOptionalDigestHex(payment);
+      const owned = await getOwnerPaymentByDigest(
+        this.runtime.dataSource.manager,
+        scope,
+        paymentDigest,
+      );
+      if (owned === null) {
+        throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
+      }
+    }
+
+    if (endpoint !== undefined && endpoint.length > 0) {
+      const ep = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint);
+      if (ep === null) {
+        throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Endpoint not found.');
+      }
+    }
+
+    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 50;
+    const { data: events, nextCursor } = await listOwnerEvents(
+      this.runtime.dataSource.manager,
+      scope,
+      {
+        ...(paymentDigest !== undefined ? { paymentDigest } : {}),
+        ...(endpoint !== undefined && endpoint.length > 0 ? { endpointId: endpoint } : {}),
+        ...(type !== undefined && type.length > 0 ? { type } : {}),
+        limit: Number.isFinite(limit) ? limit : 50,
+        ...(cursor !== undefined && cursor.length > 0 ? { cursor } : {}),
+      },
+    );
+
+    const out = [];
+    for (const ev of events) {
+      const deliveries = await this.runtime.dataSource
+        .getRepository(DeliveryEntity)
+        .createQueryBuilder('d')
+        .innerJoin(WebhookEndpointEntity, 'ep', 'ep.id = d.endpoint_id AND ep.merchant_id = :mid', {
+          mid: scope.merchantId,
+        })
+        .where('d.event_seq = :seq', { seq: ev.seq })
+        .orderBy('d.created_at', 'ASC')
+        .getMany();
+
+      out.push({
+        id: ev.id,
+        type: ev.type,
+        created_at: formatUtcSeconds(ev.createdAt),
+        payment: ev.digest !== null ? ev.digest.toString('hex') : null,
+        deliveries: deliveries.map((d) => ({
+          id: d.id,
+          endpoint_id: d.endpointId,
+          envelope_version: d.envelopeVersion,
+          status: d.status,
+          attempt_count: d.attempts,
+          next_attempt_at: d.status === 'pending' ? formatUtcSeconds(d.nextAttemptAt) : null,
+          last_status_code: d.lastStatusCode,
+          last_error: d.lastError,
+        })),
+      });
+    }
+
+    return { data: out, next_cursor: nextCursor };
+  }
+
+  @Owner('owner', 'staff')
+  @Scopes('payments:read')
+  @Get('events/:id')
+  @ApiOperation({ summary: 'Read one merchant event, exact rendered bodies, and all delivery attempts' })
+  async getEvent(@Req() req: ZkpayRequest, @Param('id') eventId: string) {
+    const scope = requireOwnerScope(req);
+    const found = await getOwnerEvent(this.runtime.dataSource.manager, scope, eventId);
+    if (found === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Event not found.');
+    }
+
+    const { event, deliveries } = found;
+    const bodies: Record<string, string> = {};
+    const body2 = new TextDecoder().decode(
+      renderEvent(
+        {
+          id: event.id,
+          type: event.type,
+          created_at: event.createdAt,
+          data: event.data,
+        },
+        2,
+      ),
+    );
+    bodies['2'] = body2;
+
+    return {
+      id: event.id,
+      type: event.type,
+      created_at: formatUtcSeconds(event.createdAt),
+      payment: event.digest !== null ? event.digest.toString('hex') : null,
+      bodies,
+      deliveries: deliveries.map(({ delivery: d, attempts }) => ({
+        id: d.id,
+        endpoint_id: d.endpointId,
+        envelope_version: d.envelopeVersion,
+        status: d.status,
+        attempt_count: d.attempts,
+        next_attempt_at: d.status === 'pending' ? formatUtcSeconds(d.nextAttemptAt) : null,
+        last_status_code: d.lastStatusCode,
+        last_error: d.lastError,
+        attempts: attempts.map((a) => ({
+          attempt: a.attempt,
+          at: formatUtcSeconds(a.at),
+          status_code: a.statusCode,
+          duration_ms: a.durationMs,
+          error: a.error,
+          signer_address: a.signerAddress,
+        })),
+      })),
+    };
+  }
+
+  @Owner('owner')
+  @Post('events/:id/resend')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Resend an event with a fresh 72h delivery window (owner session only)' })
+  async resendEvent(
+    @Req() req: ZkpayRequest,
+    @Param('id') eventId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const scope = requireOwnerScope(req);
+    const found = await getOwnerEvent(this.runtime.dataSource.manager, scope, eventId);
+    if (found === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Event not found.');
+    }
+
+    // Per-merchant hourly resend rate limit in Redis, fail-closed 503 (`webhooks.md`)
+    const now = new Date();
+    const hourKey = `${String(now.getUTCFullYear())}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}${String(now.getUTCHours()).padStart(2, '0')}`;
+    await this.runtime.enforceRateLimit({
+      key: `resend:${scope.merchantId}:${hourKey}`,
+      limit: RESEND_LIMIT_PER_HOUR,
+      windowSeconds: 3_600,
+      failClosed: true,
+    });
+
+    const requestedEndpointId =
+      typeof body['endpoint_id'] === 'string' && body['endpoint_id'].length > 0
+        ? body['endpoint_id']
+        : undefined;
+
+    const candidates =
+      requestedEndpointId !== undefined
+        ? found.deliveries.filter((d) => d.delivery.endpointId === requestedEndpointId)
+        : found.deliveries;
+
+    if (candidates.length === 0) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Delivery not found for this event.');
+    }
+
+    const toReset: string[] = [];
+    let sawInProgress = false;
+    let sawInactive = false;
+
+    for (const { delivery } of candidates) {
+      const ep = await getOwnerEndpoint(
+        this.runtime.dataSource.manager,
+        scope,
+        delivery.endpointId,
+      );
+      if (ep === null || ep.status === 'disabled') {
+        sawInactive = true;
+        if (requestedEndpointId !== undefined) {
+          throw new ApiDomainError(
+            409,
+            API_ERROR_CODES.endpointInactive,
+            'Endpoint is disabled or deleted; re-enable it before resending.',
+          );
+        }
+        continue;
+      }
+      if (delivery.status === 'pending' || delivery.status === 'in_flight') {
+        sawInProgress = true;
+        if (requestedEndpointId !== undefined) {
+          throw new ApiDomainError(
+            409,
+            API_ERROR_CODES.deliveryInProgress,
+            'Delivery is already pending or in flight.',
+          );
+        }
+        continue;
+      }
+      toReset.push(delivery.id);
+    }
+
+    if (toReset.length === 0) {
+      if (sawInProgress) {
+        throw new ApiDomainError(
+          409,
+          API_ERROR_CODES.deliveryInProgress,
+          'Delivery is already pending or in flight.',
+        );
+      }
+      if (sawInactive) {
+        throw new ApiDomainError(
+          409,
+          API_ERROR_CODES.endpointInactive,
+          'All endpoints for this event are inactive or deleted.',
+        );
+      }
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'No eligible deliveries to resend.');
+    }
+
+    await this.runtime.dataSource.transaction(async (mgr) => {
+      await mgr.query(
+        `
+        UPDATE deliveries
+        SET status = 'pending', next_attempt_at = now(), window_started_at = now(), lease_until = NULL, updated_at = now()
+        WHERE id = ANY($1::uuid[])
+        `,
+        [toReset],
+      );
+      await mgr.query(`NOTIFY zkpay_events`);
+    });
+
+    return { deliveries: toReset };
+  }
+}

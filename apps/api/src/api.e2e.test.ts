@@ -1,0 +1,1284 @@
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { RegistryProvider } from '@app/chain';
+import {
+  DeliveryEntity,
+  EventEntity,
+  SettlementEntity,
+  WebhookEndpointEntity,
+  createAppDataSource,
+} from '@app/db';
+import { parseApiConfig } from '@app/domain';
+import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
+import { MetadataScanner, ModulesContainer, Reflector } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import {
+  CORE_TERM_TAGS,
+  FAMILY_CODES,
+  encodeId,
+  type Eip155Reader,
+  type Term,
+} from '@zkpay/core';
+import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
+import { formatSolanaAddress } from '@zkpay/family-solana';
+import { NETWORKS, type Snapshot } from '@zkpay/registry';
+import { Redis } from 'ioredis';
+import request from 'supertest';
+import type { DataSource } from 'typeorm';
+import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
+import { createSiweMessage } from 'viem/siwe';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AUTH_ACCESS_META_KEY, type RouteAccessMeta } from './auth/decorators.js';
+import { buildSolanaSignInText, type SolanaSignInInput } from './auth/verifiers.js';
+import { createApiNestApp } from './index.js';
+import { checkOpenApiCompat } from './openapi/compat.js';
+import { buildOpenApiDocument } from './openapi/generate.js';
+import { WebhooksDocsController } from './openapi/webhooks.controller.js';
+import { ApiRuntimeService } from './runtime/api-runtime.service.js';
+
+const DATABASE_URL =
+  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
+const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
+const ORIGIN = 'https://app.zkpay.cc';
+
+const OWNER_A_KEY =
+  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as const;
+const STAFF_A_KEY =
+  '0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a' as const;
+const OWNER_B_KEY =
+  '0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6' as const;
+
+const MERCHANT_A_PAYOUT_DEST = '0x1111111111111111111111111111111111111111';
+const MERCHANT_A_ALT_DEST = '0x2222222222222222222222222222222222222222';
+const MERCHANT_B_PAYOUT_DEST = '0x3333333333333333333333333333333333333333';
+
+const BASE_MAINNET_USDC_ADDR = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const BASE_SEPOLIA_USDC_ADDR = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
+
+const EVM_FACTORY_ADDRESS = evmSchemeConstants().factory;
+const EVM_FACTORY_BYTES = evmSchemeConstants().factoryBytes;
+
+interface ErrorBody {
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly request_id: string;
+    readonly details?: Readonly<Record<string, unknown>>;
+  };
+}
+
+interface PaymentViewBody {
+  readonly digest: string;
+  readonly livemode: boolean;
+  readonly destination_retired_at?: string | null;
+  readonly owner?: {
+    readonly merchant_reference: string | null;
+    readonly resolution: string | null;
+    readonly refund_tx_hash: string | null;
+  };
+}
+
+function bodyOf<T>(res: request.Response, assert?: (body: T) => void): T {
+  const val = res.body as T;
+  assert?.(val);
+  return val;
+}
+
+function must<T>(value: T | undefined | null, label: string): T {
+  if (value === undefined || value === null) {
+    throw new Error(`Expected ${label} to be defined`);
+  }
+  return value;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.replace(/^0x/i, '');
+  return Uint8Array.from(Buffer.from(clean, 'hex'));
+}
+
+function encodeMinimalUint(value: bigint): Uint8Array {
+  if (value <= 0n) {
+    throw new RangeError('amount must be positive');
+  }
+  const hex = value.toString(16);
+  const padded = hex.length % 2 === 0 ? hex : `0${hex}`;
+  return Uint8Array.from(Buffer.from(padded, 'hex'));
+}
+
+function mintTestEvmPaymentId(params: {
+  readonly chainIdHex: string;
+  readonly destination: string;
+  readonly tokenAddress?: string;
+  readonly amount?: bigint;
+  readonly nonceByte: number;
+}): string {
+  const networkRef = hexToBytes(params.chainIdHex);
+  const destination = hexToBytes(params.destination);
+  const nonce = new Uint8Array(16).fill(params.nonceByte);
+  const terms: Term[] = [];
+  if (params.tokenAddress !== undefined) {
+    terms.push({ tag: CORE_TERM_TAGS.asset, value: hexToBytes(params.tokenAddress) });
+  }
+  if (params.amount !== undefined) {
+    terms.push({ tag: CORE_TERM_TAGS.amount, value: encodeMinimalUint(params.amount) });
+  }
+  return encodeId({
+    family: FAMILY_CODES.eip155,
+    scheme: 1,
+    networkRef,
+    anchor: EVM_FACTORY_BYTES,
+    destination,
+    nonce,
+    terms,
+  });
+}
+
+function createMockEoaEip155Reader(): Eip155Reader {
+  return {
+    getBalance: () => Promise.resolve(0n),
+    getCode: () => Promise.resolve(new Uint8Array(0)),
+    call: () => Promise.resolve(Uint8Array.from([0x01])),
+  };
+}
+
+function buildTestRegistrySnapshotFile(dir: string): string {
+  const require = createRequire(import.meta.url);
+  const basePath = require.resolve('@zkpay/registry/snapshot.json');
+  const snap = JSON.parse(readFileSync(basePath, 'utf8')) as {
+    assets: Array<Record<string, unknown>>;
+    networks: Array<Record<string, unknown>>;
+    schemeDeployments: Array<Record<string, unknown>>;
+    specRef: Record<string, unknown>;
+    webhookSigners: unknown[];
+  };
+
+  const activeEvmChains = new Set(['eip155:1', 'eip155:8453', 'eip155:84532']);
+  for (const dep of snap.schemeDeployments) {
+    if (typeof dep['caip2'] === 'string' && activeEvmChains.has(dep['caip2'])) {
+      dep['status'] = 'active';
+      dep['anchor'] = EVM_FACTORY_ADDRESS;
+      dep['treasury'] = '0x000000000000000000000000000000000000dEaD';
+      dep['deployBlock'] = 1;
+      dep['deployTx'] = `0x${'11'.repeat(32)}`;
+    }
+  }
+  for (const asset of snap.assets) {
+    asset['sweepThreshold'] = '100000';
+  }
+
+  const outPath = join(dir, 'test-registry.json');
+  const typedSnap = snap as unknown as Snapshot;
+  writeFileSync(outPath, JSON.stringify(typedSnap), 'utf8');
+  return outPath;
+}
+
+async function signInEvm(
+  app: NestExpressApplication,
+  account: PrivateKeyAccount,
+  chainId = 8453,
+): Promise<{
+  readonly token: string;
+  readonly account: string;
+  readonly merchant: { id: string; role: string } | null;
+}> {
+  const nonceRes = await request(app.getHttpServer())
+    .get('/v2/auth/nonce?family=eip155')
+    .set('Origin', ORIGIN)
+    .expect(200);
+  const { nonce } = bodyOf<{ nonce: string }>(nonceRes);
+
+  const message = createSiweMessage({
+    address: account.address,
+    chainId,
+    domain: 'app.zkpay.cc',
+    nonce,
+    uri: ORIGIN,
+    version: '1',
+    statement: 'Sign in to zkpay.',
+    issuedAt: new Date(),
+  });
+  const signature = await account.signMessage({ message });
+
+  const sessionRes = await request(app.getHttpServer())
+    .post('/v2/auth/session')
+    .set('Origin', ORIGIN)
+    .send({ family: 'eip155', message, signature })
+    .expect(200);
+
+  return bodyOf<{
+    token: string;
+    account: string;
+    merchant: { id: string; role: string } | null;
+  }>(sessionRes);
+}
+
+async function signOwnerAction(
+  app: NestExpressApplication,
+  token: string,
+  account: PrivateKeyAccount,
+  action: string,
+  params: Record<string, unknown>,
+): Promise<{ readonly action_nonce: string; readonly action_signature: string }> {
+  const res = await request(app.getHttpServer())
+    .post('/v2/auth/actions')
+    .set('Authorization', `Bearer ${token}`)
+    .set('Origin', ORIGIN)
+    .send({ action, params })
+    .expect(200);
+  const { nonce, text } = bodyOf<{ nonce: string; text: string }>(res);
+  const sig = await account.signMessage({ message: text });
+  return { action_nonce: nonce, action_signature: sig };
+}
+
+describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () => {
+  let tempDir: string;
+  let dataSource: DataSource;
+  let redis: Redis;
+  let subscriberRedis: Redis;
+  let runtime: ApiRuntimeService;
+  let app: NestExpressApplication;
+  let baseUrl = '';
+  let initialized = false;
+
+  const ownerA = privateKeyToAccount(OWNER_A_KEY);
+  const staffA = privateKeyToAccount(STAFF_A_KEY);
+  const ownerB = privateKeyToAccount(OWNER_B_KEY);
+
+  let ownerAToken = '';
+  let ownerBToken = '';
+  let merchantAId = '';
+  let liveKeyA = '';
+  let testKeyA = '';
+  let liveKeyB = '';
+  let baseMainnetPaymentId = '';
+  let baseMainnetDigest = '';
+  let baseSepoliaPaymentId = '';
+  let baseSepoliaDigest = '';
+  let firstDestIdA = '';
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'zkpay-api-e2e-'));
+    const registryPath = buildTestRegistrySnapshotFile(tempDir);
+
+    dataSource = createAppDataSource(DATABASE_URL);
+    await dataSource.initialize();
+    await dataSource.runMigrations();
+
+    await dataSource.query(`
+      TRUNCATE TABLE
+        delivery_attempts, deliveries, events, webhook_endpoints,
+        order_payments, orders, settlements, transfers,
+        prefund_requests, watched_deposits, sweep_jobs, sweep_transactions, payments,
+        destination_changes, destinations, api_keys, merchant_wallets,
+        merchant_settings, action_signatures, merchants,
+        idempotency_keys, asset_policies, process_heartbeats,
+        monitor_blocks, monitor_address_cursors, monitor_cursors,
+        monitor_leases, sweeper_leases
+      RESTART IDENTITY CASCADE
+    `);
+
+    redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
+    subscriberRedis = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
+    await redis.flushdb();
+
+    const config = parseApiConfig({
+      NODE_ENV: 'test',
+      PORT: '0',
+      DATABASE_URL,
+      REDIS_URL,
+      JWT_SECRET: 'e2e-test-jwt-secret-key-minimum-32-characters-long',
+      IP_HASH_PEPPER: 'b'.repeat(64),
+      ENABLED_NETWORKS: 'eip155:1,eip155:8453,eip155:84532',
+      CORS_ORIGINS: ORIGIN,
+      PAY_ORIGIN: 'https://pay.zkpay.cc',
+      REGISTRY_OVERRIDE_PATH: registryPath,
+      REQUIRE_PINNED_DESTINATION: 'true',
+    });
+
+    const registry = new RegistryProvider({
+      overridePath: registryPath,
+      nodeEnv: 'test',
+      enabledNetworks: config.enabledNetworks,
+    });
+
+    const mockReader = createMockEoaEip155Reader();
+    runtime = new ApiRuntimeService({
+      config,
+      dataSource,
+      redis,
+      subscriberRedis,
+      registry,
+      readerOverrides: {
+        'eip155:1': mockReader,
+        'eip155:8453': mockReader,
+        'eip155:84532': mockReader,
+      },
+      allowHttpWebhookLocalhost: true,
+    });
+
+    app = await createApiNestApp(runtime);
+    await app.listen(0, '127.0.0.1');
+    const addr = (app.getHttpServer() as { address(): { port: number } }).address();
+    baseUrl = `http://127.0.0.1:${String(addr.port)}`;
+    initialized = true;
+  });
+
+  afterAll(async () => {
+    if (initialized) {
+      runtime.closeAllSseStreams();
+      await app.close();
+      await Promise.allSettled([subscriberRedis.quit(), redis.quit(), dataSource.destroy()]);
+    }
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  // -------------------------------------------------------------------------
+  // 1. AUTH-03 Route Inventory & OpenApiDocs Isolation
+  // -------------------------------------------------------------------------
+  it('AUTH-03: every runtime route declares @Public/@Session/@Owner and WebhooksDocsController is unmounted', () => {
+    const modulesContainer = app.get(ModulesContainer);
+    const reflector = app.get(Reflector);
+    const scanner = new MetadataScanner();
+
+    let routeCount = 0;
+    const unannotated: string[] = [];
+    let foundDocsController = false;
+
+    for (const mod of modulesContainer.values()) {
+      for (const wrapper of mod.controllers.values()) {
+        const metatype = wrapper.metatype;
+        const instance: unknown = wrapper.instance;
+        if (metatype === WebhooksDocsController) {
+          foundDocsController = true;
+        }
+        if (instance === null || instance === undefined || typeof instance !== 'object') continue;
+        const proto = Object.getPrototypeOf(instance) as Record<string, unknown>;
+        const methodNames = scanner.getAllMethodNames(proto);
+        for (const name of methodNames) {
+          const handler = proto[name];
+          if (typeof handler !== 'function') continue;
+          const pathMeta: unknown = Reflect.getMetadata(PATH_METADATA, handler);
+          const methodMeta: unknown = Reflect.getMetadata(METHOD_METADATA, handler);
+          if (pathMeta === undefined || methodMeta === undefined) continue;
+          routeCount += 1;
+          const access = reflector.getAllAndOverride<RouteAccessMeta | undefined>(
+            AUTH_ACCESS_META_KEY,
+            [handler, metatype as new (...args: never[]) => unknown],
+          );
+          if (access === undefined) {
+            unannotated.push(`${metatype?.name ?? 'Unknown'}.${name}`);
+          }
+        }
+      }
+    }
+
+    expect(foundDocsController).toBe(false);
+    expect(routeCount).toBeGreaterThanOrEqual(35);
+    expect(unannotated).toEqual([]);
+  });
+
+  // -------------------------------------------------------------------------
+  // 2. API-07 & WH-01 OpenAPI 3.1.0 Drift & Additive Compat Check
+  // -------------------------------------------------------------------------
+  it('API-07 & WH-01: OpenAPI 3.1.0 matches committed openapi.json byte-for-byte with 10 webhooks and compat checker works', async () => {
+    const freshDoc = await buildOpenApiDocument();
+    const here = dirname(fileURLToPath(import.meta.url));
+    const committedPath = resolve(here, '../openapi.json');
+    const committedText = readFileSync(committedPath, 'utf8');
+    expect(`${JSON.stringify(freshDoc, null, 2)}\n`).toBe(committedText);
+
+    expect(freshDoc.openapi).toBe('3.1.0');
+    const docRecord = freshDoc as unknown as Record<string, unknown>;
+    const webhooks = docRecord['webhooks'] as Record<string, unknown>;
+    expect(Object.keys(webhooks).sort()).toEqual([
+      'destination.changed',
+      'payment.confirmed',
+      'payment.deferred',
+      'payment.forwarded',
+      'payment.overpaid',
+      'payment.partial',
+      'payment.seen',
+      'payment.wrong_asset',
+      'payment.wrong_network',
+      'webhook.ping',
+    ]);
+
+    expect(checkOpenApiCompat(docRecord, docRecord)).toEqual([]);
+
+    const broken = structuredClone(docRecord) as {
+      paths: Record<string, unknown>;
+      webhooks: Record<string, unknown>;
+      components: {
+        schemas: Record<string, { properties?: Record<string, Record<string, unknown>> }>;
+      };
+    };
+    delete broken.paths['/v2/payments'];
+    delete broken.webhooks['payment.forwarded'];
+    const errCodeProp = broken.components.schemas['ApiErrorBodyDto']?.properties?.['code'];
+    if (errCodeProp !== undefined && Array.isArray(errCodeProp['x-known-values'])) {
+      errCodeProp['x-known-values'] = (errCodeProp['x-known-values'] as string[]).slice(1);
+    }
+
+    const violations = checkOpenApiCompat(docRecord, broken);
+    expect(violations.length).toBeGreaterThanOrEqual(3);
+    expect(violations.some((v) => v.path === 'paths./v2/payments')).toBe(true);
+    expect(violations.some((v) => v.path === 'webhooks.payment.forwarded')).toBe(true);
+    expect(violations.some((v) => v.path.includes('x-known-values'))).toBe(true);
+  });
+
+  // -------------------------------------------------------------------------
+  // 3. System Health, Registry, Minimums, Headers, 16 KiB Body Cap
+  // -------------------------------------------------------------------------
+  it('serves /livez, /readyz, /v2/registry (SHA-256 verified), /v2/minimums, helmet headers, and 413 cap', async () => {
+    const live = await request(app.getHttpServer()).get('/livez').expect(200);
+    expect(live.body).toEqual({ status: 'ok', role: 'api' });
+    expect(live.headers['x-request-id']).toMatch(/^req_/);
+    expect(live.headers['x-powered-by']).toBeUndefined();
+    expect(live.headers['x-content-type-options']).toBe('nosniff');
+
+    const readyRes = await request(app.getHttpServer()).get('/readyz').expect(200);
+    const ready = bodyOf<{
+      status: string;
+      checks: { postgres: { ok: boolean }; redis: { ok: boolean } };
+    }>(readyRes);
+    expect(ready.status).toBe('ready');
+    expect(ready.checks.postgres.ok).toBe(true);
+    expect(ready.checks.redis.ok).toBe(true);
+
+    const reg = await request(app.getHttpServer()).get('/v2/registry').expect(200);
+    const shaHeader = reg.headers['x-zkpay-registry-sha256'];
+    const computedSha = createHash('sha256').update(reg.text, 'utf8').digest('hex');
+    expect(shaHeader).toBe(computedSha);
+
+    const minsRes = await request(app.getHttpServer())
+      .get('/v2/minimums?network=eip155:8453')
+      .expect(200);
+    const mins = bodyOf<{ data: unknown[] }>(minsRes);
+    expect(Array.isArray(mins.data)).toBe(true);
+    expect(mins.data.length).toBeGreaterThanOrEqual(2);
+
+    const oversizedRes = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .send({ id: 'zkpay1test', padding: 'x'.repeat(17_000) })
+      .expect(413);
+    const oversized = bodyOf<ErrorBody>(oversizedRes);
+    expect(oversized.error.code).toBe('request_too_large');
+    expect(oversized.error.request_id).toMatch(/^req_/);
+  });
+
+  // -------------------------------------------------------------------------
+  // 4. Multi-Family CAIP-122 Auth (EVM SIWE, Solana SIWS, Sui Personal Msg)
+  // -------------------------------------------------------------------------
+  it('AUTH-01/02/05: verifies EVM SIWE single-use concurrent GETDEL, logout denylist, Solana SIWS, and Sui sign-in', async () => {
+    const nonceRes = await request(app.getHttpServer())
+      .get('/v2/auth/nonce?family=eip155')
+      .set('Origin', ORIGIN)
+      .expect(200);
+    const { nonce } = bodyOf<{ nonce: string }>(nonceRes);
+    const siweMsg = createSiweMessage({
+      address: ownerA.address,
+      chainId: 8453,
+      domain: 'app.zkpay.cc',
+      nonce,
+      uri: ORIGIN,
+      version: '1',
+      statement: 'Sign in to zkpay.',
+      issuedAt: new Date(),
+    });
+    const siweSig = await ownerA.signMessage({ message: siweMsg });
+
+    const [r1, r2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/v2/auth/session')
+        .set('Origin', ORIGIN)
+        .send({ family: 'eip155', message: siweMsg, signature: siweSig }),
+      request(app.getHttpServer())
+        .post('/v2/auth/session')
+        .set('Origin', ORIGIN)
+        .send({ family: 'eip155', message: siweMsg, signature: siweSig }),
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 401]);
+    const okRes = r1.status === 200 ? r1 : r2;
+    const tempToken = bodyOf<{ token: string }>(okRes).token;
+
+    // Bad Bearer token on @Public() route must 401 (never silent downgrade)
+    await request(app.getHttpServer())
+      .get('/v2/registry')
+      .set('Authorization', 'Bearer invalid.jwt.token')
+      .expect(401);
+
+    // Logout revokes jti immediately in Redis
+    await request(app.getHttpServer())
+      .delete('/v2/auth/session')
+      .set('Authorization', `Bearer ${tempToken}`)
+      .set('Origin', ORIGIN)
+      .expect(204);
+    await request(app.getHttpServer())
+      .get('/v2/merchants/me')
+      .set('Authorization', `Bearer ${tempToken}`)
+      .set('Origin', ORIGIN)
+      .expect(401);
+
+    // Solana Ed25519 SIWS sign-in (`AUTH-05`)
+    const solPair = generateKeyPairSync('ed25519');
+    const spkiDer = solPair.publicKey.export({ type: 'spki', format: 'der' });
+    const rawSolPub32 = Uint8Array.from(spkiDer.subarray(spkiDer.length - 32));
+    const solAddress = formatSolanaAddress(rawSolPub32);
+
+    const solNonceRes = await request(app.getHttpServer())
+      .get(`/v2/auth/nonce?family=solana&address=${encodeURIComponent(solAddress)}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    const { nonce: solNonce, input: solInput } = bodyOf<{
+      nonce: string;
+      input: SolanaSignInInput;
+    }>(solNonceRes);
+    const solTextBytes = Buffer.from(buildSolanaSignInText(solInput), 'utf8');
+    const solSig = cryptoSign(null, solTextBytes, solPair.privateKey);
+
+    const solSessionRes = await request(app.getHttpServer())
+      .post('/v2/auth/session')
+      .set('Origin', ORIGIN)
+      .send({
+        family: 'solana',
+        nonce: solNonce,
+        signed_message: solTextBytes.toString('base64'),
+        signature: solSig.toString('base64'),
+      })
+      .expect(200);
+    expect(bodyOf<{ account: string }>(solSessionRes).account).toBe(
+      `${NETWORKS.SOLANA_DEVNET}:${solAddress}`,
+    );
+
+    // Sui Ed25519 personal-message sign-in (`AUTH-05`)
+    const suiKp = Ed25519Keypair.generate();
+    const suiAddress = suiKp.getPublicKey().toSuiAddress();
+    const suiNonceRes = await request(app.getHttpServer())
+      .get(`/v2/auth/nonce?family=sui&address=${encodeURIComponent(suiAddress)}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    const { nonce: suiNonce, text: suiText } = bodyOf<{ nonce: string; text: string }>(suiNonceRes);
+    const suiSigned = await suiKp.signPersonalMessage(new TextEncoder().encode(suiText));
+
+    const suiSessionRes = await request(app.getHttpServer())
+      .post('/v2/auth/session')
+      .set('Origin', ORIGIN)
+      .send({
+        family: 'sui',
+        nonce: suiNonce,
+        signature: suiSigned.signature,
+      })
+      .expect(200);
+    expect(bodyOf<{ account: string }>(suiSessionRes).account).toBe(
+      `${NETWORKS.SUI_TESTNET}:${suiAddress}`,
+    );
+  });
+
+  // -------------------------------------------------------------------------
+  // 5. Merchant Creation, 2-Step Onboarding, Staff Invite & Action Headers
+  // -------------------------------------------------------------------------
+  it('AUTH-04/06 & D-172/D-175: merchant creation, 2-step onboarding, staff invite/remove, and owner protection', async () => {
+    const sessA = await signInEvm(app, ownerA);
+    ownerAToken = sessA.token;
+
+    const createA = await request(app.getHttpServer())
+      .post('/v2/merchants')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ display_name: 'Acme Store', alert_email: 'ops@acme.test' })
+      .expect(201);
+    merchantAId = bodyOf<{ id: string }>(createA).id;
+
+    // Duplicate merchant creation on same wallet -> 409 wallet_already_linked
+    await request(app.getHttpServer())
+      .post('/v2/merchants')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ display_name: 'Duplicate' })
+      .expect(409);
+
+    // 2-step onboarding: pin initial payout destination + starter test/live keys in ONE signature
+    const onboardParams = {
+      destinations: [{ family: 'eip155', destination: MERCHANT_A_PAYOUT_DEST }],
+      create_starter_keys: true,
+    };
+    const onboardSig = await signOwnerAction(
+      app,
+      ownerAToken,
+      ownerA,
+      'onboarding.setup',
+      onboardParams,
+    );
+    const onboardRes = await request(app.getHttpServer())
+      .post('/v2/merchants/me/onboarding')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ ...onboardParams, ...onboardSig })
+      .expect(201);
+
+    const onboardBody = bodyOf<{
+      destinations: Array<{ id: string; family: string; status: string }>;
+      api_keys: Array<{ key: string; test_mode: boolean }>;
+    }>(onboardRes);
+    expect(onboardBody.destinations).toHaveLength(1);
+    firstDestIdA = must(onboardBody.destinations[0], 'first destination').id;
+    expect(onboardBody.api_keys).toHaveLength(2);
+    testKeyA = must(
+      onboardBody.api_keys.find((k) => k.test_mode),
+      'starter test key',
+    ).key;
+    liveKeyA = must(
+      onboardBody.api_keys.find((k) => !k.test_mode),
+      'starter live key',
+    ).key;
+    expect(testKeyA).toMatch(/^zk_test_/);
+    expect(liveKeyA).toMatch(/^zk_live_/);
+
+    // Owner B & Merchant B
+    const sessB = await signInEvm(app, ownerB);
+    ownerBToken = sessB.token;
+    await request(app.getHttpServer())
+      .post('/v2/merchants')
+      .set('Authorization', `Bearer ${ownerBToken}`)
+      .set('Origin', ORIGIN)
+      .send({ display_name: 'Beta Shop' })
+      .expect(201);
+    const onboardBParams = {
+      destinations: [{ family: 'eip155', destination: MERCHANT_B_PAYOUT_DEST }],
+      create_starter_keys: true,
+    };
+    const onboardBSig = await signOwnerAction(
+      app,
+      ownerBToken,
+      ownerB,
+      'onboarding.setup',
+      onboardBParams,
+    );
+    const onboardBRes = await request(app.getHttpServer())
+      .post('/v2/merchants/me/onboarding')
+      .set('Authorization', `Bearer ${ownerBToken}`)
+      .set('Origin', ORIGIN)
+      .send({ ...onboardBParams, ...onboardBSig })
+      .expect(201);
+    liveKeyB = must(
+      bodyOf<{ api_keys: Array<{ key: string; test_mode: boolean }> }>(onboardBRes).api_keys.find(
+        (k) => !k.test_mode,
+      ),
+      'merchant B live key',
+    ).key;
+
+    // Staff wallet invite & accept & removal
+    const inviteParams = {
+      family: 'eip155',
+      address: staffA.address.toLowerCase(),
+      role: 'staff',
+    };
+    const inviteSig = await signOwnerAction(
+      app,
+      ownerAToken,
+      ownerA,
+      'wallet.link',
+      inviteParams,
+    );
+    const inviteRes = await request(app.getHttpServer())
+      .post('/v2/merchants/me/wallets')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ ...inviteParams, ...inviteSig })
+      .expect(201);
+    const inviteId = bodyOf<{ invite: { id: string } }>(inviteRes).invite.id;
+
+    const staffSess = await signInEvm(app, staffA);
+    const readInvite = await request(app.getHttpServer())
+      .get(`/v2/wallet-invites/${inviteId}`)
+      .set('Authorization', `Bearer ${staffSess.token}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    const joinSig = await staffA.signMessage({
+      message: bodyOf<{ text: string }>(readInvite).text,
+    });
+    const acceptRes = await request(app.getHttpServer())
+      .post(`/v2/wallet-invites/${inviteId}/accept`)
+      .set('Authorization', `Bearer ${staffSess.token}`)
+      .set('Origin', ORIGIN)
+      .send({ signature: joinSig })
+      .expect(201);
+    const staffWalletId = bodyOf<{ id: string }>(acceptRes).id;
+
+    // Staff can read profile, CANNOT call owner-only api-keys creation
+    await request(app.getHttpServer())
+      .get('/v2/merchants/me')
+      .set('Authorization', `Bearer ${staffSess.token}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/v2/api-keys')
+      .set('Authorization', `Bearer ${staffSess.token}`)
+      .set('Origin', ORIGIN)
+      .send({ name: 'nope', scopes: ['payments:read'], test_mode: true })
+      .expect(403);
+
+    // Owner cannot remove owner wallet (`409 owner_not_removable`)
+    const walletsRes = await request(app.getHttpServer())
+      .get('/v2/merchants/me/wallets')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    const ownerWalletRow = must(
+      bodyOf<{ data: Array<{ id: string; role: string }> }>(walletsRes).data.find(
+        (w) => w.role === 'owner',
+      ),
+      'owner wallet row',
+    );
+    await request(app.getHttpServer())
+      .delete(`/v2/merchants/me/wallets/${ownerWalletRow.id}`)
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .expect(409);
+
+    // Owner removes staff wallet via X-Zkpay-Action-* headers on DELETE
+    const removeSig = await signOwnerAction(app, ownerAToken, ownerA, 'wallet.remove', {
+      wallet_id: staffWalletId,
+    });
+    await request(app.getHttpServer())
+      .delete(`/v2/merchants/me/wallets/${staffWalletId}`)
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .set('X-Zkpay-Action-Nonce', removeSig.action_nonce)
+      .set('X-Zkpay-Action-Signature', removeSig.action_signature)
+      .expect(204);
+  });
+
+  // -------------------------------------------------------------------------
+  // 6. Payments, D-175 Key Mode Isolation, IDOR, D-173 No Claim, Idempotency
+  // -------------------------------------------------------------------------
+  it('API-05/06 & D-173/D-175: payment registration, key_mode_mismatch, no claim rule, IDOR, idempotency, resolution, forwards, exports', async () => {
+    baseMainnetPaymentId = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_PAYOUT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 25_000_000n,
+      nonceByte: 0x11,
+    });
+
+    baseSepoliaPaymentId = mintTestEvmPaymentId({
+      chainIdHex: '0x014a34',
+      destination: MERCHANT_A_PAYOUT_DEST,
+      tokenAddress: BASE_SEPOLIA_USDC_ADDR,
+      amount: 10_000_000n,
+      nonceByte: 0x22,
+    });
+
+    // D-175: zk_test_ key MUST be rejected on mainnet (403 key_mode_mismatch)
+    const wrongModeTest = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${testKeyA}`)
+      .send({ id: baseMainnetPaymentId })
+      .expect(403);
+    expect(bodyOf<ErrorBody>(wrongModeTest).error.details?.['reason']).toBe('key_mode_mismatch');
+
+    // D-175: zk_live_ key MUST be rejected on testnet (403 key_mode_mismatch)
+    const wrongModeLive = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ id: baseSepoliaPaymentId })
+      .expect(403);
+    expect(bodyOf<ErrorBody>(wrongModeLive).error.details?.['reason']).toBe('key_mode_mismatch');
+
+    // Authenticated caller passing inline webhook_url -> 422 webhook_url_requires_endpoint
+    const inlineWhErr = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ id: baseMainnetPaymentId, webhook_url: 'http://127.0.0.1:9999/hook' })
+      .expect(422);
+    expect(bodyOf<ErrorBody>(inlineWhErr).error.code).toBe('webhook_url_requires_endpoint');
+
+    // Deposit address mismatch -> 409 deposit_mismatch
+    const mismatchErr = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({
+        id: baseMainnetPaymentId,
+        deposit_address: '0x000000000000000000000000000000000000dead',
+      })
+      .expect(409);
+    expect(bodyOf<ErrorBody>(mismatchErr).error.code).toBe('deposit_mismatch');
+
+    // Valid Base Mainnet registration with Idempotency-Key -> 201
+    const regLiveRes = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .set('Idempotency-Key', 'idem-live-001')
+      .send({
+        id: baseMainnetPaymentId,
+        merchant_reference: 'INV-1001',
+        metadata: { plan: 'pro' },
+      })
+      .expect(201);
+    const regLive = bodyOf<PaymentViewBody>(regLiveRes);
+    baseMainnetDigest = regLive.digest;
+    expect(regLive.livemode).toBe(true);
+    expect(regLive.owner?.merchant_reference).toBe('INV-1001');
+
+    // Idempotency replay returns identical response + Idempotent-Replayed: true
+    const replayLiveRes = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .set('Idempotency-Key', 'idem-live-001')
+      .send({
+        id: baseMainnetPaymentId,
+        merchant_reference: 'INV-1001',
+        metadata: { plan: 'pro' },
+      })
+      .expect(201);
+    expect(replayLiveRes.headers['idempotent-replayed']).toBe('true');
+    expect(bodyOf<PaymentViewBody>(replayLiveRes).digest).toBe(baseMainnetDigest);
+
+    // Idempotency conflict with different body -> 409 idempotency_conflict
+    const idemConflictRes = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .set('Idempotency-Key', 'idem-live-001')
+      .send({ id: baseMainnetPaymentId, merchant_reference: 'OTHER' })
+      .expect(409);
+    expect(bodyOf<ErrorBody>(idemConflictRes).error.code).toBe('idempotency_conflict');
+
+    // Valid Base Sepolia registration with zk_test_ -> 201
+    const regTestRes = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${testKeyA}`)
+      .send({ id: baseSepoliaPaymentId, merchant_reference: 'TEST-1' })
+      .expect(201);
+    const regTest = bodyOf<PaymentViewBody>(regTestRes);
+    baseSepoliaDigest = regTest.digest;
+    expect(regTest.livemode).toBe(false);
+
+    // Re-register by same merchant -> 200 idempotent
+    await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ id: baseMainnetPaymentId })
+      .expect(200);
+
+    // D-173: Anonymous payment CANNOT be claimed by an authenticated merchant (409)
+    const anonId = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_PAYOUT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 5_000_000n,
+      nonceByte: 0x33,
+    });
+    await request(app.getHttpServer()).post('/v2/payments').send({ id: anonId }).expect(201);
+    const claimAttemptRes = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ id: anonId })
+      .expect(409);
+    expect(bodyOf<ErrorBody>(claimAttemptRes).error.code).toBe('payment_already_registered');
+
+    // IDOR: anon & Merchant B see public payer projection WITHOUT `owner` block
+    const anonViewRes = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetDigest}`)
+      .expect(200);
+    expect(bodyOf<PaymentViewBody>(anonViewRes).owner).toBeUndefined();
+
+    const merchantBViewRes = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetDigest}`)
+      .set('Authorization', `Bearer ${liveKeyB}`)
+      .expect(200);
+    expect(bodyOf<PaymentViewBody>(merchantBViewRes).owner).toBeUndefined();
+
+    // D-175: zk_test_ key hides live payment's owner block & lists ONLY test payments
+    const testKeyReadLiveRes = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetDigest}`)
+      .set('Authorization', `Bearer ${testKeyA}`)
+      .expect(200);
+    expect(bodyOf<PaymentViewBody>(testKeyReadLiveRes).owner).toBeUndefined();
+
+    const liveListARes = await request(app.getHttpServer())
+      .get('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    expect(
+      bodyOf<{ data: Array<{ digest: string }> }>(liveListARes).data.map((p) => p.digest),
+    ).toEqual([baseMainnetDigest]);
+
+    const testListARes = await request(app.getHttpServer())
+      .get('/v2/payments')
+      .set('Authorization', `Bearer ${testKeyA}`)
+      .expect(200);
+    expect(
+      bodyOf<{ data: Array<{ digest: string }> }>(testListARes).data.map((p) => p.digest),
+    ).toEqual([baseSepoliaDigest]);
+
+    const liveListBRes = await request(app.getHttpServer())
+      .get('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyB}`)
+      .expect(200);
+    expect(bodyOf<{ data: unknown[] }>(liveListBRes).data).toEqual([]);
+
+    // Manual resolution with refund_tx_hash (`D-172`)
+    const refundHash = `0x${'ab'.repeat(32)}`;
+    const resolvedRes = await request(app.getHttpServer())
+      .post(`/v2/payments/${baseMainnetDigest}/resolution`)
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ resolution: 'refunded', refund_tx_hash: refundHash })
+      .expect(200);
+    const resolved = bodyOf<PaymentViewBody>(resolvedRes);
+    expect(resolved.owner?.resolution).toBe('refunded');
+    expect(resolved.owner?.refund_tx_hash).toBe(refundHash);
+
+    // Merchant B CANNOT resolve Merchant A's payment (404)
+    await request(app.getHttpServer())
+      .post(`/v2/payments/${baseMainnetDigest}/resolution`)
+      .set('Authorization', `Bearer ${liveKeyB}`)
+      .send({ resolution: 'ignored' })
+      .expect(404);
+
+    // Forwards ledger (`D-172`) JSON + CSV + owner isolation
+    await dataSource.getRepository(SettlementEntity).save({
+      network: 'eip155:8453',
+      txHash: `0x${'cc'.repeat(32)}`,
+      source: 'log:0',
+      digest: Buffer.from(baseMainnetDigest, 'hex'),
+      depositBytes: Buffer.alloc(20, 0xaa),
+      asset: `eip155:8453/erc20:${BASE_MAINNET_USDC_ADDR}`,
+      kind: 'swept',
+      merchantAmount: '24750000',
+      feeAmount: '250000',
+      feeTo: 'treasury',
+      sweptBy: '0x9999999999999999999999999999999999999999',
+      blockNumber: '123456',
+      blockTime: new Date('2026-12-20T12:00:00Z'),
+    });
+
+    const forwardsJsonARes = await request(app.getHttpServer())
+      .get('/v2/forwards')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    const forwardsJsonA = bodyOf<{ data: Array<{ net_amount: string }> }>(forwardsJsonARes);
+    expect(forwardsJsonA.data).toHaveLength(1);
+    expect(forwardsJsonA.data[0]?.net_amount).toBe('24750000');
+
+    const forwardsCsvA = await request(app.getHttpServer())
+      .get('/v2/forwards?format=csv')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    expect(forwardsCsvA.headers['content-type']).toContain('text/csv');
+    expect(forwardsCsvA.text).toContain('24750000');
+
+    const forwardsBRes = await request(app.getHttpServer())
+      .get('/v2/forwards')
+      .set('Authorization', `Bearer ${liveKeyB}`)
+      .expect(200);
+    expect(bodyOf<{ data: unknown[] }>(forwardsBRes).data).toEqual([]);
+
+    // Exports CSV includes refund_tx_hash & mode isolation
+    const exportCsv = await request(app.getHttpServer())
+      .get('/v2/exports?format=csv')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    expect(exportCsv.text).toContain(refundHash);
+    expect(exportCsv.text).not.toContain(baseSepoliaDigest);
+
+    // Destination retire stamps `destination_retired_at` on existing payments
+    const retireSig = await signOwnerAction(app, ownerAToken, ownerA, 'destination.retire', {
+      destination_id: firstDestIdA,
+    });
+    await request(app.getHttpServer())
+      .post(`/v2/destinations/${firstDestIdA}/retire`)
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send(retireSig)
+      .expect(200);
+
+    const retiredViewRes = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetDigest}`)
+      .expect(200);
+    expect(typeof bodyOf<PaymentViewBody>(retiredViewRes).destination_retired_at).toBe('string');
+
+    // Add replacement destination immediately (`D-171`)
+    const addDestParams = {
+      family: 'eip155',
+      destination: MERCHANT_A_ALT_DEST,
+      replaces: null,
+    };
+    const addDestSig = await signOwnerAction(
+      app,
+      ownerAToken,
+      ownerA,
+      'destination.set',
+      addDestParams,
+    );
+    await request(app.getHttpServer())
+      .post('/v2/destinations')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ ...addDestParams, ...addDestSig })
+      .expect(201);
+
+    const changesRes = await request(app.getHttpServer())
+      .get('/v2/destinations/changes')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    expect(bodyOf<{ data: unknown[] }>(changesRes).data.length).toBeGreaterThanOrEqual(3);
+  });
+
+  // -------------------------------------------------------------------------
+  // 7. Live SSE Stream + Orders + Redirects + Quotes + Risk + Incidents + Prefund
+  // -------------------------------------------------------------------------
+  it('API-06/08/10/12: live SSE stream pushes Redis updates, orders & redirects, quotes, risk fail-open, incidents, prefund', async () => {
+    const controller = new AbortController();
+    const sseResp = await fetch(`${baseUrl}/v2/payments/${baseMainnetDigest}/stream`, {
+      signal: controller.signal,
+    });
+    expect(sseResp.status).toBe(200);
+    expect(sseResp.headers.get('content-type')).toContain('text/event-stream');
+    const sseStream = must(sseResp.body, 'SSE response body');
+    const reader = sseStream.getReader();
+    const decoder = new TextDecoder();
+
+    let buffer = '';
+    while (!buffer.includes('event: snapshot')) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value as Uint8Array, { stream: true });
+    }
+    expect(buffer).toContain('event: snapshot');
+    expect(buffer).toContain(baseMainnetDigest);
+
+    await new Promise((r) => setTimeout(r, 80));
+    await redis.publish(`payment:${baseMainnetDigest}`, JSON.stringify({ seq: 42 }));
+
+    while (!buffer.includes('event: payment')) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value as Uint8Array, { stream: true });
+    }
+    expect(buffer).toContain('id: 42');
+    expect(buffer).toContain('event: payment');
+    controller.abort();
+
+    // Orders & customer redaction & /r/ /o/ redirects
+    const orderRes = await request(app.getHttpServer())
+      .post('/v2/orders')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({
+        payments: [baseMainnetDigest],
+        label: 'Pro Subscription',
+        fiat: { currency: 'USD', total: '25.00' },
+        customer: { email: 'buyer@example.com' },
+      })
+      .expect(201);
+    const orderBody = bodyOf<{ handle: string; customer?: Record<string, unknown> }>(orderRes);
+    const handle = orderBody.handle;
+    expect(handle).toMatch(/^[0-9A-HJKMNP-TV-Z]{12}$/);
+    expect(orderBody.customer).toEqual({ email: 'buyer@example.com' });
+
+    const publicOrderRes = await request(app.getHttpServer())
+      .get(`/v2/orders/${handle}`)
+      .expect(200);
+    expect(bodyOf<{ customer?: unknown }>(publicOrderRes).customer).toBeUndefined();
+
+    const rRedirect = await request(app.getHttpServer())
+      .get(`/r/${baseMainnetDigest}`)
+      .expect(302);
+    expect(rRedirect.headers['location']).toBe(`https://pay.zkpay.cc/p/${baseMainnetPaymentId}`);
+
+    const oRedirect = await request(app.getHttpServer()).get(`/o/${handle}`).expect(302);
+    expect(oRedirect.headers['location']).toBe(`https://pay.zkpay.cc/o#${baseMainnetPaymentId}`);
+
+    // Quotes (1:1 USD USDC peg vs 503 ETH), Risk fail-open, Incidents, Prefund
+    const quoteOkRes = await request(app.getHttpServer())
+      .get(
+        `/v2/quotes?fiat=USD&amount=25.00&assets=${encodeURIComponent(`eip155:8453/erc20:${BASE_MAINNET_USDC_ADDR}`)}`,
+      )
+      .expect(200);
+    const quoteOk = bodyOf<{ quotes: Array<{ amount: string; source: string }> }>(quoteOkRes);
+    expect(quoteOk.quotes[0]?.amount).toBe('25000000');
+    expect(quoteOk.quotes[0]?.source).toBe('peg');
+
+    const quoteEthRes = await request(app.getHttpServer())
+      .get(`/v2/quotes?fiat=USD&amount=25.00&assets=${encodeURIComponent('eip155:8453/slip44:60')}`)
+      .expect(503);
+    expect(bodyOf<ErrorBody>(quoteEthRes).error.code).toBe('rates_unavailable');
+
+    const riskRes = await request(app.getHttpServer())
+      .get(`/v2/risk/destination?family=eip155&address=${MERCHANT_A_PAYOUT_DEST}`)
+      .expect(200);
+    expect(bodyOf<{ flagged: boolean }>(riskRes).flagged).toBe(false);
+
+    await request(app.getHttpServer())
+      .post('/v2/incidents/address-mismatch')
+      .send({ family: 'eip155', network: 'eip155:8453', source: 'factory' })
+      .expect(204);
+    await request(app.getHttpServer())
+      .post('/v2/incidents/address-mismatch')
+      .send({ family: 'eip155', network: 'eip155:8453', source: 'factory', secret_id: 'nope' })
+      .expect(400);
+
+    const prefundRes = await request(app.getHttpServer())
+      .post(`/v2/payments/${baseMainnetDigest}/prefund`)
+      .expect(200);
+    expect(bodyOf<{ status: string }>(prefundRes).status).toBe('not_needed');
+  });
+
+  // -------------------------------------------------------------------------
+  // 8. Webhook Endpoints Relay-Ping Flow (`WH-05`, `D-167`), Events & Resend
+  // -------------------------------------------------------------------------
+  it('WH-05 & D-167: webhook endpoint creation uses relay ping channel (zero KMS in api), event log & resend work', async () => {
+    const endpointUrl = 'http://127.0.0.1:45555/webhooks';
+    const epParams = { url: endpointUrl, types: ['payment.confirmed', 'payment.forwarded'] };
+    const epSig = await signOwnerAction(
+      app,
+      ownerAToken,
+      ownerA,
+      'webhook_endpoint.create',
+      epParams,
+    );
+
+    const relayResponder = (async (): Promise<void> => {
+      for (let i = 0; i < 60; i += 1) {
+        const rows: Array<{ id: string; data: { endpoint_id?: string } }> =
+          await dataSource.query(
+            `SELECT id, data FROM events WHERE type = 'webhook.ping' ORDER BY seq DESC LIMIT 1`,
+          );
+        const latest = rows[0];
+        if (latest !== undefined && latest.data.endpoint_id !== undefined) {
+          await dataSource.query(
+            `UPDATE webhook_endpoints SET status = 'active' WHERE id = $1`,
+            [latest.data.endpoint_id],
+          );
+          const msg = JSON.stringify({ ok: true, status_code: 200 });
+          await redis.set(`webhook:ping:${latest.id}`, msg, 'EX', 60);
+          await redis.publish(`webhook:ping:${latest.id}`, msg);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    })();
+
+    const [epCreateRes] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/v2/webhook-endpoints')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ ...epParams, ...epSig })
+        .expect(201),
+      relayResponder,
+    ]);
+
+    const epBody = bodyOf<{ id: string; status: string; types: string[] }>(epCreateRes);
+    const endpointId = epBody.id;
+    expect(epBody.status).toBe('active');
+    expect(epBody.types).toEqual(['payment.confirmed', 'payment.forwarded']);
+
+    // Unreachable ping -> 422 endpoint_unreachable
+    const badUrl = 'http://127.0.0.1:45556/dead';
+    const badSig = await signOwnerAction(app, ownerAToken, ownerA, 'webhook_endpoint.create', {
+      url: badUrl,
+    });
+    const beforePingCount: Array<{ max_seq: string | null }> = await dataSource.query(
+      `SELECT MAX(seq)::text AS max_seq FROM events WHERE type = 'webhook.ping'`,
+    );
+    const prevMaxSeq = Number(beforePingCount[0]?.max_seq ?? '0');
+
+    const failRelayResponder = (async (): Promise<void> => {
+      for (let i = 0; i < 60; i += 1) {
+        const rows: Array<{ id: string }> = await dataSource.query(
+          `SELECT id FROM events WHERE type = 'webhook.ping' AND seq > $1 ORDER BY seq DESC LIMIT 1`,
+          [prevMaxSeq],
+        );
+        if (rows[0] !== undefined) {
+          const msg = JSON.stringify({ ok: false, error: 'connection_refused' });
+          await redis.set(`webhook:ping:${rows[0].id}`, msg, 'EX', 60);
+          await redis.publish(`webhook:ping:${rows[0].id}`, msg);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    })();
+
+    const [failRes] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/v2/webhook-endpoints')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ url: badUrl, ...badSig })
+        .expect(422),
+      failRelayResponder,
+    ]);
+    expect(bodyOf<ErrorBody>(failRes).error.code).toBe('endpoint_unreachable');
+
+    // Seed a failed delivery & verify GET /v2/events, GET /v2/events/:id, POST /v2/events/:id/resend
+    const ev = must(
+      await dataSource.getRepository(EventEntity).findOne({
+        where: { merchantId: merchantAId, type: 'destination.changed' },
+        order: { seq: 'DESC' },
+      }),
+      'destination.changed event',
+    );
+
+    const activeEp = await dataSource
+      .getRepository(WebhookEndpointEntity)
+      .findOneByOrFail({ id: endpointId });
+
+    await dataSource.getRepository(DeliveryEntity).save({
+      eventSeq: ev.seq,
+      endpointId: activeEp.id,
+      envelopeVersion: 2,
+      status: 'failed',
+      attempts: 5,
+      nextAttemptAt: new Date(),
+      firstAttemptAt: new Date(Date.now() - 3_600_000),
+      lastStatusCode: 500,
+      lastError: 'http_500',
+    });
+
+    const eventsListRes = await request(app.getHttpServer())
+      .get('/v2/events')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    expect(bodyOf<{ data: unknown[] }>(eventsListRes).data.length).toBeGreaterThanOrEqual(1);
+
+    const eventDetailRes = await request(app.getHttpServer())
+      .get(`/v2/events/${ev.id}`)
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    const eventDetail = bodyOf<{
+      bodies: Record<string, string>;
+      deliveries: Array<{ status: string }>;
+    }>(eventDetailRes);
+    expect(typeof eventDetail.bodies['2']).toBe('string');
+    expect(eventDetail.deliveries[0]?.status).toBe('failed');
+
+    const resendRes = await request(app.getHttpServer())
+      .post(`/v2/events/${ev.id}/resend`)
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ endpoint_id: endpointId })
+      .expect(202);
+    expect(bodyOf<{ deliveries: string[] }>(resendRes).deliveries).toHaveLength(1);
+
+    // Delete endpoint using X-Zkpay-Action-* headers
+    const delSig = await signOwnerAction(app, ownerAToken, ownerA, 'webhook_endpoint.delete', {
+      endpoint_id: endpointId,
+    });
+    await request(app.getHttpServer())
+      .delete(`/v2/webhook-endpoints/${endpointId}`)
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .set('X-Zkpay-Action-Nonce', delSig.action_nonce)
+      .set('X-Zkpay-Action-Signature', delSig.action_signature)
+      .expect(204);
+  });
+});

@@ -39,7 +39,17 @@ export const API_ERROR_CODES = Object.freeze({
   siweChainUnsupported: 'siwe_chain_unsupported',
   forbidden: 'forbidden',
   noMerchant: 'no_merchant',
+  actionSignatureRequired: 'action_signature_required',
+  actionSignatureInvalid: 'action_signature_invalid',
   walletAlreadyLinked: 'wallet_already_linked',
+  ownerNotRemovable: 'owner_not_removable',
+  roleNotAllowed: 'role_not_allowed',
+  invalidEnvelopeVersion: 'invalid_envelope_version',
+  deliveryInProgress: 'delivery_in_progress',
+  endpointInactive: 'endpoint_inactive',
+  recoverNetworkInvalid: 'recover_network_invalid',
+  transactionNotFound: 'transaction_not_found',
+  transactionNotToDeposit: 'transaction_not_to_deposit',
   notFound: 'not_found',
   rateLimited: 'rate_limited',
   ratesUnavailable: 'rates_unavailable',
@@ -62,6 +72,7 @@ export class ApiDomainError extends Error {
   readonly code: string;
   readonly param: string | undefined;
   readonly details: Readonly<Record<string, unknown>> | undefined;
+  readonly retryAfterSeconds: number | undefined;
 
   constructor(
     status: number,
@@ -70,6 +81,7 @@ export class ApiDomainError extends Error {
     opts?: {
       readonly param?: string;
       readonly details?: Readonly<Record<string, unknown>>;
+      readonly retryAfterSeconds?: number;
     },
   ) {
     super(message);
@@ -78,6 +90,7 @@ export class ApiDomainError extends Error {
     this.code = code;
     this.param = opts?.param;
     this.details = opts?.details;
+    this.retryAfterSeconds = opts?.retryAfterSeconds;
   }
 
   toEnvelope(requestId: string): ApiErrorEnvelope {
