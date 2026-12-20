@@ -9,10 +9,12 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
+  ActionSignatureEntity,
   ApiKeyEntity,
   DestinationChangeEntity,
   DestinationEntity,
@@ -184,6 +186,8 @@ export class MerchantsController {
         display_name: created.displayName,
         alert_email: created.alertEmail,
         role: 'owner' as const,
+        account: auth.account,
+        owner_wallet: auth.account,
         created_at: formatUtcSeconds(created.createdAt),
       };
     } catch (err: unknown) {
@@ -216,12 +220,24 @@ export class MerchantsController {
     if (merchant === null) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Merchant not found.');
     }
+    const ownerWalletRow = await this.runtime.dataSource
+      .getRepository(MerchantWalletEntity)
+      .createQueryBuilder('w')
+      .where('w.merchant_id = :mid', { mid: merchant.id })
+      .andWhere('w.role = :role', { role: 'owner' })
+      .andWhere('w.removed_at IS NULL')
+      .getOne();
+    const ownerWallet =
+      ownerWalletRow !== null
+        ? `${ownerWalletRow.family}:${formatAccountDisplay(ownerWalletRow.family, ownerWalletRow.address)}`
+        : req.auth.account;
     return {
       id: merchant.id,
       display_name: merchant.displayName,
       alert_email: merchant.alertEmail,
       role: req.auth.role,
       account: req.auth.account,
+      owner_wallet: ownerWallet,
       created_at: formatUtcSeconds(merchant.createdAt),
     };
   }
@@ -921,18 +937,65 @@ export class MerchantsController {
   @Owner('owner', 'staff')
   @Get('destinations')
   @ApiOperation({ summary: 'List pinned payout destinations for this merchant' })
-  async listDestinations(@Req() req: ZkpayRequest) {
+  @ApiQuery({ name: 'status', required: false, enum: ['active', 'retired'] })
+  async listDestinations(@Req() req: ZkpayRequest, @Query('status') status?: string) {
     const scope = requireOwnerScope(req);
-    const rows = await listOwnerDestinations(this.runtime.dataSource.manager, scope);
+    const mgr = this.runtime.dataSource.manager;
+    const allRows = await listOwnerDestinations(mgr, scope);
+    const rows =
+      status === 'active' || status === 'retired'
+        ? allRows.filter((r) => r.status === status)
+        : allRows;
+
+    const changes = await listOwnerDestinationChanges(mgr, scope);
+    const actionIds = [
+      ...new Set(
+        changes
+          .filter(
+            (c): c is typeof c & { readonly actionId: string } =>
+              (c.action === 'add' || c.action === 'change') &&
+              c.newCaip10 !== null &&
+              c.actionId !== null,
+          )
+          .map((c) => c.actionId),
+      ),
+    ];
+    const sigById = new Map<string, ActionSignatureEntity>();
+    if (actionIds.length > 0) {
+      const sigRows = await mgr
+        .getRepository(ActionSignatureEntity)
+        .createQueryBuilder('s')
+        .where('s.id = ANY(:ids::uuid[])', { ids: actionIds })
+        .getMany();
+      for (const s of sigRows) {
+        sigById.set(s.id, s);
+      }
+    }
+
     return {
-      data: rows.map((d) => ({
-        id: d.id,
-        family: d.family,
-        destination: d.caip10,
-        status: d.status,
-        created_at: formatUtcSeconds(d.createdAt),
-        updated_at: formatUtcSeconds(d.updatedAt),
-      })),
+      data: rows.map((d) => {
+        const matchChange = changes.find(
+          (c) =>
+            c.family === d.family &&
+            (c.action === 'add' || c.action === 'change') &&
+            c.newCaip10?.toLowerCase() === d.caip10.toLowerCase(),
+        );
+        const sigRow =
+          matchChange?.actionId !== undefined && matchChange.actionId !== null
+            ? sigById.get(matchChange.actionId)
+            : undefined;
+        return {
+          id: d.id,
+          family: d.family,
+          destination: d.caip10,
+          status: d.status,
+          owner_signature: d.ownerSignature,
+          signed_text: sigRow?.signedText ?? null,
+          signed_by: sigRow?.account ?? matchChange?.signedBy ?? null,
+          created_at: formatUtcSeconds(d.createdAt),
+          updated_at: formatUtcSeconds(d.updatedAt),
+        };
+      }),
       next_cursor: null,
     };
   }
