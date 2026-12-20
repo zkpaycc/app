@@ -49,8 +49,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: zkpaycc/ts-sdk
-          ref: 89be6e5181f3227eb2f6a1278a960fe7c04ce907
+          ref: bbd6423a19637ce50539b397e7ef4a59176f3bc3
           path: ts-sdk
+
+      - name: Install Foundry v1.11.0 for 4-process Anvil E2E
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.11.0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -101,11 +106,12 @@ jobs:
         working-directory: app
         run: pnpm db:lint-migrations
 
-      - name: Run full Vitest suite against Postgres 18.6 + Redis 8.12.2
+      - name: Run full Vitest suite against Postgres 18.6 + Redis 8.12.2 + Foundry Anvil
         working-directory: app
         env:
           DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
           REDIS_URL: redis://127.0.0.1:6379
+          ZKPAY_REQUIRE_ANVIL: "1"
         run: pnpm test
 
       - name: Verify D-167 @app/signing boundary check rejects forbidden import in apps/api

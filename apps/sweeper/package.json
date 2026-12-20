@@ -16,6 +16,7 @@
     "@app/chain": "workspace:*",
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
+    "@app/http": "workspace:*",
     "@app/signing": "workspace:*",
     "@mysten/sui": "3.2.0",
     "@solana/kit": "8.6.0",
