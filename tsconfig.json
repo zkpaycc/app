@@ -1,16 +1,21 @@
 {
   "extends": "./tsconfig.base.json",
-  "compileOnSave": false,
-  "files": [],
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "noEmit": false
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"],
   "references": [
-    {
-      "path": "./apps/api-e2e"
-    },
-    {
-      "path": "./apps/api"
-    },
-    {
-      "path": "./libs/core"
-    }
+    { "path": "./libs/domain" },
+    { "path": "./libs/db" },
+    { "path": "./libs/http" },
+    { "path": "./libs/chain" },
+    { "path": "./libs/signing" },
+    { "path": "./apps/api" },
+    { "path": "./apps/monitor" },
+    { "path": "./apps/sweeper" },
+    { "path": "./apps/relay" }
   ]
 }

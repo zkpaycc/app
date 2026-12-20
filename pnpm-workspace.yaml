@@ -1,0 +1,9 @@
+packages:
+  - 'apps/*'
+  - 'libs/*'
+allowBuilds:
+  esbuild: true
+  '@scarf/scarf': false
+  msgpackr-extract: false
+  nx: false
+  protobufjs: false

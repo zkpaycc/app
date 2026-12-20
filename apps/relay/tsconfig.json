@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"],
+  "references": [
+    { "path": "../../libs/domain" },
+    { "path": "../../libs/db" },
+    { "path": "../../libs/http" },
+    { "path": "../../libs/signing" }
+  ]
+}

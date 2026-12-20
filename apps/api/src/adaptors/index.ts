@@ -1,1 +1,0 @@
-export * from './blockscout.adaptor';

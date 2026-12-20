@@ -1,0 +1,30 @@
+{
+  "name": "@app/signing",
+  "version": "2.0.0-next.0",
+  "private": true,
+  "type": "module",
+  "license": "BUSL-1.1",
+  "engines": { "node": ">=26" },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@app/chain": "workspace:*",
+    "@app/domain": "workspace:*",
+    "@google-cloud/kms": "6.5.1",
+    "@mysten/sui": "3.2.0",
+    "@noble/hashes": "2.5.1",
+    "@noble/secp256k1": "3.3.0",
+    "@solana/kit": "8.6.0",
+    "@zkpay/core": "link:../../../ts-sdk/packages/core",
+    "@zkpay/family-evm": "link:../../../ts-sdk/packages/family-evm",
+    "@zkpay/family-solana": "link:../../../ts-sdk/packages/family-solana",
+    "@zkpay/family-sui": "link:../../../ts-sdk/packages/family-sui",
+    "@zkpay/registry": "link:../../../ts-sdk/packages/registry",
+    "viem": "2.58.14"
+  }
+}

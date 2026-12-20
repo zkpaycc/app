@@ -6,27 +6,111 @@ on:
   pull_request:
 
 permissions:
-  actions: read
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  tests:
+  verify:
+    name: Build, lint, typecheck, and test on Postgres 18.6 + Redis 8.12.2
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.6
+        env:
+          POSTGRES_USER: zkpay
+          POSTGRES_PASSWORD: zkpay_dev_password
+          POSTGRES_DB: zkpay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U zkpay -d zkpay"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:8.12.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          path: app
 
-      - uses: actions/setup-node@v4
+      - name: Checkout pinned public @zkpay/* packages (ts-sdk)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          cache: 'npm'
+          repository: zkpaycc/ts-sdk
+          ref: 89be6e5181f3227eb2f6a1278a960fe7c04ce907
+          path: ts-sdk
 
-      - run: npm ci
-      - uses: nrwl/nx-set-shas@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.30.1
 
-      - run: cp .env.example .env
-      - run: npx nx affected -t test build --no-cloud
-      - run: npx nx run @zkpay/core:test --no-cloud
-      - run: npx nx run @app/api:test --no-cloud
-      - run: npx nx run @app/api-e2e:e2e --no-cloud
+      - name: Setup Node 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Build linked @zkpay/* packages
+        working-directory: ts-sdk
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Install app dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify D-153 tsconfigs and D-168 clean-slate v2
+        working-directory: app
+        run: |
+          pnpm check:tsconfigs
+          pnpm check:no-v1
+
+      - name: Build workspace with tsc -b (TypeScript 7.1)
+        working-directory: app
+        run: pnpm build
+
+      - name: Typecheck (prod + tests)
+        working-directory: app
+        run: pnpm typecheck
+
+      - name: Lint with ESLint 10 strictTypeChecked
+        working-directory: app
+        run: pnpm lint
+
+      - name: Lint expand-only migrations (API-02)
+        working-directory: app
+        run: pnpm db:lint-migrations
+
+      - name: Run full Vitest suite against Postgres 18.6 + Redis 8.12.2
+        working-directory: app
+        env:
+          DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
+          REDIS_URL: redis://127.0.0.1:6379
+        run: pnpm test
+
+      - name: Verify D-167 @app/signing boundary check rejects forbidden import in apps/api
+        working-directory: app
+        run: |
+          cat <<'EOF' > apps/api/src/__boundary_probe__.ts
+          import '@app/signing';
+          EOF
+          if pnpm exec eslint apps/api/src/__boundary_probe__.ts; then
+            rm -f apps/api/src/__boundary_probe__.ts
+            echo "ERROR: ESLint failed to reject @app/signing import inside apps/api"
+            exit 1
+          fi
+          rm -f apps/api/src/__boundary_probe__.ts
+          echo "OK: ESLint blocked @app/signing import inside apps/api"

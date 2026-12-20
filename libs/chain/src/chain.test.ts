@@ -1,0 +1,142 @@
+import { SNAPSHOT_SHA256 } from '@zkpay/registry';
+import { describe, expect, it } from 'vitest';
+import {
+  HashDisagreementError,
+  ReadOnlyProviderError,
+  RegistryProvider,
+  RpcProviderPool,
+} from './index.js';
+
+describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
+  it('loads and verifies the bundled hash-pinned registry snapshot and enforces prod override guard', () => {
+    const provider = new RegistryProvider({
+      nodeEnv: 'production',
+      enabledNetworks: ['eip155:8453', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'sui:mainnet'],
+    });
+    expect(provider.sha256).toBe(SNAPSHOT_SHA256);
+    expect(provider.rawBytes.length).toBeGreaterThan(100);
+    expect(provider.isNetworkEnabled('eip155:8453')).toBe(true);
+    expect(provider.isNetworkEnabled('eip155:999999')).toBe(false);
+
+    expect(
+      () => new RegistryProvider({ nodeEnv: 'production', overridePath: '/tmp/foo.json' }),
+    ).toThrow(/REGISTRY_OVERRIDE_PATH/);
+
+    expect(
+      () => new RegistryProvider({ nodeEnv: 'test', enabledNetworks: ['eip155:99999999'] }),
+    ).toThrow(/unknown network/);
+  });
+
+  it('strictly refuses every write/broadcast RPC method on the read-only pool', async () => {
+    const pool = new RpcProviderPool({
+      network: 'eip155:8453',
+      providers: [
+        {
+          name: 'p1',
+          url: 'https://rpc1.example.com',
+          capabilities: { trace: true, archive: true, maxLogRange: 2000, maxOrList: 200 },
+        },
+      ],
+    });
+
+    for (const writeMethod of [
+      'eth_sendRawTransaction',
+      'eth_sendTransaction',
+      'sendTransaction',
+      'sui_executeTransactionBlock',
+    ]) {
+      await expect(
+        pool.jsonRpc(writeMethod, [], { methodClass: 'block' }),
+      ).rejects.toBeInstanceOf(ReadOnlyProviderError);
+    }
+  });
+
+  it('fails over across timeout + null-block providers to a healthy provider and tracks metrics', async () => {
+    const pool = new RpcProviderPool({
+      network: 'eip155:8453',
+      timeoutsMs: { head: 40, block: 40, trace: 40 },
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'slow',
+          url: 'https://slow.example.com',
+          capabilities: { trace: true, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+        {
+          name: 'null-block',
+          url: 'https://null.example.com',
+          capabilities: { trace: true, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+        {
+          name: 'healthy',
+          url: 'https://healthy.example.com',
+          capabilities: { trace: true, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+      fetchFn: (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('slow')) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new Error('aborted'));
+            });
+          });
+        }
+        if (url.includes('null')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x100' }), { status: 200 }),
+        );
+      },
+    });
+
+    const res = await pool.jsonRpc<string>(
+      'eth_blockNumber',
+      [],
+      { methodClass: 'head' },
+      (v) => typeof v === 'string' && v.startsWith('0x'),
+    );
+    expect(res.value).toBe('0x100');
+    expect(res.providerName).toBe('healthy');
+
+    pool.recordStrike('null-block');
+    const metrics = pool.getMetrics();
+    expect(metrics.find((m) => m.name === 'slow')?.errors).toBe(1);
+    expect(metrics.find((m) => m.name === 'null-block')?.strikes).toBe(1);
+    expect(metrics.find((m) => m.name === 'healthy')?.calls).toBe(1);
+  });
+
+  it('enforces head quorum (lowest tip) and blocks confirmation on hash disagreement', async () => {
+    const pool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'a',
+          url: 'https://a.example.com',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+        {
+          name: 'b',
+          url: 'https://b.example.com',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+    });
+
+    const tip = await pool.quorumTip((p) => Promise.resolve(p.name === 'a' ? 500n : 498n));
+    expect(tip).toBe(498n);
+
+    await expect(
+      pool.quorumBlockHash(498n, (p) =>
+        Promise.resolve(p.name === 'a' ? '0xaaa' : '0xbbb'),
+      ),
+    ).rejects.toBeInstanceOf(HashDisagreementError);
+
+    const agreed = await pool.quorumBlockHash(498n, () => Promise.resolve('0xccc'));
+    expect(agreed).toBe('0xccc');
+  });
+});
