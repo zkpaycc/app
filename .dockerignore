@@ -1,5 +1,6 @@
 .git
 .github
+terraform
 node_modules
 **/node_modules
 dist

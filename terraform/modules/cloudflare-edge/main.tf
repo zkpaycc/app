@@ -1,0 +1,212 @@
+# =============================================================================
+# Cloud-Agnostic Cloudflare Edge Module (D-178)
+#
+# Zero GCP/AWS/Hetzner dependencies live in this module. Switching the backend
+# compute provider requires ONLY changing `var.api_origin_ip` (and the mTLS CA
+# bundle on the new origin).
+#
+# Ownership boundary:
+# - Terraform owns: DNS records, zone TLS settings, WAF/edge IP rate-limiting
+#   rulesets, Authenticated Origin Pulls (mTLS), Pages project shells & custom
+#   domains, and the `rt.<domain>` Worker custom domain.
+# - Wrangler CD (`web/.github/workflows/*`) owns: Pages build artifacts,
+#   `apps/realtime` Worker bundle, and Durable Object SQLite `[[migrations]]`.
+# =============================================================================
+
+# Export Cloudflare edge IP ranges so the origin firewall / Cloud Armor allows
+# ONLY Cloudflare edge traffic without hardcoded CIDR drift.
+data "cloudflare_ip_ranges" "this" {}
+
+locals {
+  pages_projects = merge(
+    {
+      pay = {
+        name     = "${var.pages_project_prefix}-pay"
+        hostname = var.pay_hostname
+      }
+      dashboard = {
+        name     = "${var.pages_project_prefix}-dashboard"
+        hostname = var.dashboard_hostname
+      }
+    },
+    var.pos_hostname != null ? {
+      pos = {
+        name     = "${var.pages_project_prefix}-pos"
+        hostname = var.pos_hostname
+      }
+    } : {},
+    var.manage_apex_homepage ? {
+      homepage = {
+        name     = "${var.pages_project_prefix}-homepage"
+        hostname = var.root_domain
+      }
+    } : {},
+  )
+
+  zone_tls_settings = var.manage_zone_settings ? {
+    ssl                      = "strict"
+    min_tls_version          = "1.2"
+    always_use_https         = "on"
+    automatic_https_rewrites = "on"
+    tls_1_3                  = "on"
+  } : {}
+
+  enable_aop = var.aop_client_cert_pem != null && var.aop_client_key_pem != null
+}
+
+# ---------------------------------------------------------------------------
+# DNS Records (proxied orange-cloud for API + Pages custom domains)
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_dns_record" "api" {
+  zone_id = var.cloudflare_zone_id
+  name    = var.api_hostname
+  type    = "A"
+  content = var.api_origin_ip
+  ttl     = 1 # Automatic when proxied
+  proxied = true
+  comment = "zkpay ${var.environment} API origin (${var.api_origin_ip})"
+}
+
+resource "cloudflare_dns_record" "pages" {
+  for_each = local.pages_projects
+
+  zone_id = var.cloudflare_zone_id
+  name    = each.value.hostname
+  type    = "CNAME"
+  content = "${each.value.name}.pages.dev"
+  ttl     = 1
+  proxied = true
+  comment = "zkpay ${var.environment} Cloudflare Pages (${each.key})"
+}
+
+# ---------------------------------------------------------------------------
+# Zone-level TLS Security Baseline (owned by production stack)
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_zone_setting" "tls" {
+  for_each = local.zone_tls_settings
+
+  zone_id    = var.cloudflare_zone_id
+  setting_id = each.key
+  value      = each.value
+}
+
+# ---------------------------------------------------------------------------
+# Per-Hostname Authenticated Origin Pulls (mTLS to origin ALB)
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_authenticated_origin_pulls_hostname_certificate" "api" {
+  count = local.enable_aop ? 1 : 0
+
+  zone_id     = var.cloudflare_zone_id
+  certificate = var.aop_client_cert_pem
+  private_key = var.aop_client_key_pem
+}
+
+resource "cloudflare_authenticated_origin_pulls" "api" {
+  count = local.enable_aop ? 1 : 0
+
+  zone_id = var.cloudflare_zone_id
+  config = [
+    {
+      cert_id  = cloudflare_authenticated_origin_pulls_hostname_certificate.api[0].id
+      enabled  = true
+      hostname = var.api_hostname
+    }
+  ]
+}
+
+# ---------------------------------------------------------------------------
+# Edge IP Rate Limiting (protects noeviction Redis from unauth OOM, D-167)
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_ruleset" "edge_rate_limits" {
+  count = var.manage_zone_settings ? 1 : 0
+
+  zone_id     = var.cloudflare_zone_id
+  name        = "zkpay edge IP rate limits (${var.environment})"
+  description = "Coarse per-IP edge throttling on unauthenticated write routes before traffic hits origin/Redis (D-167)."
+  kind        = "zone"
+  phase       = "http_ratelimit"
+
+  rules = [
+    {
+      action      = "block"
+      description = "Rate-limit unauthenticated POST /v2/payments per IP"
+      enabled     = true
+      expression  = "(http.host eq \"${var.api_hostname}\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\")"
+      ratelimit = {
+        characteristics     = ["cf.colo.id", "ip.src"]
+        period              = 60
+        requests_per_period = var.rate_limit_payments_per_minute
+        mitigation_timeout  = 60
+      }
+    },
+    {
+      action      = "block"
+      description = "Rate-limit unauthenticated POST /v2/orders per IP"
+      enabled     = true
+      expression  = "(http.host eq \"${var.api_hostname}\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/orders\")"
+      ratelimit = {
+        characteristics     = ["cf.colo.id", "ip.src"]
+        period              = 60
+        requests_per_period = var.rate_limit_orders_per_minute
+        mitigation_timeout  = 60
+      }
+    },
+    {
+      action      = "block"
+      description = "Rate-limit POST /v2/auth/challenge per IP"
+      enabled     = true
+      expression  = "(http.host eq \"${var.api_hostname}\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/auth/challenge\")"
+      ratelimit = {
+        characteristics     = ["cf.colo.id", "ip.src"]
+        period              = 60
+        requests_per_period = var.rate_limit_auth_challenge_per_minute
+        mitigation_timeout  = 60
+      }
+    },
+  ]
+}
+
+# ---------------------------------------------------------------------------
+# Cloudflare Pages Projects & Custom Domains (Wrangler owns build artifacts)
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_pages_project" "apps" {
+  for_each = local.pages_projects
+
+  account_id        = var.cloudflare_account_id
+  name              = each.value.name
+  production_branch = "main"
+
+  lifecycle {
+    # Wrangler `pages deploy` owns runtime deployment config and build artifacts.
+    ignore_changes = [
+      build_config,
+      deployment_configs,
+    ]
+  }
+}
+
+resource "cloudflare_pages_domain" "apps" {
+  for_each = local.pages_projects
+
+  account_id   = var.cloudflare_account_id
+  project_name = cloudflare_pages_project.apps[each.key].name
+  name         = each.value.hostname
+}
+
+# ---------------------------------------------------------------------------
+# Cloudflare Workers Custom Domain for `apps/realtime` (PaymentChannelDO)
+# Wrangler deploys the Worker script & DO SQLite `[[migrations]]` cleanly.
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_workers_custom_domain" "realtime" {
+  account_id  = var.cloudflare_account_id
+  zone_id     = var.cloudflare_zone_id
+  hostname    = var.realtime_hostname
+  service     = var.realtime_worker_service
+  environment = var.environment
+}

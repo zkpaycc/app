@@ -7,3 +7,16 @@ coverage/
 .nx/
 tmp/
 .DS_Store
+
+# Terraform local state, cache, and unencrypted variable files (keep .terraform.lock.hcl & *.tfvars.example)
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

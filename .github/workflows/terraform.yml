@@ -1,0 +1,192 @@
+name: terraform
+
+on:
+  pull_request:
+    paths:
+      - 'terraform/**'
+      - '.github/workflows/terraform.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'terraform/**'
+      - '.github/workflows/terraform.yml'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment to apply (main branch only)'
+        type: choice
+        required: true
+        options:
+          - staging
+          - production
+      action:
+        description: 'Terraform operation'
+        type: choice
+        required: true
+        default: plan
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.event.inputs.environment || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TERRAFORM_VERSION: '1.14.9'
+
+jobs:
+  validate:
+    name: Format, validate & policy checks (bootstrap, staging, production)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Terraform ${{ env.TERRAFORM_VERSION }}
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Check formatting
+        working-directory: terraform
+        run: terraform fmt -check -recursive
+
+      - name: Validate bootstrap, staging, and production stacks
+        working-directory: terraform
+        run: |
+          for stack in bootstrap envs/staging envs/production; do
+            echo "=== Validating ${stack} ==="
+            terraform -chdir="${stack}" init -backend=false -input=false
+            terraform -chdir="${stack}" validate
+          done
+
+      - name: Enforce architecture guardrails (D-177, D-178, OPS-11)
+        working-directory: terraform
+        run: |
+          # 1. D-178: modules/cloudflare-edge must remain 100% cloud-agnostic (zero GCP resources)
+          if grep -rn 'google_' modules/cloudflare-edge/; then
+            echo "ERROR: modules/cloudflare-edge/ must not reference google_* resources (D-178)"
+            exit 1
+          fi
+
+          # 2. D-177: zero :latest or @sha256 container image references in Terraform
+          if grep -rnE '(image|default)\s*=\s*"[^"]*(@sha256:|:latest)"' bootstrap/ modules/ envs/; then
+            echo "ERROR: Container images must use explicit version tags (no :latest or @sha256:, D-177)"
+            exit 1
+          fi
+
+          # 3. OPS-11: every page-severity alert must carry a Runbook link
+          python3 - <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path("modules/gcp/observability/main.tf").read_text()
+          blocks = re.findall(r'resource\s+"google_monitoring_alert_policy"\s+"([^"]+)"\s*\{(.*?)\n\}', text, re.S)
+          assert blocks, "No alert policies found"
+          missing = []
+          for name, body in blocks:
+              if "[page]" in body and "Runbook:" not in body:
+                  missing.append(name)
+          if missing:
+              print(f"ERROR: Page-severity alerts missing Runbook URL (OPS-11): {missing}")
+              sys.exit(1)
+          print(f"OK: verified {len(blocks)} alert policies, cloud-agnostic Cloudflare module, and version-tagged images")
+          PY
+
+  plan:
+    name: Terraform Plan (${{ matrix.environment }})
+    needs: validate
+    if: github.event_name == 'pull_request' && vars.TF_STATE_BUCKET != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, production]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Authenticate to Google Cloud via WIF (read-only plan SA)
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_STAGING_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_TF_PLAN_SA }}
+
+      - name: Setup Terraform ${{ env.TERRAFORM_VERSION }}
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Init & Plan (${{ matrix.environment }})
+        id: plan
+        working-directory: terraform/envs/${{ matrix.environment }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform plan -input=false -no-color -out=tfplan | tee plan.txt
+
+      - name: Post Plan Summary on PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BODY="### Terraform Plan (\`${{ matrix.environment }}\`)
+          <details><summary>Show Plan</summary>
+
+          \`\`\`terraform
+          $(tail -n 120 terraform/envs/${{ matrix.environment }}/plan.txt)
+          \`\`\`
+          </details>"
+          gh pr comment "${{ github.event.pull_request.number }}" --body "$BODY"
+
+  apply:
+    name: Terraform ${{ github.event.inputs.action }} (${{ github.event.inputs.environment }})
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Enforce main-branch manual dispatch gate (SEC-07, D-151)
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ] || [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "ERROR: Terraform apply is restricted to manual workflow_dispatch on refs/heads/main."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Authenticate to Google Cloud via Environment WIF Pool
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ github.event.inputs.environment == 'production' && vars.GCP_PROD_WIF_PROVIDER || vars.GCP_STAGING_WIF_PROVIDER }}
+          service_account: ${{ github.event.inputs.environment == 'production' && vars.GCP_TF_APPLY_PROD_SA || vars.GCP_TF_APPLY_STAGING_SA }}
+
+      - name: Setup Terraform ${{ env.TERRAFORM_VERSION }}
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Init & Execute Terraform (${{ github.event.inputs.action }})
+        working-directory: terraform/envs/${{ github.event.inputs.environment }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          if [ "${{ github.event.inputs.action }}" = "apply" ]; then
+            terraform apply -input=false -auto-approve
+          else
+            terraform plan -input=false -no-color
+          fi

@@ -1,0 +1,49 @@
+output "api_origin_ip" {
+  description = "GCP External ALB static IPv4 address for staging."
+  value       = module.gcp_network.api_origin_ip
+}
+
+output "api_fqdn" {
+  description = "Public staging API hostname."
+  value       = module.cloudflare_edge.api_fqdn
+}
+
+output "realtime_fqdn" {
+  description = "Public staging Cloudflare Workers DO WebSocket hostname."
+  value       = module.cloudflare_edge.realtime_fqdn
+}
+
+output "pages_domains" {
+  description = "Cloudflare Pages custom hostnames in staging."
+  value       = module.cloudflare_edge.pages_domains
+}
+
+output "artifact_registry_repository" {
+  description = "Artifact Registry Docker repository path for staging images."
+  value       = module.gcp_compute.artifact_registry_repository
+}
+
+output "evm_operator_key_id" {
+  description = "Cloud KMS secp256k1 HSM key ID for staging EVM sweeps & webhooks."
+  value       = module.gcp_kms.evm_operator_key_id
+}
+
+output "sui_operator_key_id" {
+  description = "Cloud KMS secp256k1 HSM key ID for staging Sui sweeps."
+  value       = module.gcp_kms.sui_operator_key_id
+}
+
+output "solana_operator_key_id" {
+  description = "Cloud KMS Ed25519 software key ID for staging Solana sweeps."
+  value       = module.gcp_kms.solana_operator_key_id
+}
+
+output "postgres_connection_name" {
+  description = "Cloud SQL PostgreSQL 18 connection name for staging."
+  value       = module.gcp_data.postgres_connection_name
+}
+
+output "smokescreen_proxy_url" {
+  description = "Internal Smokescreen webhook egress proxy URL."
+  value       = module.gcp_compute.smokescreen_proxy_url
+}
