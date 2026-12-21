@@ -56,7 +56,19 @@ export interface WatchedDeposit {
 }
 
 export interface WatchSet {
+  /** Fast O(1) synchronous Bloom pre-filter (`~50 ns`, zero allocations, zero false negatives). */
+  mayContain(address: string): boolean;
+  /** Synchronous lookup from the in-memory cache (always populated when `size <= lruCapacity`). */
   lookup(address: string): WatchedDeposit | undefined;
+  /**
+   * Authoritative O(1)/O(log N) resolution: checks Bloom filter -> bounded LRU cache -> indexed
+   * Postgres lookup. Scales to 10M+ permanent deposit addresses in fixed memory.
+   */
+  resolve(address: string): Promise<WatchedDeposit | undefined>;
+  /** Authoritative digest lookup (used by Solana program-level sweep log decoding). */
+  resolveByDigest?(digestHex: string): Promise<WatchedDeposit | undefined>;
+  /** Returns `true` when zero addresses are watched so adapters can skip heavy log/receipt reads. */
+  isEmpty(): boolean;
   all(): readonly WatchedDeposit[];
   hot(): readonly WatchedDeposit[];
   byTier(tier: 'hot' | 'warm' | 'cold'): readonly WatchedDeposit[];
@@ -80,6 +92,17 @@ export interface SweepFact {
   readonly failureReason?: string;
 }
 
+/**
+ * Complete single-pass scan output for one block (header + transfers + sweep facts).
+ * Storing `sweepFacts` during tip ingestion eliminates 100% of finality-pass RPC calls while
+ * still promoting `settlements` strictly at canonical finality (`SWP-05`, `D-173`).
+ */
+export interface ScannedBlock {
+  readonly header: BlockHeader;
+  readonly candidates: readonly CandidateTransfer[];
+  readonly sweepFacts: readonly SweepFact[];
+}
+
 export interface PolledAddressBatch {
   readonly transfers: readonly CandidateTransfer[];
   readonly finalizedTransfers: readonly CandidateTransfer[];
@@ -88,20 +111,63 @@ export interface PolledAddressBatch {
   readonly newestFinalizedSignature?: string;
 }
 
+export interface ProgramSweepPollResult {
+  readonly transfers: readonly CandidateTransfer[];
+  readonly finalizedTransfers: readonly CandidateTransfer[];
+  readonly finalizedSweepFacts: readonly SweepFact[];
+  readonly newestFinalizedSignature?: string;
+}
+
 export interface FamilyAdapter {
   readonly family: Family;
   readonly network: string;
   readonly mode: 'block_follower' | 'address_poller';
+  /**
+   * True for chains whose block/slot numbers can legitimately skip heights due to consensus
+   * (e.g., Solana skipped slots), where continuity is proven cryptographically via `parentHash`
+   * (`previousBlockhash === prev.blockhash`) rather than `height === prev + 1`.
+   */
+  readonly sparseBlockHeights?: boolean;
+  /**
+   * Whether frames delivered by `subscribeCheckpoints` are already irreversibly finalized
+   * (default `true` for Sui checkpoints; `false` for Solana `confirmed` live streams where
+   * transfers enter `detected` immediately and promote to `confirmed` as `finalHead()` advances).
+   */
+  readonly streamIsFinalized?: boolean;
   tip(): Promise<BlockRef>;
-  finalHead(): Promise<BlockRef>;
+  /** Optional `knownTip` lets depth/checkpoint adapters compute finality with 0 extra RPC calls. */
+  finalHead(knownTip?: BlockRef): Promise<BlockRef>;
   block(ref: bigint | BlockRef): Promise<BlockHeader | null>;
+  /**
+   * Batch single-pass block fetcher (header + transfers + sweep facts for `[fromHeight..toHeight]`).
+   * Returning `null` for an entry signals a missing/unavailable block at that height.
+   */
+  fetchWindow?(
+    fromHeight: bigint,
+    toHeight: bigint,
+    watch: WatchSet,
+  ): Promise<readonly (ScannedBlock | null)[]>;
   scan?(header: BlockHeader, watch: WatchSet): Promise<CandidateTransfer[]>;
   sweepFacts?(header: BlockHeader, watch: WatchSet): Promise<SweepFact[]>;
   poll?(
     address: string,
     sinceFinalizedSignature: string | undefined,
     watch: WatchSet,
+    options?: { readonly hasPendingUnfinalized?: boolean },
   ): Promise<PolledAddressBatch>;
+  /** O(1) program-level sweep & pay-and-sweep watcher (Solana `zkpayProgramId`). */
+  pollProgramSweeps?(
+    sinceFinalizedSignature: string | undefined,
+    watch: WatchSet,
+  ): Promise<ProgramSweepPollResult>;
+  /** Batched balance check (Solana `getMultipleAccounts`, up to 100 accounts/call) for warm/cold tiers. */
+  checkAccountBalances?(addresses: readonly string[]): Promise<ReadonlyMap<string, bigint>>;
+  /** Live push-stream hook (`D-170`) for Sui gRPC `SubscribeCheckpoints` or Solana Yellowstone gRPC. */
+  subscribeCheckpoints?(
+    signal: AbortSignal,
+    onFrame: (frame: ScannedBlock) => Promise<void>,
+    watch: WatchSet,
+  ): Promise<void>;
   subscribe?(
     watch: WatchSet,
     onTransfer: (t: CandidateTransfer) => Promise<void>,

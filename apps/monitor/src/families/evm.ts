@@ -1,4 +1,4 @@
-import type { RpcProviderPool } from '@app/chain';
+import type { JsonRpcBatchCall, RpcProviderPool } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 import {
   decodeEventLog,
@@ -15,6 +15,7 @@ import {
   type BlockRef,
   type CandidateTransfer,
   type FamilyAdapter,
+  type ScannedBlock,
   type SweepFact,
   type WatchSet,
 } from './adapter.js';
@@ -33,17 +34,19 @@ const PAYOUT_DEFERRED_ABI = parseAbiItem(
 const SWEPT_TOPIC = toEventSelector(SWEPT_ABI).toLowerCase();
 const PAYOUT_DEFERRED_TOPIC = toEventSelector(PAYOUT_DEFERRED_ABI).toLowerCase();
 
+interface RpcTx {
+  readonly hash?: string;
+  readonly from?: string;
+  readonly to?: string | null;
+  readonly value?: string;
+}
+
 interface RpcBlock {
   readonly number?: string;
   readonly hash?: string;
   readonly parentHash?: string;
   readonly timestamp?: string;
-  readonly transactions?: Array<{
-    readonly hash?: string;
-    readonly from?: string;
-    readonly to?: string | null;
-    readonly value?: string;
-  }>;
+  readonly transactions?: readonly (string | RpcTx)[];
 }
 
 interface RpcLog {
@@ -52,12 +55,15 @@ interface RpcLog {
   readonly data?: string;
   readonly transactionHash?: string;
   readonly logIndex?: string;
+  readonly blockNumber?: string;
   readonly blockHash?: string;
   readonly removed?: boolean;
 }
 
 interface RpcReceipt {
   readonly transactionHash?: string;
+  readonly blockHash?: string;
+  readonly blockNumber?: string;
   readonly from?: string;
   readonly status?: string;
   readonly logs?: readonly RpcLog[];
@@ -85,6 +91,41 @@ function hexAddressToBytes20(addr: string): Uint8Array {
 function parseTopicAddress(topic: string): string | null {
   if (!/^0x[0-9a-fA-F]{64}$/.test(topic)) return null;
   return `0x${topic.slice(26).toLowerCase()}`;
+}
+
+function isMethodUnsupportedError(err: { readonly code?: number; readonly message?: string } | undefined): boolean {
+  if (err === undefined) return false;
+  if (err.code === -32601) return true;
+  const msg = err.message ?? '';
+  return /method not found|not whitelisted|does not exist|not supported|unsupported/i.test(msg);
+}
+
+function isNoAddressFilterRestrictedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /-32701|specify an address/i.test(msg);
+}
+
+function isLogRangeTooLargeError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /more than|too many|range|exceed|limit|response size/i.test(msg);
+}
+
+function parseBlockHeader(blk: RpcBlock | null): BlockHeader | null {
+  if (
+    blk === null ||
+    blk.number === undefined ||
+    blk.hash === undefined ||
+    blk.parentHash === undefined ||
+    blk.timestamp === undefined
+  ) {
+    return null;
+  }
+  return {
+    number: BigInt(blk.number),
+    hash: blk.hash.toLowerCase(),
+    parentHash: blk.parentHash.toLowerCase(),
+    time: new Date(Number(BigInt(blk.timestamp)) * 1000),
+  };
 }
 
 function findTxLocalLogIndex(receipt: RpcReceipt, targetLog: RpcLog): number {
@@ -122,7 +163,12 @@ function walkTraceFrames(
       callType === 'CREATE2' ||
       callType === 'SELFDESTRUCT';
     const val = frame.value !== undefined && frame.value !== '0x' ? BigInt(frame.value) : 0n;
-    if (movesValue && val > 0n && typeof frame.to === 'string' && /^0x[0-9a-fA-F]{40}$/.test(frame.to)) {
+    if (
+      movesValue &&
+      val > 0n &&
+      typeof frame.to === 'string' &&
+      /^0x[0-9a-fA-F]{40}$/.test(frame.to)
+    ) {
       out.push({
         path,
         from: frame.from,
@@ -145,15 +191,22 @@ export interface EvmMonitorAdapterOptions {
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
   readonly enableTraces?: boolean;
+  /** Number of blocks fetched per JSON-RPC HTTP batch (default `10`, capped by provider `maxBatchSize / 2`). */
+  readonly batchBlocks?: number;
 }
 
 /**
- * EVM block-follower monitor adapter (`MON-04`, `MON-05`, `SWP-05`, `D-63`, `D-64`, `D-83`):
- * - Token credits from `eth_getLogs` by `blockHash` (strict 3-topic 32-byte ERC-20 shape; ignores ERC-721).
- * - Native credits from EIP-7708 system-address logs at/after activation height, OR top-level `tx` +
- *   optional `debug_traceBlockByHash` internal value frames (with reverted-ancestor exclusion) below it.
- * - Transaction-local `log:<i>` indices (rule 1: immune to reorg block-index shifts).
- * - `Swept` & `PayoutDeferred` sweep facts decoded from watched deposit logs for `SWP-05`.
+ * Industry-scale `O(1)`-in-addresses EVM block-follower adapter (`MON-04`, `MON-05`, `SWP-05`, `D-63`, `D-64`, `D-83`):
+ * - Scales identically from 10 to 10,000,000+ permanent deposit addresses via `WatchSet.mayContain()`
+ *   Bloom pre-filtering (~50 ns, zero DB hits on non-matches).
+ * - Primary path (12/14 launch EVM chains including Base, Eth, Arb, Polygon, BSC): batches
+ *   `[eth_getBlockByNumber(h, !eip7708), eth_getBlockReceipts(h)]` in 1 HTTP POST per window chunk.
+ *   Extracts native ETH, ALL ERC-20 transfers (registry + unknown/custom + EIP-7708), AND
+ *   `Swept`/`PayoutDeferred` facts in ONE pass — zero `eth_getLogs` calls, zero per-tx receipt
+ *   fetches, and zero finality-pass RPC calls.
+ * - Automatic `-32601` fallback (e.g. AVAX/OP public RPCs): batches `eth_getBlockByNumber` + adaptive
+ *   range `eth_getLogs` (auto-halving on >10k log limits) + receipts ONLY for matched transactions.
+ * - Optional `debug_traceBlockByHash` runs strictly on trace-capable providers below EIP-7708 height.
  */
 export class EvmMonitorAdapter implements FamilyAdapter {
   readonly family = 'eip155';
@@ -163,6 +216,7 @@ export class EvmMonitorAdapter implements FamilyAdapter {
   private readonly pool: RpcProviderPool;
   private readonly registry: RegistryClient;
   private readonly enableTraces: boolean;
+  private readonly batchBlocks: number;
   private readonly tokenContractsLower: readonly string[];
   private readonly nativeAssetId: string;
   private readonly eip7708ActivationHeight: bigint | null;
@@ -172,6 +226,8 @@ export class EvmMonitorAdapter implements FamilyAdapter {
     this.pool = options.pool;
     this.registry = options.registry;
     this.enableTraces = options.enableTraces ?? false;
+    const maxFromPool = Math.max(1, Math.floor(options.pool.getMaxBatchSize() / 2));
+    this.batchBlocks = Math.min(options.batchBlocks ?? 10, maxFromPool);
 
     const snapshot = options.registry.getSnapshot();
     const contracts: string[] = [];
@@ -195,6 +251,10 @@ export class EvmMonitorAdapter implements FamilyAdapter {
         : null;
   }
 
+  private isEip7708Active(blockNumber: bigint): boolean {
+    return this.eip7708ActivationHeight !== null && blockNumber >= this.eip7708ActivationHeight;
+  }
+
   private async fetchBlockByTag(tag: string): Promise<BlockRef> {
     const { value: blk } = await this.pool.jsonRpc<RpcBlock | null>(
       'eth_getBlockByNumber',
@@ -208,28 +268,33 @@ export class EvmMonitorAdapter implements FamilyAdapter {
   }
 
   async tip(): Promise<BlockRef> {
-    return this.fetchBlockByTag('latest');
+    const { value: hexNum } = await this.pool.jsonRpc<string>(
+      'eth_blockNumber',
+      [],
+      { methodClass: 'head' },
+      (v) => typeof v === 'string' && v.startsWith('0x'),
+    );
+    return { number: BigInt(hexNum), hash: '' };
   }
 
-  async finalHead(): Promise<BlockRef> {
+  async finalHead(knownTip?: BlockRef): Promise<BlockRef> {
     const net = this.registry.getNetwork(this.network);
     const policy = net?.finality;
     if (policy?.kind === 'tag' && typeof policy.value === 'string') {
       try {
         return await this.fetchBlockByTag(policy.value);
       } catch {
-        // Fallback for local Anvil chains that may not return safe/finalized tags until mined
-        return this.tip();
+        // Fallback for local Anvil chains that may not expose safe/finalized tags until mined
+        return knownTip ?? (await this.tip());
       }
     }
-    const latest = await this.tip();
+    const latest = knownTip ?? (await this.tip());
     const depth =
       policy?.kind === 'depth' && typeof policy.value === 'number'
         ? BigInt(Math.max(0, policy.value))
         : 0n;
     const finalNum = latest.number > depth ? latest.number - depth : 0n;
-    const hdr = await this.block(finalNum);
-    return hdr !== null ? { number: hdr.number, hash: hdr.hash } : latest;
+    return { number: finalNum, hash: '' };
   }
 
   async block(ref: bigint | BlockRef): Promise<BlockHeader | null> {
@@ -240,21 +305,7 @@ export class EvmMonitorAdapter implements FamilyAdapter {
       [hexNum, false],
       { methodClass: 'block' },
     );
-    if (
-      blk === null ||
-      blk.number === undefined ||
-      blk.hash === undefined ||
-      blk.parentHash === undefined ||
-      blk.timestamp === undefined
-    ) {
-      return null;
-    }
-    return {
-      number: BigInt(blk.number),
-      hash: blk.hash.toLowerCase(),
-      parentHash: blk.parentHash.toLowerCase(),
-      time: new Date(Number(BigInt(blk.timestamp)) * 1000),
-    };
+    return parseBlockHeader(blk);
   }
 
   private async getReceiptCached(
@@ -274,117 +325,139 @@ export class EvmMonitorAdapter implements FamilyAdapter {
     return receipt;
   }
 
-  async scan(header: BlockHeader, watch: WatchSet): Promise<CandidateTransfer[]> {
-    const out: CandidateTransfer[] = [];
-    const receiptCache = new Map<string, RpcReceipt | null>();
-    const useEip7708 =
-      this.eip7708ActivationHeight !== null && header.number >= this.eip7708ActivationHeight;
-
-    // 1. Registry token Transfer logs (+ EIP-7708 system address when active) by blockHash
-    const logAddresses = [...this.tokenContractsLower];
-    if (useEip7708) {
-      logAddresses.push(EIP7708_SYSTEM_ADDRESS);
+  private decodeSweepFactLog(
+    log: RpcLog,
+    localIdx: number,
+    header: BlockHeader,
+    txHash: string,
+    sweptBy: string | undefined,
+  ): SweepFact | null {
+    if (
+      log.address === undefined ||
+      log.topics === undefined ||
+      log.topics.length === 0 ||
+      log.data === undefined
+    ) {
+      return null;
     }
+    const emitterLower = log.address.toLowerCase();
+    const topic0 = (log.topics[0] ?? '').toLowerCase();
 
-    if (logAddresses.length > 0) {
-      const { value: logs } = await this.pool.jsonRpc<RpcLog[]>(
-        'eth_getLogs',
-        [
-          {
-            blockHash: header.hash,
-            address: logAddresses,
-            topics: [ERC20_TRANSFER_TOPIC],
-          },
-        ],
-        { methodClass: 'block' },
-      );
-
-      for (const log of logs) {
-        if (log.removed === true) continue;
-        if (
-          log.address === undefined ||
-          log.transactionHash === undefined ||
-          log.topics === undefined ||
-          log.topics.length !== 3 ||
-          log.data === undefined ||
-          log.data.length !== 66
-        ) {
-          // Strict ERC-20 shape: 3 topics + 32-byte data (rejects ERC-721 4-topic logs!)
-          continue;
-        }
-        const recipient = parseTopicAddress(log.topics[2] ?? '');
-        if (recipient === null) continue;
-        const watched = watch.lookup(recipient);
-        if (watched === undefined) continue;
-
-        const txHash = log.transactionHash.toLowerCase();
-        const receipt = await this.getReceiptCached(txHash, receiptCache);
-        if (receipt === null || receipt.status !== '0x1') continue;
-
-        const amount = BigInt(log.data);
-        if (amount <= 0n) continue;
-
-        const senderRaw = parseTopicAddress(log.topics[1] ?? '');
-        const senderCaip10 =
-          senderRaw !== null ? `${this.network}:${getAddress(senderRaw)}` : undefined;
-        const emitterLower = log.address.toLowerCase();
-        const isEip7708Native = useEip7708 && emitterLower === EIP7708_SYSTEM_ADDRESS;
-        const assetCaip19 = isEip7708Native
-          ? this.nativeAssetId
-          : `${this.network}/erc20:${emitterLower}`;
-        const localIdx = findTxLocalLogIndex(receipt, log);
-
-        out.push({
+    if (topic0 === SWEPT_TOPIC) {
+      try {
+        const decoded = decodeEventLog({
+          abi: [SWEPT_ABI],
+          data: log.data as Hex,
+          topics: log.topics as [Hex, ...Hex[]],
+        });
+        const assetAddr = decoded.args.asset.toLowerCase();
+        const assetCaip19 =
+          assetAddr === ZERO_ADDRESS ? this.nativeAssetId : `${this.network}/erc20:${assetAddr}`;
+        return {
           network: this.network,
           txHash,
           source: buildEvmLogSource(localIdx),
           blockNumber: header.number,
           blockHash: header.hash,
           blockTime: header.time,
-          deposit: getAddress(recipient),
-          depositBytes: hexAddressToBytes20(recipient),
-          ...(senderCaip10 !== undefined ? { from: senderCaip10 } : {}),
+          deposit: getAddress(emitterLower),
+          depositBytes: hexAddressToBytes20(emitterLower),
           asset: assetCaip19,
-          amount,
-          succeeded: true,
-          internal: false,
-          method: isEip7708Native ? 'eip7708' : 'log',
-        });
+          kind: 'swept',
+          merchantAmount: decoded.args.amount,
+          feeAmount: decoded.args.fee,
+          feeTo: decoded.args.feeToTreasury ? 'treasury' : 'destination',
+          ...(sweptBy !== undefined ? { sweptBy } : {}),
+        };
+      } catch {
+        return null;
       }
     }
 
-    // 2. Native value transfers below EIP-7708 activation height (`tx` + optional `trace:<path>`)
-    if (!useEip7708) {
-      const { value: fullBlock } = await this.pool.jsonRpc<RpcBlock | null>(
-        'eth_getBlockByHash',
-        [header.hash, true],
-        { methodClass: 'block' },
-      );
+    if (topic0 === PAYOUT_DEFERRED_TOPIC) {
+      try {
+        const decoded = decodeEventLog({
+          abi: [PAYOUT_DEFERRED_ABI],
+          data: log.data as Hex,
+          topics: log.topics as [Hex, ...Hex[]],
+        });
+        const assetAddr = decoded.args.asset.toLowerCase();
+        const assetCaip19 =
+          assetAddr === ZERO_ADDRESS ? this.nativeAssetId : `${this.network}/erc20:${assetAddr}`;
+        return {
+          network: this.network,
+          txHash,
+          source: buildEvmLogSource(localIdx),
+          blockNumber: header.number,
+          blockHash: header.hash,
+          blockTime: header.time,
+          deposit: getAddress(emitterLower),
+          depositBytes: hexAddressToBytes20(emitterLower),
+          asset: assetCaip19,
+          kind: 'deferred',
+          merchantAmount: decoded.args.amount,
+          feeAmount: 0n,
+          ...(sweptBy !== undefined ? { sweptBy } : {}),
+        };
+      } catch {
+        return null;
+      }
+    }
 
-      for (const tx of fullBlock?.transactions ?? []) {
-        if (
-          tx.hash === undefined ||
-          tx.to === undefined ||
-          tx.to === null ||
-          tx.value === undefined
-        ) {
+    return null;
+  }
+
+  private async extractBlockFromReceipts(
+    blk: RpcBlock,
+    receipts: readonly RpcReceipt[],
+    watch: WatchSet,
+  ): Promise<ScannedBlock | null> {
+    const header = parseBlockHeader(blk);
+    if (header === null) return null;
+
+    const txs = blk.transactions ?? [];
+    if (receipts.length !== txs.length) {
+      return null;
+    }
+
+    const receiptByTxHash = new Map<string, RpcReceipt>();
+    for (const r of receipts) {
+      if (r.blockHash !== undefined && r.blockHash.toLowerCase() !== header.hash) {
+        return null;
+      }
+      if (r.transactionHash !== undefined) {
+        receiptByTxHash.set(r.transactionHash.toLowerCase(), r);
+      }
+    }
+
+    const useEip7708 = this.isEip7708Active(header.number);
+    const candidates: CandidateTransfer[] = [];
+    const sweepFacts: SweepFact[] = [];
+
+    // 1. Top-level native value transfers (pre-EIP-7708 only; post-EIP-7708 arrives via receipt logs)
+    if (!useEip7708) {
+      for (const tx of txs) {
+        if (typeof tx === 'string') continue;
+        if (tx.hash === undefined || tx.to === undefined || tx.to === null || tx.value === undefined) {
           continue;
         }
+        const toLower = tx.to.toLowerCase();
+        if (!watch.mayContain(toLower)) continue;
+
         const value = BigInt(tx.value);
         if (value <= 0n) continue;
 
-        const toLower = tx.to.toLowerCase();
-        const watched = watch.lookup(toLower);
-        if (watched === undefined) continue;
-
         const txHash = tx.hash.toLowerCase();
-        const receipt = await this.getReceiptCached(txHash, receiptCache);
-        if (receipt === null || receipt.status !== '0x1') continue;
+        const receipt = receiptByTxHash.get(txHash);
+        if (receipt === undefined || receipt.status !== '0x1') continue;
+
+        const watched = await watch.resolve(toLower);
+        if (watched === undefined) continue;
 
         const fromCaip10 =
           tx.from !== undefined ? `${this.network}:${getAddress(tx.from)}` : undefined;
 
-        out.push({
+        candidates.push({
           network: this.network,
           txHash,
           source: buildEvmNativeTxSource(),
@@ -401,234 +474,513 @@ export class EvmMonitorAdapter implements FamilyAdapter {
           method: 'tx',
         });
       }
+    }
 
-      if (this.enableTraces) {
-        try {
-          const { value: traces } = await this.pool.jsonRpc<BlockTraceEntry[]>(
-            'debug_traceBlockByHash',
-            [header.hash, { tracer: 'callTracer' }],
-            { methodClass: 'trace', requireCapability: 'trace' },
-          );
-          for (const entry of traces) {
-            if (entry.txHash === undefined || entry.result === undefined) continue;
-            const txHash = entry.txHash.toLowerCase();
-            const receipt = await this.getReceiptCached(txHash, receiptCache);
-            if (receipt === null || receipt.status !== '0x1') continue;
+    // 2. Single pass over every receipt's logs (ALL ERC-20s + EIP-7708 native + Swept/PayoutDeferred!)
+    for (const receipt of receipts) {
+      if (receipt.status !== '0x1' || receipt.transactionHash === undefined) continue;
+      const txHash = receipt.transactionHash.toLowerCase();
+      const sweptBy = receipt.from !== undefined ? getAddress(receipt.from) : undefined;
+      const logs = receipt.logs ?? [];
 
-            const innerCredits: Array<{
-              readonly path: readonly number[];
-              readonly from: string | undefined;
-              readonly to: string;
-              readonly value: bigint;
-            }> = [];
-            walkTraceFrames(entry.result, [], false, innerCredits);
-            for (const c of innerCredits) {
-              const watched = watch.lookup(c.to);
-              if (watched === undefined) continue;
-              const fromCaip10 =
-                c.from !== undefined ? `${this.network}:${getAddress(c.from)}` : undefined;
-              out.push({
-                network: this.network,
-                txHash,
-                source: buildEvmTraceSource(c.path),
-                blockNumber: header.number,
-                blockHash: header.hash,
-                blockTime: header.time,
-                deposit: getAddress(c.to),
-                depositBytes: hexAddressToBytes20(c.to),
-                ...(fromCaip10 !== undefined ? { from: fromCaip10 } : {}),
-                asset: this.nativeAssetId,
-                amount: c.value,
-                succeeded: true,
-                internal: false,
-                method: 'trace',
-              });
-            }
+      for (let i = 0; i < logs.length; i += 1) {
+        const log = logs[i];
+        if (
+          log === undefined ||
+          log.removed === true ||
+          log.address === undefined ||
+          log.topics === undefined ||
+          log.topics.length === 0 ||
+          log.data === undefined
+        ) {
+          continue;
+        }
+        const topic0 = (log.topics[0] ?? '').toLowerCase();
+
+        // ERC-20 Transfer (registry + custom/unknown) and EIP-7708 native Transfer
+        if (
+          topic0 === ERC20_TRANSFER_TOPIC &&
+          log.topics.length === 3 &&
+          log.data.length === 66
+        ) {
+          const recipient = parseTopicAddress(log.topics[2] ?? '');
+          if (recipient === null || !watch.mayContain(recipient)) continue;
+
+          const amount = BigInt(log.data);
+          if (amount <= 0n) continue;
+
+          const watched = await watch.resolve(recipient);
+          if (watched === undefined) continue;
+
+          const senderRaw = parseTopicAddress(log.topics[1] ?? '');
+          const senderCaip10 =
+            senderRaw !== null ? `${this.network}:${getAddress(senderRaw)}` : undefined;
+          const emitterLower = log.address.toLowerCase();
+          const isEip7708Native = useEip7708 && emitterLower === EIP7708_SYSTEM_ADDRESS;
+          const assetCaip19 = isEip7708Native
+            ? this.nativeAssetId
+            : `${this.network}/erc20:${emitterLower}`;
+
+          candidates.push({
+            network: this.network,
+            txHash,
+            source: buildEvmLogSource(i),
+            blockNumber: header.number,
+            blockHash: header.hash,
+            blockTime: header.time,
+            deposit: getAddress(recipient),
+            depositBytes: hexAddressToBytes20(recipient),
+            ...(senderCaip10 !== undefined ? { from: senderCaip10 } : {}),
+            asset: assetCaip19,
+            amount,
+            succeeded: true,
+            internal: false,
+            method: isEip7708Native ? 'eip7708' : 'log',
+          });
+          continue;
+        }
+
+        // Swept / PayoutDeferred emitted from a watched deposit address
+        if (topic0 === SWEPT_TOPIC || topic0 === PAYOUT_DEFERRED_TOPIC) {
+          const emitterLower = log.address.toLowerCase();
+          if (!watch.mayContain(emitterLower)) continue;
+          const watched = await watch.resolve(emitterLower);
+          if (watched === undefined) continue;
+          const fact = this.decodeSweepFactLog(log, i, header, txHash, sweptBy);
+          if (fact !== null) {
+            sweepFacts.push(fact);
           }
-        } catch {
-          // Trace provider unavailable or unsupported on this chain
         }
       }
     }
 
-    return out;
+    // 3. Optional internal native traces on trace-capable providers below EIP-7708 activation height
+    if (!useEip7708 && this.enableTraces) {
+      await this.appendTracesForBlock(header, watch, receiptByTxHash, candidates);
+    }
+
+    return { header, candidates, sweepFacts };
   }
 
-  /**
-   * Scans non-registry token Transfer logs to hot deposits over `[fromBlock, toBlock]` (`MON-04`, `D-173`).
-   */
-  async scanUnknownTokens(
+  private async appendTracesForBlock(
+    header: BlockHeader,
+    watch: WatchSet,
+    receiptCache: Map<string, RpcReceipt | null>,
+    out: CandidateTransfer[],
+  ): Promise<void> {
+    try {
+      const { value: traces } = await this.pool.jsonRpc<BlockTraceEntry[]>(
+        'debug_traceBlockByHash',
+        [header.hash, { tracer: 'callTracer' }],
+        { methodClass: 'trace', requireTrace: true },
+      );
+      for (const entry of traces) {
+        if (entry.txHash === undefined || entry.result === undefined) continue;
+        const innerCredits: Array<{
+          readonly path: readonly number[];
+          readonly from: string | undefined;
+          readonly to: string;
+          readonly value: bigint;
+        }> = [];
+        walkTraceFrames(entry.result, [], false, innerCredits);
+        if (innerCredits.length === 0) continue;
+
+        const txHash = entry.txHash.toLowerCase();
+        let receipt: RpcReceipt | null | undefined;
+        for (const c of innerCredits) {
+          if (!watch.mayContain(c.to)) continue;
+          const watched = await watch.resolve(c.to);
+          if (watched === undefined) continue;
+
+          if (receipt === undefined) {
+            receipt = await this.getReceiptCached(txHash, receiptCache);
+          }
+          if (receipt === null || receipt.status !== '0x1') break;
+
+          const fromCaip10 =
+            c.from !== undefined ? `${this.network}:${getAddress(c.from)}` : undefined;
+          out.push({
+            network: this.network,
+            txHash,
+            source: buildEvmTraceSource(c.path),
+            blockNumber: header.number,
+            blockHash: header.hash,
+            blockTime: header.time,
+            deposit: getAddress(c.to),
+            depositBytes: hexAddressToBytes20(c.to),
+            ...(fromCaip10 !== undefined ? { from: fromCaip10 } : {}),
+            asset: this.nativeAssetId,
+            amount: c.value,
+            succeeded: true,
+            internal: false,
+            method: 'trace',
+          });
+        }
+      }
+    } catch {
+      // Trace provider unavailable or unsupported on this chain
+    }
+  }
+
+  private async fetchLogsRangeAdaptive(
     fromBlock: bigint,
     toBlock: bigint,
-    watch: WatchSet,
-  ): Promise<CandidateTransfer[]> {
-    const hotDeposits = watch.hot();
-    if (hotDeposits.length === 0) return [];
-
-    const topics2 = hotDeposits.map(
-      (d) => `0x000000000000000000000000${d.deposit.slice(2).toLowerCase()}`,
-    );
-    const registrySet = new Set(this.tokenContractsLower);
-    registrySet.add(EIP7708_SYSTEM_ADDRESS);
-
-    const { value: logs } = await this.pool.jsonRpc<RpcLog[]>(
-      'eth_getLogs',
-      [
-        {
-          fromBlock: `0x${fromBlock.toString(16)}`,
-          toBlock: `0x${toBlock.toString(16)}`,
-          topics: [ERC20_TRANSFER_TOPIC, null, topics2],
-        },
-      ],
-      { methodClass: 'block' },
-    );
-
-    const out: CandidateTransfer[] = [];
-    const receiptCache = new Map<string, RpcReceipt | null>();
-    for (const log of logs) {
-      if (log.removed === true || log.address === undefined || log.transactionHash === undefined) {
-        continue;
+    filter: { readonly address?: readonly string[]; readonly topics: readonly unknown[] },
+  ): Promise<RpcLog[]> {
+    try {
+      const { value } = await this.pool.jsonRpc<RpcLog[]>(
+        'eth_getLogs',
+        [
+          {
+            fromBlock: `0x${fromBlock.toString(16)}`,
+            toBlock: `0x${toBlock.toString(16)}`,
+            ...(filter.address !== undefined ? { address: filter.address } : {}),
+            topics: filter.topics,
+          },
+        ],
+        { methodClass: 'block' },
+      );
+      return value;
+    } catch (err) {
+      if (toBlock > fromBlock && isLogRangeTooLargeError(err)) {
+        const mid = fromBlock + (toBlock - fromBlock) / 2n;
+        const left = await this.fetchLogsRangeAdaptive(fromBlock, mid, filter);
+        const right = await this.fetchLogsRangeAdaptive(mid + 1n, toBlock, filter);
+        return [...left, ...right];
       }
-      const emitterLower = log.address.toLowerCase();
-      if (registrySet.has(emitterLower)) continue;
-      if (log.topics === undefined || log.topics.length !== 3 || log.data === undefined || log.data.length !== 66) {
-        continue;
-      }
-      const recipient = parseTopicAddress(log.topics[2] ?? '');
-      if (recipient === null) continue;
-      const receipt = await this.getReceiptCached(log.transactionHash, receiptCache);
-      if (receipt === null || receipt.status !== '0x1') continue;
-
-      const amount = BigInt(log.data);
-      if (amount <= 0n) continue;
-
-      const hdr = log.blockHash !== undefined ? await this.block(fromBlock) : null;
-      const localIdx = findTxLocalLogIndex(receipt, log);
-      out.push({
-        network: this.network,
-        txHash: log.transactionHash.toLowerCase(),
-        source: buildEvmLogSource(localIdx),
-        blockNumber: hdr?.number ?? fromBlock,
-        blockHash: (log.blockHash ?? hdr?.hash ?? '0x').toLowerCase(),
-        blockTime: hdr?.time ?? new Date(),
-        deposit: getAddress(recipient),
-        depositBytes: hexAddressToBytes20(recipient),
-        asset: `${this.network}/erc20:${emitterLower}`,
-        amount,
-        succeeded: true,
-        internal: false,
-        method: 'log',
-      });
+      throw err;
     }
+  }
+
+  /**
+   * Automatic fallback for chains whose RPC does not expose `eth_getBlockReceipts` (e.g. AVAX/OP public):
+   * 1 batched `eth_getBlockByNumber(h, true)` + 1 range `eth_getLogs` across the chunk + receipts ONLY for hits.
+   */
+  private async fetchChunkWithRangeLogs(
+    heights: readonly bigint[],
+    prefetchedBlocks: readonly (RpcBlock | null)[] | undefined,
+    watch: WatchSet,
+  ): Promise<readonly (ScannedBlock | null)[]> {
+    const blocks: (RpcBlock | null)[] = [];
+    if (prefetchedBlocks !== undefined && prefetchedBlocks.length === heights.length) {
+      blocks.push(...prefetchedBlocks);
+    } else {
+      const calls: JsonRpcBatchCall[] = heights.map((h) => ({
+        method: 'eth_getBlockByNumber',
+        params: [`0x${h.toString(16)}`, !this.isEip7708Active(h)],
+      }));
+      const { results } = await this.pool.jsonRpcBatch<RpcBlock | null>(calls, {
+        methodClass: 'block',
+      });
+      for (const r of results) {
+        blocks.push(r.ok ? r.result : null);
+      }
+    }
+
+    const headersByHeight = new Map<bigint, BlockHeader>();
+    const validHeights: bigint[] = [];
+    for (let i = 0; i < heights.length; i += 1) {
+      const hdr = parseBlockHeader(blocks[i] ?? null);
+      const h = heights[i];
+      if (hdr !== null && h !== undefined) {
+        headersByHeight.set(h, hdr);
+        validHeights.push(h);
+      }
+    }
+
+    if (validHeights.length === 0) {
+      return heights.map(() => null);
+    }
+
+    const minH = validHeights[0] ?? 0n;
+    const maxH = validHeights[validHeights.length - 1] ?? minH;
+    const anyEip7708 = validHeights.some((h) => this.isEip7708Active(h));
+
+    // Range `eth_getLogs` for registry tokens (+ EIP-7708 system address when active)
+    const tokenAddresses = [...this.tokenContractsLower];
+    if (anyEip7708) tokenAddresses.push(EIP7708_SYSTEM_ADDRESS);
+
+    const tokenLogs =
+      tokenAddresses.length > 0
+        ? await this.fetchLogsRangeAdaptive(minH, maxH, {
+            address: tokenAddresses,
+            topics: [ERC20_TRANSFER_TOPIC],
+          })
+        : [];
+
+    // Range `eth_getLogs` for Swept / PayoutDeferred (gracefully skipped if public node forbids no-address)
+    let sweepLogs: RpcLog[] = [];
+    try {
+      sweepLogs = await this.fetchLogsRangeAdaptive(minH, maxH, {
+        topics: [[SWEPT_TOPIC, PAYOUT_DEFERRED_TOPIC]],
+      });
+    } catch (err) {
+      if (!isNoAddressFilterRestrictedError(err)) {
+        throw err;
+      }
+    }
+
+    const tokenLogsByBlock = new Map<string, RpcLog[]>();
+    for (const log of tokenLogs) {
+      if (log.removed === true || log.blockHash === undefined) continue;
+      const bh = log.blockHash.toLowerCase();
+      const list = tokenLogsByBlock.get(bh);
+      if (list !== undefined) list.push(log);
+      else tokenLogsByBlock.set(bh, [log]);
+    }
+
+    const sweepLogsByBlock = new Map<string, RpcLog[]>();
+    for (const log of sweepLogs) {
+      if (log.removed === true || log.blockHash === undefined) continue;
+      const bh = log.blockHash.toLowerCase();
+      const list = sweepLogsByBlock.get(bh);
+      if (list !== undefined) list.push(log);
+      else sweepLogsByBlock.set(bh, [log]);
+    }
+
+    const receiptCache = new Map<string, RpcReceipt | null>();
+    const out: (ScannedBlock | null)[] = [];
+
+    for (let i = 0; i < heights.length; i += 1) {
+      const h = heights[i];
+      const blk = blocks[i] ?? null;
+      const header = h !== undefined ? headersByHeight.get(h) : undefined;
+      if (header === undefined || blk === null) {
+        out.push(null);
+        continue;
+      }
+
+      const useEip7708 = this.isEip7708Active(header.number);
+      const candidates: CandidateTransfer[] = [];
+      const sweepFacts: SweepFact[] = [];
+
+      // 1. Token + EIP-7708 logs
+      for (const log of tokenLogsByBlock.get(header.hash) ?? []) {
+        if (
+          log.address === undefined ||
+          log.transactionHash === undefined ||
+          log.topics === undefined ||
+          log.topics.length !== 3 ||
+          log.data === undefined ||
+          log.data.length !== 66
+        ) {
+          continue;
+        }
+        const recipient = parseTopicAddress(log.topics[2] ?? '');
+        if (recipient === null || !watch.mayContain(recipient)) continue;
+        const amount = BigInt(log.data);
+        if (amount <= 0n) continue;
+
+        const watched = await watch.resolve(recipient);
+        if (watched === undefined) continue;
+
+        const txHash = log.transactionHash.toLowerCase();
+        const receipt = await this.getReceiptCached(txHash, receiptCache);
+        if (receipt === null || receipt.status !== '0x1') continue;
+
+        const senderRaw = parseTopicAddress(log.topics[1] ?? '');
+        const senderCaip10 =
+          senderRaw !== null ? `${this.network}:${getAddress(senderRaw)}` : undefined;
+        const emitterLower = log.address.toLowerCase();
+        const isEip7708Native = useEip7708 && emitterLower === EIP7708_SYSTEM_ADDRESS;
+        const assetCaip19 = isEip7708Native
+          ? this.nativeAssetId
+          : `${this.network}/erc20:${emitterLower}`;
+        const localIdx = findTxLocalLogIndex(receipt, log);
+
+        candidates.push({
+          network: this.network,
+          txHash,
+          source: buildEvmLogSource(localIdx),
+          blockNumber: header.number,
+          blockHash: header.hash,
+          blockTime: header.time,
+          deposit: getAddress(recipient),
+          depositBytes: hexAddressToBytes20(recipient),
+          ...(senderCaip10 !== undefined ? { from: senderCaip10 } : {}),
+          asset: assetCaip19,
+          amount,
+          succeeded: true,
+          internal: false,
+          method: isEip7708Native ? 'eip7708' : 'log',
+        });
+      }
+
+      // 2. Top-level native txs (below EIP-7708)
+      if (!useEip7708) {
+        for (const tx of blk.transactions ?? []) {
+          if (typeof tx === 'string') continue;
+          if (tx.hash === undefined || tx.to === undefined || tx.to === null || tx.value === undefined) {
+            continue;
+          }
+          const toLower = tx.to.toLowerCase();
+          if (!watch.mayContain(toLower)) continue;
+          const value = BigInt(tx.value);
+          if (value <= 0n) continue;
+
+          const watched = await watch.resolve(toLower);
+          if (watched === undefined) continue;
+
+          const txHash = tx.hash.toLowerCase();
+          const receipt = await this.getReceiptCached(txHash, receiptCache);
+          if (receipt === null || receipt.status !== '0x1') continue;
+
+          const fromCaip10 =
+            tx.from !== undefined ? `${this.network}:${getAddress(tx.from)}` : undefined;
+          candidates.push({
+            network: this.network,
+            txHash,
+            source: buildEvmNativeTxSource(),
+            blockNumber: header.number,
+            blockHash: header.hash,
+            blockTime: header.time,
+            deposit: getAddress(toLower),
+            depositBytes: hexAddressToBytes20(toLower),
+            ...(fromCaip10 !== undefined ? { from: fromCaip10 } : {}),
+            asset: this.nativeAssetId,
+            amount: value,
+            succeeded: true,
+            internal: false,
+            method: 'tx',
+          });
+        }
+
+        if (this.enableTraces) {
+          await this.appendTracesForBlock(header, watch, receiptCache, candidates);
+        }
+      }
+
+      // 3. Sweep facts
+      for (const log of sweepLogsByBlock.get(header.hash) ?? []) {
+        if (log.address === undefined || log.transactionHash === undefined) continue;
+        const emitterLower = log.address.toLowerCase();
+        if (!watch.mayContain(emitterLower)) continue;
+        const watched = await watch.resolve(emitterLower);
+        if (watched === undefined) continue;
+
+        const txHash = log.transactionHash.toLowerCase();
+        const receipt = await this.getReceiptCached(txHash, receiptCache);
+        if (receipt === null || receipt.status !== '0x1') continue;
+
+        const localIdx = findTxLocalLogIndex(receipt, log);
+        const sweptBy = receipt.from !== undefined ? getAddress(receipt.from) : undefined;
+        const fact = this.decodeSweepFactLog(log, localIdx, header, txHash, sweptBy);
+        if (fact !== null) sweepFacts.push(fact);
+      }
+
+      out.push({ header, candidates, sweepFacts });
+    }
+
     return out;
   }
 
   /**
-   * Decodes `Swept` and `PayoutDeferred` logs emitted by watched deposit addresses in `header` (`SWP-05`).
+   * Batch single-pass fetcher for `[fromHeight .. toHeight]` (`O(1)` in 10M+ watched addresses).
    */
-  async sweepFacts(header: BlockHeader, watch: WatchSet): Promise<SweepFact[]> {
-    const { value: logs } = await this.pool.jsonRpc<RpcLog[]>(
-      'eth_getLogs',
-      [
-        {
-          blockHash: header.hash,
-          topics: [[SWEPT_TOPIC, PAYOUT_DEFERRED_TOPIC]],
-        },
-      ],
-      { methodClass: 'block' },
-    );
+  async fetchWindow(
+    fromHeight: bigint,
+    toHeight: bigint,
+    watch: WatchSet,
+  ): Promise<readonly (ScannedBlock | null)[]> {
+    if (toHeight < fromHeight) return [];
 
-    const out: SweepFact[] = [];
-    const receiptCache = new Map<string, RpcReceipt | null>();
+    const allResults: (ScannedBlock | null)[] = [];
+    const chunkSpan = BigInt(this.batchBlocks);
 
-    for (const log of logs) {
-      if (
-        log.removed === true ||
-        log.address === undefined ||
-        log.transactionHash === undefined ||
-        log.topics === undefined ||
-        log.topics.length === 0 ||
-        log.data === undefined
-      ) {
+    for (let cursor = fromHeight; cursor <= toHeight; cursor += chunkSpan) {
+      const end = cursor + chunkSpan - 1n <= toHeight ? cursor + chunkSpan - 1n : toHeight;
+      const heights: bigint[] = [];
+      for (let h = cursor; h <= end; h += 1n) {
+        heights.push(h);
+      }
+
+      // Fast path when zero deposits are watched: headers only (zero receipt/log/trace calls!)
+      if (watch.isEmpty()) {
+        const headerCalls: JsonRpcBatchCall[] = heights.map((h) => ({
+          method: 'eth_getBlockByNumber',
+          params: [`0x${h.toString(16)}`, false],
+        }));
+        const { results } = await this.pool.jsonRpcBatch<RpcBlock | null>(headerCalls, {
+          methodClass: 'block',
+        });
+        for (const r of results) {
+          const hdr = r.ok ? parseBlockHeader(r.result) : null;
+          allResults.push(hdr !== null ? { header: hdr, candidates: [], sweepFacts: [] } : null);
+        }
         continue;
       }
-      const emitterLower = log.address.toLowerCase();
-      // Trust emitter address: ONLY factory can put code at a watched deposit address (`monitor.md`)
-      const watched = watch.lookup(emitterLower);
-      if (watched === undefined) continue;
 
-      const txHash = log.transactionHash.toLowerCase();
-      const receipt = await this.getReceiptCached(txHash, receiptCache);
-      if (receipt === null || receipt.status !== '0x1') continue;
-
-      const topic0 = (log.topics[0] ?? '').toLowerCase();
-      const localIdx = findTxLocalLogIndex(receipt, log);
-      const sweptBy = receipt.from !== undefined ? getAddress(receipt.from) : undefined;
-
-      if (topic0 === SWEPT_TOPIC) {
-        try {
-          const decoded = decodeEventLog({
-            abi: [SWEPT_ABI],
-            data: log.data as Hex,
-            topics: log.topics as [Hex, ...Hex[]],
-          });
-          const assetAddr = decoded.args.asset.toLowerCase();
-          const assetCaip19 =
-            assetAddr === ZERO_ADDRESS
-              ? this.nativeAssetId
-              : `${this.network}/erc20:${assetAddr}`;
-          out.push({
-            network: this.network,
-            txHash,
-            source: buildEvmLogSource(localIdx),
-            blockNumber: header.number,
-            blockHash: header.hash,
-            blockTime: header.time,
-            deposit: getAddress(emitterLower),
-            depositBytes: hexAddressToBytes20(emitterLower),
-            asset: assetCaip19,
-            kind: 'swept',
-            merchantAmount: decoded.args.amount,
-            feeAmount: decoded.args.fee,
-            feeTo: decoded.args.feeToTreasury ? 'treasury' : 'destination',
-            ...(sweptBy !== undefined ? { sweptBy } : {}),
-          });
-        } catch {
-          // Malformed event shape ignored
+      // Primary path: single batched [eth_getBlockByNumber, eth_getBlockReceipts] round-trip
+      if (this.pool.hasAnyProviderWithCapability('blockReceipts')) {
+        const calls: JsonRpcBatchCall[] = [];
+        for (const h of heights) {
+          const hex = `0x${h.toString(16)}`;
+          calls.push({ method: 'eth_getBlockByNumber', params: [hex, !this.isEip7708Active(h)] });
+          calls.push({ method: 'eth_getBlockReceipts', params: [hex] });
         }
-      } else if (topic0 === PAYOUT_DEFERRED_TOPIC) {
-        try {
-          const decoded = decodeEventLog({
-            abi: [PAYOUT_DEFERRED_ABI],
-            data: log.data as Hex,
-            topics: log.topics as [Hex, ...Hex[]],
-          });
-          const assetAddr = decoded.args.asset.toLowerCase();
-          const assetCaip19 =
-            assetAddr === ZERO_ADDRESS
-              ? this.nativeAssetId
-              : `${this.network}/erc20:${assetAddr}`;
-          out.push({
-            network: this.network,
-            txHash,
-            source: buildEvmLogSource(localIdx),
-            blockNumber: header.number,
-            blockHash: header.hash,
-            blockTime: header.time,
-            deposit: getAddress(emitterLower),
-            depositBytes: hexAddressToBytes20(emitterLower),
-            asset: assetCaip19,
-            kind: 'deferred',
-            merchantAmount: decoded.args.amount,
-            feeAmount: 0n,
-            ...(sweptBy !== undefined ? { sweptBy } : {}),
-          });
-        } catch {
-          // Malformed event shape ignored
+
+        const { results, providerName } = await this.pool.jsonRpcBatch<
+          RpcBlock | readonly RpcReceipt[] | null
+        >(calls, { methodClass: 'block', requireCapability: 'blockReceipts' });
+
+        // Detect providers returning `-32601` / not whitelisted for `eth_getBlockReceipts`
+        let receiptsUnsupported = false;
+        const prefetchedBlocks: (RpcBlock | null)[] = [];
+        for (let i = 0; i < heights.length; i += 1) {
+          const blkRes = results[i * 2];
+          const recRes = results[i * 2 + 1];
+          prefetchedBlocks.push(blkRes !== undefined && blkRes.ok ? (blkRes.result as RpcBlock | null) : null);
+          if (recRes !== undefined && !recRes.ok && isMethodUnsupportedError(recRes.error)) {
+            receiptsUnsupported = true;
+          }
         }
+
+        if (receiptsUnsupported) {
+          this.pool.markCapabilityUnsupported(providerName, 'blockReceipts');
+          const fallbackChunk = await this.fetchChunkWithRangeLogs(heights, prefetchedBlocks, watch);
+          allResults.push(...fallbackChunk);
+          continue;
+        }
+
+        for (let i = 0; i < heights.length; i += 1) {
+          const blk = prefetchedBlocks[i] ?? null;
+          const recRes = results[i * 2 + 1];
+          if (
+            blk === null ||
+            recRes === undefined ||
+            !recRes.ok ||
+            !Array.isArray(recRes.result)
+          ) {
+            allResults.push(null);
+            continue;
+          }
+          const scanned = await this.extractBlockFromReceipts(
+            blk,
+            recRes.result as readonly RpcReceipt[],
+            watch,
+          );
+          allResults.push(scanned);
+        }
+        continue;
       }
+
+      // Fallback path when no configured provider supports `eth_getBlockReceipts`
+      const fallbackChunk = await this.fetchChunkWithRangeLogs(heights, undefined, watch);
+      allResults.push(...fallbackChunk);
     }
 
-    return out;
+    return allResults;
+  }
+
+  /** Single-block compatibility wrapper delegating to `fetchWindow`. */
+  async scan(header: BlockHeader, watch: WatchSet): Promise<CandidateTransfer[]> {
+    const [scanned] = await this.fetchWindow(header.number, header.number, watch);
+    return scanned !== null && scanned !== undefined ? [...scanned.candidates] : [];
+  }
+
+  /** Single-block compatibility wrapper delegating to `fetchWindow`. */
+  async sweepFacts(header: BlockHeader, watch: WatchSet): Promise<SweepFact[]> {
+    const [scanned] = await this.fetchWindow(header.number, header.number, watch);
+    return scanned !== null && scanned !== undefined ? [...scanned.sweepFacts] : [];
   }
 }

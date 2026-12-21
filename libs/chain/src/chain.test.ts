@@ -139,4 +139,243 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
     const agreed = await pool.quorumBlockHash(498n, () => Promise.resolve('0xccc'));
     expect(agreed).toBe('0xccc');
   });
+
+  it('executes JSON-RPC batch calls in one HTTP round-trip, falls back when batch is rejected, and refuses writes', async () => {
+    let httpCalls = 0;
+    const batchPool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'batched',
+          url: 'https://batched.example.com',
+          capabilities: {
+            trace: false,
+            archive: false,
+            blockReceipts: true,
+            maxBatchSize: 8,
+            maxLogRange: 1000,
+            maxOrList: 100,
+          },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        httpCalls += 1;
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : '[]') as Array<{
+          id: number;
+          method: string;
+        }>;
+        // Return responses out-of-order to verify strict `id` mapping
+        const resp = body
+          .slice()
+          .reverse()
+          .map((req) =>
+            req.method === 'eth_getBlockReceipts'
+              ? { jsonrpc: '2.0', id: req.id, error: { code: -32601, message: 'method not found' } }
+              : { jsonrpc: '2.0', id: req.id, result: `ok:${req.method}` },
+          );
+        return Promise.resolve(new Response(JSON.stringify(resp), { status: 200 }));
+      },
+    });
+
+    await expect(
+      batchPool.jsonRpcBatch(
+        [
+          { method: 'eth_blockNumber', params: [] },
+          { method: 'eth_sendRawTransaction', params: ['0x00'] },
+        ],
+        { methodClass: 'block' },
+      ),
+    ).rejects.toBeInstanceOf(ReadOnlyProviderError);
+
+    const { results } = await batchPool.jsonRpcBatch<string>(
+      [
+        { method: 'eth_blockNumber', params: [] },
+        { method: 'eth_getBlockReceipts', params: ['0x1'] },
+      ],
+      { methodClass: 'block' },
+    );
+    expect(httpCalls).toBe(1);
+    expect(results[0]).toEqual({ ok: true, result: 'ok:eth_blockNumber' });
+    expect(results[1]).toEqual({
+      ok: false,
+      error: { code: -32601, message: 'method not found' },
+    });
+
+    // Provider rejecting HTTP batch (400) transparently falls back to individual calls and caches capability
+    let fallbackCalls = 0;
+    const noBatchPool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'nobatch',
+          url: 'https://nobatch.example.com',
+          capabilities: {
+            trace: false,
+            archive: false,
+            blockReceipts: true,
+            maxBatchSize: 8,
+            maxLogRange: 1000,
+            maxOrList: 100,
+          },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        fallbackCalls += 1;
+        const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as unknown;
+        if (Array.isArray(parsed)) {
+          return Promise.resolve(new Response('Batch not supported', { status: 400 }));
+        }
+        const single = parsed as { id: number; method: string };
+        return Promise.resolve(
+          new Response(JSON.stringify({ jsonrpc: '2.0', id: single.id, result: single.method }), {
+            status: 200,
+          }),
+        );
+      },
+    });
+
+    const fb1 = await noBatchPool.jsonRpcBatch<string>(
+      [
+        { method: 'eth_blockNumber', params: [] },
+        { method: 'eth_chainId', params: [] },
+      ],
+      { methodClass: 'block' },
+    );
+    expect(fb1.results).toEqual([
+      { ok: true, result: 'eth_blockNumber' },
+      { ok: true, result: 'eth_chainId' },
+    ]);
+    expect(fallbackCalls).toBe(3); // 1 rejected batch + 2 single calls
+    expect(noBatchPool.isCapabilitySupported('nobatch', 'batch')).toBe(false);
+
+    // Second call skips rejected batch immediately
+    await noBatchPool.jsonRpcBatch<string>([{ method: 'eth_blockNumber', params: [] }], {
+      methodClass: 'block',
+    });
+    expect(fallbackCalls).toBe(4);
+  });
+
+  it('fails over immediately and applies cooldown on HTTP 429 and in-batch -32011 rate limits, and paces batch call weight', async () => {
+    let now = 10_000;
+    let p1Hits = 0;
+    let p2Hits = 0;
+
+    const rlPool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      nowFn: () => now,
+      providers: [
+        {
+          name: 'p1-limited',
+          url: 'https://p1.example.com',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+        {
+          name: 'p2-backup',
+          url: 'https://p2.example.com',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+      fetchFn: (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : '[]') as Array<{ id: number }>;
+        if (url.includes('p1')) {
+          p1Hits += 1;
+          // Return HTTP 200 with an in-batch `-32011 request limit reached` item!
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                { jsonrpc: '2.0', id: 0, result: '0x1' },
+                { jsonrpc: '2.0', id: 1, error: { code: -32011, message: 'request limit reached' } },
+              ]),
+              { status: 200 },
+            ),
+          );
+        }
+        p2Hits += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(body.map((req) => ({ jsonrpc: '2.0', id: req.id, result: '0xok' }))),
+            { status: 200 },
+          ),
+        );
+      },
+    });
+
+    // Call 1: p1 returns in-batch -32011 -> pool puts p1 on cooldown & fails over to p2!
+    const r1 = await rlPool.jsonRpcBatch<string>(
+      [
+        { method: 'eth_getBlockByNumber', params: ['0x1', true] },
+        { method: 'eth_getBlockReceipts', params: ['0x1'] },
+      ],
+      { methodClass: 'block' },
+    );
+    expect(r1.providerName).toBe('p2-backup');
+    expect(p1Hits).toBe(1);
+    expect(p2Hits).toBe(1);
+
+    // Call 2 (500ms later, still within 1.5s cooldown): skips p1 completely!
+    now += 500;
+    const r2 = await rlPool.jsonRpcBatch<string>(
+      [
+        { method: 'eth_getBlockByNumber', params: ['0x2', true] },
+        { method: 'eth_getBlockReceipts', params: ['0x2'] },
+      ],
+      { methodClass: 'block' },
+    );
+    expect(r2.providerName).toBe('p2-backup');
+    expect(p1Hits).toBe(1);
+    expect(p2Hits).toBe(2);
+
+    // After cooldown expires (2s later): p1 is probed again
+    now += 2_000;
+    const r3 = await rlPool.jsonRpcBatch<string>(
+      [
+        { method: 'eth_getBlockByNumber', params: ['0x3', true] },
+        { method: 'eth_getBlockReceipts', params: ['0x3'] },
+      ],
+      { methodClass: 'block' },
+    );
+    expect(r3.providerName).toBe('p2-backup');
+    expect(p1Hits).toBe(2);
+    expect(p2Hits).toBe(3);
+
+    // Batch call weight pacing: 4-call batch at 40 rps spaces consecutive batches by ~100ms
+    const pacedPool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'paced',
+          url: 'https://paced.example.com',
+          capabilities: {
+            trace: false,
+            archive: false,
+            maxLogRange: 1000,
+            maxOrList: 100,
+            rateLimitRps: 40,
+          },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : '[]') as Array<{ id: number }>;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(body.map((req) => ({ jsonrpc: '2.0', id: req.id, result: '0x1' }))),
+            { status: 200 },
+          ),
+        );
+      },
+    });
+    const calls4 = Array.from({ length: 4 }, (_, idx) => ({
+      method: 'eth_getBlockByNumber',
+      params: [`0x${String(idx)}`, false],
+    }));
+    const t0 = Date.now();
+    await pacedPool.jsonRpcBatch<string>(calls4, { methodClass: 'block' });
+    await pacedPool.jsonRpcBatch<string>(calls4, { methodClass: 'block' });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(80);
+  });
 });

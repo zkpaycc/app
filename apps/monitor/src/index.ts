@@ -19,6 +19,7 @@ import { SuiMonitorAdapter } from './families/sui.js';
 import { WatchSetManager } from './store.js';
 import { AddressPollerWorker, BlockFollowerWorker } from './worker.js';
 
+export * from './bloom.js';
 export * from './families/adapter.js';
 export * from './families/evm.js';
 export * from './families/solana.js';
@@ -128,7 +129,11 @@ export async function startMonitorProcess(
             enableTraces: providers.some((p) => p.capabilities.trace),
           });
         } else if (net.family === 'solana') {
-          adapter = new SolanaMonitorAdapter({ network: caip2, pool });
+          adapter = new SolanaMonitorAdapter({
+            network: caip2,
+            pool,
+            registry: registry.client,
+          });
         } else if (net.family === 'sui') {
           adapter = new SuiMonitorAdapter({ network: caip2, pool, registry: registry.client });
         }
@@ -155,6 +160,7 @@ export async function startMonitorProcess(
         watch,
         registry: registry.client,
         holderId: instanceId,
+        finalHeadPollIntervalMs: 15_000,
         ...(overrides.pollIntervalMs !== undefined ? { pollIntervalMs: overrides.pollIntervalMs } : {}),
         ...(overrides.startBlockNumber !== undefined
           ? { startBlockNumber: overrides.startBlockNumber }

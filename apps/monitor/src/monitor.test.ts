@@ -1,4 +1,4 @@
-import { RegistryProvider } from '@app/chain';
+import { RegistryProvider, RpcProviderPool, type SuiCheckpointClient, type SuiNormalizedCheckpoint } from '@app/chain';
 import {
   PaymentEntity,
   SettlementEntity,
@@ -14,8 +14,10 @@ import {
   paymentRef,
 } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
+import { encodeAbiParameters, parseAbiItem, toEventSelector } from 'viem';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ScalableBloomFilter } from './bloom.js';
 import {
   buildEvmLogSource,
   buildEvmNativeTxSource,
@@ -28,6 +30,9 @@ import {
   type FamilyAdapter,
   type SweepFact,
 } from './families/adapter.js';
+import { EvmMonitorAdapter } from './families/evm.js';
+import { SolanaMonitorAdapter } from './families/solana.js';
+import { SuiMonitorAdapter, encodeSuiCoinCaip19 } from './families/sui.js';
 import { WatchSetManager } from './store.js';
 import { BlockFollowerWorker } from './worker.js';
 
@@ -109,7 +114,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
         delivery_attempts, deliveries, events, webhook_endpoints,
         order_payments, orders, settlements, transfers,
         prefund_requests, watched_deposits, sweep_jobs, sweep_transactions, payments,
-        monitor_blocks, monitor_address_cursors, monitor_cursors, monitor_leases
+        monitor_pending_sweep_facts, monitor_blocks, monitor_address_cursors, monitor_cursors, monitor_leases
       RESTART IDENTITY CASCADE
     `);
 
@@ -447,5 +452,931 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
 
     await worker1.stop();
     await worker2.stop();
+  });
+
+  it('scales WatchSet to 1,000,000+ addresses in <5 MB RAM with 0% false negatives and supports LRU eviction + incremental addByDigest', async () => {
+    // 1. 1,000,000-address ScalableBloomFilter scale & accuracy verification
+    const bloom = new ScalableBloomFilter(65_536);
+    const total = 1_000_000;
+    for (let i = 0; i < total; i += 1) {
+      bloom.add(`0x${i.toString(16).padStart(40, '0')}`);
+    }
+    expect(bloom.size).toBe(total);
+    // ~2-4 MB across geometric slices (orders of magnitude smaller than ~800 MB JS object maps)
+    expect(bloom.byteLength).toBeLessThan(5 * 1024 * 1024);
+
+    // Zero false negatives across 10,000 sampled inserted addresses
+    for (let i = 0; i < total; i += 100) {
+      expect(bloom.mightContain(`0x${i.toString(16).padStart(40, '0')}`)).toBe(true);
+    }
+
+    // False positive rate stays well under 0.5% across 20,000 non-inserted addresses
+    let falsePositives = 0;
+    for (let i = 0; i < 20_000; i += 1) {
+      if (bloom.mightContain(`0xff${i.toString(16).padStart(38, '0')}`)) {
+        falsePositives += 1;
+      }
+    }
+    expect(falsePositives / 20_000).toBeLessThan(0.005);
+
+    // 2. Bounded LRU eviction + indexed Postgres fallback + incremental `addByDigest`
+    const tinyWatch = new WatchSetManager({
+      dataSource,
+      family: 'eip155',
+      lruCapacity: 16,
+    });
+    await tinyWatch.reload();
+
+    // Insert 20 additional payments so LRU (16) evicts older entries
+    const insertedDeposits: string[] = [];
+    let lastDigestHex = '';
+    for (let i = 1; i <= 20; i += 1) {
+      const nonce = new Uint8Array(16);
+      nonce[0] = i;
+      nonce[1] = 0x99;
+      const idText = encodeId({
+        family: FAMILY_CODES.eip155,
+        scheme: 1,
+        networkRef: hexToBytes('0x2105'),
+        anchor: evmSchemeConstants().factoryBytes,
+        destination: hexToBytes(DEST_ADDR),
+        nonce,
+        terms: [{ tag: CORE_TERM_TAGS.asset, value: hexToBytes(BASE_USDC) }],
+      });
+      const decoded = decodeId(idText);
+      const dig = Buffer.from(computeDigest(decoded.payload));
+      const depAddr = `0x${(0xaa0000 + i).toString(16).padStart(40, '0')}`;
+      insertedDeposits.push(depAddr);
+      lastDigestHex = dig.toString('hex');
+
+      await dataSource.getRepository(PaymentEntity).save({
+        digest: dig,
+        idBytes: Buffer.from(decoded.payload),
+        format: 2,
+        family: 'eip155',
+        scheme: 1,
+        networkRef: Buffer.from(decoded.fields.networkRef),
+        network: 'eip155:8453',
+        anchor: Buffer.from(decoded.fields.anchor),
+        destination: Buffer.from(decoded.fields.destination),
+        destinationCaip10: `eip155:8453:${DEST_ADDR}`,
+        nonce: Buffer.from(decoded.fields.nonce),
+        terms: Buffer.alloc(0),
+        asset: `eip155:8453/erc20:${BASE_USDC}`,
+        amount: null,
+        quoteExpiry: null,
+        depositBytes: Buffer.from(hexToBytes(depAddr)),
+        depositAddress: depAddr,
+        ref: paymentRef(dig).replace(/-/g, ''),
+        kind: 'single',
+        livemode: true,
+        merchantId: null,
+        registeredVia: 'anonymous',
+      });
+      await dataSource.query(
+        `INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
+         VALUES ($1, 'eip155', 'eip155:8453', $2, 'deposit', $3, 'hot')`,
+        [dig, depAddr, `eip155:8453/erc20:${BASE_USDC}`],
+      );
+    }
+
+    // Incremental `addByDigest` adds the newest payment without a full-table reload
+    await tinyWatch.addByDigest(lastDigestHex);
+    const newestDep = insertedDeposits[insertedDeposits.length - 1];
+    expect(newestDep).toBeDefined();
+    expect(tinyWatch.mayContain(newestDep ?? '')).toBe(true);
+
+    // Reload all 21 payments into Bloom (with LRU=16) and prove evicted first deposit still resolves via PG index
+    await tinyWatch.reload();
+    const evictedDep = insertedDeposits[0];
+    expect(evictedDep).toBeDefined();
+    expect(tinyWatch.mayContain(evictedDep ?? '')).toBe(true);
+    const resolved = await tinyWatch.resolve(evictedDep ?? '');
+    expect(resolved?.deposit.toLowerCase()).toBe(evictedDep?.toLowerCase());
+    expect(await tinyWatch.resolve('0x000000000000000000000000000000000000dead')).toBeUndefined();
+  });
+
+  it('distinguishes provider outage (never skips!) from poison-pill block (gives up after bounded retries and moves on)', async () => {
+    const adapter = new ScriptedChainAdapter('eip155:10');
+    const mkHash = (label: string): string =>
+      `0x${Buffer.from(label).toString('hex').padEnd(64, '0').slice(0, 64)}`;
+
+    adapter.blocks.set(1n, {
+      header: { number: 1n, hash: mkHash('op1'), parentHash: mkHash('op0'), time: new Date('2026-12-20T00:00:01Z') },
+      transfers: [],
+      sweepFacts: [],
+    });
+    // Outage simulation: BOTH blocks 2 and 3 are unreadable for 4 ticks (`maxBlockRetries: 3`)
+    adapter.blocks.set(2n, null);
+    adapter.blocks.set(3n, null);
+    adapter.tipHeight = 4n;
+    adapter.finalHeight = 1n;
+
+    const worker = new BlockFollowerWorker({
+      adapter,
+      dataSource,
+      watch,
+      registry: registry.client,
+      holderId: 'mon-poison',
+      maxBlockRetries: 3,
+      startBlockNumber: 1n,
+    });
+
+    await worker.stepOnce(); // ingests block 1, fails on 2 (attempt 1)
+    await worker.stepOnce(); // fails on 2 (attempt 2)
+    await worker.stepOnce(); // fails on 2 (attempt 3 -> probes 3 -> 3 ALSO null -> OUTAGE! MUST NOT SKIP!)
+    await worker.stepOnce(); // still outage -> MUST NOT SKIP!
+
+    expect(worker.metrics.blocksIngested).toBe(1);
+    expect(worker.metrics.blocksFailed).toBe(0);
+
+    // Outage ends: blocks 2 & 3 recover, while block 4 is a true poison pill and block 5 IS healthy!
+    adapter.blocks.set(2n, {
+      header: { number: 2n, hash: mkHash('op2'), parentHash: mkHash('op1'), time: new Date('2026-12-20T00:00:02Z') },
+      transfers: [],
+      sweepFacts: [],
+    });
+    adapter.blocks.set(3n, {
+      header: { number: 3n, hash: mkHash('op3'), parentHash: mkHash('op2'), time: new Date('2026-12-20T00:00:03Z') },
+      transfers: [],
+      sweepFacts: [],
+    });
+    adapter.blocks.set(4n, null); // true poison pill
+    adapter.blocks.set(5n, {
+      header: { number: 5n, hash: mkHash('op5'), parentHash: mkHash('op4'), time: new Date('2026-12-20T00:00:05Z') },
+      transfers: [],
+      sweepFacts: [],
+    });
+    adapter.tipHeight = 5n;
+
+    await worker.stepOnce(); // ingests 2 & 3 cleanly, fails on 4 (attempt 1)
+    expect(worker.metrics.blocksIngested).toBe(3);
+    expect(worker.metrics.blocksFailed).toBe(0);
+
+    await worker.stepOnce(); // fails on 4 (attempt 2)
+    expect(worker.metrics.blocksFailed).toBe(0);
+
+    await worker.stepOnce(); // fails on 4 (attempt 3 -> probes 5 -> 5 succeeds! Marks 4 failed and ingests 5!)
+    expect(worker.metrics.blocksFailed).toBe(1);
+    expect(worker.metrics.blocksIngested).toBe(4); // blocks 1, 2, 3, 5
+
+    const failedRows: Array<{ block_number: string; status: string; error_message: string | null }> =
+      await dataSource.query(
+        `SELECT block_number::text AS block_number, status, error_message FROM monitor_blocks WHERE network = 'eip155:10' AND status = 'failed'`,
+      );
+    expect(failedRows).toHaveLength(1);
+    expect(failedRows[0]?.block_number).toBe('4');
+    expect(failedRows[0]?.error_message).toBe('null_block_response');
+
+    await worker.stop();
+  });
+
+  it('EvmMonitorAdapter batches [getBlock, getBlockReceipts] in 1 HTTP call, extracts native+ERC20+unknown+Swept with 0 eth_getLogs & 0 finality RPCs, and auto-falls back on -32601', async () => {
+    const ERC20_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    const SWEPT_ABI = parseAbiItem(
+      'event Swept(address indexed asset, address indexed destination, uint256 amount, uint256 fee, bool feeToTreasury)',
+    );
+    const SWEPT_TOPIC = toEventSelector(SWEPT_ABI).toLowerCase();
+    const paddedDeposit = `0x000000000000000000000000${DEPOSIT_ADDR.slice(2).toLowerCase()}`;
+    const paddedSender = `0x000000000000000000000000${'12'.repeat(20)}`;
+    const paddedDest = `0x000000000000000000000000${DEST_ADDR.slice(2).toLowerCase()}`;
+    const paddedUsdc = `0x000000000000000000000000${BASE_USDC.slice(2).toLowerCase()}`;
+
+    const blkHash100 = `0x${'10'.repeat(32)}`;
+    const blkHash101 = `0x${'11'.repeat(32)}`;
+    const txNative = `0x${'21'.repeat(32)}`;
+    const txUsdc = `0x${'22'.repeat(32)}`;
+    const txSweep = `0x${'23'.repeat(32)}`;
+
+    const sweptData = encodeAbiParameters(
+      [{ type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }],
+      [99_500_000n, 500_000n, true],
+    );
+
+    let httpPosts = 0;
+    const calledMethods: string[] = [];
+
+    const pool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'mock-base',
+          url: 'https://mock-base.example.com',
+          capabilities: {
+            trace: false,
+            archive: false,
+            blockReceipts: true,
+            maxBatchSize: 16,
+            maxLogRange: 1000,
+            maxOrList: 100,
+          },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        httpPosts += 1;
+        const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '[]') as
+          | Array<{ id: number; method: string; params: unknown[] }>
+          | { id: number; method: string; params: unknown[] };
+        const reqs = Array.isArray(parsed) ? parsed : [parsed];
+        const handleOne = (req: { id: number; method: string; params: unknown[] }) => {
+          calledMethods.push(req.method);
+          if (req.method === 'eth_getBlockByNumber') {
+            const tag = String(req.params[0]);
+            if (tag === '0x64') {
+              return {
+                jsonrpc: '2.0',
+                id: req.id,
+                result: {
+                  number: '0x64',
+                  hash: blkHash100,
+                  parentHash: `0x${'09'.repeat(32)}`,
+                  timestamp: '0x69460000',
+                  transactions: [
+                    { hash: txNative, from: `0x${'12'.repeat(20)}`, to: DEPOSIT_ADDR, value: '0xde0b6b3a7640000' },
+                    { hash: txUsdc, from: `0x${'12'.repeat(20)}`, to: BASE_USDC, value: '0x0' },
+                  ],
+                },
+              };
+            }
+            return {
+              jsonrpc: '2.0',
+              id: req.id,
+              result: {
+                number: '0x65',
+                hash: blkHash101,
+                parentHash: blkHash100,
+                timestamp: '0x69460002',
+                transactions: [{ hash: txSweep, from: `0x${'44'.repeat(20)}`, to: DEPOSIT_ADDR, value: '0x0' }],
+              },
+            };
+          }
+          if (req.method === 'eth_getBlockReceipts') {
+            const tag = String(req.params[0]);
+            if (tag === '0x64') {
+              return {
+                jsonrpc: '2.0',
+                id: req.id,
+                result: [
+                  { transactionHash: txNative, blockHash: blkHash100, status: '0x1', from: `0x${'12'.repeat(20)}`, logs: [] },
+                  {
+                    transactionHash: txUsdc,
+                    blockHash: blkHash100,
+                    status: '0x1',
+                    from: `0x${'12'.repeat(20)}`,
+                    logs: [
+                      {
+                        address: BASE_USDC,
+                        topics: [ERC20_TOPIC, paddedSender, paddedDeposit],
+                        data: '0x0000000000000000000000000000000000000000000000000000000005f5e100',
+                        transactionHash: txUsdc,
+                        logIndex: '0x0',
+                        blockHash: blkHash100,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }
+            return {
+              jsonrpc: '2.0',
+              id: req.id,
+              result: [
+                {
+                  transactionHash: txSweep,
+                  blockHash: blkHash101,
+                  status: '0x1',
+                  from: `0x${'44'.repeat(20)}`,
+                  logs: [
+                    {
+                      address: DEPOSIT_ADDR,
+                      topics: [SWEPT_TOPIC, paddedUsdc, paddedDest],
+                      data: sweptData,
+                      transactionHash: txSweep,
+                      logIndex: '0x0',
+                      blockHash: blkHash101,
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+          return { jsonrpc: '2.0', id: req.id, result: [] };
+        };
+
+        const firstReq = reqs[0];
+        const out = Array.isArray(parsed)
+          ? reqs.map(handleOne)
+          : firstReq !== undefined
+            ? handleOne(firstReq)
+            : {};
+        return Promise.resolve(new Response(JSON.stringify(out), { status: 200 }));
+      },
+    });
+
+    const evm = new EvmMonitorAdapter({
+      network: 'eip155:8453',
+      pool,
+      registry: registry.client,
+      batchBlocks: 4,
+    });
+
+    const frames = await evm.fetchWindow(100n, 101n, watch);
+    expect(httpPosts).toBe(1); // 2 blocks + 2 receipt sets in ONE single HTTP batch POST!
+    expect(calledMethods).not.toContain('eth_getLogs');
+    expect(calledMethods).not.toContain('eth_getTransactionReceipt');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]?.candidates).toHaveLength(2); // 1 native ETH + 1 USDC Transfer
+    expect(frames[1]?.sweepFacts).toHaveLength(1);
+    expect(frames[1]?.sweepFacts[0]?.merchantAmount).toBe(99_500_000n);
+
+    // Automatic -32601 fallback when provider does not whitelist `eth_getBlockReceipts` (e.g. AVAX/OP public)
+    const fallbackPool = new RpcProviderPool({
+      network: 'eip155:8453',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'no-receipts',
+          url: 'https://no-receipts.example.com',
+          capabilities: {
+            trace: false,
+            archive: false,
+            blockReceipts: true,
+            maxBatchSize: 16,
+            maxLogRange: 1000,
+            maxOrList: 100,
+          },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '[]') as
+          | Array<{ id: number; method: string; params: unknown[] }>
+          | { id: number; method: string; params: unknown[] };
+        const reqs = Array.isArray(parsed) ? parsed : [parsed];
+        const handleOne = (req: { id: number; method: string; params: unknown[] }) => {
+          if (req.method === 'eth_getBlockReceipts') {
+            return { jsonrpc: '2.0', id: req.id, error: { code: -32601, message: 'method not found' } };
+          }
+          if (req.method === 'eth_getBlockByNumber') {
+            return {
+              jsonrpc: '2.0',
+              id: req.id,
+              result: {
+                number: '0x64',
+                hash: blkHash100,
+                parentHash: `0x${'09'.repeat(32)}`,
+                timestamp: '0x69460000',
+                transactions: [],
+              },
+            };
+          }
+          if (req.method === 'eth_getLogs') {
+            const filter = req.params[0] as { address?: string[] };
+            if (filter.address !== undefined) {
+              return {
+                jsonrpc: '2.0',
+                id: req.id,
+                result: [
+                  {
+                    address: BASE_USDC,
+                    topics: [ERC20_TOPIC, paddedSender, paddedDeposit],
+                    data: '0x0000000000000000000000000000000000000000000000000000000005f5e100',
+                    transactionHash: txUsdc,
+                    logIndex: '0x0',
+                    blockHash: blkHash100,
+                  },
+                ],
+              };
+            }
+            return { jsonrpc: '2.0', id: req.id, result: [] };
+          }
+          if (req.method === 'eth_getTransactionReceipt') {
+            return {
+              jsonrpc: '2.0',
+              id: req.id,
+              result: { transactionHash: txUsdc, status: '0x1', logs: [{ logIndex: '0x0' }] },
+            };
+          }
+          return { jsonrpc: '2.0', id: req.id, result: null };
+        };
+        const firstReq = reqs[0];
+        const out = Array.isArray(parsed)
+          ? reqs.map(handleOne)
+          : firstReq !== undefined
+            ? handleOne(firstReq)
+            : {};
+        return Promise.resolve(new Response(JSON.stringify(out), { status: 200 }));
+      },
+    });
+
+    const fallbackEvm = new EvmMonitorAdapter({
+      network: 'eip155:8453',
+      pool: fallbackPool,
+      registry: registry.client,
+    });
+    const fbFrames = await fallbackEvm.fetchWindow(100n, 100n, watch);
+    expect(fallbackPool.isCapabilitySupported('no-receipts', 'blockReceipts')).toBe(false);
+    expect(fbFrames[0]?.candidates).toHaveLength(1);
+    expect(fbFrames[0]?.candidates[0]?.amount).toBe(100_000_000n);
+  });
+
+  it('SuiMonitorAdapter uses 1 gRPC call per checkpoint (0 extra finalHead calls) and Solana skips finalized calls when confirmed is empty + batches getMultipleAccounts', async () => {
+    // 1. Sui gRPC single-call checkpoint & 0-call finalHead verification
+    const suiDeposit = `0x${'77'.repeat(32)}`;
+    const suiWatch = {
+      mayContain: (a: string) => a.toLowerCase() === suiDeposit.toLowerCase(),
+      lookup: () => undefined,
+      resolve: (a: string) =>
+        Promise.resolve(
+          a.toLowerCase() === suiDeposit.toLowerCase()
+            ? {
+                digest: Buffer.alloc(32, 7),
+                family: 'sui',
+                network: 'sui:mainnet',
+                deposit: suiDeposit,
+                depositBytes: Buffer.alloc(32, 0x77),
+                asset: 'sui:mainnet/slip44:784',
+                accounts: [],
+                tier: 'hot' as const,
+                registeredAt: new Date(),
+              }
+            : undefined,
+        ),
+      isEmpty: () => false,
+      all: () => [],
+      hot: () => [],
+      byTier: () => [],
+    };
+
+    let suiCalls = 0;
+    const fakeSuiClient: SuiCheckpointClient = {
+      getLatestCheckpointHeight(): Promise<bigint> {
+        suiCalls += 1;
+        return Promise.resolve(500n);
+      },
+      getCheckpoint(seq: bigint): Promise<SuiNormalizedCheckpoint | null> {
+        suiCalls += 1;
+        return Promise.resolve({
+          sequenceNumber: seq,
+          digest: `cp-${seq.toString(10)}`,
+          previousDigest: `cp-${(seq - 1n).toString(10)}`,
+          time: new Date('2026-12-20T00:00:00Z'),
+          transactions: [
+            {
+              digest: `tx-${seq.toString(10)}`,
+              sender: `0x${'11'.repeat(32)}`,
+              succeeded: true,
+              balanceChanges: [
+                { address: suiDeposit, coinType: '0x2::sui::SUI', amount: '2500000000' },
+              ],
+              events: [],
+            },
+          ],
+        });
+      },
+    };
+
+    const dummyPool = new RpcProviderPool({
+      network: 'sui:mainnet',
+      providers: [
+        {
+          name: 'sui',
+          url: 'https://fullnode.mainnet.sui.io:443',
+          capabilities: {
+            trace: false,
+            archive: false,
+            blockReceipts: true,
+            maxBatchSize: 16,
+            maxLogRange: 1000,
+            maxOrList: 100,
+          },
+        },
+      ],
+    });
+    const suiAdapter = new SuiMonitorAdapter({
+      network: 'sui:mainnet',
+      pool: dummyPool,
+      registry: registry.client,
+      grpcClient: fakeSuiClient,
+    });
+
+    const tip = await suiAdapter.tip();
+    expect(suiCalls).toBe(1);
+    const fin = await suiAdapter.finalHead(tip);
+    expect(fin.number).toBe(500n);
+    expect(suiCalls).toBe(1); // 0 extra RPC calls for finalHead!
+
+    const cpFrames = await suiAdapter.fetchWindow(500n, 500n, suiWatch);
+    expect(suiCalls).toBe(2); // ONLY 1 call for the whole checkpoint (vs 6-9 in old JSON-RPC)!
+    expect(cpFrames[0]?.candidates).toHaveLength(1);
+    expect(cpFrames[0]?.candidates[0]?.amount).toBe(2_500_000_000n);
+
+    // 2. Solana confirmed-gated poll + batched `getMultipleAccounts` balance decoding
+    const solCalls: Array<{ method: string; commitment?: string }> = [];
+    const splBuf = Buffer.alloc(165);
+    splBuf.writeBigUInt64LE(42_000_000n, 64);
+
+    const solPool = new RpcProviderPool({
+      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'sol',
+          url: 'https://sol.example.com',
+          capabilities: {
+            trace: false,
+            archive: false,
+            blockReceipts: true,
+            maxBatchSize: 16,
+            maxLogRange: 1000,
+            maxOrList: 100,
+          },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        const req = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+          method: string;
+          params: unknown[];
+        };
+        const cfg = req.params[1] as { commitment?: string } | undefined;
+        solCalls.push({ method: req.method, ...(cfg?.commitment !== undefined ? { commitment: cfg.commitment } : {}) });
+        if (req.method === 'getSignaturesForAddress') {
+          return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: [] }), { status: 200 }));
+        }
+        if (req.method === 'getMultipleAccounts') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                result: {
+                  value: [
+                    { lamports: 1_500_000_000, owner: '11111111111111111111111111111111', data: ['', 'base64'] },
+                    {
+                      lamports: 2_039_280,
+                      owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+                      data: [splBuf.toString('base64'), 'base64'],
+                    },
+                  ],
+                },
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }));
+      },
+    });
+
+    const solAdapter = new SolanaMonitorAdapter({
+      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      pool: solPool,
+      registry: registry.client,
+    });
+
+    // When `confirmed` returns empty & no pending unfinalized txs -> MUST skip `finalized` call!
+    await solAdapter.poll('11111111111111111111111111111111', undefined, suiWatch);
+    expect(solCalls).toEqual([{ method: 'getSignaturesForAddress', commitment: 'confirmed' }]);
+
+    // Batched `getMultipleAccounts` decodes native lamports AND SPL byte-offset-64 amount in 1 RPC call!
+    const balances = await solAdapter.checkAccountBalances(['pda1', 'ata1']);
+    expect(balances.get('pda1')).toBe(1_500_000_000n);
+    expect(balances.get('ata1')).toBe(42_000_000n);
+    expect(solCalls.filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(1);
+
+    // 3. Sui exact native coin canonicalization (prevents spoofed `0xevil::sui::SUI`!)
+    expect(encodeSuiCoinCaip19('sui:mainnet', '0x2::sui::SUI')).toBe('sui:mainnet/slip44:784');
+    expect(
+      encodeSuiCoinCaip19(
+        'sui:mainnet',
+        '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI',
+      ),
+    ).toBe('sui:mainnet/slip44:784');
+    expect(encodeSuiCoinCaip19('sui:mainnet', '0xdead::sui::SUI')).toBe(
+      'sui:mainnet/coin:0x000000000000000000000000000000000000000000000000000000000000dead%3A%3Asui%3A%3ASUI',
+    );
+
+    // 4. Solana `getTransaction -> null` lag guard: NEVER advances `newestFinalizedSignature` past an unindexed tx!
+    let sig2Available = false;
+    const lagPool = new RpcProviderPool({
+      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'laggy-sol',
+          url: 'https://laggy-sol.example.com',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        const req = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+          method: string;
+          params: unknown[];
+        };
+        if (req.method === 'getSignaturesForAddress') {
+          // Newest-first order from Solana RPC: [sig2, sig1] -> chronological [sig1, sig2]
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                result: [
+                  { signature: 'sig2', slot: 101, err: null },
+                  { signature: 'sig1', slot: 100, err: null },
+                ],
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (req.method === 'getTransaction') {
+          const sig = String(req.params[0]);
+          if (sig === 'sig2' && !sig2Available) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                result: {
+                  slot: sig === 'sig1' ? 100 : 101,
+                  transaction: { message: { accountKeys: ['11111111111111111111111111111111'] } },
+                  meta: { err: null, preBalances: [0], postBalances: [0], logMessages: [] },
+                },
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }));
+      },
+    });
+    const lagSol = new SolanaMonitorAdapter({
+      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      pool: lagPool,
+      registry: registry.client,
+    });
+    const batch1 = await lagSol.poll('11111111111111111111111111111111', undefined, suiWatch);
+    // MUST stop at `sig1` and NOT skip `sig2` while `getTransaction('sig2')` is null!
+    expect(batch1.newestFinalizedSignature).toBe('sig1');
+
+    sig2Available = true;
+    const batch2 = await lagSol.poll('11111111111111111111111111111111', 'sig1', suiWatch);
+    expect(batch2.newestFinalizedSignature).toBe('sig2');
+  });
+
+  it('Solana O(1) block_follower scans getBlocks/getBlock(accounts) with owner-based unknown SPL detection, cryptographic skipped-slot fast path, and WatchSet negative LRU caching', async () => {
+    const solDeposit = 'So1DepositPda111111111111111111111111111111';
+    const customAta = 'CustomUnknownTokenAta1111111111111111111111';
+    const customMint = 'CustomMint111111111111111111111111111111111';
+    const solNet = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+    const solRegNet = registry.client.getNetwork(solNet);
+    const solNetRefHex = (solRegNet?.networkRef ?? '0x01').replace(/^0x/i, '');
+    const solIdText = encodeId({
+      family: FAMILY_CODES.solana,
+      scheme: 1,
+      networkRef: Uint8Array.from(Buffer.from(solNetRefHex, 'hex')),
+      anchor: new Uint8Array(32).fill(0x11),
+      destination: new Uint8Array(32).fill(0x22),
+      nonce: new Uint8Array(16).fill(0x99),
+      terms: [],
+    });
+    const solDecoded = decodeId(solIdText);
+    const solDigest = Buffer.from(computeDigest(solDecoded.payload));
+
+    const solWatch = {
+      mayContain: (a: string) => a === solDeposit,
+      lookup: (a: string) =>
+        a === solDeposit
+          ? {
+              digest: solDigest,
+              family: 'solana',
+              network: solNet,
+              deposit: solDeposit,
+              depositBytes: Buffer.alloc(32, 0x99),
+              asset: `${solNet}/slip44:501`,
+              accounts: [],
+              tier: 'hot' as const,
+              registeredAt: new Date(),
+            }
+          : undefined,
+      resolve: (a: string) =>
+        Promise.resolve(
+          a === solDeposit
+            ? {
+                digest: solDigest,
+                family: 'solana',
+                network: solNet,
+                deposit: solDeposit,
+                depositBytes: Buffer.alloc(32, 0x99),
+                asset: `${solNet}/slip44:501`,
+                accounts: [],
+                tier: 'hot' as const,
+                registeredAt: new Date(),
+              }
+            : undefined,
+        ),
+      isEmpty: () => false,
+      all: () => [],
+      hot: () => [],
+      byTier: () => [],
+    };
+
+    const calledMethods: string[] = [];
+    const blockPool = new RpcProviderPool({
+      network: solNet,
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'sol-blocks',
+          url: 'https://sol-blocks.example.com',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+      fetchFn: (_input, init) => {
+        const req = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+          method: string;
+          params: unknown[];
+        };
+        calledMethods.push(req.method);
+        if (req.method === 'getSlot') {
+          return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 102 }), { status: 200 }));
+        }
+        if (req.method === 'getBlocks') {
+          // Slot 101 was legitimately skipped by consensus!
+          return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: [100, 102] }), { status: 200 }));
+        }
+        if (req.method === 'getBlock') {
+          const slot = Number(req.params[0]);
+          if (slot === 100) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 1,
+                  result: {
+                    blockhash: 'HashSlot100',
+                    previousBlockhash: 'HashSlot99',
+                    blockTime: 1_766_200_000,
+                    transactions: [
+                      {
+                        transaction: {
+                          signatures: ['sigNativeAndCustomSpl'],
+                          accountKeys: [
+                            { pubkey: 'Payer11111111111111111111111111111111111111' },
+                            { pubkey: solDeposit },
+                            { pubkey: customAta },
+                          ],
+                        },
+                        meta: {
+                          err: null,
+                          preBalances: [5_000_000, 0, 0],
+                          postBalances: [3_000_000, 1_995_000, 0],
+                          preTokenBalances: [],
+                          postTokenBalances: [
+                            {
+                              accountIndex: 2,
+                              mint: customMint,
+                              owner: solDeposit, // Unknown custom SPL token matched purely via PDA owner!
+                              uiTokenAmount: { amount: '75000000' },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                }),
+                { status: 200 },
+              ),
+            );
+          }
+          if (slot === 102) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 1,
+                  result: {
+                    blockhash: 'HashSlot102',
+                    previousBlockhash: 'HashSlot100', // Directly chains across skipped slot 101!
+                    blockTime: 1_766_200_001,
+                    transactions: [],
+                  },
+                }),
+                { status: 200 },
+              ),
+            );
+          }
+        }
+        return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }));
+      },
+    });
+
+    const solAdapter = new SolanaMonitorAdapter({
+      network: solNet,
+      pool: blockPool,
+      registry: registry.client,
+    });
+
+    expect(solAdapter.mode).toBe('block_follower');
+    expect(solAdapter.sparseBlockHeights).toBe(true);
+
+    // 1. O(1) fetchWindow skips slot 101 and extracts BOTH native SOL + unknown custom SPL token via `owner` with 0 getTransaction calls!
+    const frames = await solAdapter.fetchWindow(100n, 102n, solWatch);
+    expect(frames).toHaveLength(2);
+    expect(frames[0]?.header.number).toBe(100n);
+    expect(frames[0]?.candidates).toHaveLength(2);
+    expect(frames[0]?.candidates[0]?.asset).toBe(`${solNet}/slip44:501`);
+    expect(frames[0]?.candidates[0]?.amount).toBe(1_995_000n);
+    expect(frames[0]?.candidates[1]?.asset).toBe(`${solNet}/token:${customMint}`);
+    expect(frames[0]?.candidates[1]?.amount).toBe(75_000_000n);
+    expect(frames[1]?.header.number).toBe(102n);
+    expect(frames[1]?.header.parentHash).toBe('HashSlot100');
+    expect(calledMethods).not.toContain('getTransaction');
+
+    // 2. Cryptographic skipped-slot fast path in BlockFollowerWorker.ingestStreamedFrame:
+    //    slot 100 -> slot 102 (parentHash = HashSlot100) ingests directly with ZERO gap-backfill HTTP calls!
+    await dataSource.getRepository(PaymentEntity).save({
+      digest: solDigest,
+      idBytes: Buffer.from(solDecoded.payload),
+      format: 2,
+      family: 'solana',
+      scheme: 1,
+      networkRef: Buffer.from(solDecoded.fields.networkRef),
+      network: solNet,
+      anchor: Buffer.from(solDecoded.fields.anchor),
+      destination: Buffer.from(solDecoded.fields.destination),
+      destinationCaip10: `${solNet}:${solDeposit}`,
+      nonce: Buffer.from(solDecoded.fields.nonce),
+      terms: Buffer.alloc(0),
+      asset: `${solNet}/slip44:501`,
+      amount: null,
+      quoteExpiry: null,
+      depositBytes: Buffer.alloc(32, 0x99),
+      depositAddress: solDeposit,
+      ref: paymentRef(solDigest).replace(/-/g, ''),
+      kind: 'single',
+      livemode: true,
+      merchantId: null,
+      registeredVia: 'anonymous',
+    });
+
+    const solWorker = new BlockFollowerWorker({
+      adapter: solAdapter,
+      dataSource,
+      watch: solWatch,
+      registry: registry.client,
+      holderId: 'sol-sparse-test',
+      startBlockNumber: 100n,
+      finalHeadPollIntervalMs: 15_000,
+      useLiveStream: false,
+    });
+    const blockCallsBeforeStream = calledMethods.filter((m) => m === 'getBlocks' || m === 'getBlock').length;
+    const f0 = frames[0];
+    const f1 = frames[1];
+    expect(f0).not.toBeNull();
+    expect(f1).not.toBeNull();
+    if (f0 !== null && f0 !== undefined) await solWorker.ingestStreamedFrame(f0);
+    if (f1 !== null && f1 !== undefined) await solWorker.ingestStreamedFrame(f1);
+    expect(calledMethods.filter((m) => m === 'getBlocks' || m === 'getBlock').length).toBe(
+      blockCallsBeforeStream,
+    ); // ZERO HTTP gap-backfill calls for skipped slot 101!
+    expect(solWorker.metrics.blocksIngested).toBe(2);
+    const solTransferRows: Array<{ asset: string; amount: string; status: string }> =
+      await dataSource.query(
+        `SELECT asset, amount::text AS amount, status FROM transfers WHERE network = $1 ORDER BY asset ASC`,
+        [solNet],
+      );
+    expect(solTransferRows).toHaveLength(2);
+    expect(solTransferRows.every((r) => r.status === 'confirmed')).toBe(true);
+    await solWorker.stop();
+
+    // 3. WatchSetManager negative LRU cache prevents repeat DB queries on Bloom false positives!
+    const negWatch = new WatchSetManager({ dataSource, family: 'solana', networkFilter: solNet });
+    await negWatch.reload();
+    // Force a synthetic Bloom collision for an address that does NOT exist in Postgres
+    const fpAddr = 'HotRaydiumPool11111111111111111111111111111';
+    (negWatch as unknown as { bloom: { add(k: string): void } }).bloom.add(fpAddr);
+    let dbQueries = 0;
+    const origQuery = dataSource.query.bind(dataSource);
+    const spyQuery = (sql: string, params?: unknown[]) => {
+      dbQueries += 1;
+      return origQuery(sql, params);
+    };
+    (dataSource as unknown as { query: typeof spyQuery }).query = spyQuery;
+    try {
+      expect(await negWatch.resolve(fpAddr)).toBeUndefined();
+      expect(dbQueries).toBe(1);
+      // Next 50 calls for the same hot Bloom-colliding address MUST hit negative LRU (0 extra DB queries!)
+      for (let i = 0; i < 50; i += 1) {
+        expect(await negWatch.resolve(fpAddr)).toBeUndefined();
+      }
+      expect(dbQueries).toBe(1);
+    } finally {
+      (dataSource as unknown as { query: typeof origQuery }).query = origQuery;
+    }
   });
 });
