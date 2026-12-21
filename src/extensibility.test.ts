@@ -17,7 +17,6 @@ import {
 } from '@app/chain';
 import {
   PaymentEntity,
-  SettlementEntity,
   TransferEntity,
   createAppDataSource,
 } from '@app/db';
@@ -189,14 +188,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
   async function truncateAll(): Promise<void> {
     await dataSource.query(`
       TRUNCATE TABLE
-        delivery_attempts, deliveries, events, webhook_endpoints,
-        order_payments, orders, settlements, transfers,
-        prefund_requests, watched_deposits, sweep_jobs, sweep_transactions, payments,
-        destination_changes, destinations, api_keys, merchant_wallets,
-        merchant_settings, action_signatures, merchants,
-        idempotency_keys, asset_policies, process_heartbeats,
-        monitor_pending_sweep_facts, monitor_blocks, monitor_address_cursors, monitor_cursors,
-        monitor_leases, sweeper_leases
+        webhook_deliveries, events, webhook_endpoints,
+        operator_txs, transfers, payments, orders,
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
+        monitor_cursors
       RESTART IDENTITY CASCADE
     `);
     await redis.flushdb();
@@ -316,6 +311,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       const suiExec = createSweepExecutor('sui', {
         network: 'sui:customnet',
         dataSource,
+        redis,
         pool: suiPool,
         providers: suiPool.providers,
         registry: registry.client,
@@ -325,6 +321,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       const solExec = createSweepExecutor('solana', {
         network: 'solana:CustomCluster1111111111111111111',
         dataSource,
+        redis,
         pool: solPool,
         providers: solPool.providers,
         registry: registry.client,
@@ -490,6 +487,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const monitorWorker = new BlockFollowerWorker({
           adapter: monitorAdapter as FamilyAdapter,
           dataSource,
+          redis,
           watch,
           registry: registry.client,
           holderId: 'ext-mon-777777',
@@ -515,6 +513,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const executor = createSweepExecutor('eip155', {
           network: customCaip2,
           dataSource,
+          redis,
           pool,
           providers,
           registry: registry.client,
@@ -528,6 +527,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const sweeperWorker = new SweeperNetworkWorker({
           network: customCaip2,
           dataSource,
+          redis,
           pool,
           registry: registry.client,
           signingService: signing,
@@ -537,18 +537,18 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const sweepRes = await sweeperWorker.runPassOnce();
         expect(sweepRes.swept).toBe(1);
 
-        // Mine one confirmation block and verify settlement recorded on chain 777777
+        // Mine one confirmation block and verify settlement recorded in unified `transfers` on chain 777777
         await anvilRpc<string>(anvilUrl, 'evm_mine');
         await monitorWorker.stepOnce();
 
         const destAfter = BigInt(await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']));
         expect(destAfter - destBefore).toBe(995_000_000_000_000_000n);
 
-        const settlements = await dataSource.getRepository(SettlementEntity).find({
-          where: { network: customCaip2 },
+        const settlements = await dataSource.getRepository(TransferEntity).find({
+          where: { network: customCaip2, direction: 'sweep', status: 'confirmed' },
         });
         expect(settlements.length).toBe(1);
-        expect(settlements[0]?.merchantAmount).toBe('995000000000000000');
+        expect(settlements[0]?.amount).toBe('995000000000000000');
 
         const settledPay = await dataSource
           .getRepository(PaymentEntity)
@@ -652,13 +652,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       canonicalAccountAddress: (input) => formatMockAddr(parseMockAddr(input)),
       formatAccountDisplay: (stored) => stored.toUpperCase().replace(/^MC1/, 'mc1'),
       formatRawBytes: (raw) => formatMockAddr(raw),
-      extraWatchedAccounts: ({ digestBytes }) => [
-        {
-          address: `mc1${digestBytes.subarray(0, 20).toString('hex')}`,
-          kind: 'reference',
-          asset: null,
-        },
-      ],
       prefundReason: () => 'mock_gas_topup',
       checkDestinationWarnings: () =>
         Promise.resolve([{ code: 'mock_new_account', message: 'Mockchain fresh destination notice.' }]),
@@ -928,12 +921,11 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         expect(payBody.asset).toBe(MOCK_ASSET);
         expect(payBody.warnings[0]?.code).toBe('mock_new_account');
 
-        // Verify extra watched account hook fired
-        const watchedRows: Array<{ kind: string }> = await dataSource.query(
-          `SELECT kind FROM watched_deposits WHERE family = $1 ORDER BY kind ASC`,
-          [MOCK_FAMILY],
-        );
-        expect(watchedRows.map((r) => r.kind)).toEqual(['deposit', 'reference']);
+        // Verify `payments.watch_address` was populated directly (zero separate watch table)
+        const storedMockPay = await dataSource
+          .getRepository(PaymentEntity)
+          .findOneByOrFail({ digest: Buffer.from(payBody.digest, 'hex') });
+        expect(storedMockPay.watchAddress).toBe(payBody.deposit_address.toLowerCase());
 
         // D. Run generic Monitor BlockFollowerWorker + WatchSetManager on mockchain!
         mockDepositBlockData = {
@@ -959,6 +951,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const worker = new BlockFollowerWorker({
           adapter: monitorAdapter as FamilyAdapter,
           dataSource,
+          redis,
           watch,
           registry: registry.client,
           holderId: 'ext-mon-mockchain',
@@ -1002,6 +995,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const sweeperWorker = new SweeperNetworkWorker({
           network: MOCK_CAIP2,
           dataSource,
+          redis,
           pool,
           registry: registry.client,
           signingService: signing,

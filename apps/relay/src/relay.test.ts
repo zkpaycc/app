@@ -1,12 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import { RegistryProvider } from '@app/chain';
 import {
-  DeliveryEntity,
   EventEntity,
   MerchantEntity,
   PaymentEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
   createAppDataSource,
+  getCachedPayerProjection,
 } from '@app/db';
 import {
   generateEventId,
@@ -72,7 +73,7 @@ async function startLocalReceiver(
   };
 }
 
-describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
+describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let registry: RegistryProvider;
@@ -84,8 +85,9 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     await dataSource.runMigrations();
     await dataSource.query(`
       TRUNCATE TABLE
-        delivery_attempts, deliveries, events, webhook_endpoints,
-        merchants
+        webhook_deliveries, events, webhook_endpoints,
+        operator_txs, transfers, payments, orders,
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
 
@@ -116,7 +118,7 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       attemptsInWindow: 1,
       windowStartedAt: start,
       now: start,
-      randomFn: () => 0.5, // jitter = 1.0
+      randomFn: () => 0.5,
     });
     expect(a1.exhausted).toBe(false);
     if (!a1.exhausted) expect(a1.delayMs).toBe(30_000);
@@ -167,12 +169,23 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     expect(await fallbackLimiter.tryConsume('fallback.example')).toBe(false);
   });
 
-  it('WH-02/03/05: delivers EIP-712 signed webhook.ping, promotes verifying -> active, publishes Redis ping + SSE', async () => {
+  it('WH-02/03/05: delivers EIP-712 signed webhook.ping via BullMQ 6, promotes verifying -> active, updates Redis projection cache & pushes Cloudflare DO realtime frame', async () => {
     const received: ReceivedWebhook[] = [];
     const receiver = await startLocalReceiver((req, respond) => {
       received.push(req);
       respond(204);
     });
+
+    const realtimePushes: Array<{ url: string; auth: string | null; body: unknown }> = [];
+    const fakeRealtimeFetch: typeof fetch = (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      realtimePushes.push({
+        url: typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+        auth: headers['authorization'] ?? null,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+      });
+      return Promise.resolve(new Response(JSON.stringify({ delivered: 1 }), { status: 200 }));
+    };
 
     try {
       const merchant = await dataSource.getRepository(MerchantEntity).save({
@@ -203,8 +216,9 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         ],
       );
 
-      // Also insert an internal `payment.state_changed` event -> must publish to SSE, ZERO delivery rows
+      // Insert internal `payment.state_changed` event -> updates Redis projection cache & pushes realtime DO, ZERO webhook deliveries
       const fakeDigest = Buffer.alloc(32, 0x77);
+      const fakeDigestHex = fakeDigest.toString('hex');
       await dataSource.getRepository(PaymentEntity).save({
         digest: fakeDigest,
         idBytes: Buffer.from('relay-test-id-bytes'),
@@ -223,6 +237,7 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         quoteExpiry: null,
         depositBytes: Buffer.alloc(20, 0x11),
         depositAddress: '0x1111111111111111111111111111111111111111',
+        watchAddress: '0x1111111111111111111111111111111111111111',
         ref: '23456789AB',
         kind: 'single',
         livemode: true,
@@ -245,7 +260,10 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
           stateEvId,
           fakeDigest,
           merchant.id,
-          JSON.stringify({ payment: { digest: fakeDigest.toString('hex') } }),
+          JSON.stringify({
+            state_version: 3,
+            payment: { digest: fakeDigestHex, status: 'paid' },
+          }),
           `state:${stateEvId}`,
         ],
       );
@@ -253,15 +271,27 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       const engine = new RelayEngine({
         dataSource,
         redis,
+        redisUrl: REDIS_URL,
+        queueName: `zkpay-wh-test-${String(Date.now())}`,
+        realtimePushUrl: 'https://realtime.zkpay.test',
+        realtimePushSecret: 'test-push-secret',
+        realtimeFetchFn: fakeRealtimeFetch,
         signingService,
         allowHttpLocalhost: true,
         nodeEnv: 'test',
       });
 
-      await engine.tick();
-      await engine.waitForInflight();
+      await engine.start();
+      try {
+        const deadline = Date.now() + 5_000;
+        while (received.length === 0 && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 40));
+        }
+      } finally {
+        await engine.shutdown();
+      }
 
-      // Verify EIP-712 webhook delivery & cryptographic signature recovery over exact raw body bytes
+      // 1. Verify EIP-712 webhook delivery & cryptographic signature recovery over exact raw body bytes
       expect(received).toHaveLength(1);
       const first = received[0];
       expect(first).toBeDefined();
@@ -286,7 +316,7 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         expect(recovered).toBe(ANVIL_ADDR_0);
       }
 
-      // Endpoint promoted to `active` & Redis ping result published
+      // 2. Endpoint promoted to `active` & Redis ping result published
       const refreshedEp = await dataSource
         .getRepository(WebhookEndpointEntity)
         .findOneByOrFail({ id: ep.id });
@@ -296,12 +326,18 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       expect(pingOutcome).not.toBeNull();
       expect(JSON.parse(pingOutcome ?? '{}')).toMatchObject({ ok: true, status_code: 204 });
 
-      // `payment.state_changed` created zero delivery rows
+      // 3. `payment.state_changed` updated Redis payer projection cache + pushed DO realtime frame + 0 webhook deliveries!
+      const cachedProj = await getCachedPayerProjection(redis, fakeDigestHex);
+      expect(cachedProj?.stateVersion).toBe(3);
+      expect(realtimePushes).toHaveLength(1);
+      expect(realtimePushes[0]?.url).toBe(`https://realtime.zkpay.test/internal/publish/${fakeDigestHex}`);
+      expect(realtimePushes[0]?.auth).toBe('Bearer test-push-secret');
+
       const stateEv = await dataSource
         .getRepository(EventEntity)
         .findOneByOrFail({ id: stateEvId });
       const stateDeliveries = await dataSource
-        .getRepository(DeliveryEntity)
+        .getRepository(WebhookDeliveryEntity)
         .findBy({ eventSeq: stateEv.seq });
       expect(stateDeliveries).toHaveLength(0);
     } finally {
@@ -309,19 +345,10 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     }
   });
 
-  it('WH-02: marks body_too_large failed without retry, transitions health failing (24h) -> disabled (7d) with emails, and releases lease on SIGTERM abort', async () => {
+  it('WH-02: marks body_too_large failed without retry, transitions health failing (24h) -> disabled (7d) with emails, and records webhook_deliveries audit rows', async () => {
     const emailTransport = new MemoryEmailTransport();
-    let mode: 'fail500' | 'hang' = 'fail500';
-    const pendingRes: Array<() => void> = [];
-
     const receiver = await startLocalReceiver((_req, respond) => {
-      if (mode === 'fail500') {
-        respond(500);
-      } else {
-        pendingRes.push(() => {
-          respond(204);
-        });
-      }
+      respond(500);
     });
 
     try {
@@ -339,7 +366,6 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         failingSince: new Date(Date.now() - 25 * 60 * 60 * 1000), // already failing 25h
       });
 
-      // 1. Failing 25h -> transitions to `failing` + sends `endpoint_failing` email
       const ev1 = generateEventId();
       await dataSource.query(
         `
@@ -365,7 +391,6 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         ],
       );
 
-      // 2. Oversized event (>65,536 bytes) -> marked `failed` with `last_error = 'body_too_large'`
       const bigEv = generateEventId();
       await dataSource.query(
         `
@@ -398,11 +423,15 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         emailTransport,
         allowHttpLocalhost: true,
         nodeEnv: 'test',
-        shutdownGraceMs: 120,
       });
 
-      await engine.tick();
-      await engine.waitForInflight();
+      const { queuedJobs } = await engine.fanOutEvents();
+      expect(queuedJobs).toHaveLength(2);
+
+      // Process both jobs deterministically
+      for (const jobData of queuedJobs) {
+        await engine.processWebhookJob(jobData, 1);
+      }
 
       const epAfter25h = await dataSource
         .getRepository(WebhookEndpointEntity)
@@ -412,22 +441,21 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
 
       const bigEvRow = await dataSource.getRepository(EventEntity).findOneByOrFail({ id: bigEv });
       const bigDel = await dataSource
-        .getRepository(DeliveryEntity)
+        .getRepository(WebhookDeliveryEntity)
         .findOneByOrFail({ eventSeq: bigEvRow.seq, endpointId: ep.id });
       expect(bigDel.status).toBe('failed');
-      expect(bigDel.lastError).toBe('body_too_large');
+      expect(bigDel.error).toBe('body_too_large');
 
-      // 3. Push failingSince past 7 days -> disables endpoint, cancels pending deliveries, sends `endpoint_disabled`
+      // Push failingSince past 7 days -> disables endpoint & sends `endpoint_disabled`
       await dataSource.query(
         `UPDATE webhook_endpoints SET failing_since = now() - interval '8 days' WHERE id = $1`,
         [ep.id],
       );
-      await dataSource.query(
-        `UPDATE deliveries SET next_attempt_at = now() - interval '1 second' WHERE endpoint_id = $1 AND status = 'pending'`,
-        [ep.id],
-      );
-      await engine.tick();
-      await engine.waitForInflight();
+      const retryJob = queuedJobs.find((j) => j.eventId === ev1);
+      expect(retryJob).toBeDefined();
+      if (retryJob !== undefined) {
+        await engine.processWebhookJob(retryJob, 2);
+      }
 
       const epAfter8d = await dataSource
         .getRepository(WebhookEndpointEntity)
@@ -435,55 +463,12 @@ describe('apps/relay & @app/notify (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       expect(epAfter8d.status).toBe('disabled');
       expect(emailTransport.sent.some((m) => m.template === 'endpoint_disabled')).toBe(true);
 
-      // 4. Graceful SIGTERM abort releases hung delivery lease back to `pending` (`D-173`)
-      mode = 'hang';
-      const epHang = await dataSource.getRepository(WebhookEndpointEntity).save({
-        merchantId: merchant.id,
-        paymentDigest: null,
-        url: receiver.url,
-        envelopeVersion: 2,
-        status: 'active',
-      });
-      const hangEvId = generateEventId();
-      await dataSource.query(
-        `
-        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-        VALUES ($1, 'destination.changed', NULL, $2, $3::jsonb, $4)
-        `,
-        [
-          hangEvId,
-          merchant.id,
-          JSON.stringify({
-            merchant_id: merchant.id,
-            change: {
-              id: '00000000-0000-0000-0000-000000000003',
-              action: 'add',
-              family: 'eip155',
-              old: null,
-              new: 'eip155:8453:0x1111111111111111111111111111111111111111',
-              signed_by: 'eip155:8453:0x2222222222222222222222222222222222222222',
-              applied_at: '2026-12-20T00:00:00Z',
-            },
-          }),
-          `dest:${hangEvId}`,
-        ],
-      );
-
-      await engine.tick();
-      // Give HTTP request a moment to reach the hung receiver, then trigger graceful SIGTERM shutdown
-      await new Promise((r) => setTimeout(r, 60));
-      await engine.shutdown();
-
-      const hangEvRow = await dataSource
-        .getRepository(EventEntity)
-        .findOneByOrFail({ id: hangEvId });
-      const hangDel = await dataSource
-        .getRepository(DeliveryEntity)
-        .findOneByOrFail({ eventSeq: hangEvRow.seq, endpointId: epHang.id });
-      expect(hangDel.status).toBe('pending');
-      expect(hangDel.leaseUntil).toBeNull();
+      // Further attempts against disabled endpoint are cleanly skipped without sending
+      if (retryJob !== undefined) {
+        const skipped = await engine.processWebhookJob(retryJob, 3);
+        expect(skipped.outcome).toBe('skipped');
+      }
     } finally {
-      for (const fn of pendingRes) fn();
       await receiver.close();
     }
   });

@@ -1,6 +1,6 @@
-import { AssetPolicyEntity } from '@app/db';
+import { getCachedAssetPolicy, setCachedAssetPolicy, type CachedAssetPolicy } from '@app/db';
 import type { RegistryClient } from '@zkpay/registry';
-import type { DataSource } from 'typeorm';
+import type { Redis } from 'ioredis';
 
 export const FEE_BPS = 50n; // 0.5% (`D-43`)
 export const BPS_DENOM = 10_000n;
@@ -204,11 +204,11 @@ export function computeThresholdsFromCosts(params: {
 }
 
 /**
- * Persists an hourly `asset_policies` recompute with 20% hysteresis & 24h forced refresh (`SWP-02`).
- * Always refreshes `computed_at` so the 24h fallback does not expire when a value is kept steady.
+ * Persists an hourly asset policy recompute in Redis with 20% hysteresis & 24h forced refresh
+ * (`SWP-02`, replaces `asset_policies` Postgres table).
  */
 export async function upsertAssetPolicyWithHysteresis(
-  ds: DataSource,
+  redis: Redis,
   params: {
     readonly network: string;
     readonly asset: string;
@@ -217,15 +217,15 @@ export async function upsertAssetPolicyWithHysteresis(
     readonly inputs: Readonly<Record<string, unknown>>;
     readonly now?: Date;
   },
-): Promise<{ readonly changed: boolean; readonly row: AssetPolicyEntity }> {
+): Promise<{ readonly changed: boolean; readonly row: CachedAssetPolicy }> {
   const now = params.now ?? new Date();
-  const repo = ds.getRepository(AssetPolicyEntity);
-  const existing = await repo.findOneBy({ network: params.network, asset: params.asset });
+  const existing = await getCachedAssetPolicy(redis, params.network, params.asset);
 
   if (existing !== null) {
     const oldThresh = BigInt(existing.sweepThreshold);
     const oldMin = BigInt(existing.minAmount);
-    const ageMs = now.getTime() - existing.computedAt.getTime();
+    const existingComputedAt = new Date(existing.computedAt);
+    const ageMs = now.getTime() - existingComputedAt.getTime();
     const threshDeltaRatio =
       oldThresh > 0n
         ? Math.abs(Number(params.sweepThreshold - oldThresh)) / Number(oldThresh)
@@ -239,32 +239,40 @@ export async function upsertAssetPolicyWithHysteresis(
       minDeltaRatio > POLICY_HYSTERESIS_RATIO;
 
     if (!shouldReplace) {
-      existing.computedAt = now;
-      const saved = await repo.save(existing);
-      return { changed: false, row: saved };
+      const refreshed: CachedAssetPolicy = {
+        ...existing,
+        computedAt: now.toISOString(),
+      };
+      await setCachedAssetPolicy(redis, refreshed);
+      return { changed: false, row: refreshed };
     }
 
-    existing.minAmount = params.minAmount.toString(10);
-    existing.sweepThreshold = params.sweepThreshold.toString(10);
-    existing.inputs = { ...params.inputs };
-    existing.computedAt = now;
-    const saved = await repo.save(existing);
-    return { changed: true, row: saved };
+    const updated: CachedAssetPolicy = {
+      network: params.network,
+      asset: params.asset,
+      minAmount: params.minAmount.toString(10),
+      sweepThreshold: params.sweepThreshold.toString(10),
+      inputs: { ...params.inputs },
+      computedAt: now.toISOString(),
+    };
+    await setCachedAssetPolicy(redis, updated);
+    return { changed: true, row: updated };
   }
 
-  const created = await repo.save({
+  const created: CachedAssetPolicy = {
     network: params.network,
     asset: params.asset,
     minAmount: params.minAmount.toString(10),
     sweepThreshold: params.sweepThreshold.toString(10),
     inputs: { ...params.inputs },
-    computedAt: now,
-  });
+    computedAt: now.toISOString(),
+  };
+  await setCachedAssetPolicy(redis, created);
   return { changed: true, row: created };
 }
 
 export async function getEffectiveSweepThreshold(
-  ds: DataSource,
+  redis: Redis | undefined,
   registry: RegistryClient,
   network: string,
   assetId: string,
@@ -272,12 +280,10 @@ export async function getEffectiveSweepThreshold(
 ): Promise<bigint> {
   const regAsset = registry.getAsset(assetId);
   const regThreshold = parseRegistryThreshold(regAsset?.sweepThreshold);
-  const policy = await ds
-    .getRepository(AssetPolicyEntity)
-    .findOneBy({ network, asset: assetId });
+  const policy = await getCachedAssetPolicy(redis, network, assetId);
   if (
     policy !== null &&
-    now.getTime() - policy.computedAt.getTime() <= POLICY_FORCE_REFRESH_MS
+    now.getTime() - new Date(policy.computedAt).getTime() <= POLICY_FORCE_REFRESH_MS
   ) {
     const polThresh = parseRegistryThreshold(policy.sweepThreshold);
     if (polThresh > regThreshold) return polThresh;

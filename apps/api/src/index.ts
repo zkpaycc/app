@@ -95,10 +95,17 @@ export async function createApiNestApp(
       'Authorization',
       'Content-Type',
       'Idempotency-Key',
+      'If-None-Match',
       'X-Zkpay-Action-Nonce',
       'X-Zkpay-Action-Signature',
     ],
-    exposedHeaders: ['X-Request-Id', 'Idempotent-Replayed', 'X-Zkpay-Registry-Sha256', 'Retry-After'],
+    exposedHeaders: [
+      'X-Request-Id',
+      'Idempotent-Replayed',
+      'X-Zkpay-Registry-Sha256',
+      'Retry-After',
+      'ETag',
+    ],
     credentials: false,
   });
 
@@ -215,7 +222,7 @@ export async function startApiProcess(
   const shutdown = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
-    runtime.closeAllSseStreams();
+    await runtime.closeQueues();
     await app.close();
     await Promise.allSettled([subscriberRedis.quit(), redis.quit(), dataSource.destroy()]);
   };

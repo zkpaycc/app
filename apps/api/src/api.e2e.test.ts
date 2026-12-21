@@ -6,11 +6,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RegistryProvider } from '@app/chain';
 import {
-  DeliveryEntity,
   EventEntity,
-  SettlementEntity,
+  TransferEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
   createAppDataSource,
+  getCheckoutActivityAt,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
@@ -275,14 +276,10 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
     await dataSource.query(`
       TRUNCATE TABLE
-        delivery_attempts, deliveries, events, webhook_endpoints,
-        order_payments, orders, settlements, transfers,
-        prefund_requests, watched_deposits, sweep_jobs, sweep_transactions, payments,
-        destination_changes, destinations, api_keys, merchant_wallets,
-        merchant_settings, action_signatures, merchants,
-        idempotency_keys, asset_policies, process_heartbeats,
-        monitor_blocks, monitor_address_cursors, monitor_cursors,
-        monitor_leases, sweeper_leases
+        webhook_deliveries, events, webhook_endpoints,
+        operator_txs, transfers, payments, orders,
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
+        monitor_cursors
       RESTART IDENTITY CASCADE
     `);
 
@@ -334,7 +331,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
   afterAll(async () => {
     if (initialized) {
-      runtime.closeAllSseStreams();
+      await runtime.closeQueues();
       await app.close();
       await Promise.allSettled([subscriberRedis.quit(), redis.quit(), dataSource.destroy()]);
     }
@@ -945,21 +942,27 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .send({ resolution: 'ignored' })
       .expect(404);
 
-    // Forwards ledger (`D-172`) JSON + CSV + owner isolation
-    await dataSource.getRepository(SettlementEntity).save({
+    // Forwards ledger (`D-172`) JSON + CSV + owner isolation over unified `transfers (direction='sweep')`
+    await dataSource.getRepository(TransferEntity).save({
       network: 'eip155:8453',
       txHash: `0x${'cc'.repeat(32)}`,
+      direction: 'sweep',
       source: 'log:0',
       digest: Buffer.from(baseMainnetDigest, 'hex'),
       depositBytes: Buffer.alloc(20, 0xaa),
+      fromAddress: '0x9999999999999999999999999999999999999999',
       asset: `eip155:8453/erc20:${BASE_MAINNET_USDC_ADDR}`,
-      kind: 'swept',
-      merchantAmount: '24750000',
+      amount: '24750000',
       feeAmount: '250000',
       feeTo: 'treasury',
-      sweptBy: '0x9999999999999999999999999999999999999999',
+      method: 'sweep',
+      status: 'confirmed',
+      role: 'sweep',
+      match: 'swept',
       blockNumber: '123456',
+      blockHash: `0x${'cc'.repeat(32)}`,
       blockTime: new Date('2026-12-20T12:00:00Z'),
+      confirmedAt: new Date('2026-12-20T12:00:00Z'),
     });
 
     const forwardsJsonARes = await request(app.getHttpServer())
@@ -1036,39 +1039,26 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   });
 
   // -------------------------------------------------------------------------
-  // 7. Live SSE Stream + Orders + Redirects + Quotes + Risk + Incidents + Prefund
+  // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents + Prefund
   // -------------------------------------------------------------------------
-  it('API-06/08/10/12: live SSE stream pushes Redis updates, orders & redirects, quotes, risk fail-open, incidents, prefund', async () => {
-    const controller = new AbortController();
-    const sseResp = await fetch(`${baseUrl}/v2/payments/${baseMainnetDigest}/stream`, {
-      signal: controller.signal,
+  it('API-06/08/10/12: public GET serves Redis cache with ETag/304 & Redis checkout activity, plus orders/redirects/quotes/risk/incidents/prefund', async () => {
+    const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetDigest}`);
+    expect(firstGet.status).toBe(200);
+    const etag = firstGet.headers.get('etag');
+    expect(etag).toMatch(/^W\/"[0-9]+"$/);
+    expect(firstGet.headers.get('cache-control')).toContain('s-maxage=2');
+    const firstJson = (await firstGet.json()) as { digest: string };
+    expect(firstJson.digest).toBe(baseMainnetDigest);
+
+    // Conditional GET with matching ETag -> instant 304 Not Modified from Redis cache
+    const notMod = await fetch(`${baseUrl}/v2/payments/${baseMainnetDigest}`, {
+      headers: { 'if-none-match': etag ?? '' },
     });
-    expect(sseResp.status).toBe(200);
-    expect(sseResp.headers.get('content-type')).toContain('text/event-stream');
-    const sseStream = must(sseResp.body, 'SSE response body');
-    const reader = sseStream.getReader();
-    const decoder = new TextDecoder();
+    expect(notMod.status).toBe(304);
 
-    let buffer = '';
-    while (!buffer.includes('event: snapshot')) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      buffer += decoder.decode(chunk.value as Uint8Array, { stream: true });
-    }
-    expect(buffer).toContain('event: snapshot');
-    expect(buffer).toContain(baseMainnetDigest);
-
-    await new Promise((r) => setTimeout(r, 80));
-    await redis.publish(`payment:${baseMainnetDigest}`, JSON.stringify({ seq: 42 }));
-
-    while (!buffer.includes('event: payment')) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      buffer += decoder.decode(chunk.value as Uint8Array, { stream: true });
-    }
-    expect(buffer).toContain('id: 42');
-    expect(buffer).toContain('event: payment');
-    controller.abort();
+    // Checkout activity TTL recorded in Redis (`D-40`, zero Postgres UPDATEs!)
+    const activityAt = await getCheckoutActivityAt(redis, baseMainnetDigest);
+    expect(activityAt).not.toBeNull();
 
     // Orders & customer redaction & /r/ /o/ redirects
     const orderRes = await request(app.getHttpServer())
@@ -1234,16 +1224,15 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .getRepository(WebhookEndpointEntity)
       .findOneByOrFail({ id: endpointId });
 
-    await dataSource.getRepository(DeliveryEntity).save({
+    await dataSource.getRepository(WebhookDeliveryEntity).save({
       eventSeq: ev.seq,
       endpointId: activeEp.id,
-      envelopeVersion: 2,
+      attempt: 5,
       status: 'failed',
-      attempts: 5,
-      nextAttemptAt: new Date(),
-      firstAttemptAt: new Date(Date.now() - 3_600_000),
-      lastStatusCode: 500,
-      lastError: 'http_500',
+      statusCode: 500,
+      durationMs: 42,
+      error: 'http_500',
+      signerAddress: null,
     });
 
     const eventsListRes = await request(app.getHttpServer())

@@ -1,5 +1,10 @@
-import { applyTransition } from '@app/db';
+import {
+  applyTransition,
+  getMonitorCursorCache,
+  getMonitorRingBlock,
+} from '@app/db';
 import type { RegistryClient } from '@zkpay/registry';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type {
   BlockHeader,
@@ -9,7 +14,6 @@ import type {
   WatchSet,
 } from './families/adapter.js';
 import {
-  WatchSetManager,
   acquireOrRenewMonitorLease,
   applyFinalizedSweepFacts,
   assertLeaseFence,
@@ -38,6 +42,7 @@ export interface MonitorWorkerMetrics {
 export interface BlockFollowerWorkerOptions {
   readonly adapter: FamilyAdapter;
   readonly dataSource: DataSource;
+  readonly redis: Redis;
   readonly watch: WatchSet;
   readonly registry: RegistryClient;
   readonly holderId: string;
@@ -49,7 +54,13 @@ export interface BlockFollowerWorkerOptions {
    * Defaults to `0` (always fresh in tests; `startMonitorProcess` sets `15_000` in production).
    */
   readonly finalHeadPollIntervalMs?: number;
-  /** Blocks requested per `adapter.fetchWindow()` batch (default `8`). */
+  /**
+   * How often (in blocks) to checkpoint empty blocks into Postgres `monitor_cursors` (default `1`
+   * for deterministic tests; `startMonitorProcess` sets `25` in production to cut idle WAL by 96%).
+   * Blocks containing any transfer/sweep/reorg/failure ALWAYS checkpoint immediately.
+   */
+  readonly checkpointIntervalBlocks?: number;
+  /** Blocks requested per `adapter.fetchWindow()` batch (default `20`). */
   readonly windowSize?: number;
   /**
    * Bounded retries for a single failing block before probing `N+1` to distinguish a poison-pill
@@ -58,23 +69,25 @@ export interface BlockFollowerWorkerOptions {
   readonly maxBlockRetries?: number;
   readonly startBlockNumber?: bigint;
   readonly prefundSenders?: ReadonlySet<string>;
-  /** Enables live gRPC/push checkpoint streaming when `adapter.subscribeCheckpoints` exists. */
+  /** Enables live gRPC/WS checkpoint streaming when `adapter.subscribeCheckpoints` exists. */
   readonly useLiveStream?: boolean;
 }
 
 /**
  * Industry-scale single-writer fenced block follower (`MON-01`, `MON-02`, `SWP-05`):
- * - Acquires & renews `monitor_leases` (30s expiry, renewed every 10s).
- * - Ingests batched windows (`adapter.fetchWindow`) with 0 redundant finality-pass RPC calls
- *   (buffers tip-ingested sweep facts in `monitor_pending_sweep_facts` and promotes them atomically
- *   at canonical finality).
+ * - Acquires & renews atomic fenced leases in Redis (30s expiry, renewed every 10s).
+ * - Maintains a 64-block reorg ring & live cursor cache in Redis, checkpointing Postgres
+ *   `monitor_cursors` immediately on every transfer/sweep/reorg and periodically on empty blocks.
+ * - Ingests batched windows (`adapter.fetchWindow`) with 0 redundant finality-pass RPC calls:
+ *   unfinalized sweep facts enter unified `transfers (direction='sweep', status='detected')` and
+ *   promote atomically to `'confirmed'` at finality alongside incoming deposits.
  * - Walks gaplessly `cursor + 1`, handles reorg unwinds within `reorgWindow`, halts on reorgs
  *   deeper than `reorgWindow` or below finality.
  * - Poison-pill block protection: retries a failing block up to `maxBlockRetries` times across all
- *   providers; if `N+1` is readable (proving the chain/providers are healthy, not an outage),
- *   records block `N` as `'failed'` in `monitor_blocks`, advances the cursor, and keeps moving
- *   without stalling or accumulating an unbounded retry queue.
- * - Supports native live streaming (Sui gRPC `SubscribeCheckpoints`) with automatic gap backfill.
+ *   providers; if `N+1` is readable (proving healthy providers, not an outage), marks block `N`
+ *   failed in the ring, advances cursor past `N`, and keeps moving.
+ * - Supports native live streaming (Sui gRPC `SubscribeCheckpoints`, Solana WS `blockSubscribe`)
+ *   with automatic gap backfill.
  */
 export class BlockFollowerWorker {
   readonly network: string;
@@ -93,12 +106,14 @@ export class BlockFollowerWorker {
 
   private readonly adapter: FamilyAdapter;
   private readonly ds: DataSource;
+  private readonly redis: Redis;
   private readonly watch: WatchSet;
   private readonly registry: RegistryClient;
   private readonly holderId: string;
   private readonly reorgWindow: number;
   private readonly pollIntervalMs: number;
   private readonly finalHeadPollIntervalMs: number;
+  private readonly checkpointIntervalBlocks: number;
   private readonly windowSize: number;
   private readonly maxBlockRetries: number;
   private readonly startBlockNumber: bigint | undefined;
@@ -116,12 +131,15 @@ export class BlockFollowerWorker {
   private lastFinalRef: BlockRef | null = null;
   private lastFinalReadMs = 0;
   private lastStreamFrameMs = 0;
+  private blocksSinceCheckpoint = 0;
+  private hasUnconfirmedTransfers = true;
   private readonly failedBlockAttempts = new Map<bigint, { count: number; lastError: string }>();
 
   constructor(options: BlockFollowerWorkerOptions) {
     this.adapter = options.adapter;
     this.network = options.adapter.network;
     this.ds = options.dataSource;
+    this.redis = options.redis;
     this.watch = options.watch;
     this.registry = options.registry;
     this.holderId = options.holderId;
@@ -129,6 +147,7 @@ export class BlockFollowerWorker {
     this.reorgWindow = options.reorgWindow ?? regNet?.finality.reorgWindow ?? 64;
     this.pollIntervalMs = options.pollIntervalMs ?? 4_000;
     this.finalHeadPollIntervalMs = options.finalHeadPollIntervalMs ?? 0;
+    this.checkpointIntervalBlocks = Math.max(1, options.checkpointIntervalBlocks ?? 1);
     this.windowSize = Math.max(1, options.windowSize ?? 20);
     this.maxBlockRetries = Math.max(1, options.maxBlockRetries ?? 5);
     this.startBlockNumber = options.startBlockNumber;
@@ -183,12 +202,6 @@ export class BlockFollowerWorker {
   }
 
   private startPollingLoop(): void {
-    // Self-scheduling catch-up loop:
-    // - When genuinely advancing behind tip, yields briefly (50ms) while RpcProviderPool's GCRA
-    //   pacer spaces batch cadence smoothly (essential for 200ms Base / 250ms Arbitrum!).
-    // - When caught up, sleeps `pollIntervalMs` so the next tick batches multiple new blocks cleanly.
-    // - When a step errors or stalls (`advanced === 0`), backs off exponentially up to
-    //   `pollIntervalMs` instead of hammering a rate-limited or degraded RPC every 50ms.
     if (this.loopTimer !== undefined) {
       clearTimeout(this.loopTimer);
       this.loopTimer = undefined;
@@ -251,7 +264,7 @@ export class BlockFollowerWorker {
             this.watch,
           );
         } catch {
-          // Stream dropped (e.g. server max connection age or unsupported WS method) -> backfill gap
+          // Stream dropped -> backfill gap
         }
         if (!this.isActive()) break;
         if (this.metrics.blocksIngested > beforeFrames) {
@@ -259,7 +272,6 @@ export class BlockFollowerWorker {
         } else {
           emptyAttempts += 1;
           if (emptyAttempts >= 3) {
-            // Configured providers do not support live streaming -> seamlessly hand over to HTTP polling loop
             this.startPollingLoop();
             return;
           }
@@ -275,8 +287,8 @@ export class BlockFollowerWorker {
 
   /**
    * Processes one live-streamed checkpoint/block frame (Sui gRPC `SubscribeCheckpoints` or
-   * Solana `blockSubscribe` / Yellowstone gRPC), automatically filling any gap between our durable
-   * Postgres cursor and `frame.header.number` first.
+   * Solana `blockSubscribe` / Yellowstone gRPC), automatically filling any gap between our cursor
+   * and `frame.header.number` first.
    */
   async ingestStreamedFrame(frame: ScannedBlock): Promise<void> {
     if (this.stopped || this.haltedReason !== null) return;
@@ -293,28 +305,23 @@ export class BlockFollowerWorker {
       const cursor = await this.readCursor(frame.header.number);
       if (frame.header.number <= cursor.height) {
         this.lastStreamFrameMs = Date.now();
-        return; // Already ingested
+        return;
       }
 
       let expectedHash = cursor.hash;
 
-      // Cryptographic skipped-slot fast path for sparse chains (Solana): if `frame.parentHash`
-      // directly equals our last ingested blockhash, zero non-skipped blocks exist in between!
       const isDirectSparseSuccessor =
         this.adapter.sparseBlockHeights === true &&
         expectedHash !== null &&
         frame.header.parentHash.length > 0 &&
         frame.header.parentHash.toLowerCase() === expectedHash.toLowerCase();
 
-      // Fill any missed gap between durable cursor and the newly streamed frame in bounded
-      // `windowSize` chunks so progress is persisted incrementally; NEVER skip over a null gap!
       if (!isDirectSparseSuccessor && frame.header.number > cursor.height + 1n) {
         if (this.adapter.fetchWindow === undefined) return;
         const gapStart = cursor.height + 1n;
         const gapEnd = frame.header.number - 1n;
         const maxStreamGap = BigInt(Math.max(this.windowSize * 8, 128));
         if (gapEnd - gapStart + 1n > maxStreamGap) {
-          // Huge outage gap -> let safety poll / stepOnce catch up cleanly without holding live frames
           return;
         }
         const chunkSpan = BigInt(this.windowSize);
@@ -322,10 +329,7 @@ export class BlockFollowerWorker {
           const cEnd = c + chunkSpan - 1n <= gapEnd ? c + chunkSpan - 1n : gapEnd;
           const gapFrames = await this.adapter.fetchWindow(c, cEnd, this.watch);
           for (const gf of gapFrames) {
-            if (gf === null) {
-              // Abort advancing to future `frame` so safety poll retries the missing gap height
-              return;
-            }
+            if (gf === null) return;
             if (
               expectedHash !== null &&
               gf.header.parentHash.length > 0 &&
@@ -366,7 +370,10 @@ export class BlockFollowerWorker {
       confirmTarget = finRef.number < frame.header.number ? finRef.number : frame.header.number;
     }
 
-    const { insertedTransfers } = await ingestCanonicalBlock(this.ds, {
+    this.blocksSinceCheckpoint += 1;
+    const checkpointNow = this.blocksSinceCheckpoint >= this.checkpointIntervalBlocks;
+
+    const { insertedTransfers, bufferedSweeps } = await ingestCanonicalBlock(this.ds, this.redis, {
       lease,
       header: frame.header,
       candidates: frame.candidates,
@@ -375,18 +382,31 @@ export class BlockFollowerWorker {
       registry: this.registry,
       ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
       finalBlockNumber: confirmTarget,
+      hasUnconfirmedTransfers: this.hasUnconfirmedTransfers,
+      checkpointCursor: checkpointNow,
     });
+    if (checkpointNow || insertedTransfers > 0 || bufferedSweeps > 0) {
+      this.blocksSinceCheckpoint = 0;
+    }
+    if (insertedTransfers > 0 || bufferedSweeps > 0) {
+      this.hasUnconfirmedTransfers = true;
+    }
     this.metrics.blocksIngested += 1;
     this.metrics.transfersDetected += insertedTransfers;
 
-    if (confirmTarget >= 0n) {
-      const { confirmedTransfers, recordedSettlements } = await confirmUpToFinalHead(this.ds, {
-        lease,
-        finalHeight: confirmTarget,
-        tipHeight,
-        finalizedSweepFacts: [],
-        watch: this.watch,
-      });
+    if (confirmTarget >= 0n && (this.hasUnconfirmedTransfers || checkpointNow)) {
+      const { confirmedTransfers, recordedSettlements, remainingUnconfirmed } =
+        await confirmUpToFinalHead(this.ds, this.redis, {
+          lease,
+          finalHeight: confirmTarget,
+          tipHeight,
+          finalizedSweepFacts: [],
+          watch: this.watch,
+          cursorTipHeight: frame.header.number,
+          cursorTipHash: frame.header.hash,
+          writeFinalCursor: checkpointNow,
+        });
+      this.hasUnconfirmedTransfers = remainingUnconfirmed > 0;
       this.metrics.transfersConfirmed += confirmedTransfers;
       this.metrics.settlementsRecorded += recordedSettlements;
     }
@@ -398,13 +418,23 @@ export class BlockFollowerWorker {
 
   private async renewLease(): Promise<MonitorLease | null> {
     if (this.stopped) return null;
-    this.lease = await acquireOrRenewMonitorLease(this.ds, this.network, this.holderId);
+    this.lease = await acquireOrRenewMonitorLease(this.redis, this.network, this.holderId);
     return this.lease;
   }
 
   private async readCursor(
     tipNumber: bigint,
   ): Promise<{ height: bigint; hash: string | null; finalHeight: bigint; existed: boolean }> {
+    const cached = await getMonitorCursorCache(this.redis, this.network);
+    if (cached !== null) {
+      return {
+        height: BigInt(cached.tipBlock),
+        hash: cached.tipHash.length > 0 ? cached.tipHash : null,
+        finalHeight: BigInt(cached.finalBlock),
+        existed: true,
+      };
+    }
+
     const cursorRows: Array<{
       tip_block: string;
       tip_hash: string;
@@ -458,14 +488,6 @@ export class BlockFollowerWorker {
     return ref;
   }
 
-  /**
-   * Handles a failed/null block at `blockNumber`:
-   * - Retries up to `maxBlockRetries` times (protecting against transient RPC lag).
-   * - On reaching `maxBlockRetries`, probes `blockNumber + 1` (if `<= tipHeight`):
-   *   - If `blockNumber + 1` ALSO fails -> provider outage! Wait and retry; NEVER skip blocks.
-   *   - If `blockNumber + 1` SUCCEEDS -> single poison-pill block! Record `status='failed'` in
-   *     `monitor_blocks`, advance cursor past `blockNumber`, and continue cleanly.
-   */
   private async handleBlockFailure(
     lease: MonitorLease,
     blockNumber: bigint,
@@ -482,7 +504,6 @@ export class BlockFollowerWorker {
       return 'retry';
     }
 
-    // Outage guard: probe N + 1 before concluding block N is a poison pill
     let nextBlockReadable: boolean;
     try {
       const probe = await this.adapter.block(blockNumber + 1n);
@@ -492,17 +513,17 @@ export class BlockFollowerWorker {
     }
 
     if (!nextBlockReadable) {
-      // Provider/network outage — do NOT advance cursor or skip blocks!
       return 'retry';
     }
 
-    await recordFailedBlock(this.ds, {
+    await recordFailedBlock(this.ds, this.redis, {
       lease,
       blockNumber,
       errorMessage: reason,
       finalBlockNumber: prevFinalHeight,
     });
     this.failedBlockAttempts.delete(blockNumber);
+    this.blocksSinceCheckpoint = 0;
     this.metrics.blocksFailed += 1;
     return 'skipped';
   }
@@ -522,9 +543,9 @@ export class BlockFollowerWorker {
   }
 
   /**
-   * Executes one deterministic sync pass (acquires lease if needed, ingests available blocks
-   * in batched windows up to tip, handles reorgs & poison-pill blocks, and promotes canonical
-   * transfers + buffered sweep facts at finality with ZERO extra RPC calls).
+   * Executes one deterministic sync pass (acquires Redis lease, ingests available blocks in batched
+   * windows up to tip, handles reorgs via Redis 64-block ring & poison-pill blocks, and promotes
+   * canonical incoming + sweep transfers at finality with ZERO extra RPC calls).
    */
   async stepOnce(maxBlocksPerStep = 50): Promise<{ readonly advanced: number }> {
     if (this.stopped || this.haltedReason !== null || this.stepping) {
@@ -560,7 +581,6 @@ export class BlockFollowerWorker {
           try {
             frames = await this.adapter.fetchWindow(windowStart, windowEnd, this.watch);
           } catch (batchErr) {
-            // Batch failed -> isolate the single next block to distinguish poison pill vs outage
             try {
               frames = [await this.fetchSingleFallback(windowStart)];
             } catch (singleErr) {
@@ -569,7 +589,7 @@ export class BlockFollowerWorker {
                   ? singleErr.message
                   : batchErr instanceof Error
                     ? batchErr.message
-                    : String(singleErr);
+                    : String(batchErr);
               const outcome = await this.handleBlockFailure(
                 lease,
                 windowStart,
@@ -627,14 +647,13 @@ export class BlockFollowerWorker {
               cursorHash = null;
               advanced += 1;
               windowInterrupted = true;
-              break; // Break inner window loop so next iteration fetches cleanly from nextHeight + 1
+              break;
             }
             windowInterrupted = true;
             stopOuterLoop = true;
             break;
           }
 
-          // Parent-hash continuity check -> reorg rewind if mismatched (skipped right after a failed block)
           if (
             cursorHash !== null &&
             frame.header.parentHash.length > 0 &&
@@ -653,23 +672,46 @@ export class BlockFollowerWorker {
               stopOuterLoop = true;
               break;
             }
+            if (rewound.ancestorHeight >= cursorHeight) {
+              // RPC returned an inconsistent parentHash for N+1 while block N still matches;
+              // stop this tick cleanly instead of spinning in a tight loop.
+              windowInterrupted = true;
+              stopOuterLoop = true;
+              break;
+            }
             cursorHeight = rewound.ancestorHeight;
             cursorHash = rewound.ancestorHash;
+            this.blocksSinceCheckpoint = 0;
             this.metrics.reorgCount += 1;
             windowInterrupted = true;
-            break; // Re-fetch from rewound ancestor on the new canonical branch
+            break;
           }
 
-          const { insertedTransfers } = await ingestCanonicalBlock(this.ds, {
-            lease,
-            header: frame.header,
-            candidates: frame.candidates,
-            pendingSweepFacts: frame.sweepFacts,
-            watch: this.watch,
-            registry: this.registry,
-            ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-            finalBlockNumber: prevFinalHeight,
-          });
+          this.blocksSinceCheckpoint += 1;
+          const checkpointNow = this.blocksSinceCheckpoint >= this.checkpointIntervalBlocks;
+
+          const { insertedTransfers, bufferedSweeps } = await ingestCanonicalBlock(
+            this.ds,
+            this.redis,
+            {
+              lease,
+              header: frame.header,
+              candidates: frame.candidates,
+              pendingSweepFacts: frame.sweepFacts,
+              watch: this.watch,
+              registry: this.registry,
+              ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
+              finalBlockNumber: prevFinalHeight,
+              hasUnconfirmedTransfers: this.hasUnconfirmedTransfers,
+              checkpointCursor: checkpointNow,
+            },
+          );
+          if (checkpointNow || insertedTransfers > 0 || bufferedSweeps > 0) {
+            this.blocksSinceCheckpoint = 0;
+          }
+          if (insertedTransfers > 0 || bufferedSweeps > 0) {
+            this.hasUnconfirmedTransfers = true;
+          }
 
           this.failedBlockAttempts.delete(nextHeight);
           this.metrics.blocksIngested += 1;
@@ -679,7 +721,6 @@ export class BlockFollowerWorker {
           advanced += 1;
         }
 
-        // On sparse-height chains (Solana skipped slots), advance past any trailing skipped slots in this window
         if (this.adapter.sparseBlockHeights === true && !windowInterrupted && cursorHeight < windowEnd) {
           cursorHeight = windowEnd;
           if (frames.length === 0) {
@@ -690,16 +731,25 @@ export class BlockFollowerWorker {
         if (stopOuterLoop) break;
       }
 
-      // Confirmation pass + canonical buffered SweepFact promotion (`SWP-05`, ZERO extra RPC calls!)
+      // Confirmation pass + canonical sweep promotion (`SWP-05`, ZERO extra RPC calls!)
       const effectiveFinal = finalRef.number < cursorHeight ? finalRef.number : cursorHeight;
-      if (effectiveFinal >= 0n && this.haltedReason === null) {
-        const { confirmedTransfers, recordedSettlements } = await confirmUpToFinalHead(this.ds, {
-          lease,
-          finalHeight: effectiveFinal,
-          tipHeight: tipRef.number,
-          finalizedSweepFacts: [],
-          watch: this.watch,
-        });
+      if (
+        effectiveFinal >= 0n &&
+        this.haltedReason === null &&
+        (this.hasUnconfirmedTransfers || effectiveFinal > prevFinalHeight)
+      ) {
+        const { confirmedTransfers, recordedSettlements, remainingUnconfirmed } =
+          await confirmUpToFinalHead(this.ds, this.redis, {
+            lease,
+            finalHeight: effectiveFinal,
+            tipHeight: tipRef.number,
+            finalizedSweepFacts: [],
+            watch: this.watch,
+            cursorTipHeight: cursorHeight >= 0n ? cursorHeight : 0n,
+            cursorTipHash: cursorHash ?? '',
+            writeFinalCursor: this.blocksSinceCheckpoint === 0 || effectiveFinal > prevFinalHeight,
+          });
+        this.hasUnconfirmedTransfers = remainingUnconfirmed > 0;
         this.metrics.transfersConfirmed += confirmedTransfers;
         this.metrics.settlementsRecorded += recordedSettlements;
       }
@@ -748,20 +798,19 @@ export class BlockFollowerWorker {
         };
       }
 
-      const stored: Array<{ block_hash: string }> = await this.ds.query(
-        `SELECT block_hash FROM monitor_blocks WHERE network = $1 AND block_number = $2::numeric AND status = 'ingested'`,
-        [this.network, checkHeight.toString(10)],
-      );
-      const match = stored.find(
-        (s) => s.block_hash.toLowerCase() === chainHeader.hash.toLowerCase(),
-      );
-      if (match !== undefined) {
-        await rewindReorgToAncestor(this.ds, {
+      const stored = await getMonitorRingBlock(this.redis, this.network, checkHeight);
+      if (
+        stored !== null &&
+        stored.status === 'ingested' &&
+        stored.hash.toLowerCase() === chainHeader.hash.toLowerCase()
+      ) {
+        await rewindReorgToAncestor(this.ds, this.redis, {
           lease,
           ancestorHeight: checkHeight,
-          ancestorHash: match.block_hash,
+          ancestorHash: stored.hash,
+          finalHeight,
         });
-        return { ok: true, ancestorHeight: checkHeight, ancestorHash: match.block_hash };
+        return { ok: true, ancestorHeight: checkHeight, ancestorHash: stored.hash };
       }
 
       if (checkHeight === 0n) break;
@@ -799,8 +848,8 @@ export class BlockFollowerWorker {
       for (const frame of frames) {
         if (frame === null) continue;
         const isFinal = frame.header.number <= finalRef.number;
+        await assertLeaseFence(this.redis, lease);
         await this.ds.transaction(async (mgr) => {
-          await assertLeaseFence(mgr, lease);
           for (const c of frame.candidates) {
             const res = await upsertCandidateTransfer(mgr, {
               candidate: c,
@@ -844,347 +893,7 @@ export class BlockFollowerWorker {
       this.leaseTimer = undefined;
     }
     if (this.lease !== null) {
-      await releaseMonitorLease(this.ds, this.lease);
-      this.lease = null;
-    }
-    await this.adapter.close?.();
-  }
-}
-
-export interface AddressPollerWorkerOptions {
-  readonly adapter: FamilyAdapter;
-  readonly dataSource: DataSource;
-  readonly watch: WatchSet;
-  readonly registry: RegistryClient;
-  readonly holderId: string;
-  readonly pollIntervalMs?: number;
-  readonly warmPollIntervalMs?: number;
-  readonly coldPollIntervalMs?: number;
-  readonly tierBatchLimit?: number;
-  /** Max changed warm/cold addresses signature-polled per tick so warm sweeps never starve hot checkouts (default `5`). */
-  readonly maxWarmChangesPerTick?: number;
-  readonly prefundSenders?: ReadonlySet<string>;
-}
-
-/**
- * Industry-scale tiered address-poller worker (Solana `MON-01`, `MON-07`):
- * - Runs `pollProgramSweeps()` (1 RPC call per tick for ALL deposits) to capture every finalized
- *   sweep, deferred outcome, and pay-and-sweep-in-one-tx.
- * - Polls `hot` addresses at `pollIntervalMs` (default 5s) with confirmed-gated finality reads.
- * - Checks `warm` (default 5 min) and `cold` (default 6 h) addresses in 100-account
- *   `getMultipleAccounts` batches, invoking `getSignaturesForAddress` ONLY on balance changes.
- */
-export class AddressPollerWorker {
-  readonly network: string;
-  private readonly adapter: FamilyAdapter;
-  private readonly ds: DataSource;
-  private readonly watch: WatchSet;
-  private readonly registry: RegistryClient;
-  private readonly holderId: string;
-  private readonly pollIntervalMs: number;
-  private readonly warmPollIntervalMs: number;
-  private readonly coldPollIntervalMs: number;
-  private readonly tierBatchLimit: number;
-  private readonly maxWarmChangesPerTick: number;
-  private readonly prefundSenders: ReadonlySet<string> | undefined;
-  private lease: MonitorLease | null = null;
-  private stopped = false;
-  private polling = false;
-  private loopTimer: ReturnType<typeof setTimeout> | undefined;
-  private leaseTimer: ReturnType<typeof setInterval> | undefined;
-
-  constructor(options: AddressPollerWorkerOptions) {
-    this.adapter = options.adapter;
-    this.network = options.adapter.network;
-    this.ds = options.dataSource;
-    this.watch = options.watch;
-    this.registry = options.registry;
-    this.holderId = options.holderId;
-    this.pollIntervalMs = options.pollIntervalMs ?? 5_000;
-    this.warmPollIntervalMs = options.warmPollIntervalMs ?? 5 * 60_000;
-    this.coldPollIntervalMs = options.coldPollIntervalMs ?? 6 * 60 * 60_000;
-    this.tierBatchLimit = options.tierBatchLimit ?? 200;
-    this.maxWarmChangesPerTick = Math.max(1, options.maxWarmChangesPerTick ?? 5);
-    this.prefundSenders = options.prefundSenders;
-  }
-
-  async start(): Promise<void> {
-    this.stopped = false;
-    this.leaseTimer = setInterval(() => {
-      void acquireOrRenewMonitorLease(this.ds, this.network, this.holderId).then((l) => {
-        this.lease = l;
-      });
-    }, 10_000);
-    this.leaseTimer.unref();
-
-    // Acquire lease immediately and schedule self-paced polling loop (never blocks boot on large warm sweeps)
-    await acquireOrRenewMonitorLease(this.ds, this.network, this.holderId).then((l) => {
-      this.lease = l;
-    });
-
-    const scheduleNext = (delayMs: number): void => {
-      if (this.stopped) return;
-      this.loopTimer = setTimeout(() => {
-        void (async () => {
-          try {
-            await this.pollOnce();
-          } catch {
-            // Retry on next poll tick
-          }
-          scheduleNext(this.pollIntervalMs);
-        })();
-      }, delayMs);
-      this.loopTimer.unref();
-    };
-    scheduleNext(0);
-  }
-
-  private async persistPolledAddress(
-    lease: MonitorLease,
-    addr: string,
-    sinceSig: string | undefined,
-    observedBalance?: bigint,
-  ): Promise<void> {
-    if (this.adapter.poll === undefined) return;
-    const pendingRows: Array<{ cnt: string }> = await this.ds.query(
-      `
-      SELECT count(*)::text AS cnt
-      FROM transfers t
-      INNER JOIN watched_deposits wd ON wd.digest = t.digest
-      WHERE t.network = $1 AND wd.address = $2 AND t.status IN ('detected', 'confirming')
-      `,
-      [this.network, addr],
-    );
-    const hasPendingUnfinalized = Number(pendingRows[0]?.cnt ?? '0') > 0;
-    const batch = await this.adapter.poll(addr, sinceSig, this.watch, { hasPendingUnfinalized });
-
-    await this.ds.transaction(async (mgr) => {
-      await assertLeaseFence(mgr, lease);
-      for (const t of batch.transfers) {
-        const res = await upsertCandidateTransfer(mgr, {
-          candidate: t,
-          watch: this.watch,
-          registry: this.registry,
-          ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-          initialStatus: 'detected',
-        });
-        if (res.changed && res.digest !== null) {
-          await applyTransition(mgr, res.digest, {
-            kind: 'transfer',
-            network: t.network,
-            txHash: t.txHash,
-            source: t.source,
-          });
-        }
-      }
-      for (const t of batch.finalizedTransfers) {
-        const res = await upsertCandidateTransfer(mgr, {
-          candidate: t,
-          watch: this.watch,
-          registry: this.registry,
-          ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-          initialStatus: 'confirmed',
-        });
-        if (res.changed && res.digest !== null) {
-          await applyTransition(mgr, res.digest, {
-            kind: 'transfer',
-            network: t.network,
-            txHash: t.txHash,
-            source: t.source,
-          });
-        }
-      }
-      if (batch.finalizedSweepFacts.length > 0) {
-        await applyFinalizedSweepFacts(mgr, batch.finalizedSweepFacts, this.watch);
-      }
-      await mgr.query(
-        `
-        INSERT INTO monitor_address_cursors (network, address, last_signature, last_balance, last_polled_at, updated_at)
-        VALUES ($1, $2, $3, $4, now(), now())
-        ON CONFLICT (network, address) DO UPDATE
-        SET last_signature = COALESCE(EXCLUDED.last_signature, monitor_address_cursors.last_signature),
-            last_balance = COALESCE(EXCLUDED.last_balance, monitor_address_cursors.last_balance),
-            last_polled_at = now(),
-            updated_at = now()
-        `,
-        [
-          this.network,
-          addr,
-          batch.newestFinalizedSignature ?? sinceSig ?? null,
-          observedBalance !== undefined ? observedBalance.toString(10) : null,
-        ],
-      );
-    });
-  }
-
-  private async pollBalanceCheckedTier(
-    lease: MonitorLease,
-    tier: 'warm' | 'cold',
-    minAgeMs: number,
-  ): Promise<number> {
-    if (!(this.watch instanceof WatchSetManager) || this.adapter.checkAccountBalances === undefined) {
-      return 0;
-    }
-    const due = await this.watch.queryDueTierAddresses({
-      network: this.network,
-      tier,
-      minAgeMs,
-      limit: this.tierBatchLimit,
-    });
-    if (due.length === 0) return 0;
-
-    const balances = await this.adapter.checkAccountBalances(due.map((d) => d.address));
-    let polled = 0;
-
-    for (const entry of due) {
-      const currentBal = balances.get(entry.address) ?? 0n;
-      const changed =
-        entry.lastBalance === null ? currentBal > 0n : currentBal !== entry.lastBalance;
-
-      if (changed && polled < this.maxWarmChangesPerTick) {
-        await this.persistPolledAddress(
-          lease,
-          entry.address,
-          entry.lastSignature ?? undefined,
-          currentBal,
-        );
-        polled += 1;
-      } else if (!changed) {
-        await this.ds.query(
-          `
-          INSERT INTO monitor_address_cursors (network, address, last_signature, last_balance, last_polled_at, updated_at)
-          VALUES ($1, $2, $3, $4, now(), now())
-          ON CONFLICT (network, address) DO UPDATE
-          SET last_balance = EXCLUDED.last_balance,
-              last_polled_at = now(),
-              updated_at = now()
-          `,
-          [this.network, entry.address, entry.lastSignature, currentBal.toString(10)],
-        );
-      }
-    }
-
-    return polled;
-  }
-
-  async pollOnce(): Promise<{ readonly addressesPolled: number; readonly programSweepsPolled: boolean }> {
-    if (this.stopped || this.polling || this.adapter.poll === undefined) {
-      return { addressesPolled: 0, programSweepsPolled: false };
-    }
-    this.polling = true;
-    try {
-      const lease = await acquireOrRenewMonitorLease(this.ds, this.network, this.holderId);
-      this.lease = lease;
-      if (lease === null) return { addressesPolled: 0, programSweepsPolled: false };
-
-      let programSweepsPolled = false;
-
-      // 1. O(1) program-level sweep & pay-and-sweep watcher (1 call covers ALL 10M+ deposits!)
-      if (this.adapter.pollProgramSweeps !== undefined) {
-        const progCursorKey = '__zkpay_program__';
-        const rows: Array<{ last_signature: string | null }> = await this.ds.query(
-          `SELECT last_signature FROM monitor_address_cursors WHERE network = $1 AND address = $2`,
-          [this.network, progCursorKey],
-        );
-        const sinceSig = rows[0]?.last_signature ?? undefined;
-        const progRes = await this.adapter.pollProgramSweeps(sinceSig, this.watch);
-        if (
-          progRes.finalizedTransfers.length > 0 ||
-          progRes.finalizedSweepFacts.length > 0 ||
-          progRes.newestFinalizedSignature !== undefined
-        ) {
-          await this.ds.transaction(async (mgr) => {
-            await assertLeaseFence(mgr, lease);
-            for (const t of progRes.finalizedTransfers) {
-              const res = await upsertCandidateTransfer(mgr, {
-                candidate: t,
-                watch: this.watch,
-                registry: this.registry,
-                ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-                initialStatus: 'confirmed',
-              });
-              if (res.changed && res.digest !== null) {
-                await applyTransition(mgr, res.digest, {
-                  kind: 'transfer',
-                  network: t.network,
-                  txHash: t.txHash,
-                  source: t.source,
-                });
-              }
-            }
-            if (progRes.finalizedSweepFacts.length > 0) {
-              await applyFinalizedSweepFacts(mgr, progRes.finalizedSweepFacts, this.watch);
-            }
-            if (progRes.newestFinalizedSignature !== undefined) {
-              await mgr.query(
-                `
-                INSERT INTO monitor_address_cursors (network, address, last_signature, last_polled_at, updated_at)
-                VALUES ($1, $2, $3, now(), now())
-                ON CONFLICT (network, address) DO UPDATE
-                SET last_signature = EXCLUDED.last_signature,
-                    last_polled_at = now(),
-                    updated_at = now()
-                `,
-                [this.network, progCursorKey, progRes.newestFinalizedSignature],
-              );
-            }
-          });
-        }
-        programSweepsPolled = true;
-      }
-
-      // 2. Hot tier: confirmed-gated signature poll (bounded to active checkouts)
-      let polled = 0;
-      if (this.watch instanceof WatchSetManager) {
-        const dueHot = await this.watch.queryDueTierAddresses({
-          network: this.network,
-          tier: 'hot',
-          minAgeMs: 0,
-          limit: this.tierBatchLimit,
-        });
-        for (const entry of dueHot) {
-          await this.persistPolledAddress(lease, entry.address, entry.lastSignature ?? undefined);
-          polled += 1;
-        }
-      } else {
-        const targets = new Set<string>();
-        for (const wd of this.watch.hot()) {
-          if (wd.network !== this.network) continue;
-          targets.add(wd.deposit);
-          for (const acc of wd.accounts) targets.add(acc.address);
-        }
-        for (const addr of targets) {
-          const rows: Array<{ last_signature: string | null }> = await this.ds.query(
-            `SELECT last_signature FROM monitor_address_cursors WHERE network = $1 AND address = $2`,
-            [this.network, addr],
-          );
-          await this.persistPolledAddress(lease, addr, rows[0]?.last_signature ?? undefined);
-          polled += 1;
-        }
-      }
-
-      // 3. Warm & cold tiers: batched 100-account `getMultipleAccounts` -> only poll on balance delta!
-      polled += await this.pollBalanceCheckedTier(lease, 'warm', this.warmPollIntervalMs);
-      polled += await this.pollBalanceCheckedTier(lease, 'cold', this.coldPollIntervalMs);
-
-      return { addressesPolled: polled, programSweepsPolled };
-    } finally {
-      this.polling = false;
-    }
-  }
-
-  async stop(): Promise<void> {
-    this.stopped = true;
-    if (this.loopTimer !== undefined) {
-      clearTimeout(this.loopTimer);
-      this.loopTimer = undefined;
-    }
-    if (this.leaseTimer !== undefined) {
-      clearInterval(this.leaseTimer);
-      this.leaseTimer = undefined;
-    }
-    if (this.lease !== null) {
-      await releaseMonitorLease(this.ds, this.lease);
+      await releaseMonitorLease(this.redis, this.lease);
       this.lease = null;
     }
     await this.adapter.close?.();

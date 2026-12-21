@@ -1412,7 +1412,7 @@
             "description": ""
           }
         },
-        "summary": "Readiness probe (Postgres + latest migration + Redis)",
+        "summary": "Readiness probe (Postgres + required migration + Redis)",
         "tags": [
           "System"
         ]
@@ -1787,7 +1787,7 @@
             "description": ""
           }
         },
-        "summary": "Resend an event with a fresh 72h delivery window (owner session only)",
+        "summary": "Resend an event with a fresh 72h BullMQ delivery window (owner session only)",
         "tags": [
           "Webhooks & Events"
         ]
@@ -2389,6 +2389,9 @@
               }
             },
             "description": ""
+          },
+          "304": {
+            "description": "Not Modified (ETag matches state_version)"
           }
         },
         "summary": "Read a payment by canonical ID or 64-hex digest",
@@ -2474,30 +2477,6 @@
           }
         },
         "summary": "Record or clear manual merchant resolution (with optional refund_tx_hash)",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      }
-    },
-    "/v2/payments/{key}/stream": {
-      "get": {
-        "operationId": "PaymentsController_streamPayment",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Stream live payer projection updates over Server-Sent Events (SSE)",
         "tags": [
           "Payments & Forwards"
         ]

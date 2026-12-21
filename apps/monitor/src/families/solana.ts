@@ -11,26 +11,14 @@ import {
   type BlockRef,
   type CandidateTransfer,
   type FamilyAdapter,
-  type PolledAddressBatch,
-  type ProgramSweepPollResult,
   type ScannedBlock,
   type SweepFact,
   type WatchSet,
 } from './adapter.js';
 
-const SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-const SPL_TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
-const GET_MULTIPLE_ACCOUNTS_CHUNK = 100;
 const WS_SILENCE_TIMEOUT_MS = 45_000;
 /** Caps in-flight buffered Solana WS block payloads (~2-3 MB each) to keep RAM strictly bounded during gap catch-up. */
 const MAX_PENDING_WS_BLOCKS = 4;
-
-interface SolanaSigEntry {
-  readonly signature: string;
-  readonly slot: number;
-  readonly err: unknown;
-  readonly blockTime?: number | null;
-}
 
 interface SolanaTokenBalance {
   readonly accountIndex: number;
@@ -94,12 +82,6 @@ export interface SolanaBlockResponse {
   readonly transactions?: readonly SolanaBlockTxEntry[];
 }
 
-interface SolanaAccountValue {
-  readonly lamports: number;
-  readonly owner: string;
-  readonly data?: readonly [string, string] | string;
-}
-
 function extractAccountKeys(tx: SolanaTxResponse | SolanaBlockTxEntry): string[] {
   // `transactionDetails: 'accounts'` places already-resolved keys (including ALT lookups) in `transaction.accountKeys`
   const direct = tx.transaction?.accountKeys;
@@ -112,13 +94,6 @@ function extractAccountKeys(tx: SolanaTxResponse | SolanaBlockTxEntry): string[]
   if (loaded?.writable !== undefined) out.push(...loaded.writable);
   if (loaded?.readonly !== undefined) out.push(...loaded.readonly);
   return out;
-}
-
-function readSplAccountAmountFromBase64(base64Data: string): bigint | null {
-  const buf = Buffer.from(base64Data, 'base64');
-  // Standard SPL Token & Token-2022 account layout: [0..32] mint, [32..64] owner, [64..72] u64 LE amount
-  if (buf.length < 72) return null;
-  return buf.readBigUInt64LE(64);
 }
 
 function deriveWsUrl(provider: ProviderEntry): string | null {
@@ -154,27 +129,26 @@ export interface SolanaMonitorAdapterOptions {
   readonly registry?: RegistryClient;
   /** Optional explicit `solana/1` program ID override (defaults to pinned registry anchor). */
   readonly programId?: string;
-  /** Commitment used by the O(1) block follower (`'confirmed'` default -> <1s detection & rock-solid WS streaming; finality promoted via `finalHead()`). */
+  /** Commitment used by the O(1) block follower (`'confirmed'` default -> <1s detection & WS streaming; finality promoted via `finalHead()`). */
   readonly commitment?: 'finalized' | 'confirmed';
   /** Concurrent `getBlock` fetches during gap catch-up (default `6`, >2x faster than Solana slot rate). */
   readonly fetchConcurrency?: number;
-  /** Max retries for a single finalized signature whose `getTransaction` returns `null` (default `5`). */
-  readonly maxTxRetries?: number;
-  /** Max finalized transactions parsed per single legacy `poll()` call (default `25`). */
-  readonly maxTransactionsPerPoll?: number;
 }
 
 /**
  * Industry-scale `O(1)`-in-10,000,000+-addresses Solana block-follower adapter (`MON-07`, `SWP-05`, `D-89`):
+ * - **Single watched address per payment**: every payment watches only its `deposit_address` PDA.
+ *   Native SOL credits match `accountKeys[i]`, while ALL SPL & Token-2022 credits match
+ *   `postTokenBalances[].owner` against the 10M-address Bloom filter (verified 100% present on
+ *   live Solana mainnet `getBlock(..., { transactionDetails: 'accounts' })`, catching every
+ *   arbitrary or custom token with zero ATA pre-computation!).
  * - **Live push stream (`subscribeCheckpoints`)**: subscribes to `blockSubscribe(["all", { transactionDetails: "accounts" }])`
- *   over WebSocket (or Yellowstone gRPC via `processStreamTransaction`), scanning every slot against the
- *   `ScalableBloomFilter` (~31.9 MB for 10M addresses, 0 HTTP RPC calls while streaming!).
- * - **Gap backfill & HTTP fallback (`fetchWindow`)**: `getBlocks(from, to)` + concurrent `getBlock(slot, { transactionDetails: 'accounts' })`
+ *   over WebSocket (or Yellowstone gRPC via `processStreamTransaction`), 0 HTTP RPC calls while streaming.
+ * - **Gap backfill & HTTP fallback (`fetchWindow`)**: `getBlocks(from, to)` + concurrent `getBlock`
  *   handles consensus skipped slots cleanly and verifies cryptographic `previousBlockhash === prev.blockhash` continuity.
- * - **Zero-ATA unknown SPL / Token-2022 detection**: matches both explicit ATAs AND `postTokenBalances[].owner`
- *   against our 10M-address Bloom filter (after checking `delta > 0n` first, cutting Bloom probes by 10x!).
- * - **O(1) sweep log capture**: fetches `getTransaction` ONLY for the tiny fraction of transactions whose
- *   `accountKeys` include `zkpayProgramId` to decode `zkpay.swept`, `zkpay.deferred`, and pay-and-sweep-in-one-tx.
+ * - **O(1) sweep log capture**: fetches `getTransaction` ONLY for the tiny fraction of transactions
+ *   whose `accountKeys` include `zkpayProgramId` to decode `zkpay.swept`, `zkpay.deferred`, and
+ *   pay-and-sweep-in-one-tx credits.
  */
 export class SolanaMonitorAdapter implements FamilyAdapter {
   readonly family = 'solana';
@@ -187,9 +161,6 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
   private readonly nativeAssetId: string;
   private readonly commitment: 'finalized' | 'confirmed';
   private readonly fetchConcurrency: number;
-  private readonly maxTxRetries: number;
-  private readonly maxTransactionsPerPoll: number;
-  private readonly failedTxAttempts = new Map<string, number>();
   readonly programId: string | null;
 
   constructor(options: SolanaMonitorAdapterOptions) {
@@ -199,8 +170,6 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     this.commitment = options.commitment ?? 'confirmed';
     this.streamIsFinalized = this.commitment === 'finalized';
     this.fetchConcurrency = Math.max(1, options.fetchConcurrency ?? 6);
-    this.maxTxRetries = Math.max(1, options.maxTxRetries ?? 5);
-    this.maxTransactionsPerPoll = Math.max(1, options.maxTransactionsPerPoll ?? 25);
     const regDep = options.registry?.getSchemeDeployment(options.network, 'solana/1');
     const candidateId = options.programId ?? regDep?.anchor;
     this.programId =
@@ -291,9 +260,9 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
 
       const keys = extractAccountKeys(tx);
 
-      // 1. Zkpay program transactions (sweeps, deferred, pay-and-sweep-in-one-tx)
-      // Always decode sweepFacts so BlockFollowerWorker buffers them in `monitor_pending_sweep_facts`
-      // and promotes settlements strictly when `block_number <= finalHead` (`SWP-05`, 0 extra finality RPCs!).
+      // 1. Zkpay program transactions (sweeps, deferred, pay-and-sweep-in-one-tx).
+      // Always decode sweepFacts so BlockFollowerWorker records them in unified `transfers`
+      // (`direction='sweep', status='detected'`) and promotes them atomically at finality (`SWP-05`).
       if (this.programId !== null && keys.includes(this.programId)) {
         if (tx.meta.logMessages !== undefined) {
           const parsed = await this.processStreamTransaction(
@@ -307,18 +276,19 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
             'finalized',
             watch,
             blk.blockTime,
+            header.hash,
           );
           candidates.push(...parsed.transfers);
           sweepFacts.push(...parsed.sweepFacts);
         } else {
           // `transactionDetails: 'accounts'` omits logMessages -> fetch full tx ONLY on zkpay program hits!
-          const parsed = await this.fetchAndParseTransaction(
-            { signature, slot: Number(slot), err: null, blockTime: blk.blockTime ?? null },
-            this.commitment,
+          const parsed = await this.fetchAndParseProgramTransaction(
+            signature,
+            blk.blockTime ?? null,
+            header.hash,
             watch,
-            true,
           );
-          if (parsed.ok) {
+          if (parsed !== null) {
             candidates.push(...parsed.transfers);
             sweepFacts.push(...parsed.sweepFacts);
           }
@@ -361,7 +331,8 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
         });
       }
 
-      // 3. SPL & Token-2022 credits: check `delta > 0n` FIRST, then match explicit ATA OR `tb.owner` (catches ANY custom token!)
+      // 3. SPL & Token-2022 credits: check `delta > 0n` FIRST, then match `tb.owner` directly against
+      // our single deposit PDA address (covers every SPL and Token-2022 mint with zero ATA watch rows!).
       const postTok = tx.meta.postTokenBalances;
       if (postTok !== undefined && postTok.length > 0) {
         const preTokMap = new Map<string, bigint>();
@@ -375,21 +346,17 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
           const delta = curr - prev;
           if (delta <= 0n) continue;
 
-          const acc = keys[tb.accountIndex];
           const owner = tb.owner;
-          const accHit = acc !== undefined && watch.mayContain(acc);
-          const ownerHit = owner !== undefined && watch.mayContain(owner);
-          if (!accHit && !ownerHit) continue;
+          if (owner === undefined || !watch.mayContain(owner)) continue;
 
-          const watched =
-            (accHit ? await watch.resolve(acc) : undefined) ??
-            (ownerHit ? await watch.resolve(owner) : undefined);
-          if (watched === undefined) continue;
+          const watched = await watch.resolve(owner);
+          if (watched === undefined || watched.deposit !== owner) continue;
 
+          const tokenAcc = keys[tb.accountIndex] ?? watched.deposit;
           candidates.push({
             network: this.network,
             txHash: signature,
-            source: buildSolanaDeltaSource(acc ?? watched.deposit),
+            source: buildSolanaDeltaSource(tokenAcc),
             blockNumber: slot,
             blockHash: header.hash,
             blockTime,
@@ -646,8 +613,6 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
         const slot = BigInt(val.slot);
         const block = val.block;
 
-        // Keep memory strictly bounded during HTTP gap catch-up: keep only the newest frames;
-        // any dropped intermediate slot is seamlessly backfilled via `getBlocks`/`getBlock` on next frame.
         if (pending.length >= MAX_PENDING_WS_BLOCKS) {
           pending.shift();
         }
@@ -672,56 +637,11 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     });
   }
 
-  private async fetchSignatures(
-    address: string,
-    commitment: 'confirmed' | 'finalized',
-    until?: string,
-  ): Promise<SolanaSigEntry[]> {
-    const collected: SolanaSigEntry[] = [];
-    let before: string | undefined;
-
-    for (let page = 0; page < 10; page += 1) {
-      const cfg: Record<string, unknown> = { commitment, limit: 100 };
-      if (before !== undefined) cfg['before'] = before;
-      if (until !== undefined) cfg['until'] = until;
-
-      let batch: SolanaSigEntry[];
-      try {
-        const res = await this.pool.jsonRpc<SolanaSigEntry[]>(
-          'getSignaturesForAddress',
-          [address, cfg],
-          { methodClass: 'block' },
-        );
-        batch = res.value;
-      } catch {
-        // Handle pruned `until` signature by retrying without `until` once
-        if (until !== undefined && page === 0) {
-          const fallback = await this.pool.jsonRpc<SolanaSigEntry[]>(
-            'getSignaturesForAddress',
-            [address, { commitment, limit: 100 }],
-            { methodClass: 'block' },
-          );
-          batch = fallback.value;
-        } else {
-          break;
-        }
-      }
-
-      if (batch.length === 0) break;
-      collected.push(...batch);
-      if (batch.length < 100) break;
-      before = batch[batch.length - 1]?.signature;
-      if (before === undefined) break;
-    }
-
-    return collected.reverse();
-  }
-
   /**
    * Parses any Solana transaction (from JSON-RPC `getTransaction` OR a Yellowstone gRPC Geyser
    * stream frame) against `watch` in `O(accountKeys)` time regardless of 10M+ watched addresses.
-   * Handles native SOL deltas, SPL/Token-2022 deltas, `zkpay.swept`/`zkpay.deferred` logs, AND
-   * pay-and-sweep-in-one-transaction credits (`monitor.md`).
+   * Handles native SOL deltas, SPL/Token-2022 deltas via `owner`, `zkpay.swept`/`zkpay.deferred`
+   * logs, AND pay-and-sweep-in-one-transaction credits (`monitor.md`).
    */
   async processStreamTransaction(
     tx: SolanaTxResponse,
@@ -729,6 +649,7 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     commitment: 'confirmed' | 'finalized',
     watch: WatchSet,
     fallbackBlockTimeSec?: number | null,
+    overrideBlockHash?: string,
   ): Promise<{ readonly transfers: CandidateTransfer[]; readonly sweepFacts: SweepFact[] }> {
     if (tx.meta === null || tx.meta === undefined || tx.meta.err !== null) {
       return { transfers: [], sweepFacts: [] };
@@ -742,14 +663,14 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
       (tx.blockTime ?? fallbackBlockTimeSec ?? Math.floor(Date.now() / 1000)) * 1000,
     );
     const blockNumber = BigInt(tx.slot);
-    const blockHash = `slot:${String(tx.slot)}`;
+    const blockHash = overrideBlockHash ?? `slot:${String(tx.slot)}`;
     const feePayer = keys[0];
 
     const transfers: CandidateTransfer[] = [];
     const sweepFacts: SweepFact[] = [];
     const creditedByDepositAsset = new Set<string>();
 
-    // 1. Native SOL balance deltas on watched deposit PDAs (delta > 0 check first!)
+    // 1. Native SOL balance deltas on watched deposit PDAs
     const preBal = tx.meta.preBalances ?? [];
     const postBal = tx.meta.postBalances ?? [];
     for (let i = 0; i < keys.length; i += 1) {
@@ -781,43 +702,43 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
       });
     }
 
-    // 2. SPL / Token-2022 balance deltas on watched ATAs OR watched PDA `owner`
-    const preTokMap = new Map<string, { mint: string; amount: bigint }>();
+    // 2. SPL / Token-2022 balance deltas matched strictly on `tb.owner` (single watched deposit PDA!)
+    const preTokByIndex = new Map<string, bigint>();
+    const preTokByOwnerMint = new Map<string, bigint>();
     for (const tb of tx.meta.preTokenBalances ?? []) {
-      const acc = keys[tb.accountIndex];
-      if (acc !== undefined) {
-        preTokMap.set(`${acc}\0${tb.mint}`, {
-          mint: tb.mint,
-          amount: BigInt(tb.uiTokenAmount.amount),
-        });
+      const amt = BigInt(tb.uiTokenAmount.amount);
+      preTokByIndex.set(`${String(tb.accountIndex)}\0${tb.mint}`, amt);
+      if (tb.owner !== undefined) {
+        const k = `${tb.owner}\0${tb.mint}`;
+        preTokByOwnerMint.set(k, (preTokByOwnerMint.get(k) ?? 0n) + amt);
       }
     }
 
+    const postTokByOwnerMint = new Map<string, bigint>();
     for (const tb of tx.meta.postTokenBalances ?? []) {
-      const acc = keys[tb.accountIndex];
-      if (acc === undefined) continue;
-
-      const prev = preTokMap.get(`${acc}\0${tb.mint}`)?.amount ?? 0n;
       const curr = BigInt(tb.uiTokenAmount.amount);
+      if (tb.owner !== undefined) {
+        const k = `${tb.owner}\0${tb.mint}`;
+        postTokByOwnerMint.set(k, (postTokByOwnerMint.get(k) ?? 0n) + curr);
+      }
+
+      const prev = preTokByIndex.get(`${String(tb.accountIndex)}\0${tb.mint}`) ?? 0n;
       const delta = curr - prev;
       if (delta <= 0n) continue;
 
       const owner = tb.owner;
-      const accHit = watch.mayContain(acc);
-      const ownerHit = owner !== undefined && watch.mayContain(owner);
-      if (!accHit && !ownerHit) continue;
+      if (owner === undefined || !watch.mayContain(owner)) continue;
 
-      const watched =
-        (accHit ? await watch.resolve(acc) : undefined) ??
-        (ownerHit ? await watch.resolve(owner) : undefined);
-      if (watched === undefined) continue;
+      const watched = await watch.resolve(owner);
+      if (watched === undefined || watched.deposit !== owner) continue;
 
+      const tokenAcc = keys[tb.accountIndex] ?? watched.deposit;
       const assetId = `${this.network}/token:${tb.mint}`;
       creditedByDepositAsset.add(`${watched.deposit}\0${assetId}`);
       transfers.push({
         network: this.network,
         txHash: signature,
-        source: buildSolanaDeltaSource(acc),
+        source: buildSolanaDeltaSource(tokenAcc),
         blockNumber,
         blockHash,
         blockTime,
@@ -832,7 +753,7 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
       });
     }
 
-    // 3. Emit sweep facts at finality & detect pay-and-sweep-in-one-tx credits (`monitor.md`)
+    // 3. Emit sweep facts & detect pay-and-sweep-in-one-tx credits (`monitor.md`)
     for (const rec of parsedLogs) {
       const watched =
         watch.resolveByDigest !== undefined
@@ -854,15 +775,10 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
               rawDelta = BigInt(postBal[idx] ?? 0) - BigInt(preBal[idx] ?? 0);
             }
           } else {
-            const ata = watched.accounts.find((a) => a.kind === 'ata' && a.asset === assetCaip19)?.address;
-            if (ata !== undefined) {
-              const prev = preTokMap.get(`${ata}\0${rec.mint}`)?.amount ?? 0n;
-              const postEntry = (tx.meta.postTokenBalances ?? []).find(
-                (tb) => keys[tb.accountIndex] === ata && tb.mint === rec.mint,
-              );
-              const curr = postEntry !== undefined ? BigInt(postEntry.uiTokenAmount.amount) : 0n;
-              rawDelta = curr - prev;
-            }
+            const ownerMintKey = `${depositAddr}\0${rec.mint}`;
+            const prev = preTokByOwnerMint.get(ownerMintKey) ?? 0n;
+            const curr = postTokByOwnerMint.get(ownerMintKey) ?? 0n;
+            rawDelta = curr - prev;
           }
           const combinedCredit = rawDelta + sweptTotal;
           if (combinedCredit > 0n) {
@@ -925,26 +841,19 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     return { transfers, sweepFacts };
   }
 
-  private async fetchAndParseTransaction(
-    sig: SolanaSigEntry,
-    commitment: 'confirmed' | 'finalized',
+  private async fetchAndParseProgramTransaction(
+    signature: string,
+    fallbackBlockTimeSec: number | null,
+    blockHash: string,
     watch: WatchSet,
-    includeSweepFacts = commitment === 'finalized',
-  ): Promise<
-    | { readonly ok: true; readonly transfers: CandidateTransfer[]; readonly sweepFacts: SweepFact[] }
-    | { readonly ok: false }
-  > {
-    if (sig.err !== null && sig.err !== undefined) {
-      return { ok: true, transfers: [], sweepFacts: [] };
-    }
-
+  ): Promise<{ readonly transfers: CandidateTransfer[]; readonly sweepFacts: SweepFact[] } | null> {
     try {
       const { value: tx } = await this.pool.jsonRpc<SolanaTxResponse | null>(
         'getTransaction',
         [
-          sig.signature,
+          signature,
           {
-            commitment,
+            commitment: this.commitment,
             encoding: 'jsonParsed',
             maxSupportedTransactionVersion: 1,
           },
@@ -952,177 +861,17 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
         { methodClass: 'block' },
         (res) => res !== null,
       );
-
-      if (tx === null) {
-        return { ok: false };
-      }
-      this.failedTxAttempts.delete(sig.signature);
-      const parsed = await this.processStreamTransaction(
+      if (tx === null) return null;
+      return await this.processStreamTransaction(
         tx,
-        sig.signature,
-        includeSweepFacts ? 'finalized' : commitment,
+        signature,
+        'finalized',
         watch,
-        sig.blockTime,
+        fallbackBlockTimeSec,
+        blockHash,
       );
-      return { ok: true, transfers: parsed.transfers, sweepFacts: parsed.sweepFacts };
     } catch {
-      return { ok: false };
+      return null;
     }
-  }
-
-  /**
-   * Targeted single-address signature poll helper (used for ad-hoc operator reconciliation/backfill
-   * of an individual address; primary monitoring uses the O(1) `block_follower` pipeline above).
-   */
-  async poll(
-    address: string,
-    sinceFinalizedSignature: string | undefined,
-    watch: WatchSet,
-    options?: { readonly hasPendingUnfinalized?: boolean },
-  ): Promise<PolledAddressBatch> {
-    const confirmedSigs = await this.fetchSignatures(address, 'confirmed', sinceFinalizedSignature);
-
-    if (confirmedSigs.length === 0 && options?.hasPendingUnfinalized !== true) {
-      return {
-        transfers: [],
-        finalizedTransfers: [],
-        finalizedSweepFacts: [],
-      };
-    }
-
-    const finalizedSigs = await this.fetchSignatures(address, 'finalized', sinceFinalizedSignature);
-    const finalizedSet = new Set(finalizedSigs.map((s) => s.signature));
-
-    const transfers: CandidateTransfer[] = [];
-    const finalizedTransfers: CandidateTransfer[] = [];
-    const finalizedSweepFacts: SweepFact[] = [];
-
-    for (const sig of confirmedSigs) {
-      if (finalizedSet.has(sig.signature)) continue;
-      const parsed = await this.fetchAndParseTransaction(sig, 'confirmed', watch);
-      if (parsed.ok) {
-        transfers.push(...parsed.transfers);
-      }
-    }
-
-    let newestFinSig: string | undefined;
-    const finalizedBudget = Math.min(finalizedSigs.length, this.maxTransactionsPerPoll);
-    for (let i = 0; i < finalizedBudget; i += 1) {
-      const sig = finalizedSigs[i];
-      if (sig === undefined) continue;
-      const parsed = await this.fetchAndParseTransaction(sig, 'finalized', watch);
-      if (parsed.ok) {
-        finalizedTransfers.push(...parsed.transfers);
-        finalizedSweepFacts.push(...parsed.sweepFacts);
-        newestFinSig = sig.signature;
-      } else {
-        const attempts = (this.failedTxAttempts.get(sig.signature) ?? 0) + 1;
-        this.failedTxAttempts.set(sig.signature, attempts);
-        const hasLaterSig = i < finalizedSigs.length - 1;
-        if (attempts >= this.maxTxRetries && hasLaterSig) {
-          this.failedTxAttempts.delete(sig.signature);
-          newestFinSig = sig.signature;
-          continue;
-        }
-        break;
-      }
-    }
-
-    const newestSig = confirmedSigs[confirmedSigs.length - 1]?.signature;
-
-    return {
-      transfers,
-      finalizedTransfers,
-      finalizedSweepFacts,
-      ...(newestSig !== undefined ? { newestSignature: newestSig } : {}),
-      ...(newestFinSig !== undefined ? { newestFinalizedSignature: newestFinSig } : {}),
-    };
-  }
-
-  /**
-   * O(1) program-level sweep watcher helper: polls `zkpayProgramId` for finalized sweeps/deferred
-   * outcomes and pay-and-sweep-in-one-tx credits.
-   */
-  async pollProgramSweeps(
-    sinceFinalizedSignature: string | undefined,
-    watch: WatchSet,
-  ): Promise<ProgramSweepPollResult> {
-    if (this.programId === null) {
-      return { transfers: [], finalizedTransfers: [], finalizedSweepFacts: [] };
-    }
-
-    const finalizedSigs = await this.fetchSignatures(
-      this.programId,
-      'finalized',
-      sinceFinalizedSignature,
-    );
-    const finalizedTransfers: CandidateTransfer[] = [];
-    const finalizedSweepFacts: SweepFact[] = [];
-    let newestFinSig: string | undefined;
-
-    for (let i = 0; i < finalizedSigs.length; i += 1) {
-      const sig = finalizedSigs[i];
-      if (sig === undefined) continue;
-      const parsed = await this.fetchAndParseTransaction(sig, 'finalized', watch);
-      if (parsed.ok) {
-        finalizedTransfers.push(...parsed.transfers);
-        finalizedSweepFacts.push(...parsed.sweepFacts);
-        newestFinSig = sig.signature;
-      } else {
-        const attempts = (this.failedTxAttempts.get(sig.signature) ?? 0) + 1;
-        this.failedTxAttempts.set(sig.signature, attempts);
-        if (attempts >= this.maxTxRetries && i < finalizedSigs.length - 1) {
-          this.failedTxAttempts.delete(sig.signature);
-          newestFinSig = sig.signature;
-          continue;
-        }
-        break;
-      }
-    }
-
-    return {
-      transfers: [],
-      finalizedTransfers,
-      finalizedSweepFacts,
-      ...(newestFinSig !== undefined ? { newestFinalizedSignature: newestFinSig } : {}),
-    };
-  }
-
-  /**
-   * Batched balance snapshot via `getMultipleAccounts` (helper for sweeper/ad-hoc balance checks).
-   */
-  async checkAccountBalances(addresses: readonly string[]): Promise<ReadonlyMap<string, bigint>> {
-    const balances = new Map<string, bigint>();
-    for (let i = 0; i < addresses.length; i += GET_MULTIPLE_ACCOUNTS_CHUNK) {
-      const chunk = addresses.slice(i, i + GET_MULTIPLE_ACCOUNTS_CHUNK);
-      if (chunk.length === 0) continue;
-
-      const { value: resp } = await this.pool.jsonRpc<{
-        readonly value: readonly (SolanaAccountValue | null)[];
-      }>(
-        'getMultipleAccounts',
-        [chunk, { commitment: 'confirmed', encoding: 'base64' }],
-        { methodClass: 'block' },
-      );
-
-      const entries = resp.value;
-      for (let j = 0; j < chunk.length; j += 1) {
-        const addr = chunk[j];
-        const acc = entries[j];
-        if (addr === undefined) continue;
-        if (acc === null || acc === undefined) {
-          balances.set(addr, 0n);
-          continue;
-        }
-        if (acc.owner === SPL_TOKEN_PROGRAM_ID || acc.owner === SPL_TOKEN_2022_PROGRAM_ID) {
-          const b64 = typeof acc.data === 'string' ? acc.data : acc.data?.[0];
-          const splAmt = typeof b64 === 'string' ? readSplAccountAmountFromBase64(b64) : null;
-          balances.set(addr, splAmt ?? 0n);
-        } else {
-          balances.set(addr, BigInt(acc.lamports));
-        }
-      }
-    }
-    return balances;
   }
 }

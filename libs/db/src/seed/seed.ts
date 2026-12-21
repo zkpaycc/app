@@ -15,6 +15,7 @@ import {
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import {
   MAX_RFC3339_EPOCH_SECONDS,
+  canonicalWatchAddressForFamily,
   depositByteLengthForFamily,
   extractRawTermsBytes,
   formatFamilyRawBytes,
@@ -98,6 +99,7 @@ export async function seedFormatVectors(
     const depLen = depositByteLengthForFamily(family);
     const depositBytes = Buffer.from(seedHash.subarray(0, depLen));
     const depositAddress = `seed:${depositBytes.toString('hex')}`;
+    const watchAddress = canonicalWatchAddressForFamily(family, depositAddress);
     const rawRef = actualRef.replace(/-/g, '');
 
     const result: Array<{ digest: Buffer }> = await dataSource.query(
@@ -105,12 +107,12 @@ export async function seedFormatVectors(
       INSERT INTO payments (
         digest, id_bytes, format, family, scheme, network_ref, network,
         anchor, destination, destination_caip10, nonce, terms, asset,
-        amount, quote_expiry, deposit_bytes, deposit_address, ref,
+        amount, quote_expiry, deposit_bytes, deposit_address, watch_address, ref,
         kind, livemode, registered_via
       ) VALUES (
         $1, $2, 2, $3, $4, $5, $6,
         $7, $8, $9, $10, $11, $12,
-        $13, $14, $15, $16, $17,
+        $13, $14, $15, $16, $17, $18,
         'single', true, 'seed'
       )
       ON CONFLICT (digest) DO NOTHING
@@ -136,6 +138,7 @@ export async function seedFormatVectors(
           : null,
         depositBytes,
         depositAddress,
+        watchAddress,
         rawRef,
       ],
     );

@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { AssetPolicyEntity, checkDatabaseReadiness } from '@app/db';
+import { checkDatabaseReadiness, type CachedAssetPolicy } from '@app/db';
 import { formatUtcSeconds } from '@app/domain';
 import type { Response } from 'express';
 import { Public } from '../auth/decorators.js';
@@ -27,7 +27,7 @@ export class HealthController {
 
   @Public()
   @Get('readyz')
-  @ApiOperation({ summary: 'Readiness probe (Postgres + latest migration + Redis)' })
+  @ApiOperation({ summary: 'Readiness probe (Postgres + required migration + Redis)' })
   @ApiResponse({ status: 200 })
   @ApiResponse({ status: 503 })
   async readyz(@Res() res: Response): Promise<void> {
@@ -62,6 +62,7 @@ export class HealthController {
       .setHeader('content-type', 'application/json')
       .setHeader('x-zkpay-registry-sha256', this.runtime.registry.sha256)
       .setHeader('etag', `"${this.runtime.registry.sha256}"`)
+      .setHeader('cache-control', 'public, max-age=60, s-maxage=300')
       .send(this.runtime.registry.rawBytes);
   }
 
@@ -85,25 +86,32 @@ export class HealthController {
       (a) => network === undefined || network.length === 0 || a.network === network,
     );
 
-    const policyRows = await this.runtime.dataSource
-      .getRepository(AssetPolicyEntity)
-      .createQueryBuilder('ap')
-      .where(network !== undefined && network.length > 0 ? 'ap.network = :net' : '1=1', {
-        net: network,
-      })
-      .getMany();
-
-    const policyMap = new Map<string, AssetPolicyEntity>();
-    for (const row of policyRows) {
-      policyMap.set(`${row.network}\0${row.asset}`, row);
+    const policyMap = new Map<string, CachedAssetPolicy>();
+    if (assets.length > 0) {
+      const keys = assets.map((a) => `zkpay:policy:${a.network}:${a.id}`);
+      const rawValues = await this.runtime.redis.mget(...keys).catch(() => assets.map(() => null));
+      for (let i = 0; i < assets.length; i += 1) {
+        const raw = rawValues[i];
+        const a = assets[i];
+        if (raw === null || raw === undefined || a === undefined) continue;
+        try {
+          policyMap.set(`${a.network}\0${a.id}`, JSON.parse(raw) as CachedAssetPolicy);
+        } catch {
+          // Ignore malformed entry
+        }
+      }
     }
 
     const nowMs = Date.now();
     const data = assets.map((asset) => {
       const regThreshold = parseSafeThreshold(asset.sweepThreshold);
       const policy = policyMap.get(`${asset.network}\0${asset.id}`);
+      const computedDate = policy !== undefined ? new Date(policy.computedAt) : null;
       const isFresh =
-        policy !== undefined && nowMs - policy.computedAt.getTime() <= POLICY_STALE_MS;
+        policy !== undefined &&
+        computedDate !== null &&
+        !Number.isNaN(computedDate.getTime()) &&
+        nowMs - computedDate.getTime() <= POLICY_STALE_MS;
       const effective =
         isFresh && parseSafeThreshold(policy.sweepThreshold) > regThreshold
           ? parseSafeThreshold(policy.sweepThreshold)
@@ -115,7 +123,7 @@ export class HealthController {
         sweep_threshold: effective.toString(10),
         registry_threshold: regThreshold.toString(10),
         min_amount: isFresh ? policy.minAmount : null,
-        computed_at: isFresh ? formatUtcSeconds(policy.computedAt) : null,
+        computed_at: isFresh ? formatUtcSeconds(computedDate) : null,
       };
     });
 

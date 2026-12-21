@@ -28,10 +28,26 @@ services:
     volumes:
       - redis_data:/data
 
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      additional_contexts:
+        ts_sdk: ../ts-sdk
+    command: ['migrate']
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://zkpay:zkpay_dev_password@postgres:5432/zkpay
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     build:
       context: .
       dockerfile: Dockerfile
+      additional_contexts:
+        ts_sdk: ../ts-sdk
     command: ['api']
     environment:
       NODE_ENV: development
@@ -47,8 +63,8 @@ services:
     ports:
       - '3000:3000'
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -56,6 +72,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      additional_contexts:
+        ts_sdk: ../ts-sdk
     command: ['monitor']
     environment:
       NODE_ENV: development
@@ -65,8 +83,8 @@ services:
       ENABLED_NETWORKS: ''
       IMAGE_DIGEST: dev-local
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -74,6 +92,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      additional_contexts:
+        ts_sdk: ../ts-sdk
     command: ['sweeper']
     environment:
       NODE_ENV: development
@@ -83,8 +103,8 @@ services:
       ENABLED_NETWORKS: ''
       IMAGE_DIGEST: dev-local
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -92,6 +112,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      additional_contexts:
+        ts_sdk: ../ts-sdk
     command: ['relay']
     environment:
       NODE_ENV: development
@@ -100,8 +122,8 @@ services:
       REDIS_URL: redis://redis:6379
       IMAGE_DIGEST: dev-local
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 

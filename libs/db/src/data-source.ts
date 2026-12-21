@@ -11,8 +11,9 @@ export interface CreateDataSourceOptions {
 /**
  * Creates the canonical TypeORM 1.1 Postgres 18 `DataSource` (`API-01`, `API-02`).
  * - `synchronize` is ALWAYS `false`.
- * - `migrationsRun` is ALWAYS `false` (migrations run via the dedicated migration job before deploy).
+ * - `migrationsRun` is ALWAYS `false` (migrations run via `node dist/main.js migrate` before deploy).
  * - `uuidExtension: 'pgcrypto'` matches `gen_random_uuid()`.
+ * - Default pool max is `12` per instance so small HA Cloud SQL tiers stay comfortably under limits.
  */
 export function createAppDataSource(
   databaseUrl: string,
@@ -29,15 +30,17 @@ export function createAppDataSource(
     uuidExtension: 'pgcrypto',
     logging: options.logging ?? false,
     extra: {
-      max: options.poolMax ?? 20,
+      max: options.poolMax ?? 12,
     },
   };
   return new DataSource(dsOptions);
 }
 
 /**
- * Checks whether Postgres is reachable AND the latest migration bundled in this image is recorded
- * as the newest row in TypeORM's `migrations` table (`API-01` `/readyz` contract).
+ * Checks whether Postgres is reachable AND the migration required by this image (`>=` semantics)
+ * has been applied (`09-operations.md` "Readiness and rollback").
+ * Checking existence of `LATEST_MIGRATION_NAME` rather than strict equality on the newest row ensures
+ * rolling back an image after a newer expand-only migration ran still passes `/readyz`.
  */
 export async function checkDatabaseReadiness(
   dataSource: DataSource,
@@ -46,18 +49,28 @@ export async function checkDatabaseReadiness(
     return { ok: false, reason: 'datasource_not_initialized' };
   }
   try {
-    const rows: Array<{ name?: string }> = await dataSource.query(
-      `SELECT name FROM migrations ORDER BY id DESC LIMIT 1`,
+    const applied: Array<{ name?: string }> = await dataSource.query(
+      `SELECT name FROM migrations WHERE name = $1 LIMIT 1`,
+      [LATEST_MIGRATION_NAME],
     );
-    const latest = rows[0]?.name;
-    if (latest !== LATEST_MIGRATION_NAME) {
+    if (applied.length === 0) {
+      const newest = (await dataSource
+        .query(`SELECT name FROM migrations ORDER BY id DESC LIMIT 1`)
+        .catch(() => [])) as Array<{ name?: string }>;
+      const actual = newest[0]?.name;
       return {
         ok: false,
-        reason: `migrations_behind:expected=${LATEST_MIGRATION_NAME},actual=${latest ?? 'none'}`,
-        ...(latest !== undefined ? { latestMigration: latest } : {}),
+        reason: `migrations_behind:expected=${LATEST_MIGRATION_NAME},actual=${actual ?? 'none'}`,
+        ...(actual !== undefined ? { latestMigration: actual } : {}),
       };
     }
-    return { ok: true, latestMigration: latest };
+    const newest: Array<{ name?: string }> = await dataSource.query(
+      `SELECT name FROM migrations ORDER BY id DESC LIMIT 1`,
+    );
+    return {
+      ok: true,
+      latestMigration: newest[0]?.name ?? LATEST_MIGRATION_NAME,
+    };
   } catch (err) {
     return {
       ok: false,

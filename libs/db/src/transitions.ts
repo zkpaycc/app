@@ -16,34 +16,35 @@ import {
 } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import {
-  OrderPaymentEntity,
+  OperatorTxEntity,
   PaymentEntity,
-  ProcessHeartbeatEntity,
-  SettlementEntity,
-  SweepJobEntity,
   TransferEntity,
 } from './entities/index.js';
 
 export type TransitionFactChange =
   | { readonly kind: 'transfer'; readonly network: string; readonly txHash: string; readonly source: string }
   | { readonly kind: 'settlement'; readonly network: string; readonly txHash: string; readonly source: string }
-  | { readonly kind: 'sweep'; readonly sweepJobId: string };
+  | { readonly kind: 'sweep'; readonly operatorTxId: string };
 
 const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'overpaid', 'paid_late']);
 
 /**
- * Builds the canonical payer projection (`GET /v2/payments/{key}`, SSE, and webhook `data.payment`)
- * from persisted TypeORM rows.
+ * Builds the canonical payer projection (`GET /v2/payments/{key}`, realtime push, and webhook `data.payment`)
+ * from a payment row and its unified `transfers` rows (incoming `'in'` + confirmed `'sweep'`).
  */
 export function buildPayerProjectionFromEntities(
   payment: PaymentEntity,
-  transfers: readonly TransferEntity[],
-  settlements: readonly SettlementEntity[],
-  orderHandle: string | null,
+  allTransfers: readonly TransferEntity[],
+  orderHandle: string | null = payment.orderHandle,
 ): PayerPaymentProjection {
   const idText = encodeId(payment.idBytes);
   const anchorDisplay = formatFamilyRawBytes(payment.family, payment.anchor);
   const anchorCaip10 = `${payment.network}:${anchorDisplay}`;
+
+  const incoming = allTransfers.filter((t) => t.direction === 'in');
+  const confirmedSweeps = allTransfers.filter(
+    (t) => t.direction === 'sweep' && t.status === 'confirmed',
+  );
 
   return serializePayerProjection(
     {
@@ -73,7 +74,7 @@ export function buildPayerProjectionFromEntities(
       orderHandle,
       createdAt: payment.createdAt,
     },
-    transfers.map((t) => ({
+    incoming.map((t) => ({
       network: t.network,
       txHash: t.txHash,
       source: t.source,
@@ -88,15 +89,15 @@ export function buildPayerProjectionFromEntities(
       role: t.role,
       match: t.match,
     })),
-    settlements.map((s) => ({
+    confirmedSweeps.map((s) => ({
       network: s.network,
       txHash: s.txHash,
       source: s.source,
       asset: s.asset,
-      merchantAmount: BigInt(s.merchantAmount),
+      merchantAmount: BigInt(s.amount),
       feeAmount: BigInt(s.feeAmount),
-      kind: s.kind,
-      sweptBy: s.sweptBy,
+      kind: s.match ?? 'swept',
+      sweptBy: s.fromAddress,
       blockTime: s.blockTime,
     })),
   );
@@ -123,30 +124,27 @@ export async function applyTransition(
     throw new Error(`applyTransition: payment ${digest.toString('hex')} not found`);
   }
 
-  const transfers = await manager
+  const allTransfers = await manager
     .getRepository(TransferEntity)
     .createQueryBuilder('t')
     .where('t.digest = :digest', { digest })
     .getMany();
-  const settlements = await manager
-    .getRepository(SettlementEntity)
-    .createQueryBuilder('s')
-    .where('s.digest = :digest', { digest })
-    .getMany();
-  const orderLink = await manager
-    .getRepository(OrderPaymentEntity)
-    .createQueryBuilder('op')
-    .where('op.digest = :digest', { digest })
-    .getOne();
+
   const sweepsInFlight = await manager
-    .getRepository(SweepJobEntity)
-    .createQueryBuilder('sj')
-    .where('sj.network = :network', { network: payment.network })
-    .andWhere('sj.deposit_bytes = :dep', { dep: payment.depositBytes })
-    .andWhere(`sj.state IN ('building', 'signing', 'broadcast', 'included')`)
+    .getRepository(OperatorTxEntity)
+    .createQueryBuilder('ot')
+    .where('ot.network = :network', { network: payment.network })
+    .andWhere(`ot.purpose = 'sweep'`)
+    .andWhere(`ot.status IN ('signed', 'broadcast')`)
+    .andWhere(':digest = ANY(ot.digests)', { digest })
     .getCount();
 
-  const stateTransfers: StateTransferRow[] = transfers.map((t) => ({
+  const incomingRows = allTransfers.filter((t) => t.direction === 'in');
+  const confirmedSweepRows = allTransfers.filter(
+    (t) => t.direction === 'sweep' && t.status === 'confirmed',
+  );
+
+  const stateTransfers: StateTransferRow[] = incomingRows.map((t) => ({
     network: t.network,
     txHash: t.txHash,
     source: t.source,
@@ -159,13 +157,13 @@ export async function applyTransition(
     blockTime: t.blockTime,
   }));
 
-  const stateSettlements: StateSettlementRow[] = settlements.map((s) => ({
+  const stateSettlements: StateSettlementRow[] = confirmedSweepRows.map((s) => ({
     network: s.network,
     txHash: s.txHash,
     source: s.source,
     asset: s.asset,
-    kind: s.kind as StateSettlementRow['kind'],
-    merchantAmount: BigInt(s.merchantAmount),
+    kind: (s.match ?? 'swept') as StateSettlementRow['kind'],
+    merchantAmount: BigInt(s.amount),
     feeAmount: BigInt(s.feeAmount),
     blockNumber: BigInt(s.blockNumber),
   }));
@@ -227,12 +225,7 @@ export async function applyTransition(
     return output;
   }
 
-  const projection = buildPayerProjectionFromEntities(
-    payment,
-    transfers,
-    settlements,
-    orderLink?.handle ?? null,
-  );
+  const projection = buildPayerProjectionFromEntities(payment, allTransfers, payment.orderHandle);
 
   const transferByKey = new Map<string, PayerTransferProjection>();
   for (const pt of projection.transfers) {
@@ -240,14 +233,14 @@ export async function applyTransition(
   }
 
   const settlementByKey = new Map<string, PayerSettlementProjection>();
-  for (const s of settlements) {
+  for (const s of confirmedSweepRows) {
     const key = formatFactKey(s.network, s.txHash, s.source);
     const matchingProj = projection.settlements.find(
       (ps) =>
         ps.network === s.network &&
         ps.tx_hash === canonicalTxHashForNetwork(s.network, s.txHash) &&
         ps.asset.toLowerCase() === s.asset.toLowerCase() &&
-        ps.merchant_amount === s.merchantAmount &&
+        ps.merchant_amount === s.amount &&
         ps.fee_amount === s.feeAmount,
     );
     if (matchingProj !== undefined) {
@@ -292,7 +285,6 @@ export async function applyTransition(
   }
 
   if (!insertedAny && output.changed) {
-    // Safety net (e.g. reorg drop -> re-seen where payment.seen already existed): ensure SSE fires
     const fallbackData = buildPaymentEventData(projection, payment.stateVersion);
     const fallbackId = generateEventId();
     const fallbackDedupe = `payment.state_changed:${payment.digest.toString('hex')}:${String(payment.stateVersion)}`;
@@ -315,32 +307,4 @@ export async function applyTransition(
   }
 
   return output;
-}
-
-/**
- * Upserts a worker heartbeat row (`API-01` for `monitor`, `sweeper`, `relay`).
- */
-export async function upsertProcessHeartbeat(
-  manager: EntityManager,
-  input: {
-    readonly role: 'monitor' | 'sweeper' | 'relay';
-    readonly instanceId: string;
-    readonly imageDigest: string;
-    readonly ready: boolean;
-  },
-): Promise<void> {
-  await manager
-    .getRepository(ProcessHeartbeatEntity)
-    .createQueryBuilder()
-    .insert()
-    .into(ProcessHeartbeatEntity)
-    .values({
-      role: input.role,
-      instanceId: input.instanceId,
-      imageDigest: input.imageDigest,
-      ready: input.ready,
-      at: new Date(),
-    })
-    .orUpdate(['image_digest', 'ready', 'at'], ['role', 'instance_id'])
-    .execute();
 }

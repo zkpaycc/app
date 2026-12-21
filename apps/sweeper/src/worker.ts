@@ -1,6 +1,7 @@
 import type { RpcProviderPool } from '@app/chain';
 import type { SigningService } from '@app/signing';
 import type { RegistryClient } from '@zkpay/registry';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { DualSourcePriceReader } from './economics.js';
 import type { FamilySweepExecutor } from './executors/contract.js';
@@ -16,6 +17,8 @@ import {
 export interface SweeperWorkerOptions {
   readonly network: string;
   readonly dataSource: DataSource;
+  readonly redis: Redis;
+  readonly redisUrl?: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
   readonly signingService: SigningService;
@@ -29,16 +32,18 @@ export interface SweeperWorkerOptions {
 
 /**
  * Per-network single-writer sweeper worker (`SWP-01`, `SWP-03`, `SWP-04`, `D-167`):
- * acquires `sweeper_leases`, selects eligible confirmed unsettled pairs, runs receipt tracking +
- * fee bumping, and delegates execution to any family implementing `FamilySweepExecutor`.
+ * acquires atomic Redis fenced lease, selects eligible confirmed unsettled pairs from unified
+ * `transfers`, runs receipt tracking + fee bumping, and delegates execution to any family
+ * implementing `FamilySweepExecutor`.
  */
 export class SweeperNetworkWorker {
   readonly network: string;
+  readonly executor: FamilySweepExecutor | undefined;
   private readonly ds: DataSource;
+  private readonly redis: Redis;
   private readonly registry: RegistryClient;
   private readonly holderId: string;
   private readonly pollIntervalMs: number;
-  private readonly executor: FamilySweepExecutor | undefined;
 
   private lease: SweeperLease | null = null;
   private stopped = false;
@@ -49,6 +54,7 @@ export class SweeperNetworkWorker {
   constructor(options: SweeperWorkerOptions) {
     this.network = options.network;
     this.ds = options.dataSource;
+    this.redis = options.redis;
     this.registry = options.registry;
     this.holderId = options.holderId;
     this.pollIntervalMs = options.pollIntervalMs ?? 5_000;
@@ -61,6 +67,8 @@ export class SweeperNetworkWorker {
         this.executor = createSweepExecutor(net.family, {
           network: options.network,
           dataSource: options.dataSource,
+          redis: options.redis,
+          ...(options.redisUrl !== undefined ? { redisUrl: options.redisUrl } : {}),
           pool: options.pool,
           providers: options.pool.providers,
           registry: options.registry,
@@ -80,7 +88,7 @@ export class SweeperNetworkWorker {
     await this.executor?.start?.();
 
     this.leaseTimer = setInterval(() => {
-      void acquireOrRenewSweeperLease(this.ds, this.network, this.holderId).then((l) => {
+      void acquireOrRenewSweeperLease(this.redis, this.network, this.holderId).then((l) => {
         this.lease = l;
       });
     }, 10_000);
@@ -104,7 +112,7 @@ export class SweeperNetworkWorker {
     }
     this.runningPass = true;
     try {
-      const lease = await acquireOrRenewSweeperLease(this.ds, this.network, this.holderId);
+      const lease = await acquireOrRenewSweeperLease(this.redis, this.network, this.holderId);
       this.lease = lease;
       if (lease === null) {
         return { swept: 0, included: 0, bumped: 0 };
@@ -112,7 +120,13 @@ export class SweeperNetworkWorker {
 
       if (this.executor !== undefined) {
         const tracked = await this.executor.trackBroadcastTransactions();
-        const candidates = await selectSweepCandidates(this.ds, this.registry, this.network, 50);
+        const candidates = await selectSweepCandidates(
+          this.ds,
+          this.redis,
+          this.registry,
+          this.network,
+          50,
+        );
         const executed = await this.executor.executeCandidates(candidates);
         return {
           swept: executed.sweptCount,
@@ -139,7 +153,7 @@ export class SweeperNetworkWorker {
     }
     await this.executor?.stop?.();
     if (this.lease !== null) {
-      await releaseSweeperLease(this.ds, this.lease);
+      await releaseSweeperLease(this.redis, this.lease);
       this.lease = null;
     }
   }

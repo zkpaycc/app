@@ -11,7 +11,6 @@ import {
   EventEntity,
   MerchantEntity,
   PaymentEntity,
-  SettlementEntity,
   TransferEntity,
   applyTransition,
   assertLocalDatabaseUrl,
@@ -231,11 +230,11 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
         `INSERT INTO payments (
           digest, id_bytes, format, family, scheme, network_ref, network,
           anchor, destination, destination_caip10, nonce, terms, asset,
-          deposit_bytes, deposit_address, ref, kind, livemode, registered_via
+          deposit_bytes, deposit_address, watch_address, ref, kind, livemode, registered_via
         ) VALUES (
           $1, $2, 2, 'eip155', 1, '\\x2105', 'eip155:8453',
           $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60',
-          $5, '0x4444', '7W301Z651K', 'single', true, 'api'
+          $5, '0x4444', '0x4444', '7W301Z651K', 'single', true, 'api'
         )`,
         [randomBytes(32), Buffer.alloc(513, 1), Buffer.alloc(20, 1), Buffer.alloc(16, 1), randomBytes(20)],
       ),
@@ -247,11 +246,11 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
         `INSERT INTO payments (
           digest, id_bytes, format, family, scheme, network_ref, network,
           anchor, destination, destination_caip10, nonce, terms, asset,
-          deposit_bytes, deposit_address, ref, kind, livemode, registered_via
+          deposit_bytes, deposit_address, watch_address, ref, kind, livemode, registered_via
         ) VALUES (
           $1, $2, 2, 'eip155', 0, '\\x2105', 'eip155:8453',
           $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60',
-          $5, '0x4445', '7W301Z651K', 'single', true, 'api'
+          $5, '0x4445', '0x4445', '7W301Z651K', 'single', true, 'api'
         )`,
         [randomBytes(32), Buffer.alloc(64, 1), Buffer.alloc(20, 1), Buffer.alloc(16, 1), randomBytes(20)],
       ),
@@ -263,11 +262,11 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
         `INSERT INTO payments (
           digest, id_bytes, format, family, scheme, network_ref, network,
           anchor, destination, destination_caip10, nonce, terms, asset, amount,
-          deposit_bytes, deposit_address, ref, kind, livemode, registered_via
+          deposit_bytes, deposit_address, watch_address, ref, kind, livemode, registered_via
         ) VALUES (
           $1, $2, 2, 'eip155', 1, '\\x2105', 'eip155:8453',
           $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60', 0,
-          $5, '0x4446', '7W301Z651K', 'single', true, 'api'
+          $5, '0x4446', '0x4446', '7W301Z651K', 'single', true, 'api'
         )`,
         [randomBytes(32), Buffer.alloc(64, 1), Buffer.alloc(20, 1), Buffer.alloc(16, 1), randomBytes(20)],
       ),
@@ -280,12 +279,12 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
       `INSERT INTO payments (
         digest, id_bytes, format, family, scheme, network_ref, network,
         anchor, destination, destination_caip10, nonce, terms, asset,
-        deposit_bytes, deposit_address, ref, kind, livemode, registered_via,
+        deposit_bytes, deposit_address, watch_address, ref, kind, livemode, registered_via,
         received_confirmed
       ) VALUES (
         $1, $2, 2, 'eip155', 1, '\\x2105', 'eip155:8453',
         $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60',
-        $5, '0x4447', '7W301Z651K', 'reusable', true, 'api', $6
+        $5, '0x4447', '0x4447', '7W301Z651K', 'reusable', true, 'api', $6
       )`,
       [
         bigDigest,
@@ -334,6 +333,7 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
       quoteExpiry: new Date('2026-01-01T00:00:00Z'),
       depositBytes: depBytes,
       depositAddress: `0x${depBytes.toString('hex')}`,
+      watchAddress: `0x${depBytes.toString('hex')}`,
       ref: customRef,
       kind: 'single',
       livemode: true,
@@ -523,26 +523,33 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
         quoteExpiry: null,
         depositBytes: dep,
         depositAddress: `0x${dep.toString('hex')}`,
+        watchAddress: `0x${dep.toString('hex')}`,
         ref: `ABCDE0000${String(tag)}`,
         kind: 'single',
         livemode,
         merchantId,
         registeredVia: 'api',
       });
-      await ds.getRepository(SettlementEntity).insert({
+      await ds.getRepository(TransferEntity).insert({
         network: livemode ? 'eip155:8453' : 'eip155:84532',
         txHash: `0x${String(tag).repeat(64)}`,
+        direction: 'sweep',
         source: 'log:0',
         digest,
         depositBytes: dep,
+        fromAddress: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
         asset: `${livemode ? 'eip155:8453' : 'eip155:84532'}/slip44:60`,
-        kind: 'swept',
-        merchantAmount: '995',
+        amount: '995',
         feeAmount: '5',
         feeTo: 'treasury',
-        sweptBy: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+        method: 'sweep',
+        status: 'confirmed',
+        role: 'sweep',
+        match: 'swept',
         blockNumber: '500',
+        blockHash: `0x${String(tag).repeat(64)}`,
         blockTime: new Date('2026-01-01T12:00:00Z'),
+        confirmedAt: new Date('2026-01-01T12:00:00Z'),
       });
       return digest;
     };

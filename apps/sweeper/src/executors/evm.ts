@@ -1,9 +1,10 @@
 import type { RpcProviderPool } from '@app/chain';
-import { SweepJobEntity, SweepTransactionEntity, applyTransition } from '@app/db';
+import { OperatorTxEntity, applyTransition } from '@app/db';
 import type { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import {
   encodeFunctionData,
@@ -18,8 +19,9 @@ import {
   getEffectiveSweepThreshold,
 } from '../economics.js';
 import {
-  computeFailureBackoffMs,
+  clearSweepDepositFailure,
   isHeldByFirstSweepRule,
+  recordSweepDepositFailure,
   type SweepCandidate,
 } from '../selector.js';
 import type { FamilySweepExecutor } from './contract.js';
@@ -83,17 +85,18 @@ async function jsonRpcPost<T>(url: string, method: string, params: readonly unkn
 /**
  * EVM sweep executor (`SWP-04`, `D-40`, `D-82`, `D-167`):
  * - Bulk-reads live on-chain deposit balances & deployment code state.
- * - Enforces `D-40` 30-minute checkout activity hold before deploying a native-accepting deposit.
+ * - Enforces `D-40` 30-minute checkout activity hold (from Redis TTL) before deploying a native deposit.
  * - Evaluates economics from simulated gas cost * margin (`SWP-02`).
  * - Builds `sweep` / `sweepMany` calldata via `@zkpay/family-evm/sweep` ABI.
- * - Signs in-process via `@app/signing` (`signEip155Sweep`), **persists `sweep_transactions` row
- *   BEFORE broadcasting**, updates `payments.settlement_status = 'pending'`, tracks receipts,
- *   and performs +12.5% same-nonce fee-bump replacement for stuck transactions.
+ * - Signs in-process via `@app/signing` (`signEip155Sweep`), **persists `operator_txs` row
+ *   BEFORE broadcasting**, transitions `payments.settlement_status = 'pending'`, tracks receipts,
+ *   and performs +13% (>= 12.5%) same-nonce fee-bump replacement for stuck transactions.
  */
 export class EvmSweepExecutor implements FamilySweepExecutor {
   readonly family = 'eip155';
   readonly network: string;
   private readonly ds: DataSource;
+  private readonly redis: Redis | undefined;
   private readonly pool: RpcProviderPool;
   private readonly registry: RegistryClient;
   private readonly signing: SigningService;
@@ -105,6 +108,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
 
   constructor(options: {
     readonly dataSource: DataSource;
+    readonly redis?: Redis;
     readonly pool: RpcProviderPool;
     readonly registry: RegistryClient;
     readonly signingService: SigningService;
@@ -114,6 +118,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
   }) {
     this.network = options.config.network;
     this.ds = options.dataSource;
+    this.redis = options.redis;
     this.pool = options.pool;
     this.registry = options.registry;
     this.signing = options.signingService;
@@ -201,9 +206,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       return { sweptCount: 0, skippedCount: 0, failedCount: 0, txHash: null };
     }
 
-    // Single pending broadcast tx per network (`SWP-03`, `SWP-04`)
+    // Single pending broadcast sweep tx per network (`SWP-03`, `SWP-04`)
     const inFlightRows: Array<{ id: string }> = await this.ds.query(
-      `SELECT id FROM sweep_transactions WHERE network = $1 AND status IN ('signed', 'broadcast') LIMIT 1`,
+      `SELECT id FROM operator_txs WHERE network = $1 AND purpose = 'sweep' AND status IN ('signed', 'broadcast') LIMIT 1`,
       [this.cfg.network],
     );
     if (inFlightRows.length > 0) {
@@ -214,7 +219,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     const maxBatch = this.cfg.maxBatchItems ?? 50;
     const fees = await this.readCurrentGasFees();
 
-    // Group candidates by deposit so multi-asset deposits sweep together in one item
     const byDeposit = new Map<string, SweepCandidate[]>();
     for (const c of candidates) {
       const key = c.depositAddress.toLowerCase();
@@ -263,7 +267,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
           const onChainBal = await this.readOnChainBalance(c.depositAddress, c.asset);
           const regAsset = this.registry.getAsset(c.asset);
           const effThreshold = await getEffectiveSweepThreshold(
-            this.ds,
+            this.redis,
             this.registry,
             this.cfg.network,
             c.asset,
@@ -283,7 +287,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
               expectedCostUsd = (Number(estGas * fees.maxFeePerGas) / 1e18) * nativeQ.priceUsd;
             }
           } else {
-            // When no external price reader is attached (e.g., local test/Anvil), rely on threshold + dust check
             assetPriceUsd = 1;
             expectedCostUsd = 0;
           }
@@ -308,12 +311,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
 
         if (payableAssets.length === 0) continue;
 
-        const destAddr = getAddress(
-          `0x${primary.destinationBytes.toString('hex')}`,
-        );
+        const destAddr = getAddress(`0x${primary.destinationBytes.toString('hex')}`);
         const digestHex32: Hex = `0x${primary.digestHex}`;
 
-        // Per-item simulation via `eth_call` (`SWP-04`, per-entry isolation!)
         const singleCalldata = encodeFunctionData({
           abi: ZKPAY_DEPOSIT_FACTORY_ABI,
           functionName: 'sweep',
@@ -336,10 +336,15 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
         });
       } catch (err) {
         failedCount += 1;
-        await this.recordJobFailure(
-          primary,
-          err instanceof Error ? err.message : 'simulation_failed',
-        );
+        if (this.redis !== undefined) {
+          await recordSweepDepositFailure(
+            this.redis,
+            this.cfg.network,
+            primary.depositBytes,
+            err instanceof Error ? err.message : 'simulation_failed',
+            now,
+          );
+        }
       }
     }
 
@@ -347,7 +352,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       return { sweptCount: 0, skippedCount, failedCount, txHash: null };
     }
 
-    // Build `sweep` (1 item) or `sweepMany` (>1 items)
     const calldata: Hex =
       readyItems.length === 1 && readyItems[0] !== undefined
         ? encodeFunctionData({
@@ -367,7 +371,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
             ],
           });
 
-    // Estimate gas with 25% buffer from chain simulation (`D-82`)
     const { value: estGasHex } = await this.pool.jsonRpc<string>(
       'eth_estimateGas',
       [{ to: this.factoryAddress, data: calldata }],
@@ -376,7 +379,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     const gasLimit = (BigInt(estGasHex) * 125n) / 100n + 25_000n;
     const paymentIds = readyItems.map((item) => encodeId(item.candidate.idBytes));
 
-    // Fetch operator nonce from chain
     const probeSigned = await this.signing.signEip155Sweep({
       network: this.cfg.network,
       chainId: this.chainId,
@@ -419,9 +421,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     const allDigests = readyItems.flatMap((i) => i.digests);
     const feeCapWei = gasLimit * fees.maxFeePerGas;
 
-    // PERSIST SIGNED TRANSACTION & JOBS BEFORE BROADCASTING (`SWP-03`, `SWP-04`)
+    // PERSIST SIGNED OPERATOR TX BEFORE BROADCASTING (`SWP-03`, `SWP-04`)
     const txRowId = await this.ds.transaction(async (mgr) => {
-      const txRow = await mgr.getRepository(SweepTransactionEntity).save({
+      const txRow = await mgr.getRepository(OperatorTxEntity).save({
         network: this.cfg.network,
         purpose: 'sweep',
         signerAddress: signed.signerAddress,
@@ -442,21 +444,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       });
 
       for (const item of readyItems) {
-        const job = await mgr.getRepository(SweepJobEntity).save({
-          network: this.cfg.network,
-          depositBytes: item.candidate.depositBytes,
-          digests: [...item.digests],
-          assets: [...item.assetCaip19s],
-          reason: item.candidate.reason,
-          state: 'broadcast',
-          attempts: 1,
-          nextAttemptAt: now,
-          sweepTransactionId: txRow.id,
-        });
-
         await applyTransition(mgr, item.candidate.digest, {
           kind: 'sweep',
-          sweepJobId: job.id,
+          operatorTxId: txRow.id,
         });
       }
 
@@ -482,27 +472,45 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
 
     if (broadcastOk) {
       await this.ds.query(
-        `UPDATE sweep_transactions SET status = 'broadcast', broadcast_at = now() WHERE id = $1`,
+        `UPDATE operator_txs SET status = 'broadcast', broadcast_at = now(), updated_at = now() WHERE id = $1`,
         [txRowId],
       );
+      if (this.redis !== undefined) {
+        for (const item of readyItems) {
+          await clearSweepDepositFailure(this.redis, this.cfg.network, item.candidate.depositBytes);
+        }
+      }
       return { sweptCount: readyItems.length, skippedCount, failedCount, txHash: signed.txHash };
     }
 
     await this.ds.transaction(async (mgr) => {
       await mgr.query(
-        `UPDATE sweep_transactions SET status = 'expired' WHERE id = $1`,
+        `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`,
         [txRowId],
       );
-      await mgr.query(
-        `UPDATE sweep_jobs SET state = 'failed', last_error = $2, updated_at = now() WHERE sweep_transaction_id = $1`,
-        [txRowId, `broadcast_failed:${lastBroadcastErr}`],
-      );
+      for (const item of readyItems) {
+        await applyTransition(mgr, item.candidate.digest, {
+          kind: 'sweep',
+          operatorTxId: txRowId,
+        });
+      }
     });
+    if (this.redis !== undefined) {
+      for (const item of readyItems) {
+        await recordSweepDepositFailure(
+          this.redis,
+          this.cfg.network,
+          item.candidate.depositBytes,
+          `broadcast_failed:${lastBroadcastErr}`,
+          now,
+        );
+      }
+    }
     return { sweptCount: 0, skippedCount, failedCount: failedCount + readyItems.length, txHash: null };
   }
 
   /**
-   * Polls receipts for in-flight `broadcast` sweep transactions and performs `+12.5%`
+   * Polls receipts for in-flight `broadcast` sweep transactions and performs `+13%` (>= `12.5%`)
    * same-nonce replacement if stuck past `bumpAfterMs` (`SWP-04`).
    */
   async trackBroadcastTransactions(): Promise<{
@@ -511,11 +519,12 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     readonly reverted: number;
   }> {
     const pending = await this.ds
-      .getRepository(SweepTransactionEntity)
-      .createQueryBuilder('st')
-      .where('st.network = :network', { network: this.cfg.network })
-      .andWhere(`st.status = 'broadcast'`)
-      .orderBy('st.created_at', 'ASC')
+      .getRepository(OperatorTxEntity)
+      .createQueryBuilder('ot')
+      .where('ot.network = :network', { network: this.cfg.network })
+      .andWhere(`ot.purpose = 'sweep'`)
+      .andWhere(`ot.status = 'broadcast'`)
+      .orderBy('ot.created_at', 'ASC')
       .getMany();
 
     let included = 0;
@@ -533,43 +542,42 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       if (receipt !== null && receipt.blockNumber !== undefined) {
         const blkNum = BigInt(receipt.blockNumber).toString(10);
         if (receipt.status === '0x1') {
-          await this.ds.transaction(async (mgr) => {
-            await mgr.query(
-              `UPDATE sweep_transactions SET status = 'included', included_block = $2::numeric WHERE id = $1`,
-              [tx.id, blkNum],
-            );
-            await mgr.query(
-              `UPDATE sweep_jobs SET state = 'included', updated_at = now() WHERE sweep_transaction_id = $1 AND state = 'broadcast'`,
-              [tx.id],
-            );
-          });
+          await this.ds.query(
+            `UPDATE operator_txs SET status = 'included', included_block = $2::numeric, updated_at = now() WHERE id = $1`,
+            [tx.id, blkNum],
+          );
           included += 1;
         } else {
-          await this.ds.transaction(async (mgr) => {
+          const depRows: Array<{ deposit_bytes: Buffer }> = await this.ds.transaction(async (mgr) => {
             await mgr.query(
-              `UPDATE sweep_transactions SET status = 'reverted', included_block = $2::numeric WHERE id = $1`,
+              `UPDATE operator_txs SET status = 'reverted', included_block = $2::numeric, updated_at = now() WHERE id = $1`,
               [tx.id, blkNum],
             );
-            const jobs = await mgr.getRepository(SweepJobEntity).findBy({ sweepTransactionId: tx.id });
-            for (const job of jobs) {
-              const nextAttempts = job.attempts + 1;
-              job.state = 'failed';
-              job.attempts = nextAttempts;
-              job.lastError = 'evm_tx_reverted';
-              job.nextAttemptAt = new Date(now.getTime() + computeFailureBackoffMs(nextAttempts));
-              job.updatedAt = now;
-              await mgr.getRepository(SweepJobEntity).save(job);
-              for (const d of job.digests) {
-                await applyTransition(mgr, d, { kind: 'sweep', sweepJobId: job.id });
-              }
+            for (const d of tx.digests) {
+              await applyTransition(mgr, d, { kind: 'sweep', operatorTxId: tx.id });
             }
+            if (tx.digests.length === 0) return [];
+            return mgr.query(
+              `SELECT DISTINCT deposit_bytes FROM payments WHERE digest = ANY($1::bytea[])`,
+              [tx.digests],
+            );
           });
+          if (this.redis !== undefined) {
+            for (const r of depRows) {
+              await recordSweepDepositFailure(
+                this.redis,
+                this.cfg.network,
+                r.deposit_bytes,
+                'evm_tx_reverted',
+                now,
+              );
+            }
+          }
           reverted += 1;
         }
         continue;
       }
 
-      // Check fee bump threshold (`bumpAfterMs`)
       if (
         tx.broadcastAt !== null &&
         tx.nonce !== null &&
@@ -594,7 +602,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
 
         const oldMaxFee = BigInt(feeParams.maxFeePerGas);
         const oldPriority = BigInt(feeParams.maxPriorityFeePerGas);
-        // Raise both by 13% (>= 12.5% required by `@app/signing` & geth)
         const newMaxFee = (oldMaxFee * 113n + 99n) / 100n;
         const newPriority = (oldPriority * 113n + 99n) / 100n;
 
@@ -626,7 +633,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
         });
 
         await this.ds.transaction(async (mgr) => {
-          const repRow = await mgr.getRepository(SweepTransactionEntity).save({
+          await mgr.getRepository(OperatorTxEntity).save({
             network: this.cfg.network,
             purpose: tx.purpose,
             signerAddress: replacement.signerAddress,
@@ -647,10 +654,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
             broadcastAt: now,
             digests: tx.digests,
           });
-          await mgr.query(`UPDATE sweep_transactions SET status = 'replaced' WHERE id = $1`, [tx.id]);
           await mgr.query(
-            `UPDATE sweep_jobs SET sweep_transaction_id = $2, updated_at = now() WHERE sweep_transaction_id = $1`,
-            [tx.id, repRow.id],
+            `UPDATE operator_txs SET status = 'replaced', updated_at = now() WHERE id = $1`,
+            [tx.id],
           );
         });
 
@@ -664,39 +670,5 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     }
 
     return { included, bumped, reverted };
-  }
-
-  private async recordJobFailure(candidate: SweepCandidate, reason: string): Promise<void> {
-    const now = this.nowFn();
-    const existing = await this.ds
-      .getRepository(SweepJobEntity)
-      .createQueryBuilder('sj')
-      .where('sj.network = :network', { network: this.cfg.network })
-      .andWhere('sj.deposit_bytes = :dep', { dep: candidate.depositBytes })
-      .andWhere(`sj.state = 'failed'`)
-      .orderBy('sj.updated_at', 'DESC')
-      .getOne();
-
-    if (existing !== null) {
-      const nextAttempts = existing.attempts + 1;
-      existing.attempts = nextAttempts;
-      existing.lastError = reason.slice(0, 500);
-      existing.nextAttemptAt = new Date(now.getTime() + computeFailureBackoffMs(nextAttempts));
-      existing.updatedAt = now;
-      await this.ds.getRepository(SweepJobEntity).save(existing);
-      return;
-    }
-
-    await this.ds.getRepository(SweepJobEntity).save({
-      network: this.cfg.network,
-      depositBytes: candidate.depositBytes,
-      digests: [candidate.digest],
-      assets: [candidate.asset],
-      reason: candidate.reason,
-      state: 'failed',
-      attempts: 1,
-      lastError: reason.slice(0, 500),
-      nextAttemptAt: new Date(now.getTime() + computeFailureBackoffMs(1)),
-    });
   }
 }

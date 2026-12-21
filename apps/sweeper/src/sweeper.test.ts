@@ -7,10 +7,9 @@ import { join } from 'node:path';
 import { ApiRuntimeService, createApiNestApp } from '@app/api';
 import { RegistryProvider, RpcProviderPool } from '@app/chain';
 import {
+  OperatorTxEntity,
   PaymentEntity,
-  SettlementEntity,
-  SweepJobEntity,
-  SweepTransactionEntity,
+  TransferEntity,
   createAppDataSource,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
@@ -194,10 +193,10 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
     const okPrice = await healthyReader.getPriceUsd('ETH');
     expect(okPrice?.priceUsd).toBe(3010);
 
-    // 20% hysteresis on `asset_policies`: 15% keeps value + refreshes computed_at, 25% updates
-    await dataSource.query(`DELETE FROM asset_policies WHERE network = 'eip155:8453'`);
+    // 20% hysteresis on Redis asset policy: 15% keeps value + refreshes computedAt, 25% updates
+    await redis.del('zkpay:policy:eip155:8453:eip155:8453/slip44:60');
     const t0 = new Date('2026-12-20T00:00:00Z');
-    const first = await upsertAssetPolicyWithHysteresis(dataSource, {
+    const first = await upsertAssetPolicyWithHysteresis(redis, {
       network: 'eip155:8453',
       asset: 'eip155:8453/slip44:60',
       minAmount: 1000n,
@@ -208,7 +207,7 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
     expect(first.changed).toBe(true);
 
     const t1 = new Date('2026-12-20T01:00:00Z');
-    const minor = await upsertAssetPolicyWithHysteresis(dataSource, {
+    const minor = await upsertAssetPolicyWithHysteresis(redis, {
       network: 'eip155:8453',
       asset: 'eip155:8453/slip44:60',
       minAmount: 1150n,
@@ -218,9 +217,9 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
     });
     expect(minor.changed).toBe(false);
     expect(minor.row.sweepThreshold).toBe('1000');
-    expect(minor.row.computedAt.getTime()).toBe(t1.getTime());
+    expect(new Date(minor.row.computedAt).getTime()).toBe(t1.getTime());
 
-    const major = await upsertAssetPolicyWithHysteresis(dataSource, {
+    const major = await upsertAssetPolicyWithHysteresis(redis, {
       network: 'eip155:8453',
       asset: 'eip155:8453/slip44:60',
       minAmount: 1250n,
@@ -324,17 +323,13 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         throw new Error('ZKPAY_REQUIRE_ANVIL=1 set but anvil binary was not found');
       }
 
-      // 1. Clean Postgres + Redis
+      // 1. Clean Postgres (13 tables) + Redis
       await dataSource.query(`
         TRUNCATE TABLE
-          delivery_attempts, deliveries, events, webhook_endpoints,
-          order_payments, orders, settlements, transfers,
-          prefund_requests, watched_deposits, sweep_jobs, sweep_transactions, payments,
-          destination_changes, destinations, api_keys, merchant_wallets,
-          merchant_settings, action_signatures, merchants,
-          idempotency_keys, asset_policies, process_heartbeats,
-          monitor_blocks, monitor_address_cursors, monitor_cursors,
-          monitor_leases, sweeper_leases
+          webhook_deliveries, events, webhook_endpoints,
+          operator_txs, transfers, payments, orders,
+          destinations, api_keys, merchant_wallets, merchant_actions, merchants,
+          monitor_cursors
         RESTART IDENTITY CASCADE
       `);
       await redis.flushdb();
@@ -512,6 +507,7 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         const monitorWorker = new BlockFollowerWorker({
           adapter: evmAdapter,
           dataSource,
+          redis,
           watch,
           registry: registry.client,
           holderId: 'e2e-mon',
@@ -525,7 +521,7 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         expect(paidRow.status).toBe('paid');
         expect(paidRow.receivedConfirmed).toBe(paymentAmount.toString(10));
 
-        // 9. Run Process #3 (`apps/sweeper`): select, simulate, sign via `@app/signing`, persist, broadcast sweep on real Anvil!
+        // 9. Run Process #3 (`apps/sweeper`): select, simulate, sign via `@app/signing`, persist `operator_txs`, broadcast sweep on real Anvil!
         const devBackend = new LocalDevKeyBackend({
           secp256k1Keys: { 'op-0': ANVIL_KEY_0 },
           nodeEnv: 'test',
@@ -537,17 +533,15 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
           webhookKeyIds: ['op-0'],
         });
 
-        // Clear lastCheckoutActivityAt so D-40 hold does not block immediate test sweep
-        await dataSource.query(
-          `UPDATE payments SET last_checkout_activity_at = NULL WHERE digest = $1`,
-          [Buffer.from(regBody.digest, 'hex')],
-        );
+        // Clear Redis checkout activity TTL so D-40 hold does not block immediate test sweep
+        await redis.del(`zkpay:checkout:active:${regBody.digest}`);
 
-        const candidates = await selectSweepCandidates(dataSource, registry.client, 'eip155:8453');
+        const candidates = await selectSweepCandidates(dataSource, redis, registry.client, 'eip155:8453');
         expect(candidates).toHaveLength(1);
 
         const sweeper = new EvmSweepExecutor({
           dataSource,
+          redis,
           pool,
           registry: registry.client,
           signingService,
@@ -568,8 +562,8 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         const tracked = await sweeper.trackBroadcastTransactions();
         expect(tracked.included).toBe(1);
 
-        // Verify persisted sweep_transactions row & exact on-chain ETH split (99.5% merchant / 0.5% treasury)
-        const txRows = await dataSource.getRepository(SweepTransactionEntity).find();
+        // Verify persisted `operator_txs` row & exact on-chain ETH split (99.5% merchant / 0.5% treasury)
+        const txRows = await dataSource.getRepository(OperatorTxEntity).find();
         expect(txRows).toHaveLength(1);
         expect(txRows[0]?.status).toBe('included');
 
@@ -582,17 +576,16 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         expect(merchantAfter - merchantBefore).toBe(99_500_000_000_000_000n);
         expect(treasuryAfter - treasuryBefore).toBe(500_000_000_000_000n);
 
-        // 10. Monitor scans the sweep block -> decodes `Swept`, writes `settlements`, settles `sweep_jobs`, emits `payment.forwarded`!
+        // 10. Monitor scans the sweep block -> decodes `Swept`, writes unified `transfers (direction='sweep')`, emits `payment.forwarded`!
         await monitorWorker.stepOnce();
         await monitorWorker.stop();
 
-        const settlements = await dataSource.getRepository(SettlementEntity).find();
+        const settlements = await dataSource.getRepository(TransferEntity).find({
+          where: { direction: 'sweep', status: 'confirmed' },
+        });
         expect(settlements).toHaveLength(1);
-        expect(settlements[0]?.merchantAmount).toBe('99500000000000000');
+        expect(settlements[0]?.amount).toBe('99500000000000000');
         expect(settlements[0]?.feeAmount).toBe('500000000000000');
-
-        const settledJob = await dataSource.getRepository(SweepJobEntity).find();
-        expect(settledJob[0]?.state).toBe('settled');
 
         const finalPay = await dataSource
           .getRepository(PaymentEntity)
@@ -600,16 +593,25 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         expect(finalPay.status).toBe('paid');
         expect(finalPay.settlementStatus).toBe('forwarded');
 
-        // 11. Run Process #4 (`apps/relay`): delivers EIP-712 signed `payment.confirmed` + `payment.forwarded` webhooks!
+        // 11. Run Process #4 (`apps/relay`) with real BullMQ 6 Queue+Worker -> delivers EIP-712 signed `payment.confirmed` + `payment.forwarded`!
         const relay = new RelayEngine({
           dataSource,
           redis,
+          redisUrl: REDIS_URL,
+          queueName: `zkpay-wh-anvil-${String(Date.now())}`,
           signingService,
           allowHttpLocalhost: true,
           nodeEnv: 'test',
         });
-        await relay.tick();
-        await relay.waitForInflight();
+        await relay.start();
+        try {
+          const deadline = Date.now() + 8_000;
+          while (receivedHooks.length < 2 && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        } finally {
+          await relay.shutdown();
+        }
 
         const receivedTypes: string[] = [];
         for (const h of receivedHooks) {
@@ -643,7 +645,7 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         expect(receivedTypes).toContain('payment.confirmed');
         expect(receivedTypes).toContain('payment.forwarded');
       } finally {
-        apiRuntime.closeAllSseStreams();
+        await apiRuntime.closeQueues();
         await apiApp.close();
       }
     });

@@ -21,6 +21,7 @@
     "db:lint-migrations": "pnpm --filter @app/db lint-migrations",
     "db:seed": "pnpm --filter @app/db seed",
     "openapi:generate": "pnpm --filter @app/api openapi",
+    "start:migrate": "node dist/main.js migrate",
     "start:api": "node dist/main.js api",
     "start:monitor": "node dist/main.js monitor",
     "start:sweeper": "node dist/main.js sweeper",

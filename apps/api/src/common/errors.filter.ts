@@ -43,6 +43,9 @@ export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const res = ctx.getResponse<Response>();
+    if (res.headersSent) {
+      return;
+    }
     const req = ctx.getRequest<ZkpayRequest>();
     const requestId = req.requestId || generateRequestId();
 

@@ -1,23 +1,5 @@
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
-@Entity({ name: 'process_heartbeats' })
-export class ProcessHeartbeatEntity {
-  @PrimaryColumn({ type: 'text' })
-  role!: string;
-
-  @PrimaryColumn({ name: 'instance_id', type: 'text' })
-  instanceId!: string;
-
-  @Column({ name: 'image_digest', type: 'text' })
-  imageDigest!: string;
-
-  @Column({ type: 'boolean' })
-  ready!: boolean;
-
-  @Column({ type: 'timestamptz' })
-  at!: Date;
-}
-
 @Entity({ name: 'merchants' })
 export class MerchantEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -32,8 +14,20 @@ export class MerchantEntity {
   @Column({ type: 'text', default: 'active' })
   status!: string;
 
+  @Column({ name: 'tolerance_bps', type: 'integer', default: 0 })
+  toleranceBps!: number;
+
+  @Column({ name: 'fiat_currency', type: 'char', length: 3, default: 'USD' })
+  fiatCurrency!: string;
+
+  @Column({ name: 'price_hold_seconds', type: 'integer', default: 900 })
+  priceHoldSeconds!: number;
+
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
+
+  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
+  updatedAt!: Date;
 }
 
 @Entity({ name: 'merchant_wallets' })
@@ -111,24 +105,6 @@ export class ApiKeyEntity {
   createdAt!: Date;
 }
 
-@Entity({ name: 'merchant_settings' })
-export class MerchantSettingsEntity {
-  @PrimaryColumn({ name: 'merchant_id', type: 'uuid' })
-  merchantId!: string;
-
-  @Column({ name: 'tolerance_bps', type: 'integer', default: 0 })
-  toleranceBps!: number;
-
-  @Column({ name: 'fiat_currency', type: 'char', length: 3, default: 'USD' })
-  fiatCurrency!: string;
-
-  @Column({ name: 'price_hold_seconds', type: 'integer', default: 900 })
-  priceHoldSeconds!: number;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt!: Date;
-}
-
 @Entity({ name: 'destinations' })
 export class DestinationEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -159,8 +135,13 @@ export class DestinationEntity {
   updatedAt!: Date;
 }
 
-@Entity({ name: 'action_signatures' })
-export class ActionSignatureEntity {
+/**
+ * Unified signed audit log for sensitive owner actions (destination changes/retires, API key
+ * creation, wallet linking/removal, alert email updates). Replaces `action_signatures` +
+ * `destination_changes`.
+ */
+@Entity({ name: 'merchant_actions' })
+export class MerchantActionEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
@@ -172,6 +153,9 @@ export class ActionSignatureEntity {
 
   @Column({ type: 'text' })
   action!: string;
+
+  @Column({ type: 'text', nullable: true })
+  family!: string | null;
 
   @Column({ type: 'jsonb' })
   params!: Record<string, unknown>;
@@ -192,34 +176,34 @@ export class ActionSignatureEntity {
   createdAt!: Date;
 }
 
-@Entity({ name: 'destination_changes' })
-export class DestinationChangeEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
+@Entity({ name: 'orders' })
+export class OrderEntity {
+  @PrimaryColumn({ type: 'text' })
+  handle!: string;
 
-  @Column({ name: 'merchant_id', type: 'uuid' })
-  merchantId!: string;
+  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
+  merchantId!: string | null;
 
-  @Column({ type: 'text' })
-  action!: string;
+  @Column({ type: 'text', nullable: true })
+  label!: string | null;
 
-  @Column({ type: 'text' })
-  family!: string;
+  @Column({ name: 'line_items', type: 'jsonb', default: () => `'[]'::jsonb` })
+  lineItems!: unknown[];
 
-  @Column({ name: 'old_caip10', type: 'text', nullable: true })
-  oldCaip10!: string | null;
+  @Column({ name: 'fiat_currency', type: 'char', length: 3, nullable: true })
+  fiatCurrency!: string | null;
 
-  @Column({ name: 'new_caip10', type: 'text', nullable: true })
-  newCaip10!: string | null;
+  @Column({ name: 'fiat_total', type: 'numeric', precision: 24, scale: 4, nullable: true })
+  fiatTotal!: string | null;
 
-  @Column({ name: 'signed_by', type: 'text' })
-  signedBy!: string;
+  @Column({ type: 'jsonb', nullable: true })
+  customer!: Record<string, unknown> | null;
 
-  @Column({ name: 'action_id', type: 'uuid', nullable: true })
-  actionId!: string | null;
+  @Column({ name: 'due_date', type: 'date', nullable: true })
+  dueDate!: string | null;
 
-  @Column({ name: 'applied_at', type: 'timestamptz', default: () => 'now()' })
-  appliedAt!: Date;
+  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
+  createdAt!: Date;
 }
 
 @Entity({ name: 'payments' })
@@ -274,6 +258,19 @@ export class PaymentEntity {
 
   @Column({ name: 'deposit_address', type: 'text' })
   depositAddress!: string;
+
+  /**
+   * Canonical normalized watch key for `Index Only Scan` Bloom-filter loading (eliminates separate
+   * `watched_deposits` table; lowercase for case-insensitive families, exact for case-sensitive ones).
+   */
+  @Column({ name: 'watch_address', type: 'text' })
+  watchAddress!: string;
+
+  @Column({ name: 'order_handle', type: 'text', nullable: true })
+  orderHandle!: string | null;
+
+  @Column({ name: 'order_position', type: 'smallint', nullable: true })
+  orderPosition!: number | null;
 
   @Column({ type: 'char', length: 10 })
   ref!: string;
@@ -341,9 +338,6 @@ export class PaymentEntity {
   @Column({ name: 'status_changed_at', type: 'timestamptz', nullable: true })
   statusChangedAt!: Date | null;
 
-  @Column({ name: 'last_checkout_activity_at', type: 'timestamptz', nullable: true })
-  lastCheckoutActivityAt!: Date | null;
-
   @Column({ name: 'destination_retired_at', type: 'timestamptz', nullable: true })
   destinationRetiredAt!: Date | null;
 
@@ -357,75 +351,14 @@ export class PaymentEntity {
   updatedAt!: Date;
 }
 
-@Entity({ name: 'orders' })
-export class OrderEntity {
-  @PrimaryColumn({ type: 'text' })
-  handle!: string;
-
-  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
-  merchantId!: string | null;
-
-  @Column({ type: 'text', nullable: true })
-  label!: string | null;
-
-  @Column({ name: 'line_items', type: 'jsonb', default: () => `'[]'::jsonb` })
-  lineItems!: unknown[];
-
-  @Column({ name: 'fiat_currency', type: 'char', length: 3, nullable: true })
-  fiatCurrency!: string | null;
-
-  @Column({ name: 'fiat_total', type: 'numeric', precision: 24, scale: 4, nullable: true })
-  fiatTotal!: string | null;
-
-  @Column({ type: 'jsonb', nullable: true })
-  customer!: Record<string, unknown> | null;
-
-  @Column({ name: 'due_date', type: 'date', nullable: true })
-  dueDate!: string | null;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-}
-
-@Entity({ name: 'order_payments' })
-export class OrderPaymentEntity {
-  @PrimaryColumn({ type: 'text' })
-  handle!: string;
-
-  @PrimaryColumn({ type: 'bytea' })
-  digest!: Buffer;
-
-  @Column({ type: 'smallint' })
-  position!: number;
-}
-
-@Entity({ name: 'watched_deposits' })
-export class WatchedDepositEntity {
-  @PrimaryColumn({ type: 'bytea' })
-  digest!: Buffer;
-
-  @Column({ type: 'text' })
-  family!: string;
-
-  @Column({ type: 'text' })
-  network!: string;
-
-  @PrimaryColumn({ type: 'text' })
-  address!: string;
-
-  @Column({ type: 'text' })
-  kind!: string;
-
-  @Column({ type: 'text', nullable: true })
-  asset!: string | null;
-
-  @Column({ type: 'text', default: 'hot' })
-  tier!: string;
-
-  @Column({ name: 'registered_at', type: 'timestamptz', default: () => 'now()' })
-  registeredAt!: Date;
-}
-
+/**
+ * Unified on-chain transfer & sweep settlement ledger:
+ * - `direction = 'in'`: incoming deposit (`amount` = received, `fee_amount = 0`, `match` in
+ *   `'expected' | 'wrong_asset' | 'wrong_network' | 'unknown_asset'`).
+ * - `direction = 'sweep'`: outgoing sweep settlement (`amount` = merchant net, `fee_amount` = protocol
+ *   fee, `from_address` = swept_by caller, `match` in `'swept' | 'deferred'`). Unfinalized sweeps
+ *   are inserted with `status = 'detected'` and promote atomically to `'confirmed'` at finality.
+ */
 @Entity({ name: 'transfers' })
 export class TransferEntity {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })
@@ -436,6 +369,9 @@ export class TransferEntity {
 
   @Column({ name: 'tx_hash', type: 'text' })
   txHash!: string;
+
+  @Column({ type: 'text', default: 'in' })
+  direction!: 'in' | 'sweep';
 
   @Column({ type: 'text' })
   source!: string;
@@ -460,6 +396,12 @@ export class TransferEntity {
 
   @Column({ type: 'numeric', precision: 78, scale: 0 })
   amount!: string;
+
+  @Column({ name: 'fee_amount', type: 'numeric', precision: 78, scale: 0, default: '0' })
+  feeAmount!: string;
+
+  @Column({ name: 'fee_to', type: 'text', nullable: true })
+  feeTo!: string | null;
 
   @Column({ type: 'text' })
   method!: string;
@@ -489,54 +431,6 @@ export class TransferEntity {
   confirmedAt!: Date | null;
 }
 
-@Entity({ name: 'settlements' })
-export class SettlementEntity {
-  @PrimaryGeneratedColumn('identity', { type: 'bigint' })
-  id!: string;
-
-  @Column({ type: 'text' })
-  network!: string;
-
-  @Column({ name: 'tx_hash', type: 'text' })
-  txHash!: string;
-
-  @Column({ type: 'text' })
-  source!: string;
-
-  @Column({ type: 'bytea' })
-  digest!: Buffer;
-
-  @Column({ name: 'deposit_bytes', type: 'bytea' })
-  depositBytes!: Buffer;
-
-  @Column({ type: 'text' })
-  asset!: string;
-
-  @Column({ type: 'text' })
-  kind!: string;
-
-  @Column({ name: 'merchant_amount', type: 'numeric', precision: 78, scale: 0 })
-  merchantAmount!: string;
-
-  @Column({ name: 'fee_amount', type: 'numeric', precision: 78, scale: 0, default: '0' })
-  feeAmount!: string;
-
-  @Column({ name: 'fee_to', type: 'text', nullable: true })
-  feeTo!: string | null;
-
-  @Column({ name: 'swept_by', type: 'text', nullable: true })
-  sweptBy!: string | null;
-
-  @Column({ name: 'block_number', type: 'numeric', precision: 20, scale: 0 })
-  blockNumber!: string;
-
-  @Column({ name: 'block_time', type: 'timestamptz' })
-  blockTime!: Date;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-}
-
 @Entity({ name: 'monitor_cursors' })
 export class MonitorCursorEntity {
   @PrimaryColumn({ type: 'text' })
@@ -555,74 +449,12 @@ export class MonitorCursorEntity {
   updatedAt!: Date;
 }
 
-@Entity({ name: 'monitor_blocks' })
-export class MonitorBlockEntity {
-  @PrimaryColumn({ type: 'text' })
-  network!: string;
-
-  @PrimaryColumn({ name: 'block_number', type: 'numeric', precision: 20, scale: 0 })
-  blockNumber!: string;
-
-  @PrimaryColumn({ name: 'block_hash', type: 'text' })
-  blockHash!: string;
-
-  @Column({ name: 'parent_hash', type: 'text' })
-  parentHash!: string;
-
-  @Column({ name: 'block_time', type: 'timestamptz' })
-  blockTime!: Date;
-
-  @Column({ type: 'text', default: 'ingested' })
-  status!: string;
-}
-
-@Entity({ name: 'monitor_address_cursors' })
-export class MonitorAddressCursorEntity {
-  @PrimaryColumn({ type: 'text' })
-  network!: string;
-
-  @PrimaryColumn({ type: 'text' })
-  address!: string;
-
-  @Column({ name: 'last_signature', type: 'text', nullable: true })
-  lastSignature!: string | null;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt!: Date;
-}
-
-@Entity({ name: 'monitor_leases' })
-export class MonitorLeaseEntity {
-  @PrimaryColumn({ type: 'text' })
-  network!: string;
-
-  @Column({ type: 'text' })
-  holder!: string;
-
-  @Column({ type: 'bigint', default: '1' })
-  fence!: string;
-
-  @Column({ name: 'expires_at', type: 'timestamptz' })
-  expiresAt!: Date;
-}
-
-@Entity({ name: 'sweeper_leases' })
-export class SweeperLeaseEntity {
-  @PrimaryColumn({ type: 'text' })
-  network!: string;
-
-  @Column({ type: 'text' })
-  holder!: string;
-
-  @Column({ type: 'bigint', default: '1' })
-  fence!: string;
-
-  @Column({ name: 'expires_at', type: 'timestamptz' })
-  expiresAt!: Date;
-}
-
-@Entity({ name: 'sweep_transactions' })
-export class SweepTransactionEntity {
+/**
+ * Pre-broadcast signed operator transaction ledger (sweeps, prefunds, evacuations).
+ * Persisted before broadcast so crashes never lose or reuse EVM nonces or RBF fee-bump history.
+ */
+@Entity({ name: 'operator_txs' })
+export class OperatorTxEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
@@ -667,108 +499,6 @@ export class SweepTransactionEntity {
 
   @Column({ name: 'included_block', type: 'numeric', precision: 20, scale: 0, nullable: true })
   includedBlock!: string | null;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt!: Date;
-}
-
-@Entity({ name: 'sweep_jobs' })
-export class SweepJobEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ type: 'text' })
-  network!: string;
-
-  @Column({ name: 'deposit_bytes', type: 'bytea' })
-  depositBytes!: Buffer;
-
-  @Column({ type: 'bytea', array: true })
-  digests!: Buffer[];
-
-  @Column({ type: 'text', array: true })
-  assets!: string[];
-
-  @Column({ type: 'text' })
-  reason!: string;
-
-  @Column({ type: 'text', default: 'building' })
-  state!: string;
-
-  @Column({ type: 'integer', default: 0 })
-  attempts!: number;
-
-  @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true })
-  nextAttemptAt!: Date | null;
-
-  @Column({ name: 'last_error', type: 'text', nullable: true })
-  lastError!: string | null;
-
-  @Column({ name: 'lease_until', type: 'timestamptz', nullable: true })
-  leaseUntil!: Date | null;
-
-  @Column({ name: 'sweep_transaction_id', type: 'uuid', nullable: true })
-  sweepTransactionId!: string | null;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt!: Date;
-}
-
-@Entity({ name: 'asset_policies' })
-export class AssetPolicyEntity {
-  @PrimaryColumn({ type: 'text' })
-  network!: string;
-
-  @PrimaryColumn({ type: 'text' })
-  asset!: string;
-
-  @Column({ name: 'min_amount', type: 'numeric', precision: 78, scale: 0 })
-  minAmount!: string;
-
-  @Column({ name: 'sweep_threshold', type: 'numeric', precision: 78, scale: 0 })
-  sweepThreshold!: string;
-
-  @Column({ type: 'jsonb', default: () => `'{}'::jsonb` })
-  inputs!: Record<string, unknown>;
-
-  @Column({ name: 'computed_at', type: 'timestamptz', default: () => 'now()' })
-  computedAt!: Date;
-}
-
-@Entity({ name: 'prefund_requests' })
-export class PrefundRequestEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ type: 'bytea' })
-  digest!: Buffer;
-
-  @Column({ type: 'text' })
-  network!: string;
-
-  @Column({ type: 'text' })
-  reason!: string;
-
-  @Column({ type: 'text', default: 'queued' })
-  status!: string;
-
-  @Column({ type: 'numeric', precision: 78, scale: 0, nullable: true })
-  cost!: string | null;
-
-  @Column({ name: 'tx_hash', type: 'text', nullable: true })
-  txHash!: string | null;
-
-  @Column({ name: 'requested_ip_hash', type: 'bytea', nullable: true })
-  requestedIpHash!: Buffer | null;
-
-  @Column({ name: 'sweep_transaction_id', type: 'uuid', nullable: true })
-  sweepTransactionId!: string | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -849,8 +579,12 @@ export class WebhookEndpointEntity {
   updatedAt!: Date;
 }
 
-@Entity({ name: 'deliveries' })
-export class DeliveryEntity {
+/**
+ * Append-only webhook delivery attempt audit log (BullMQ 6 owns scheduling, retries, 3-day backoff,
+ * and leases; this table records every attempt outcome for dashboard visibility and replay checks).
+ */
+@Entity({ name: 'webhook_deliveries' })
+export class WebhookDeliveryEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
@@ -860,50 +594,11 @@ export class DeliveryEntity {
   @Column({ name: 'endpoint_id', type: 'uuid' })
   endpointId!: string;
 
-  @Column({ type: 'text', default: 'pending' })
-  status!: string;
-
-  @Column({ type: 'integer', default: 0 })
-  attempts!: number;
-
-  @Column({ name: 'next_attempt_at', type: 'timestamptz', default: () => 'now()' })
-  nextAttemptAt!: Date;
-
-  @Column({ name: 'last_status_code', type: 'smallint', nullable: true })
-  lastStatusCode!: number | null;
-
-  @Column({ name: 'envelope_version', type: 'smallint', default: 2 })
-  envelopeVersion!: number;
-
-  @Column({ name: 'lease_until', type: 'timestamptz', nullable: true })
-  leaseUntil!: Date | null;
-
-  @Column({ name: 'last_error', type: 'text', nullable: true })
-  lastError!: string | null;
-
-  @Column({ name: 'window_started_at', type: 'timestamptz', default: () => 'now()' })
-  windowStartedAt!: Date;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt!: Date;
-}
-
-@Entity({ name: 'delivery_attempts' })
-export class DeliveryAttemptEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ name: 'delivery_id', type: 'uuid' })
-  deliveryId!: string;
-
   @Column({ type: 'integer' })
   attempt!: number;
 
-  @Column({ type: 'timestamptz', default: () => 'now()' })
-  at!: Date;
+  @Column({ type: 'text' })
+  status!: string;
 
   @Column({ name: 'status_code', type: 'smallint', nullable: true })
   statusCode!: number | null;
@@ -916,59 +611,23 @@ export class DeliveryAttemptEntity {
 
   @Column({ name: 'signer_address', type: 'text', nullable: true })
   signerAddress!: string | null;
-}
-
-@Entity({ name: 'idempotency_keys' })
-export class IdempotencyKeyEntity {
-  @PrimaryColumn({ type: 'text' })
-  scope!: string;
-
-  @PrimaryColumn({ type: 'text' })
-  key!: string;
-
-  @Column({ name: 'request_hash', type: 'bytea' })
-  requestHash!: Buffer;
-
-  @Column({ name: 'status_code', type: 'smallint', nullable: true })
-  statusCode!: number | null;
-
-  @Column({ name: 'locked_until', type: 'timestamptz', nullable: true })
-  lockedUntil!: Date | null;
-
-  @Column({ type: 'jsonb', nullable: true })
-  response!: Record<string, unknown> | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 }
 
 export const ALL_V2_ENTITIES = [
-  ProcessHeartbeatEntity,
   MerchantEntity,
   MerchantWalletEntity,
   ApiKeyEntity,
-  MerchantSettingsEntity,
   DestinationEntity,
-  ActionSignatureEntity,
-  DestinationChangeEntity,
-  PaymentEntity,
+  MerchantActionEntity,
   OrderEntity,
-  OrderPaymentEntity,
-  WatchedDepositEntity,
+  PaymentEntity,
   TransferEntity,
-  SettlementEntity,
   MonitorCursorEntity,
-  MonitorBlockEntity,
-  MonitorAddressCursorEntity,
-  MonitorLeaseEntity,
-  SweeperLeaseEntity,
-  SweepTransactionEntity,
-  SweepJobEntity,
-  AssetPolicyEntity,
-  PrefundRequestEntity,
+  OperatorTxEntity,
   EventEntity,
   WebhookEndpointEntity,
-  DeliveryEntity,
-  DeliveryAttemptEntity,
-  IdempotencyKeyEntity,
+  WebhookDeliveryEntity,
 ] as const;

@@ -3,15 +3,13 @@ import { decodeId, digestHex as computeDigestHex, parsePaymentRef } from '@zkpay
 import type { EntityManager } from 'typeorm';
 import {
   ApiKeyEntity,
-  DeliveryAttemptEntity,
-  DeliveryEntity,
-  DestinationChangeEntity,
   DestinationEntity,
   EventEntity,
+  MerchantActionEntity,
   MerchantWalletEntity,
   OrderEntity,
-  OrderPaymentEntity,
   PaymentEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
 } from '../entities/index.js';
 
@@ -58,7 +56,6 @@ function effectiveLivemodeFilter(
   requestedLivemode?: boolean,
 ): boolean | undefined {
   if (scope.via === 'api_key') {
-    // D-175: zk_live_ sees livemode=true ONLY; zk_test_ sees livemode=false ONLY.
     return scope.testMode !== true;
   }
   return requestedLivemode;
@@ -155,14 +152,14 @@ export async function listOwnerPayments(
     try {
       cleanRef = parsePaymentRef(q).replace(/-/g, '');
     } catch {
-      // Not a Crockford payment ref; keep raw normalized token for non-matching equality check
+      // Not a Crockford payment ref
     }
     let qHex = q.replace(/^0x/i, '').toLowerCase();
     if (/^zkpay1/i.test(q)) {
       try {
         qHex = computeDigestHex(decodeId(q).payload);
       } catch {
-        // Invalid zkpay1 text; fall through without throwing
+        // Invalid zkpay1 text
       }
     }
     const escapedLike = q.replace(/[\\%_]/g, (m) => `\\${m}`);
@@ -179,7 +176,7 @@ export async function listOwnerPayments(
     const c = decodeCursor(filter.cursor);
     if (c !== null) {
       qb.andWhere(
-        '(p.created_at < :cTime OR (p.created_at = :cTime AND p.digest < decode(:cHex, \'hex\')))',
+        `(p.created_at < :cTime OR (p.created_at = :cTime AND p.digest < decode(:cHex, 'hex')))`,
         { cTime: c.createdAt, cHex: c.id },
       );
     }
@@ -252,7 +249,8 @@ export interface ListOwnerForwardsFilter {
 
 /**
  * Owner-scoped Forwards (Payouts) reconciliation ledger (`API-06`, `D-172`) grouped by
- * settlement `(network, tx_hash, asset)` across finalized `swept` settlements.
+ * `(network, tx_hash, asset)` over confirmed sweep rows in unified `transfers`, with batched
+ * constituent-payment hydration (2 SQL queries total, zero N+1).
  */
 export async function listOwnerForwards(
   manager: EntityManager,
@@ -263,7 +261,9 @@ export async function listOwnerForwards(
   const params: unknown[] = [scope.merchantId];
   const conditions: string[] = [
     'p.merchant_id = $1',
-    `s.kind = 'swept'`,
+    `t.direction = 'sweep'`,
+    `t.status = 'confirmed'`,
+    `t.match = 'swept'`,
   ];
 
   const livemode = effectiveLivemodeFilter(scope, filter.livemode);
@@ -273,19 +273,19 @@ export async function listOwnerForwards(
   }
   if (filter.network !== undefined) {
     params.push(filter.network);
-    conditions.push(`s.network = $${String(params.length)}`);
+    conditions.push(`t.network = $${String(params.length)}`);
   }
   if (filter.asset !== undefined) {
     params.push(canonicalizeAssetFilter(filter.asset));
-    conditions.push(`s.asset = $${String(params.length)}`);
+    conditions.push(`t.asset = $${String(params.length)}`);
   }
   if (filter.from !== undefined) {
     params.push(filter.from.toISOString());
-    conditions.push(`s.block_time >= $${String(params.length)}`);
+    conditions.push(`t.block_time >= $${String(params.length)}`);
   }
   if (filter.to !== undefined) {
     params.push(filter.to.toISOString());
-    conditions.push(`s.block_time <= $${String(params.length)}`);
+    conditions.push(`t.block_time <= $${String(params.length)}`);
   }
   if (filter.cursor !== undefined) {
     const c = decodeCursor(filter.cursor);
@@ -293,7 +293,7 @@ export async function listOwnerForwards(
       params.push(c.createdAt, c.id);
       const tIdx = String(params.length - 1);
       const idIdx = String(params.length);
-      conditions.push(`(s.block_time < $${tIdx} OR (s.block_time = $${tIdx} AND s.tx_hash < $${idIdx}))`);
+      conditions.push(`(t.block_time < $${tIdx} OR (t.block_time = $${tIdx} AND t.tx_hash < $${idIdx}))`);
     }
   }
 
@@ -315,20 +315,20 @@ export async function listOwnerForwards(
   const groupRows: GroupRow[] = await manager.query(
     `
     SELECT
-      s.network,
-      s.tx_hash,
-      s.asset,
+      t.network,
+      t.tx_hash,
+      t.asset,
       MIN(p.destination_caip10) AS destination,
-      MAX(s.swept_by) AS swept_by,
-      MAX(s.block_time) AS block_time,
-      SUM(s.merchant_amount)::text AS net_amount,
-      SUM(s.fee_amount)::text AS fee_amount,
-      SUM(s.merchant_amount + s.fee_amount)::text AS gross_amount
-    FROM settlements s
-    INNER JOIN payments p ON p.digest = s.digest
+      MAX(t.from_address) AS swept_by,
+      MAX(t.block_time) AS block_time,
+      SUM(t.amount)::text AS net_amount,
+      SUM(t.fee_amount)::text AS fee_amount,
+      SUM(t.amount + t.fee_amount)::text AS gross_amount
+    FROM transfers t
+    INNER JOIN payments p ON p.digest = t.digest
     WHERE ${conditions.join(' AND ')}
-    GROUP BY s.network, s.tx_hash, s.asset
-    ORDER BY MAX(s.block_time) DESC, s.tx_hash DESC
+    GROUP BY t.network, t.tx_hash, t.asset
+    ORDER BY MAX(t.block_time) DESC, t.tx_hash DESC
     LIMIT $${limitIdx}
     `,
     params,
@@ -337,9 +337,23 @@ export async function listOwnerForwards(
   const hasMore = groupRows.length > limit;
   const pageGroups = hasMore ? groupRows.slice(0, limit) : groupRows;
 
-  const items: ForwardLedgerItem[] = [];
-  for (const g of pageGroups) {
+  const membersByKey = new Map<
+    string,
+    Array<{
+      readonly digest: string;
+      readonly ref: string;
+      readonly merchant_reference: string | null;
+      readonly merchant_amount: string;
+      readonly fee_amount: string;
+    }>
+  >();
+
+  if (pageGroups.length > 0) {
+    const txHashes = [...new Set(pageGroups.map((g) => g.tx_hash))];
     interface MemberRow {
+      network: string;
+      tx_hash: string;
+      asset: string;
       digest_hex: string;
       ref: string;
       merchant_reference: string | null;
@@ -349,41 +363,51 @@ export async function listOwnerForwards(
     const members: MemberRow[] = await manager.query(
       `
       SELECT
+        t.network,
+        t.tx_hash,
+        t.asset,
         encode(p.digest, 'hex') AS digest_hex,
         p.ref,
         p.merchant_reference,
-        s.merchant_amount::text AS merchant_amount,
-        s.fee_amount::text AS fee_amount
-      FROM settlements s
-      INNER JOIN payments p ON p.digest = s.digest
+        t.amount::text AS merchant_amount,
+        t.fee_amount::text AS fee_amount
+      FROM transfers t
+      INNER JOIN payments p ON p.digest = t.digest
       WHERE p.merchant_id = $1
-        AND s.kind = 'swept'
-        AND s.network = $2
-        AND s.tx_hash = $3
-        AND s.asset = $4
+        AND t.direction = 'sweep'
+        AND t.status = 'confirmed'
+        AND t.match = 'swept'
+        AND t.tx_hash = ANY($2::text[])
       ORDER BY p.digest ASC
       `,
-      [scope.merchantId, g.network, g.tx_hash, g.asset],
+      [scope.merchantId, txHashes],
     );
-    items.push({
-      network: g.network,
-      tx_hash: g.tx_hash,
-      asset: g.asset,
-      destination: g.destination,
-      swept_by: g.swept_by,
-      block_time: formatUtcSeconds(g.block_time),
-      gross_amount: g.gross_amount,
-      fee_amount: g.fee_amount,
-      net_amount: g.net_amount,
-      payments: members.map((m) => ({
+    for (const m of members) {
+      const k = `${m.network}\0${m.tx_hash}\0${m.asset}`;
+      const list = membersByKey.get(k) ?? [];
+      list.push({
         digest: m.digest_hex,
         ref: `${m.ref.slice(0, 5)}-${m.ref.slice(5, 10)}`,
         merchant_reference: m.merchant_reference,
         merchant_amount: m.merchant_amount,
         fee_amount: m.fee_amount,
-      })),
-    });
+      });
+      membersByKey.set(k, list);
+    }
   }
+
+  const items: ForwardLedgerItem[] = pageGroups.map((g) => ({
+    network: g.network,
+    tx_hash: g.tx_hash,
+    asset: g.asset,
+    destination: g.destination,
+    swept_by: g.swept_by,
+    block_time: formatUtcSeconds(g.block_time),
+    gross_amount: g.gross_amount,
+    fee_amount: g.fee_amount,
+    net_amount: g.net_amount,
+    payments: membersByKey.get(`${g.network}\0${g.tx_hash}\0${g.asset}`) ?? [],
+  }));
 
   const last = items[items.length - 1];
   const nextCursor =
@@ -408,11 +432,7 @@ export async function listOwnerOrders(
   const livemode = effectiveLivemodeFilter(scope);
   if (livemode !== undefined) {
     qb.andWhere(
-      `EXISTS (
-        SELECT 1 FROM order_payments op
-        INNER JOIN payments p ON p.digest = op.digest
-        WHERE op.handle = o.handle AND p.livemode = :livemode
-      )`,
+      `EXISTS (SELECT 1 FROM payments p WHERE p.order_handle = o.handle AND p.livemode = :livemode)`,
       { livemode },
     );
   }
@@ -455,14 +475,14 @@ export async function getOwnerOrder(
     .getOne();
   if (order === null) return null;
 
-  const links = await manager
-    .getRepository(OrderPaymentEntity)
-    .createQueryBuilder('op')
-    .where('op.handle = :handle', { handle })
-    .orderBy('op.position', 'ASC')
+  const members = await manager
+    .getRepository(PaymentEntity)
+    .createQueryBuilder('p')
+    .where('p.order_handle = :handle', { handle })
+    .orderBy('p.order_position', 'ASC')
     .getMany();
 
-  return { order, digests: links.map((l) => l.digest) };
+  return { order, digests: members.map((p) => p.digest) };
 }
 
 export async function listOwnerEndpoints(
@@ -524,7 +544,7 @@ export async function listOwnerEvents(
   }
   if (filter.endpointId !== undefined) {
     qb.andWhere(
-      'EXISTS (SELECT 1 FROM deliveries d WHERE d.event_seq = ev.seq AND d.endpoint_id = :eid)',
+      'EXISTS (SELECT 1 FROM webhook_deliveries wd WHERE wd.event_seq = ev.seq AND wd.endpoint_id = :eid)',
       { eid: filter.endpointId },
     );
   }
@@ -550,16 +570,22 @@ export async function listOwnerEvents(
   return { data: page, nextCursor };
 }
 
+export interface EventEndpointDeliverySummary {
+  readonly endpointId: string;
+  readonly status: string;
+  readonly attemptsCount: number;
+  readonly lastStatusCode: number | null;
+  readonly lastError: string | null;
+  readonly attempts: readonly WebhookDeliveryEntity[];
+}
+
 export async function getOwnerEvent(
   manager: EntityManager,
   scope: OwnerScope,
   eventId: string,
 ): Promise<{
   readonly event: EventEntity;
-  readonly deliveries: Array<{
-    readonly delivery: DeliveryEntity;
-    readonly attempts: DeliveryAttemptEntity[];
-  }>;
+  readonly deliveries: EventEndpointDeliverySummary[];
 } | null> {
   const qb = manager
     .getRepository(EventEntity)
@@ -578,31 +604,39 @@ export async function getOwnerEvent(
   const event = await qb.getOne();
   if (event === null) return null;
 
-  const deliveries = await manager
-    .getRepository(DeliveryEntity)
-    .createQueryBuilder('d')
-    .innerJoin(WebhookEndpointEntity, 'ep', 'ep.id = d.endpoint_id AND ep.merchant_id = :mid', {
+  const attemptRows = await manager
+    .getRepository(WebhookDeliveryEntity)
+    .createQueryBuilder('wd')
+    .innerJoin(WebhookEndpointEntity, 'ep', 'ep.id = wd.endpoint_id AND ep.merchant_id = :mid', {
       mid: scope.merchantId,
     })
-    .where('d.event_seq = :seq', { seq: event.seq })
-    .orderBy('d.created_at', 'ASC')
+    .where('wd.event_seq = :seq', { seq: event.seq })
+    .orderBy('wd.endpoint_id', 'ASC')
+    .addOrderBy('wd.attempt', 'ASC')
     .getMany();
 
-  const out: Array<{
-    readonly delivery: DeliveryEntity;
-    readonly attempts: DeliveryAttemptEntity[];
-  }> = [];
-  for (const delivery of deliveries) {
-    const attempts = await manager
-      .getRepository(DeliveryAttemptEntity)
-      .createQueryBuilder('a')
-      .where('a.delivery_id = :did', { did: delivery.id })
-      .orderBy('a.attempt', 'ASC')
-      .getMany();
-    out.push({ delivery, attempts });
+  const grouped = new Map<string, WebhookDeliveryEntity[]>();
+  for (const row of attemptRows) {
+    const list = grouped.get(row.endpointId) ?? [];
+    list.push(row);
+    grouped.set(row.endpointId, list);
   }
 
-  return { event, deliveries: out };
+  const deliveries: EventEndpointDeliverySummary[] = [...grouped.entries()].map(
+    ([endpointId, attempts]) => {
+      const latest = attempts[attempts.length - 1];
+      return {
+        endpointId,
+        status: latest?.status ?? 'pending',
+        attemptsCount: attempts.length,
+        lastStatusCode: latest?.statusCode ?? null,
+        lastError: latest?.error ?? null,
+        attempts,
+      };
+    },
+  );
+
+  return { event, deliveries };
 }
 
 export async function listOwnerDestinations(
@@ -633,12 +667,13 @@ export async function getOwnerDestination(
 export async function listOwnerDestinationChanges(
   manager: EntityManager,
   scope: OwnerScope,
-): Promise<DestinationChangeEntity[]> {
+): Promise<MerchantActionEntity[]> {
   return manager
-    .getRepository(DestinationChangeEntity)
-    .createQueryBuilder('dc')
-    .where('dc.merchant_id = :mid', { mid: scope.merchantId })
-    .orderBy('dc.applied_at', 'DESC')
+    .getRepository(MerchantActionEntity)
+    .createQueryBuilder('ma')
+    .where('ma.merchant_id = :mid', { mid: scope.merchantId })
+    .andWhere(`ma.action LIKE 'destination.%'`)
+    .orderBy('ma.created_at', 'DESC')
     .getMany();
 }
 

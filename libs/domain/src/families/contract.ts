@@ -1,4 +1,4 @@
-import type { AnyFamilyAdapter, Deposit } from '@zkpay/core';
+import type { AnyFamilyAdapter } from '@zkpay/core';
 import type { RegistryClient } from '@zkpay/registry';
 
 /**
@@ -33,12 +33,6 @@ export interface FamilyCapabilities {
   readonly requiresFirstSweepActivityHold: boolean;
   /** Whether the family supports operator-initiated wrong-network receipt recovery (`POST /v2/payments/:key/recover`). */
   readonly supportsWrongNetworkRecovery: boolean;
-}
-
-export interface ExtraWatchedAccount {
-  readonly address: string;
-  readonly kind: 'deposit' | 'ata' | 'jetton_wallet' | 'reference';
-  readonly asset: string | null;
 }
 
 export interface DestinationValidationIssue {
@@ -82,12 +76,6 @@ export interface BackendFamilySpec {
     assetTerm: Uint8Array,
     regAsset: { readonly standard: string; readonly contract: string | null; readonly tokenProgram?: string },
   ): boolean;
-  /** Optional additional accounts to watch alongside the deposit address (e.g. Solana ATAs & digest ref). */
-  extraWatchedAccounts?(params: {
-    readonly digestBytes: Buffer;
-    readonly network: string;
-    readonly deposit: Deposit;
-  }): readonly ExtraWatchedAccount[];
   /** Returns the prefund request reason when a payment requires operator pre-funding, or `null`. */
   prefundReason?(params: {
     readonly asset: string;

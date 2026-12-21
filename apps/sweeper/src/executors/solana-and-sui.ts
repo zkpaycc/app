@@ -1,15 +1,27 @@
+import { randomUUID } from 'node:crypto';
 import type { RpcProviderPool } from '@app/chain';
-import { PaymentEntity, PrefundRequestEntity } from '@app/db';
+import {
+  OperatorTxEntity,
+  PaymentEntity,
+  ZKPAY_QUEUES,
+  parseBullMqConnection,
+  refundPrefundBudget,
+  reservePrefundBudget,
+  setPrefundStatus,
+  type PrefundJobData,
+} from '@app/db';
 import type { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   deriveSolanaAta,
+  formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/family-solana';
 import type { RegistryClient } from '@zkpay/registry';
-import { Client as PgClient } from 'pg';
+import { Worker } from 'bullmq';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { SweepCandidate } from '../selector.js';
 import type {
@@ -25,41 +37,44 @@ export interface PrefundBudgetConfig {
   readonly estimatedAtaRentLamports?: bigint;
 }
 
-export interface PrefundExecutionResult {
-  readonly processed: number;
-  readonly funded: number;
-  readonly notNeeded: number;
-  readonly budgetSkipped: number;
-}
+export type PrefundJobOutcome = 'done' | 'not_needed' | 'budget_exceeded' | 'failed';
 
 /**
- * Solana deposit ATA pre-funding executor (`SWP-12`, `D-156`, `D-173`):
- * - Wakes on Postgres `LISTEN prefund_requests` + 2s poll fallback.
- * - Leases queued rows with `FOR UPDATE SKIP LOCKED`.
- * - Re-checks deposit ATA is still absent before spending.
- * - Enforces BOTH per-merchant daily budget AND global per-network daily budget from `prefund_requests.cost`.
+ * Solana deposit ATA pre-funding executor powered by **BullMQ 6** (`zkpay-prefunds`) + **Redis
+ * atomic daily spend caps** (`SWP-12`, `D-156`, `D-173`):
+ * - Consumes jobs from BullMQ `zkpay-prefunds` (enqueued by `apps/api` `POST /v2/payments/:key/prefund`).
+ * - Re-checks deposit ATA is still absent on-chain before spending.
+ * - Atomically reserves BOTH per-merchant daily budget AND global per-network daily budget in Redis
+ *   (refunded immediately if signing/broadcast fails).
+ * - Persists signed `operator_txs (purpose = 'prefund')` before broadcasting.
  * - Uses `@app/signing` (`signSolanaSweep`) which re-derives the deposit & ATA itself from `id_bytes`.
  */
 export class SolanaPrefundExecutor {
+  readonly network: string;
   private readonly ds: DataSource;
+  private readonly redis: Redis;
+  private readonly redisUrl: string | undefined;
   private readonly pool: RpcProviderPool;
   private readonly registry: RegistryClient;
   private readonly signing: SigningService;
   private readonly budget: PrefundBudgetConfig;
   private readonly broadcastFn: (serializedTxBase64: string) => Promise<string>;
-  private listenClient: PgClient | undefined;
-  private pollTimer: ReturnType<typeof setInterval> | undefined;
-  private stopped = false;
+  private worker: Worker<PrefundJobData> | undefined;
 
   constructor(options: {
     readonly dataSource: DataSource;
+    readonly redis: Redis;
+    readonly redisUrl?: string;
     readonly pool: RpcProviderPool;
     readonly registry: RegistryClient;
     readonly signingService: SigningService;
     readonly budget: PrefundBudgetConfig;
     readonly broadcastFn?: (serializedTxBase64: string) => Promise<string>;
   }) {
+    this.network = options.budget.network;
     this.ds = options.dataSource;
+    this.redis = options.redis;
+    this.redisUrl = options.redisUrl;
     this.pool = options.pool;
     this.registry = options.registry;
     this.signing = options.signingService;
@@ -68,7 +83,9 @@ export class SolanaPrefundExecutor {
       options.broadcastFn ??
       (async (b64) => {
         const url = this.pool.providers[0]?.url;
-        if (url === undefined) throw new Error('No Solana RPC provider configured for prefund broadcast');
+        if (url === undefined) {
+          throw new Error('No Solana RPC provider configured for prefund broadcast');
+        }
         const resp = await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -87,193 +104,194 @@ export class SolanaPrefundExecutor {
       });
   }
 
-  async start(databaseUrl?: string): Promise<void> {
-    this.stopped = false;
-    if (databaseUrl !== undefined) {
-      try {
-        const client = new PgClient({ connectionString: databaseUrl });
-        await client.connect();
-        client.on('notification', () => {
-          if (!this.stopped) void this.processQueuedOnce();
-        });
-        client.on('error', () => {});
-        await client.query('LISTEN prefund_requests');
-        this.listenClient = client;
-      } catch {
-        // 2-second poll fallback handles delivery
-      }
-    }
-    this.pollTimer = setInterval(() => {
-      if (!this.stopped) void this.processQueuedOnce();
-    }, 2_000);
-    this.pollTimer.unref();
+  /** Starts a standalone BullMQ 6 worker on `zkpay-prefunds` (when not routed by `startSweeperProcess`). */
+  async start(redisUrl = this.redisUrl): Promise<void> {
+    if (this.worker !== undefined || redisUrl === undefined) return;
+    this.worker = new Worker<PrefundJobData>(
+      ZKPAY_QUEUES.prefunds,
+      async (job) => {
+        if (job.data.network !== this.network) return;
+        await this.processPrefundJob(job.data);
+      },
+      {
+        connection: parseBullMqConnection(redisUrl),
+        concurrency: 4,
+      },
+    );
+    await this.worker.waitUntilReady();
   }
 
   async stop(): Promise<void> {
-    this.stopped = true;
-    if (this.pollTimer !== undefined) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = undefined;
-    }
-    if (this.listenClient !== undefined) {
-      await this.listenClient.end().catch(() => {});
-      this.listenClient = undefined;
+    if (this.worker !== undefined) {
+      await this.worker.close();
+      this.worker = undefined;
     }
   }
 
-  async processQueuedOnce(limit = 10): Promise<PrefundExecutionResult> {
+  async processPrefundJob(job: PrefundJobData): Promise<{
+    readonly outcome: PrefundJobOutcome;
+    readonly txHash?: string;
+  }> {
     const estimatedCost = this.budget.estimatedAtaRentLamports ?? 2_039_280n;
-    let processed = 0;
-    let funded = 0;
-    let notNeeded = 0;
-    let budgetSkipped = 0;
+    const requestId = randomUUID();
+    const now = new Date();
+    const digestBuf = Buffer.from(job.digestHex, 'hex');
 
-    const leased = await this.ds.transaction(async (mgr) => {
-      const rows: Array<{ id: string; digest: Buffer }> = await mgr.query(
-        `
-        SELECT id, digest
-        FROM prefund_requests
-        WHERE network = $1 AND reason = 'solana_ata' AND status = 'queued'
-        ORDER BY created_at ASC
-        LIMIT $2
-        FOR UPDATE SKIP LOCKED
-        `,
-        [this.budget.network, limit],
-      );
-      if (rows.length === 0) return [];
-      const ids = rows.map((r) => r.id);
-      await mgr.query(
-        `UPDATE prefund_requests SET status = 'in_flight', updated_at = now() WHERE id = ANY($1::uuid[])`,
-        [ids],
-      );
-      return rows;
+    await setPrefundStatus(this.redis, job.digestHex, {
+      status: 'in_flight',
+      reason: job.reason,
+      requestId,
+      updatedAt: now.toISOString(),
     });
 
-    for (const item of leased) {
-      processed += 1;
-      const payment = await this.ds
-        .getRepository(PaymentEntity)
-        .findOneBy({ digest: item.digest });
-      if (payment === null || payment.merchantId === null || payment.status !== 'waiting') {
-        await this.ds.query(
-          `UPDATE prefund_requests SET status = 'not_needed', updated_at = now() WHERE id = $1`,
-          [item.id],
-        );
-        notNeeded += 1;
-        continue;
-      }
-
-      const regAsset = this.registry.getAsset(payment.asset);
-      if (regAsset === undefined || regAsset.contract === null) {
-        await this.ds.query(
-          `UPDATE prefund_requests SET status = 'not_needed', updated_at = now() WHERE id = $1`,
-          [item.id],
-        );
-        notNeeded += 1;
-        continue;
-      }
-
-      const tokenProgram = regAsset.tokenProgram ?? TOKEN_PROGRAM_ID;
-      const ata = deriveSolanaAta(
-        payment.depositBytes,
-        parseSolanaAddress(tokenProgram),
-        parseSolanaAddress(regAsset.contract),
-      );
-
-      // Re-check ATA on chain before spending (`SWP-12`)
-      const { value: accRes } = await this.pool.jsonRpc<{ value: unknown }>(
-        'getAccountInfo',
-        [ata.address, { encoding: 'base64', commitment: 'confirmed' }],
-        { methodClass: 'block' },
-      );
-      if (accRes.value !== null) {
-        await this.ds.query(
-          `UPDATE prefund_requests SET status = 'not_needed', updated_at = now() WHERE id = $1`,
-          [item.id],
-        );
-        notNeeded += 1;
-        continue;
-      }
-
-      // Enforce global daily budget AND per-merchant daily budget independently (`D-173`, `SWP-12`)
-      const spendRows: Array<{ global_spent: string; merchant_spent: string }> = await this.ds.query(
-        `
-        SELECT
-          COALESCE(SUM(pr.cost) FILTER (WHERE pr.network = $1), 0)::text AS global_spent,
-          COALESCE(SUM(pr.cost) FILTER (WHERE pr.network = $1 AND p.merchant_id = $2), 0)::text AS merchant_spent
-        FROM prefund_requests pr
-        INNER JOIN payments p ON p.digest = pr.digest
-        WHERE pr.status = 'done'
-          AND pr.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
-        `,
-        [this.budget.network, payment.merchantId],
-      );
-
-      const globalSpent = BigInt(spendRows[0]?.global_spent ?? '0');
-      const merchantSpent = BigInt(spendRows[0]?.merchant_spent ?? '0');
-      if (
-        globalSpent + estimatedCost > this.budget.globalDailyCapLamports ||
-        merchantSpent + estimatedCost > this.budget.perMerchantDailyCapLamports
-      ) {
-        await this.ds.query(
-          `UPDATE prefund_requests SET status = 'budget_exceeded', updated_at = now() WHERE id = $1`,
-          [item.id],
-        );
-        budgetSkipped += 1;
-        continue;
-      }
-
-      try {
-        // Validate & sign through `@app/signing` which re-derives deposit & ATA from `payment.idBytes`
-        const payload = new TextEncoder().encode(
-          JSON.stringify({
-            network: this.budget.network,
-            ata: ata.address,
-            mint: regAsset.contract,
-            owner: payment.depositAddress,
-          }),
-        );
-        const sig = await this.signing.signSolanaSweep({
-          network: this.budget.network,
-          paymentIds: [encodeId(payment.idBytes)],
-          estimatedFeeLamports: estimatedCost,
-          instructions: [
-            {
-              programId: ASSOCIATED_TOKEN_PROGRAM_ID,
-              data: Uint8Array.from([1]),
-              accountAddresses: [
-                '',
-                ata.address,
-                payment.depositAddress,
-                regAsset.contract,
-                '11111111111111111111111111111111',
-                tokenProgram,
-              ],
-            },
-          ],
-          serializedMessage: payload,
-        });
-
-        const txHash = await this.broadcastFn(Buffer.from(sig.signature).toString('base64'));
-        await this.ds.getRepository(PrefundRequestEntity).update(
-          { id: item.id },
-          {
-            status: 'done',
-            cost: estimatedCost.toString(10),
-            txHash,
-            updatedAt: new Date(),
-          },
-        );
-        funded += 1;
-      } catch {
-        await this.ds.query(
-          `UPDATE prefund_requests SET status = 'failed', updated_at = now() WHERE id = $1`,
-          [item.id],
-        );
-      }
+    const payment = await this.ds.getRepository(PaymentEntity).findOneBy({ digest: digestBuf });
+    if (payment === null || payment.merchantId === null || payment.status !== 'waiting') {
+      await setPrefundStatus(this.redis, job.digestHex, {
+        status: 'not_needed',
+        reason: job.reason,
+        requestId,
+        updatedAt: new Date().toISOString(),
+      });
+      return { outcome: 'not_needed' };
     }
 
-    return { processed, funded, notNeeded, budgetSkipped };
+    const regAsset = this.registry.getAsset(payment.asset);
+    if (regAsset === undefined || regAsset.contract === null) {
+      await setPrefundStatus(this.redis, job.digestHex, {
+        status: 'not_needed',
+        reason: job.reason,
+        requestId,
+        updatedAt: new Date().toISOString(),
+      });
+      return { outcome: 'not_needed' };
+    }
+
+    const tokenProgram = regAsset.tokenProgram ?? TOKEN_PROGRAM_ID;
+    const ata = deriveSolanaAta(
+      payment.depositBytes,
+      parseSolanaAddress(tokenProgram),
+      parseSolanaAddress(regAsset.contract),
+    );
+
+    // Re-check ATA on chain before spending (`SWP-12`)
+    const { value: accRes } = await this.pool.jsonRpc<{ value: unknown }>(
+      'getAccountInfo',
+      [ata.address, { encoding: 'base64', commitment: 'confirmed' }],
+      { methodClass: 'block' },
+    );
+    if (accRes.value !== null) {
+      await setPrefundStatus(this.redis, job.digestHex, {
+        status: 'not_needed',
+        reason: job.reason,
+        requestId,
+        updatedAt: new Date().toISOString(),
+      });
+      return { outcome: 'not_needed' };
+    }
+
+    // Atomically enforce BOTH global AND per-merchant daily budgets in Redis (`D-173`, `SWP-12`)
+    const reserved = await reservePrefundBudget(this.redis, {
+      network: this.budget.network,
+      merchantId: payment.merchantId,
+      costLamports: estimatedCost,
+      globalDailyCapLamports: this.budget.globalDailyCapLamports,
+      perMerchantDailyCapLamports: this.budget.perMerchantDailyCapLamports,
+      now,
+    });
+    if (!reserved) {
+      await setPrefundStatus(this.redis, job.digestHex, {
+        status: 'budget_exceeded',
+        reason: job.reason,
+        requestId,
+        updatedAt: new Date().toISOString(),
+      });
+      return { outcome: 'budget_exceeded' };
+    }
+
+    let opTxId: string | null = null;
+    try {
+      const payload = new TextEncoder().encode(
+        JSON.stringify({
+          network: this.budget.network,
+          ata: ata.address,
+          mint: regAsset.contract,
+          owner: payment.depositAddress,
+        }),
+      );
+      const sig = await this.signing.signSolanaSweep({
+        network: this.budget.network,
+        paymentIds: [encodeId(payment.idBytes)],
+        estimatedFeeLamports: estimatedCost,
+        instructions: [
+          {
+            programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+            data: Uint8Array.from([1]),
+            accountAddresses: [
+              '',
+              ata.address,
+              payment.depositAddress,
+              regAsset.contract,
+              '11111111111111111111111111111111',
+              tokenProgram,
+            ],
+          },
+        ],
+        serializedMessage: payload,
+      });
+
+      const rawTxBytes = Buffer.from(sig.signature);
+      const preTxRow = await this.ds.getRepository(OperatorTxEntity).save({
+        network: this.budget.network,
+        purpose: 'prefund',
+        signerAddress: formatSolanaAddress(sig.publicKey),
+        nonce: null,
+        unsigned: Buffer.from(payload),
+        rawTx: rawTxBytes,
+        txHash: `pending-prefund:${requestId}`,
+        feeCap: estimatedCost.toString(10),
+        feeParams: { ata: ata.address, mint: regAsset.contract },
+        status: 'signed',
+        digests: [payment.digest],
+      });
+      opTxId = preTxRow.id;
+
+      const txHash = await this.broadcastFn(rawTxBytes.toString('base64'));
+      await this.ds.query(
+        `UPDATE operator_txs SET tx_hash = $2, status = 'broadcast', broadcast_at = now(), updated_at = now() WHERE id = $1`,
+        [opTxId, txHash],
+      );
+
+      await setPrefundStatus(this.redis, job.digestHex, {
+        status: 'done',
+        reason: job.reason,
+        requestId,
+        txHash,
+        cost: estimatedCost.toString(10),
+        updatedAt: new Date().toISOString(),
+      });
+      return { outcome: 'done', txHash };
+    } catch {
+      await refundPrefundBudget(this.redis, {
+        network: this.budget.network,
+        merchantId: payment.merchantId,
+        costLamports: estimatedCost,
+        now,
+      });
+      if (opTxId !== null) {
+        await this.ds
+          .query(`UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`, [
+            opTxId,
+          ])
+          .catch(() => {});
+      }
+      await setPrefundStatus(this.redis, job.digestHex, {
+        status: 'failed',
+        reason: job.reason,
+        requestId,
+        updatedAt: new Date().toISOString(),
+      });
+      return { outcome: 'failed' };
+    }
   }
 }
 
@@ -289,28 +307,29 @@ export function isSuiFundsMovedAbort(errorMessage: string): boolean {
 }
 
 /**
- * Solana `FamilySweepExecutor`: runs the `SolanaPrefundExecutor` lifecycle alongside the
- * per-network sweeper worker and coordinates Solana sweep execution passes.
+ * Solana `FamilySweepExecutor`: exposes the BullMQ-backed `SolanaPrefundExecutor` for the network
+ * and coordinates Solana sweep execution passes.
  */
 export class SolanaSweepExecutor implements FamilySweepExecutor {
   readonly family = 'solana';
   readonly network: string;
-  private readonly prefund: SolanaPrefundExecutor;
-  private readonly databaseUrl: string | undefined;
+  readonly prefund: SolanaPrefundExecutor;
 
   constructor(options: {
     readonly network: string;
     readonly dataSource: DataSource;
+    readonly redis: Redis;
+    readonly redisUrl?: string;
     readonly pool: RpcProviderPool;
     readonly registry: RegistryClient;
     readonly signingService: SigningService;
-    readonly databaseUrl?: string;
     readonly budget?: PrefundBudgetConfig;
   }) {
     this.network = options.network;
-    this.databaseUrl = options.databaseUrl;
     this.prefund = new SolanaPrefundExecutor({
       dataSource: options.dataSource,
+      redis: options.redis,
+      ...(options.redisUrl !== undefined ? { redisUrl: options.redisUrl } : {}),
       pool: options.pool,
       registry: options.registry,
       signingService: options.signingService,
@@ -322,21 +341,12 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
     });
   }
 
-  async start(): Promise<void> {
-    await this.prefund.start(this.databaseUrl);
-  }
-
-  async stop(): Promise<void> {
-    await this.prefund.stop();
-  }
-
   trackBroadcastTransactions(): Promise<BroadcastTrackOutcome> {
     return Promise.resolve({ included: 0, bumped: 0 });
   }
 
-  async executeCandidates(_candidates: readonly SweepCandidate[]): Promise<SweepExecutionOutcome> {
-    await this.prefund.processQueuedOnce();
-    return { sweptCount: 0 };
+  executeCandidates(_candidates: readonly SweepCandidate[]): Promise<SweepExecutionOutcome> {
+    return Promise.resolve({ sweptCount: 0 });
   }
 }
 

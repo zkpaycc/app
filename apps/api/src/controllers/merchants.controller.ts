@@ -15,20 +15,19 @@ import {
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { hasChainFamily } from '@app/chain';
 import {
-  ActionSignatureEntity,
   ApiKeyEntity,
-  DestinationChangeEntity,
   DestinationEntity,
   MerchantEntity,
-  MerchantSettingsEntity,
   MerchantWalletEntity,
   getOwnerApiKey,
   getOwnerDestination,
   getOwnerWallet,
+  invalidateCachedPayerProjection,
   listOwnerApiKeys,
   listOwnerDestinationChanges,
   listOwnerDestinations,
   listOwnerWallets,
+  unwrapReturningRows,
 } from '@app/db';
 import {
   API_ERROR_CODES,
@@ -161,6 +160,9 @@ export class MerchantsController {
           displayName,
           alertEmail,
           status: 'active',
+          toleranceBps: 0,
+          fiatCurrency: 'USD',
+          priceHoldSeconds: 900,
         });
         await mgr.getRepository(MerchantWalletEntity).save({
           merchantId: merchant.id,
@@ -169,12 +171,6 @@ export class MerchantsController {
           verifiedChain,
           role: 'owner',
           linkSignature: null,
-        });
-        await mgr.getRepository(MerchantSettingsEntity).save({
-          merchantId: merchant.id,
-          toleranceBps: 0,
-          fiatCurrency: 'USD',
-          priceHoldSeconds: 900,
         });
         return merchant;
       });
@@ -290,8 +286,8 @@ export class MerchantsController {
   async getSettings(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
     const row = await this.runtime.dataSource
-      .getRepository(MerchantSettingsEntity)
-      .findOneBy({ merchantId: scope.merchantId });
+      .getRepository(MerchantEntity)
+      .findOneBy({ id: scope.merchantId });
     return {
       tolerance_bps: row?.toleranceBps ?? 0,
       fiat_currency: row?.fiatCurrency.trim() ?? 'USD',
@@ -304,15 +300,11 @@ export class MerchantsController {
   @ApiOperation({ summary: 'Update merchant tolerance, fiat currency, or price-hold defaults' })
   async patchSettings(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const scope = requireOwnerScope(req);
-    const repo = this.runtime.dataSource.getRepository(MerchantSettingsEntity);
-    const existing =
-      (await repo.findOneBy({ merchantId: scope.merchantId })) ??
-      repo.create({
-        merchantId: scope.merchantId,
-        toleranceBps: 0,
-        fiatCurrency: 'USD',
-        priceHoldSeconds: 900,
-      });
+    const repo = this.runtime.dataSource.getRepository(MerchantEntity);
+    const existing = await repo.findOneBy({ id: scope.merchantId });
+    if (existing === null) {
+      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Merchant not found.');
+    }
 
     if (body['tolerance_bps'] !== undefined) {
       const val = Number(body['tolerance_bps']);
@@ -413,14 +405,15 @@ export class MerchantsController {
           status: 'active',
           ownerSignature: actionPayload.signature,
         });
-        const changeRow = await mgr.getRepository(DestinationChangeEntity).save({
-          merchantId: scope.merchantId,
-          action: 'add',
+        const changeRow = await this.authService.recordActionSignature(mgr, actionPayload, {
+          actionOverride: 'destination.add',
           family: d.family,
-          oldCaip10: null,
-          newCaip10: d.caip10,
-          signedBy: actionPayload.account,
-          actionId: sigRow.id,
+          paramsOverride: {
+            change_action: 'add',
+            family: d.family,
+            old: null,
+            new: d.caip10,
+          },
         });
         const eventId = generateEventId();
         await mgr.query(
@@ -441,7 +434,7 @@ export class MerchantsController {
                 old: null,
                 new: d.caip10,
                 signed_by: actionPayload.account,
-                applied_at: formatUtcSeconds(changeRow.appliedAt),
+                applied_at: formatUtcSeconds(changeRow.createdAt),
               },
             }),
             `destination.changed:${changeRow.id}`,
@@ -946,50 +939,25 @@ export class MerchantsController {
         : allRows;
 
     const changes = await listOwnerDestinationChanges(mgr, scope);
-    const actionIds = [
-      ...new Set(
-        changes
-          .filter(
-            (c): c is typeof c & { readonly actionId: string } =>
-              (c.action === 'add' || c.action === 'change') &&
-              c.newCaip10 !== null &&
-              c.actionId !== null,
-          )
-          .map((c) => c.actionId),
-      ),
-    ];
-    const sigById = new Map<string, ActionSignatureEntity>();
-    if (actionIds.length > 0) {
-      const sigRows = await mgr
-        .getRepository(ActionSignatureEntity)
-        .createQueryBuilder('s')
-        .where('s.id = ANY(:ids::uuid[])', { ids: actionIds })
-        .getMany();
-      for (const s of sigRows) {
-        sigById.set(s.id, s);
-      }
-    }
 
     return {
       data: rows.map((d) => {
-        const matchChange = changes.find(
-          (c) =>
+        const matchChange = changes.find((c) => {
+          const newVal = typeof c.params['new'] === 'string' ? c.params['new'] : null;
+          return (
             c.family === d.family &&
-            (c.action === 'add' || c.action === 'change') &&
-            c.newCaip10?.toLowerCase() === d.caip10.toLowerCase(),
-        );
-        const sigRow =
-          matchChange?.actionId !== undefined && matchChange.actionId !== null
-            ? sigById.get(matchChange.actionId)
-            : undefined;
+            newVal !== null &&
+            newVal.toLowerCase() === d.caip10.toLowerCase()
+          );
+        });
         return {
           id: d.id,
           family: d.family,
           destination: d.caip10,
           status: d.status,
           owner_signature: d.ownerSignature,
-          signed_text: sigRow?.signedText ?? null,
-          signed_by: sigRow?.account ?? matchChange?.signedBy ?? null,
+          signed_text: matchChange?.signedText ?? null,
+          signed_by: matchChange?.account ?? null,
           created_at: formatUtcSeconds(d.createdAt),
           updated_at: formatUtcSeconds(d.updatedAt),
         };
@@ -1005,15 +973,23 @@ export class MerchantsController {
     const scope = requireOwnerScope(req);
     const rows = await listOwnerDestinationChanges(this.runtime.dataSource.manager, scope);
     return {
-      data: rows.map((c) => ({
-        id: c.id,
-        action: c.action,
-        family: c.family,
-        old: c.oldCaip10,
-        new: c.newCaip10,
-        signed_by: c.signedBy,
-        applied_at: formatUtcSeconds(c.appliedAt),
-      })),
+      data: rows.map((c) => {
+        const changeAction =
+          typeof c.params['change_action'] === 'string'
+            ? c.params['change_action']
+            : c.action === 'destination.retire'
+              ? 'retire'
+              : 'add';
+        return {
+          id: c.id,
+          action: changeAction,
+          family: c.family ?? (typeof c.params['family'] === 'string' ? c.params['family'] : ''),
+          old: typeof c.params['old'] === 'string' ? c.params['old'] : null,
+          new: typeof c.params['new'] === 'string' ? c.params['new'] : null,
+          signed_by: c.account,
+          applied_at: formatUtcSeconds(c.createdAt),
+        };
+      }),
       next_cursor: null,
     };
   }
@@ -1042,7 +1018,6 @@ export class MerchantsController {
     });
 
     const saved = await this.runtime.dataSource.transaction(async (mgr) => {
-      const sigRow = await this.authService.recordActionSignature(mgr, actionPayload);
       let oldCaip10: string | null = null;
 
       if (replaces !== null) {
@@ -1073,14 +1048,14 @@ export class MerchantsController {
       });
 
       const changeAction = oldCaip10 === null ? 'add' : 'change';
-      const changeRow = await mgr.getRepository(DestinationChangeEntity).save({
-        merchantId: scope.merchantId,
-        action: changeAction,
+      const changeRow = await this.authService.recordActionSignature(mgr, actionPayload, {
         family,
-        oldCaip10,
-        newCaip10: parsed.caip10,
-        signedBy: actionPayload.account,
-        actionId: sigRow.id,
+        paramsOverride: {
+          ...actionPayload.params,
+          change_action: changeAction,
+          old: oldCaip10,
+          new: parsed.caip10,
+        },
       });
 
       const eventId = generateEventId();
@@ -1102,7 +1077,7 @@ export class MerchantsController {
               old: oldCaip10,
               new: parsed.caip10,
               signed_by: actionPayload.account,
-              applied_at: formatUtcSeconds(changeRow.appliedAt),
+              applied_at: formatUtcSeconds(changeRow.createdAt),
             },
           }),
           `destination.changed:${changeRow.id}`,
@@ -1150,31 +1125,31 @@ export class MerchantsController {
     });
 
     const retiredAt = new Date();
-    const changeRow = await this.runtime.dataSource.transaction(async (mgr) => {
-      const sigRow = await this.authService.recordActionSignature(mgr, actionPayload);
+    const { changeRow, affectedDigests } = await this.runtime.dataSource.transaction(async (mgr) => {
       existing.status = 'retired';
       existing.updatedAt = retiredAt;
       await mgr.getRepository(DestinationEntity).save(existing);
 
       // Flag all existing merchant payments bound to this destination (`D-147`)
-      await mgr.query(
+      const rawUpdated: unknown = await mgr.query(
         `
         UPDATE payments
         SET destination_retired_at = COALESCE(destination_retired_at, $3), updated_at = $3
         WHERE merchant_id = $1 AND family = $2 AND destination = $4
+        RETURNING digest
         `,
         [scope.merchantId, existing.family, retiredAt, existing.destination],
       );
+      const updatedDigests = unwrapReturningRows<{ digest: Buffer }>(rawUpdated);
 
-      const change = await mgr.getRepository(DestinationChangeEntity).save({
-        merchantId: scope.merchantId,
-        action: 'retire',
+      const change = await this.authService.recordActionSignature(mgr, actionPayload, {
         family: existing.family,
-        oldCaip10: existing.caip10,
-        newCaip10: null,
-        signedBy: actionPayload.account,
-        actionId: sigRow.id,
-        appliedAt: retiredAt,
+        paramsOverride: {
+          ...actionPayload.params,
+          change_action: 'retire',
+          old: existing.caip10,
+          new: null,
+        },
       });
 
       const eventId = generateEventId();
@@ -1203,8 +1178,12 @@ export class MerchantsController {
         ],
       );
       await mgr.query(`NOTIFY zkpay_events`);
-      return change;
+      return { changeRow: change, affectedDigests: updatedDigests.map((r) => r.digest) };
     });
+
+    await Promise.all(
+      affectedDigests.map((d) => invalidateCachedPayerProjection(this.runtime.redis, d.toString('hex'))),
+    );
 
     void this.runtime.sendOwnerEmailBestEffort({
       merchantId: scope.merchantId,

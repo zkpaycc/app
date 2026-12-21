@@ -1,14 +1,17 @@
 import {
-  DeliveryAttemptEntity,
-  DeliveryEntity,
   EventEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
-  unwrapReturningRows,
+  ZKPAY_QUEUES,
+  parseBullMqConnection,
+  setCachedPayerProjection,
+  type WebhookJobData,
 } from '@app/db';
 import {
   WebhookBodyTooLargeError,
   renderEvent,
   type EventRowLike,
+  type PayerPaymentProjection,
 } from '@app/domain';
 import { SsrfHttpError, ssrfSafePost, type SsrfPostRequest } from '@app/http';
 import {
@@ -17,6 +20,7 @@ import {
   type EmailTransport,
 } from '@app/notify';
 import { SigningService } from '@app/signing';
+import { DelayedError, Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { Client as PgClient } from 'pg';
 import type { DataSource } from 'typeorm';
@@ -29,12 +33,13 @@ import {
 import { HostRateLimiter } from './host-limiter.js';
 
 const MAX_INFLIGHT_PER_ENDPOINT = 4;
-const DELIVERY_LEASE_SECONDS = 30;
 const DEFAULT_SHUTDOWN_GRACE_MS = 7_500; // Inside Cloud Run 10s SIGTERM window (`D-173`)
+const REALTIME_PUSH_TIMEOUT_MS = 3_000;
 
 export interface RelayMetrics {
   fannedOutEvents: number;
-  ssePublished: number;
+  realtimePushed: number;
+  projectionCacheUpdated: number;
   deliveriesSucceeded: number;
   deliveriesRetried: number;
   deliveriesFailed: number;
@@ -47,6 +52,12 @@ export interface RelayMetrics {
 export interface RelayEngineOptions {
   readonly dataSource: DataSource;
   readonly redis?: Redis;
+  /** Redis connection URL for BullMQ 6 `zkpay-webhooks` Queue + Worker. */
+  readonly redisUrl?: string;
+  /** Optional Cloudflare Workers Durable Object publish base URL (`https://realtime.zkpay.cc`). */
+  readonly realtimePushUrl?: string;
+  /** Shared bearer secret authenticating `POST /internal/publish/:digest` on the realtime worker. */
+  readonly realtimePushSecret?: string;
   readonly signingService: SigningService;
   readonly emailTransport?: EmailTransport;
   readonly hostLimiter?: HostRateLimiter;
@@ -57,38 +68,48 @@ export interface RelayEngineOptions {
   readonly nodeEnv?: string;
   readonly egressProxyUrl?: string;
   readonly databaseUrlForListen?: string;
+  /** Injectable HTTP post function for deterministic webhook tests. */
   readonly postFn?: (req: SsrfPostRequest) => Promise<{
     readonly statusCode: number;
     readonly durationMs: number;
     readonly pinnedAddress: string;
   }>;
+  /** Injectable fetch function for deterministic realtime push tests. */
+  readonly realtimeFetchFn?: typeof fetch;
   readonly nowFn?: () => Date;
   readonly randomFn?: () => number;
+  /** Starts the BullMQ 6 Worker automatically on `start()` (default `true` when `redisUrl` is provided). */
+  readonly startBullMqWorker?: boolean;
+  /** Override BullMQ queue name (defaults to `ZKPAY_QUEUES.webhooks`; useful for test isolation). */
+  readonly queueName?: string;
 }
 
-interface ClaimedDeliveryRow {
-  readonly delivery_id: string;
-  readonly event_seq: string;
-  readonly endpoint_id: string;
-  readonly envelope_version: number;
-  readonly attempts: number;
-  readonly window_started_at: Date | string;
+export interface WebhookAttemptResult {
+  readonly outcome: 'succeeded' | 'retrying' | 'failed' | 'rate_limited' | 'skipped';
+  readonly nextDelayMs?: number;
+  readonly errorCode?: string;
 }
 
 /**
- * Core webhook relay & SSE publisher (`WH-02`, `WH-03`, `WH-05`, `D-167`, `D-173`).
+ * Core webhook relay, Redis payer-projection updater, and Cloudflare DO realtime publisher
+ * powered by **BullMQ 6** (`WH-02`, `WH-03`, `WH-05`, `D-167`, `D-173`):
  * - Outbox fan-out from `events WHERE fanned_out_at IS NULL FOR UPDATE SKIP LOCKED`
- * - Publishes every payment event (including `payment.state_changed`) to Redis `payment:<digest>`
- * - Claims deliveries with 30s lease & max 4 in-flight per endpoint + 64 global concurrency
+ * - Updates Redis payer projection cache (`zkpay:proj:<digest>`) on every payment event
+ * - Pushes non-blocking realtime frames to Cloudflare Durable Objects (`POST /internal/publish/:digest`)
+ * - Enqueues every webhook delivery onto BullMQ 6 (`zkpay-webhooks`) with deterministic `jobId`,
+ *   3-day exponential backoff, `DelayedError` host/endpoint rate-limiting, and append-only audit
+ *   rows in `webhook_deliveries`
  * - Signs every attempt fresh via `@app/signing` (`signWebhook` -> EIP-712 `eip712v1`)
  * - Delivers via `@app/http` (`ssrfSafePost`, zero redirects, pinned IP, 64 KiB cap)
- * - Handles `webhook.ping` endpoint promotion + Redis `webhook:ping:<event_id>` publish
+ * - Handles `webhook.ping` endpoint promotion + Redis `webhook:ping:<event_id>` notification
  * - Tracks endpoint health (`failing` at 24h, `disabled` at 7d) + best-effort `@app/notify` email
- * - Graceful SIGTERM abort inside Cloud Run's 10s window, releasing aborted leases cleanly.
  */
 export class RelayEngine {
   private readonly ds: DataSource;
   private readonly redis: Redis | undefined;
+  private readonly redisUrl: string | undefined;
+  private readonly realtimePushUrl: string | undefined;
+  private readonly realtimePushSecret: string | undefined;
   private readonly signingService: SigningService;
   private readonly emailTransport: EmailTransport;
   private readonly hostLimiter: HostRateLimiter;
@@ -104,12 +125,16 @@ export class RelayEngine {
     readonly durationMs: number;
     readonly pinnedAddress: string;
   }>;
+  private readonly realtimeFetchFn: typeof fetch;
   private readonly nowFn: () => Date;
   private readonly randomFn: (() => number) | undefined;
+  private readonly startBullMqWorker: boolean;
+  private readonly queueName: string;
 
   readonly metrics: RelayMetrics = {
     fannedOutEvents: 0,
-    ssePublished: 0,
+    realtimePushed: 0,
+    projectionCacheUpdated: 0,
     deliveriesSucceeded: 0,
     deliveriesRetried: 0,
     deliveriesFailed: 0,
@@ -119,15 +144,21 @@ export class RelayEngine {
     pingsFailed: 0,
   };
 
+  private queue: Queue<WebhookJobData> | undefined;
+  private worker: Worker<WebhookJobData> | undefined;
   private running = false;
   private stopping = false;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
   private listenClient: PgClient | undefined;
-  private readonly inflight = new Map<string, { controller: AbortController; promise: Promise<void> }>();
+  private readonly inflightControllers = new Set<AbortController>();
+  private readonly inflightByEndpoint = new Map<string, number>();
 
   constructor(options: RelayEngineOptions) {
     this.ds = options.dataSource;
     this.redis = options.redis;
+    this.redisUrl = options.redisUrl;
+    this.realtimePushUrl = options.realtimePushUrl?.replace(/\/+$/, '');
+    this.realtimePushSecret = options.realtimePushSecret;
     this.signingService = options.signingService;
     this.emailTransport = options.emailTransport ?? new LogEmailTransport();
     this.hostLimiter =
@@ -143,8 +174,11 @@ export class RelayEngine {
     this.egressProxyUrl = options.egressProxyUrl;
     this.databaseUrlForListen = options.databaseUrlForListen;
     this.postFn = options.postFn ?? ssrfSafePost;
+    this.realtimeFetchFn = options.realtimeFetchFn ?? fetch;
     this.nowFn = options.nowFn ?? (() => new Date());
     this.randomFn = options.randomFn;
+    this.startBullMqWorker = options.startBullMqWorker ?? true;
+    this.queueName = options.queueName ?? ZKPAY_QUEUES.webhooks;
   }
 
   async start(): Promise<void> {
@@ -152,17 +186,59 @@ export class RelayEngine {
     this.running = true;
     this.stopping = false;
 
+    if (this.redisUrl !== undefined) {
+      const connection = parseBullMqConnection(this.redisUrl);
+      this.queue = new Queue<WebhookJobData>(this.queueName, { connection });
+
+      if (this.startBullMqWorker) {
+        this.worker = new Worker<WebhookJobData>(
+          this.queueName,
+          async (job, token) => {
+            await this.runBullMqJob(job, token);
+          },
+          {
+            connection,
+            concurrency: this.maxConcurrency,
+            lockDuration: 30_000,
+            settings: {
+              backoffStrategy: (attemptsMade, _type, _err, job) => {
+                const rawData: unknown = job?.data;
+                const startedMs =
+                  typeof rawData === 'object' &&
+                  rawData !== null &&
+                  'windowStartedAtMs' in rawData &&
+                  typeof (rawData as { windowStartedAtMs?: unknown }).windowStartedAtMs === 'number'
+                    ? (rawData as { windowStartedAtMs: number }).windowStartedAtMs
+                    : this.nowFn().getTime();
+                const windowStartedAt = new Date(startedMs);
+                const next = computeNextAttempt({
+                  attemptsInWindow: Math.max(1, attemptsMade),
+                  windowStartedAt,
+                  now: this.nowFn(),
+                  ...(this.randomFn !== undefined ? { randomFn: this.randomFn } : {}),
+                });
+                if (next.exhausted) {
+                  return -1;
+                }
+                return Math.max(100, next.nextAttemptAt.getTime() - this.nowFn().getTime());
+              },
+            },
+          },
+        );
+        await this.worker.waitUntilReady();
+      }
+    }
+
     if (this.databaseUrlForListen !== undefined) {
       await this.startPgListener(this.databaseUrlForListen);
     }
 
     this.pollTimer = setInterval(() => {
-      void this.tick();
+      void this.fanOutEvents();
     }, this.pollIntervalMs);
     this.pollTimer.unref();
 
-    // Run one immediate pass on start
-    void this.tick();
+    await this.fanOutEvents();
   }
 
   private async startPgListener(connectionString: string): Promise<void> {
@@ -171,7 +247,7 @@ export class RelayEngine {
       await client.connect();
       client.on('notification', () => {
         if (!this.stopping) {
-          void this.tick();
+          void this.fanOutEvents();
         }
       });
       client.on('error', () => {
@@ -185,22 +261,26 @@ export class RelayEngine {
   }
 
   /**
-   * Executes one fan-out + delivery claim cycle (also directly callable in deterministic tests).
+   * Claims unfanned events (`FOR UPDATE SKIP LOCKED`), marks `fanned_out_at`, refreshes Redis
+   * payer projection cache, pushes realtime frames to Cloudflare DO, and enqueues matching
+   * webhook deliveries onto BullMQ 6 (`zkpay-webhooks`).
    */
-  async tick(): Promise<void> {
-    if (this.stopping) return;
-    await this.fanOutEvents();
-    await this.dispatchDueDeliveries();
-  }
+  async fanOutEvents(limit = 100): Promise<{
+    readonly eventsCount: number;
+    readonly queuedJobs: readonly WebhookJobData[];
+  }> {
+    const realtimeItems: Array<{
+      readonly digestHex: string;
+      readonly seq: number;
+      readonly id: string;
+      readonly type: string;
+      readonly stateVersion: number | null;
+      readonly payment: PayerPaymentProjection | null;
+    }> = [];
+    const jobsToEnqueue: Array<{ readonly data: WebhookJobData; readonly isPing: boolean }> = [];
+    const nowMs = this.nowFn().getTime();
 
-  /**
-   * Step 1: Claim unfanned events (`FOR UPDATE SKIP LOCKED`), insert `deliveries` rows,
-   * mark `fanned_out_at`, and publish payment events to Redis SSE channels after commit.
-   */
-  async fanOutEvents(limit = 100): Promise<number> {
-    const ssePayloads: Array<{ readonly digestHex: string; readonly payload: string }> = [];
-
-    const count = await this.ds.transaction(async (mgr) => {
+    const eventsCount = await this.ds.transaction(async (mgr) => {
       const rows: Array<{
         seq: string;
         id: string;
@@ -224,13 +304,23 @@ export class RelayEngine {
 
       for (const ev of rows) {
         if (ev.digest !== null) {
-          ssePayloads.push({
+          const stateVersion =
+            typeof ev.data['state_version'] === 'number' ? ev.data['state_version'] : null;
+          const payment =
+            typeof ev.data['payment'] === 'object' && ev.data['payment'] !== null
+              ? (ev.data['payment'] as PayerPaymentProjection)
+              : null;
+          realtimeItems.push({
             digestHex: ev.digest.toString('hex'),
-            payload: JSON.stringify({ seq: Number(ev.seq), id: ev.id, type: ev.type }),
+            seq: Number(ev.seq),
+            id: ev.id,
+            type: ev.type,
+            stateVersion,
+            payment,
           });
         }
 
-        // `payment.state_changed` is SSE-only (no webhook deliveries)
+        // `payment.state_changed` is realtime-only (no webhook deliveries)
         if (ev.type === 'payment.state_changed') {
           await mgr.query(`UPDATE events SET fanned_out_at = now() WHERE seq = $1`, [ev.seq]);
           continue;
@@ -243,11 +333,7 @@ export class RelayEngine {
             typeof ev.data['endpoint_id'] === 'string' ? ev.data['endpoint_id'] : null;
           if (endpointId !== null) {
             const epRows: Array<{ id: string; envelope_version: number }> = await mgr.query(
-              `
-              SELECT id, envelope_version
-              FROM webhook_endpoints
-              WHERE id = $1 AND deleted_at IS NULL
-              `,
+              `SELECT id, envelope_version FROM webhook_endpoints WHERE id = $1 AND deleted_at IS NULL`,
               [endpointId],
             );
             targets.push(...epRows);
@@ -268,7 +354,6 @@ export class RelayEngine {
             targets.push(...epRows);
           }
         } else if (ev.type.startsWith('payment.')) {
-          // Merchant registered endpoints (owner of payment)
           if (ev.digest !== null) {
             const ownerRows: Array<{ merchant_id: string | null }> = await mgr.query(
               `SELECT merchant_id FROM payments WHERE digest = $1`,
@@ -290,7 +375,6 @@ export class RelayEngine {
               targets.push(...epRows);
             }
 
-            // Inline anonymous URL endpoint (if any)
             const inlineRows: Array<{ id: string; envelope_version: number }> = await mgr.query(
               `
               SELECT id, envelope_version
@@ -307,16 +391,16 @@ export class RelayEngine {
         }
 
         for (const t of targets) {
-          await mgr.query(
-            `
-            INSERT INTO deliveries (
-              event_seq, endpoint_id, envelope_version, status, attempts, next_attempt_at, window_started_at
-            )
-            VALUES ($1, $2, $3, 'pending', 0, now(), now())
-            ON CONFLICT (event_seq, endpoint_id) DO NOTHING
-            `,
-            [ev.seq, t.id, t.envelope_version],
-          );
+          jobsToEnqueue.push({
+            isPing: ev.type === 'webhook.ping',
+            data: {
+              eventSeq: ev.seq,
+              eventId: ev.id,
+              endpointId: t.id,
+              envelopeVersion: t.envelope_version,
+              windowStartedAtMs: nowMs,
+            },
+          });
         }
 
         await mgr.query(`UPDATE events SET fanned_out_at = now() WHERE seq = $1`, [ev.seq]);
@@ -325,126 +409,143 @@ export class RelayEngine {
       return rows.length;
     });
 
-    this.metrics.fannedOutEvents += count;
+    this.metrics.fannedOutEvents += eventsCount;
 
-    // Best-effort SSE publish after DB commit
-    if (this.redis !== undefined && ssePayloads.length > 0) {
-      for (const item of ssePayloads) {
-        try {
-          await this.redis.publish(`payment:${item.digestHex}`, item.payload);
-          this.metrics.ssePublished += 1;
-        } catch {
-          // Losing Redis only drops live push; SSE clients reconnect and snapshot
-        }
+    // Post-commit 1: update Redis payer projection cache + push non-blocking realtime DO frame
+    for (const item of realtimeItems) {
+      if (this.redis !== undefined && item.payment !== null && item.stateVersion !== null) {
+        await setCachedPayerProjection(this.redis, item.digestHex, item.stateVersion, item.payment);
+        this.metrics.projectionCacheUpdated += 1;
+      }
+      if (this.realtimePushUrl !== undefined) {
+        await this.pushRealtimeFrame(item).catch(() => {
+          // Best-effort realtime push: checkout clients reconcile via GET /v2/payments/:key
+        });
       }
     }
 
-    return count;
+    // Post-commit 2: enqueue webhook jobs onto BullMQ 6 with deterministic jobIds
+    if (this.queue !== undefined && jobsToEnqueue.length > 0) {
+      await this.queue.addBulk(
+        jobsToEnqueue.map(({ data, isPing }) => ({
+          name: isPing ? 'ping' : 'deliver',
+          data,
+          opts: {
+            jobId: `wh_${data.eventSeq}_${data.endpointId}`,
+            attempts: isPing ? 1 : 64,
+            ...(isPing ? {} : { backoff: { type: 'zkpay_webhook' } }),
+            removeOnComplete: { count: 1_000, age: 3_600 },
+            removeOnFail: { count: 5_000, age: 7 * 86_400 },
+          },
+        })),
+      );
+    }
+
+    return {
+      eventsCount,
+      queuedJobs: jobsToEnqueue.map((j) => j.data),
+    };
+  }
+
+  private async pushRealtimeFrame(item: {
+    readonly digestHex: string;
+    readonly seq: number;
+    readonly id: string;
+    readonly type: string;
+    readonly stateVersion: number | null;
+    readonly payment: PayerPaymentProjection | null;
+  }): Promise<void> {
+    if (this.realtimePushUrl === undefined) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, REALTIME_PUSH_TIMEOUT_MS);
+    timer.unref();
+    try {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (this.realtimePushSecret !== undefined && this.realtimePushSecret.length > 0) {
+        headers['authorization'] = `Bearer ${this.realtimePushSecret}`;
+      }
+      const res = await this.realtimeFetchFn(
+        `${this.realtimePushUrl}/internal/publish/${item.digestHex}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            seq: item.seq,
+            id: item.id,
+            type: item.type,
+            ...(item.stateVersion !== null ? { state_version: item.stateVersion } : {}),
+            ...(item.payment !== null ? { payment: item.payment } : {}),
+          }),
+          signal: controller.signal,
+        },
+      );
+      if (res.ok) {
+        this.metrics.realtimePushed += 1;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async runBullMqJob(job: Job<WebhookJobData>, token?: string): Promise<void> {
+    const endpointId = job.data.endpointId;
+    const currentInflight = this.inflightByEndpoint.get(endpointId) ?? 0;
+    if (currentInflight >= MAX_INFLIGHT_PER_ENDPOINT) {
+      await job.moveToDelayed(Date.now() + 250, token);
+      throw new DelayedError();
+    }
+
+    const controller = new AbortController();
+    this.inflightControllers.add(controller);
+    this.inflightByEndpoint.set(endpointId, currentInflight + 1);
+
+    try {
+      const attemptNum = job.attemptsMade + 1;
+      const result = await this.processWebhookJob(job.data, attemptNum, controller.signal);
+
+      if (result.outcome === 'rate_limited') {
+        await job.moveToDelayed(Date.now() + 200, token);
+        throw new DelayedError();
+      }
+      if (result.outcome === 'retrying') {
+        throw new Error(result.errorCode ?? 'webhook_delivery_retry');
+      }
+      if (result.outcome === 'failed') {
+        throw new UnrecoverableError(result.errorCode ?? 'webhook_delivery_failed');
+      }
+    } finally {
+      this.inflightControllers.delete(controller);
+      const remaining = (this.inflightByEndpoint.get(endpointId) ?? 1) - 1;
+      if (remaining <= 0) this.inflightByEndpoint.delete(endpointId);
+      else this.inflightByEndpoint.set(endpointId, remaining);
+    }
   }
 
   /**
-   * Step 2: Claim due deliveries respecting `maxConcurrency` (64) and `MAX_INFLIGHT_PER_ENDPOINT` (4),
-   * and launch delivery tasks concurrently.
+   * Executes a single webhook delivery attempt cleanly (invoked by the BullMQ 6 worker and also
+   * directly callable in deterministic clock-injected unit tests).
    */
-  async dispatchDueDeliveries(): Promise<number> {
-    if (this.stopping) return 0;
-    const availableSlots = this.maxConcurrency - this.inflight.size;
-    if (availableSlots <= 0) return 0;
-
-    const claimed = await this.claimDueDeliveries(availableSlots);
-    for (const row of claimed) {
-      const controller = new AbortController();
-      const promise = this.executeDelivery(row, controller.signal).finally(() => {
-        this.inflight.delete(row.delivery_id);
-      });
-      this.inflight.set(row.delivery_id, { controller, promise });
-    }
-    return claimed.length;
-  }
-
-  /** Awaits all currently dispatched delivery tasks (useful in tests & graceful drain). */
-  async waitForInflight(): Promise<void> {
-    const results = await Promise.allSettled([...this.inflight.values()].map((entry) => entry.promise));
-    for (const r of results) {
-      if (r.status === 'rejected') {
-        throw r.reason;
-      }
-    }
-  }
-
-  private async claimDueDeliveries(limit: number): Promise<ClaimedDeliveryRow[]> {
-    return this.ds.transaction(async (mgr) => {
-      const raw: unknown = await mgr.query(
-        `
-        WITH active_counts AS (
-          SELECT endpoint_id, COUNT(*)::int AS cnt
-          FROM deliveries
-          WHERE status = 'in_flight' AND lease_until >= now()
-          GROUP BY endpoint_id
-        ),
-        candidates AS (
-          SELECT d.id, d.endpoint_id, d.next_attempt_at,
-                 ROW_NUMBER() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_attempt_at ASC, d.id ASC) AS rn,
-                 COALESCE(ac.cnt, 0) AS current_inflight
-          FROM deliveries d
-          LEFT JOIN active_counts ac ON ac.endpoint_id = d.endpoint_id
-          WHERE (
-            (d.status = 'pending' AND d.next_attempt_at <= now())
-            OR (d.status = 'in_flight' AND d.lease_until < now())
-          )
-        ),
-        picked AS (
-          SELECT id
-          FROM candidates
-          WHERE current_inflight + rn <= $1
-          ORDER BY next_attempt_at ASC, id ASC
-          LIMIT $2
-        ),
-        locked AS (
-          SELECT d.id
-          FROM deliveries d
-          INNER JOIN picked p ON p.id = d.id
-          WHERE (
-            (d.status = 'pending' AND d.next_attempt_at <= now())
-            OR (d.status = 'in_flight' AND d.lease_until < now())
-          )
-          FOR UPDATE OF d SKIP LOCKED
-        )
-        UPDATE deliveries d
-        SET status = 'in_flight',
-            lease_until = now() + ($3 || ' seconds')::interval,
-            updated_at = now()
-        FROM locked
-        WHERE d.id = locked.id
-        RETURNING
-          d.id AS delivery_id,
-          d.event_seq::text AS event_seq,
-          d.endpoint_id,
-          d.envelope_version,
-          d.attempts,
-          d.window_started_at
-        `,
-        [MAX_INFLIGHT_PER_ENDPOINT, limit, String(DELIVERY_LEASE_SECONDS)],
-      );
-      return unwrapReturningRows<ClaimedDeliveryRow>(raw);
-    });
-  }
-
-  private async executeDelivery(row: ClaimedDeliveryRow, signal: AbortSignal): Promise<void> {
-    const event = await this.ds.getRepository(EventEntity).findOneBy({ seq: row.event_seq });
+  async processWebhookJob(
+    data: WebhookJobData,
+    attemptNum: number,
+    signal?: AbortSignal,
+  ): Promise<WebhookAttemptResult> {
+    const event = await this.ds.getRepository(EventEntity).findOneBy({ seq: data.eventSeq });
     const endpoint = await this.ds
       .getRepository(WebhookEndpointEntity)
-      .findOneBy({ id: row.endpoint_id });
+      .findOneBy({ id: data.endpointId });
 
     if (event === null || endpoint === null || endpoint.deletedAt !== null) {
-      await this.ds.query(
-        `UPDATE deliveries SET status = 'cancelled', lease_until = NULL, updated_at = now() WHERE id = $1`,
-        [row.delivery_id],
-      );
-      return;
+      return { outcome: 'skipped' };
     }
 
     const isPing = event.type === 'webhook.ping';
+    if (!isPing && endpoint.status === 'disabled') {
+      return { outcome: 'skipped' };
+    }
+
     const targetUrl = isPing && endpoint.pendingUrl !== null ? endpoint.pendingUrl : endpoint.url;
 
     // 1. Render exact canonical bytes (`WH-01`)
@@ -462,26 +563,29 @@ export class RelayEngine {
       if (err instanceof WebhookBodyTooLargeError) {
         this.metrics.bodyTooLarge += 1;
         this.metrics.deliveriesFailed += 1;
-        await this.ds.query(
-          `
-          UPDATE deliveries
-          SET status = 'failed', last_error = 'body_too_large', lease_until = NULL, updated_at = now()
-          WHERE id = $1
-          `,
-          [row.delivery_id],
-        );
-        return;
+        await this.ds.getRepository(WebhookDeliveryEntity).save({
+          eventSeq: data.eventSeq,
+          endpointId: data.endpointId,
+          attempt: attemptNum,
+          status: 'failed',
+          statusCode: null,
+          durationMs: 0,
+          error: 'body_too_large',
+          signerAddress: null,
+        });
+        return { outcome: 'failed', errorCode: 'body_too_large' };
       }
       throw err;
     }
 
-    // 2. Per-host rate limit (10 req/s burst 20 via Redis Lua; waits rather than failing)
+    // 2. Per-host rate limit (10 req/s burst 20 via Redis Lua)
     let targetHost: string;
     try {
       targetHost = new URL(targetUrl).hostname;
     } catch {
-      await this.recordDeliveryFailure({
-        row,
+      return this.recordDeliveryFailure({
+        data,
+        attemptNum,
         event,
         endpoint,
         isPing,
@@ -490,24 +594,12 @@ export class RelayEngine {
         errorCode: 'invalid_url',
         signerAddress: null,
       });
-      return;
     }
 
     const allowed = await this.hostLimiter.tryConsume(targetHost);
     if (!allowed) {
       this.metrics.hostRateLimited += 1;
-      await this.ds.query(
-        `
-        UPDATE deliveries
-        SET status = 'pending',
-            next_attempt_at = now() + interval '200 milliseconds',
-            lease_until = NULL,
-            updated_at = now()
-        WHERE id = $1
-        `,
-        [row.delivery_id],
-      );
-      return;
+      return { outcome: 'rate_limited' };
     }
 
     // 3. Sign fresh EIP-712 typed data via `@app/signing` (`WH-03`, `D-167`)
@@ -535,7 +627,7 @@ export class RelayEngine {
           'webhook-signature': signatureHeader,
         },
         body: bodyBytes,
-        signal,
+        ...(signal !== undefined ? { signal } : {}),
         allowHttpLocalhost: this.allowHttpLocalhost,
         nodeEnv: this.nodeEnv,
         ...(this.egressProxyUrl !== undefined ? { egressProxyUrl: this.egressProxyUrl } : {}),
@@ -543,7 +635,8 @@ export class RelayEngine {
 
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         await this.recordDeliverySuccess({
-          row,
+          data,
+          attemptNum,
           event,
           endpoint,
           isPing,
@@ -551,30 +644,23 @@ export class RelayEngine {
           durationMs: resp.durationMs,
           signerAddress: primarySigner,
         });
-      } else {
-        await this.recordDeliveryFailure({
-          row,
-          event,
-          endpoint,
-          isPing,
-          statusCode: resp.statusCode,
-          durationMs: resp.durationMs,
-          errorCode: `http_${String(resp.statusCode)}`,
-          signerAddress: primarySigner,
-        });
+        return { outcome: 'succeeded' };
       }
+
+      return await this.recordDeliveryFailure({
+        data,
+        attemptNum,
+        event,
+        endpoint,
+        isPing,
+        statusCode: resp.statusCode,
+        durationMs: resp.durationMs,
+        errorCode: `http_${String(resp.statusCode)}`,
+        signerAddress: primarySigner,
+      });
     } catch (err) {
-      // If aborted due to graceful SIGTERM shutdown, release lease back to pending (`D-173`)
-      if (this.stopping && signal.aborted) {
-        await this.ds.query(
-          `
-          UPDATE deliveries
-          SET status = 'pending', lease_until = NULL, updated_at = now()
-          WHERE id = $1 AND status = 'in_flight'
-          `,
-          [row.delivery_id],
-        );
-        return;
+      if (this.stopping && signal?.aborted === true) {
+        return { outcome: 'retrying', errorCode: 'shutdown_abort' };
       }
 
       const durationMs = Math.max(0, Date.now() - startMs);
@@ -585,8 +671,9 @@ export class RelayEngine {
             ? err.name.toLowerCase()
             : 'network_error';
 
-      await this.recordDeliveryFailure({
-        row,
+      return this.recordDeliveryFailure({
+        data,
+        attemptNum,
         event,
         endpoint,
         isPing,
@@ -599,7 +686,8 @@ export class RelayEngine {
   }
 
   private async recordDeliverySuccess(params: {
-    readonly row: ClaimedDeliveryRow;
+    readonly data: WebhookJobData;
+    readonly attemptNum: number;
     readonly event: EventEntity;
     readonly endpoint: WebhookEndpointEntity;
     readonly isPing: boolean;
@@ -607,33 +695,20 @@ export class RelayEngine {
     readonly durationMs: number;
     readonly signerAddress: string | null;
   }): Promise<void> {
-    const attemptNum = params.row.attempts + 1;
     const now = this.nowFn();
 
     await this.ds.transaction(async (mgr) => {
-      await mgr.getRepository(DeliveryAttemptEntity).save({
-        deliveryId: params.row.delivery_id,
-        attempt: attemptNum,
-        at: now,
+      await mgr.getRepository(WebhookDeliveryEntity).save({
+        eventSeq: params.data.eventSeq,
+        endpointId: params.data.endpointId,
+        attempt: params.attemptNum,
+        status: 'succeeded',
         statusCode: params.statusCode,
         durationMs: params.durationMs,
         error: null,
         signerAddress: params.signerAddress,
+        createdAt: now,
       });
-
-      await mgr.query(
-        `
-        UPDATE deliveries
-        SET status = 'delivered',
-            attempts = $2,
-            last_status_code = $4,
-            last_error = NULL,
-            lease_until = NULL,
-            updated_at = $3
-        WHERE id = $1
-        `,
-        [params.row.delivery_id, attemptNum, now, params.statusCode],
-      );
 
       if (params.isPing) {
         if (params.endpoint.pendingUrl !== null) {
@@ -662,7 +737,6 @@ export class RelayEngine {
           );
         }
       } else if (params.endpoint.merchantId !== null) {
-        // Any 2xx restores failing endpoint health immediately
         await mgr.query(
           `
           UPDATE webhook_endpoints
@@ -687,7 +761,8 @@ export class RelayEngine {
   }
 
   private async recordDeliveryFailure(params: {
-    readonly row: ClaimedDeliveryRow;
+    readonly data: WebhookJobData;
+    readonly attemptNum: number;
     readonly event: EventEntity;
     readonly endpoint: WebhookEndpointEntity;
     readonly isPing: boolean;
@@ -695,101 +770,39 @@ export class RelayEngine {
     readonly durationMs: number;
     readonly errorCode: string;
     readonly signerAddress: string | null;
-  }): Promise<void> {
-    const attemptNum = params.row.attempts + 1;
+  }): Promise<WebhookAttemptResult> {
     const now = this.nowFn();
-    const windowStartedAt =
-      params.row.window_started_at instanceof Date
-        ? params.row.window_started_at
-        : new Date(params.row.window_started_at);
+    const windowStartedAt = new Date(params.data.windowStartedAtMs);
 
-    const ownerEmailTemplate = await this.ds.transaction(
-      async (mgr): Promise<'endpoint_failing' | 'endpoint_disabled' | null> => {
-        let emailTpl: 'endpoint_failing' | 'endpoint_disabled' | null = null;
-        await mgr.getRepository(DeliveryAttemptEntity).save({
-          deliveryId: params.row.delivery_id,
-          attempt: attemptNum,
-          at: now,
-          statusCode: params.statusCode,
-          durationMs: params.durationMs,
-          error: params.errorCode,
-          signerAddress: params.signerAddress,
-        });
-
-        if (params.isPing) {
-          await mgr.query(
-            `
-            UPDATE deliveries
-            SET status = 'failed',
-                attempts = $2,
-                last_status_code = $4,
-                last_error = $5,
-                lease_until = NULL,
-                updated_at = $3
-            WHERE id = $1
-            `,
-            [params.row.delivery_id, attemptNum, now, params.statusCode, params.errorCode],
-          );
-          return null;
-        }
-
-        // Count attempts made since `window_started_at` so resend resets backoff to n = 1 (`WH-02`)
-        const winCountRows: Array<{ cnt: string }> = await mgr.query(
-          `
-          SELECT COUNT(*)::text AS cnt
-          FROM delivery_attempts
-          WHERE delivery_id = $1 AND at >= $2
-          `,
-          [params.row.delivery_id, windowStartedAt],
-        );
-        const attemptsInWindow = Math.max(1, Number(winCountRows[0]?.cnt ?? '1'));
-
-        const next = computeNextAttempt({
-          attemptsInWindow,
+    const next = params.isPing
+      ? ({ exhausted: true } as const)
+      : computeNextAttempt({
+          attemptsInWindow: Math.max(1, params.attemptNum),
           windowStartedAt,
           now,
           ...(this.randomFn !== undefined ? { randomFn: this.randomFn } : {}),
         });
 
-        if (next.exhausted) {
-          await mgr.query(
-            `
-            UPDATE deliveries
-            SET status = 'failed',
-                attempts = $2,
-                last_status_code = $4,
-                last_error = $5,
-                lease_until = NULL,
-                updated_at = $3
-            WHERE id = $1
-            `,
-            [params.row.delivery_id, attemptNum, now, params.statusCode, params.errorCode],
-          );
-        } else {
-          await mgr.query(
-            `
-            UPDATE deliveries
-            SET status = 'pending',
-                attempts = $2,
-                next_attempt_at = $4,
-                last_status_code = $5,
-                last_error = $6,
-                lease_until = NULL,
-                updated_at = $3
-            WHERE id = $1
-            `,
-            [
-              params.row.delivery_id,
-              attemptNum,
-              now,
-              next.nextAttemptAt,
-              params.statusCode,
-              params.errorCode,
-            ],
-          );
-        }
+    const deliveryStatus: 'retrying' | 'failed' = next.exhausted ? 'failed' : 'retrying';
 
-        // Endpoint health tracking (registered merchant endpoints only; never inline anonymous URLs)
+    const ownerEmailTemplate = await this.ds.transaction(
+      async (mgr): Promise<'endpoint_failing' | 'endpoint_disabled' | null> => {
+        let emailTpl: 'endpoint_failing' | 'endpoint_disabled' | null = null;
+
+        await mgr.getRepository(WebhookDeliveryEntity).save({
+          eventSeq: params.data.eventSeq,
+          endpointId: params.data.endpointId,
+          attempt: params.attemptNum,
+          status: deliveryStatus,
+          statusCode: params.statusCode,
+          durationMs: params.durationMs,
+          error: params.errorCode,
+          signerAddress: params.signerAddress,
+          createdAt: now,
+        });
+
+        if (params.isPing) return null;
+
         if (params.endpoint.merchantId !== null) {
           const freshEp = await mgr
             .getRepository(WebhookEndpointEntity)
@@ -807,10 +820,6 @@ export class RelayEngine {
               freshEp.disabledAt = now;
               freshEp.updatedAt = now;
               await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
-              await mgr.query(
-                `UPDATE deliveries SET status = 'cancelled', updated_at = $2 WHERE endpoint_id = $1 AND status = 'pending'`,
-                [freshEp.id, now],
-              );
               emailTpl = 'endpoint_disabled';
             } else if (
               freshEp.status === 'active' &&
@@ -839,15 +848,10 @@ export class RelayEngine {
         ...(params.statusCode !== null ? { status_code: params.statusCode } : {}),
         error: params.errorCode,
       });
+    } else if (deliveryStatus === 'failed') {
+      this.metrics.deliveriesFailed += 1;
     } else {
-      const updated = await this.ds
-        .getRepository(DeliveryEntity)
-        .findOneBy({ id: params.row.delivery_id });
-      if (updated?.status === 'failed') {
-        this.metrics.deliveriesFailed += 1;
-      } else {
-        this.metrics.deliveriesRetried += 1;
-      }
+      this.metrics.deliveriesRetried += 1;
     }
 
     if (ownerEmailTemplate !== null && params.endpoint.merchantId !== null) {
@@ -859,6 +863,16 @@ export class RelayEngine {
         { endpoint_id: params.endpoint.id, url: params.endpoint.url },
       ).catch(() => {});
     }
+
+    const nextDelayMs = next.exhausted
+      ? undefined
+      : Math.max(100, next.nextAttemptAt.getTime() - now.getTime());
+
+    return {
+      outcome: deliveryStatus,
+      ...(nextDelayMs !== undefined ? { nextDelayMs } : {}),
+      errorCode: params.errorCode,
+    };
   }
 
   private async publishPingOutcome(
@@ -866,11 +880,11 @@ export class RelayEngine {
     outcome: { readonly ok: boolean; readonly status_code?: number; readonly error?: string },
   ): Promise<void> {
     if (this.redis === undefined) return;
-    const channel = `webhook:ping:${eventId}`;
+    const key = `webhook:ping:${eventId}`;
     const payload = JSON.stringify(outcome);
     try {
-      await this.redis.set(channel, payload, 'EX', 60);
-      await this.redis.publish(channel, payload);
+      await this.redis.set(key, payload, 'EX', 60);
+      await this.redis.publish(key, payload);
     } catch {
       // Non-fatal
     }
@@ -878,8 +892,8 @@ export class RelayEngine {
 
   /**
    * Graceful SIGTERM shutdown inside Cloud Run's 10s window (`WH-02`, `D-173`):
-   * stops claiming new work, waits up to `shutdownGraceMs` (default 7.5s), aborts stragglers
-   * via `AbortController`, releases their leases back to `pending`, and closes PG listener.
+   * stops polling/claiming new work, aborts stragglers after `shutdownGraceMs` (default 7.5s),
+   * closes the BullMQ 6 worker & queue cleanly, and closes the PG listener.
    */
   async shutdown(): Promise<void> {
     if (this.stopping) return;
@@ -896,18 +910,26 @@ export class RelayEngine {
       this.listenClient = undefined;
     }
 
-    if (this.inflight.size > 0) {
-      const graceTimer = setTimeout(() => {
-        for (const entry of this.inflight.values()) {
-          entry.controller.abort(new SsrfHttpError('timeout', 'Relay SIGTERM shutdown abort'));
-        }
-      }, this.shutdownGraceMs);
+    const graceTimer =
+      this.inflightControllers.size > 0
+        ? setTimeout(() => {
+            for (const c of this.inflightControllers) {
+              c.abort(new SsrfHttpError('timeout', 'Relay SIGTERM shutdown abort'));
+            }
+          }, this.shutdownGraceMs)
+        : undefined;
 
-      try {
-        await Promise.allSettled([...this.inflight.values()].map((entry) => entry.promise));
-      } finally {
-        clearTimeout(graceTimer);
+    try {
+      if (this.worker !== undefined) {
+        await this.worker.close();
+        this.worker = undefined;
       }
+      if (this.queue !== undefined) {
+        await this.queue.close();
+        this.queue = undefined;
+      }
+    } finally {
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
     }
   }
 }

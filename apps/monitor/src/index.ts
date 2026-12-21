@@ -7,7 +7,7 @@ import {
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
-import { checkDatabaseReadiness, createAppDataSource, upsertProcessHeartbeat } from '@app/db';
+import { checkDatabaseReadiness, createAppDataSource, writeRedisProcessHeartbeat } from '@app/db';
 import { getFamilySpec, parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { startProbeServer, type RunningProbeServer } from '@app/http';
 import { Redis } from 'ioredis';
@@ -15,7 +15,7 @@ import type { DataSource } from 'typeorm';
 import type { FamilyAdapter } from './families/adapter.js';
 import { createMonitorAdapter } from './families/index.js';
 import { WatchSetManager } from './store.js';
-import { AddressPollerWorker, BlockFollowerWorker } from './worker.js';
+import { BlockFollowerWorker } from './worker.js';
 
 export * from './bloom.js';
 export * from './families/adapter.js';
@@ -31,6 +31,7 @@ export interface StartMonitorProcessOverrides {
   readonly adapterOverrides?: Readonly<Record<string, FamilyAdapter>>;
   readonly pollIntervalMs?: number;
   readonly startBlockNumber?: bigint;
+  readonly checkpointIntervalBlocks?: number;
 }
 
 export interface RunningMonitorProcess {
@@ -39,7 +40,7 @@ export interface RunningMonitorProcess {
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryProvider;
-  readonly workers: ReadonlyMap<string, BlockFollowerWorker | AddressPollerWorker>;
+  readonly workers: ReadonlyMap<string, BlockFollowerWorker>;
   readonly watchManagers: ReadonlyMap<string, WatchSetManager>;
   readonly probes: RunningProbeServer;
   shutdown(): Promise<void>;
@@ -47,8 +48,9 @@ export interface RunningMonitorProcess {
 
 /**
  * Registry-driven monitor process (`MON-01`, `D-97`):
- * creates one worker per enabled registry network dynamically from the snapshot + RPC config.
- * Adding a new network requires only registry + RPC config, zero worker classes or switch cases.
+ * creates one `BlockFollowerWorker` per enabled registry network dynamically from the snapshot +
+ * RPC config. Adding a new network requires only registry + RPC config, zero worker classes or
+ * switch cases.
  */
 export async function startMonitorProcess(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -87,13 +89,12 @@ export async function startMonitorProcess(
   });
 
   const watchManagers = new Map<string, WatchSetManager>();
-  const workers = new Map<string, BlockFollowerWorker | AddressPollerWorker>();
+  const workers = new Map<string, BlockFollowerWorker>();
 
   const getOrCreateWatchManager = async (
     family: string,
     network: string,
   ): Promise<WatchSetManager> => {
-    // Families with sharedWatchSetAcrossNetworks share ONE watch set for wrong-network detection (`MON-05`)
     const sharedAcrossNetworks =
       getFamilySpec(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
     const key = sharedAcrossNetworks ? family : network;
@@ -133,33 +134,22 @@ export async function startMonitorProcess(
 
     if (adapter === undefined) continue;
 
-    if (adapter.mode === 'address_poller') {
-      const worker = new AddressPollerWorker({
-        adapter,
-        dataSource,
-        watch,
-        registry: registry.client,
-        holderId: instanceId,
-        ...(overrides.pollIntervalMs !== undefined ? { pollIntervalMs: overrides.pollIntervalMs } : {}),
-      });
-      workers.set(caip2, worker);
-      await worker.start();
-    } else {
-      const worker = new BlockFollowerWorker({
-        adapter,
-        dataSource,
-        watch,
-        registry: registry.client,
-        holderId: instanceId,
-        finalHeadPollIntervalMs: 15_000,
-        ...(overrides.pollIntervalMs !== undefined ? { pollIntervalMs: overrides.pollIntervalMs } : {}),
-        ...(overrides.startBlockNumber !== undefined
-          ? { startBlockNumber: overrides.startBlockNumber }
-          : {}),
-      });
-      workers.set(caip2, worker);
-      await worker.start();
-    }
+    const worker = new BlockFollowerWorker({
+      adapter,
+      dataSource,
+      redis,
+      watch,
+      registry: registry.client,
+      holderId: instanceId,
+      finalHeadPollIntervalMs: 15_000,
+      checkpointIntervalBlocks: overrides.checkpointIntervalBlocks ?? 25,
+      ...(overrides.pollIntervalMs !== undefined ? { pollIntervalMs: overrides.pollIntervalMs } : {}),
+      ...(overrides.startBlockNumber !== undefined
+        ? { startBlockNumber: overrides.startBlockNumber }
+        : {}),
+    });
+    workers.set(caip2, worker);
+    await worker.start();
   }
 
   let shuttingDown = false;
@@ -189,7 +179,7 @@ export async function startMonitorProcess(
   const beat = async (): Promise<void> => {
     try {
       const readiness = await checkReady();
-      await upsertProcessHeartbeat(dataSource.manager, {
+      await writeRedisProcessHeartbeat(redis, {
         role: 'monitor',
         instanceId,
         imageDigest: config.IMAGE_DIGEST,

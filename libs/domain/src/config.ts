@@ -1,12 +1,24 @@
 import { z } from 'zod';
 import { assertSafeSecret } from './secrets-guard.js';
 
-export type ProcessRole = 'api' | 'monitor' | 'sweeper' | 'relay';
+export type ProcessRole = 'api' | 'monitor' | 'sweeper' | 'relay' | 'migrate';
 
-export const PROCESS_ROLES: readonly ProcessRole[] = ['api', 'monitor', 'sweeper', 'relay'] as const;
+export const PROCESS_ROLES: readonly ProcessRole[] = [
+  'api',
+  'monitor',
+  'sweeper',
+  'relay',
+  'migrate',
+] as const;
 
 export function isProcessRole(value: string | undefined): value is ProcessRole {
-  return value === 'api' || value === 'monitor' || value === 'sweeper' || value === 'relay';
+  return (
+    value === 'api' ||
+    value === 'monitor' ||
+    value === 'sweeper' ||
+    value === 'relay' ||
+    value === 'migrate'
+  );
 }
 
 const BaseEnvSchema = z.object({
@@ -35,6 +47,7 @@ const ApiEnvSchema = BaseEnvSchema.extend({
     .default('false')
     .transform((v) => v === 'true'),
   RISK_API_URL: z.url().optional(),
+  REALTIME_WS_URL: z.url().optional(),
 });
 
 const WorkerEnvSchema = BaseEnvSchema.extend({
@@ -63,6 +76,8 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  REALTIME_PUSH_URL: z.url().optional(),
+  REALTIME_PUSH_SECRET: z.string().min(16).optional(),
 });
 
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & {

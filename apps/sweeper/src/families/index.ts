@@ -2,6 +2,7 @@ import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import type { BackendFamily, PerFamily } from '@app/domain';
 import type { SigningService } from '@app/signing';
 import type { RegistryClient } from '@zkpay/registry';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { DualSourcePriceReader } from '../economics.js';
 import type { FamilySweepExecutor } from '../executors/contract.js';
@@ -11,12 +12,13 @@ import { SolanaSweepExecutor, SuiSweepExecutor } from '../executors/solana-and-s
 export interface CreateSweepExecutorInput {
   readonly network: string;
   readonly dataSource: DataSource;
+  readonly redis: Redis;
+  readonly redisUrl?: string;
   readonly pool: RpcProviderPool;
   readonly providers: readonly ProviderEntry[];
   readonly registry: RegistryClient;
   readonly signingService: SigningService;
   readonly margin: number;
-  readonly databaseUrl?: string;
   readonly priceReader?: DualSourcePriceReader;
   readonly evmNetworkConfigs?: Readonly<Record<string, EvmSweeperNetworkConfig>>;
 }
@@ -48,6 +50,7 @@ export const BUILTIN_SWEEPER_FAMILIES: PerFamily<
         };
       return new EvmSweepExecutor({
         dataSource: input.dataSource,
+        redis: input.redis,
         pool: input.pool,
         registry: input.registry,
         signingService: input.signingService,
@@ -62,10 +65,11 @@ export const BUILTIN_SWEEPER_FAMILIES: PerFamily<
       return new SolanaSweepExecutor({
         network: input.network,
         dataSource: input.dataSource,
+        redis: input.redis,
+        ...(input.redisUrl !== undefined ? { redisUrl: input.redisUrl } : {}),
         pool: input.pool,
         registry: input.registry,
         signingService: input.signingService,
-        ...(input.databaseUrl !== undefined ? { databaseUrl: input.databaseUrl } : {}),
       });
     },
   },

@@ -15,13 +15,13 @@ import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/s
 import { getChainFamilyByTxRequestChannel } from '@app/chain';
 import {
   OrderEntity,
-  OrderPaymentEntity,
   PaymentEntity,
-  SettlementEntity,
   TransferEntity,
   buildPayerProjectionFromEntities,
   getOwnerPaymentByDigest,
+  invalidateCachedPayerProjection,
   listOwnerOrders,
+  unwrapReturningRows,
 } from '@app/db';
 import {
   API_ERROR_CODES,
@@ -78,56 +78,78 @@ function parsePaymentRefToDigest(input: string): Buffer {
 export class OrdersAndPublicController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
 
-  private async hydrateOrder(order: OrderEntity, includeCustomer: boolean) {
+  /**
+   * Batched order hydrator (zero N+1): fetches all member payments + all unified transfers in 2
+   * queries total regardless of page size or number of member payments.
+   */
+  private async hydrateOrders(orders: readonly OrderEntity[], includeCustomer: boolean) {
+    if (orders.length === 0) return [];
     const mgr = this.runtime.dataSource.manager;
-    const links = await mgr
-      .getRepository(OrderPaymentEntity)
-      .createQueryBuilder('op')
-      .where('op.handle = :handle', { handle: order.handle })
-      .orderBy('op.position', 'ASC')
+    const handles = orders.map((o) => o.handle);
+
+    const memberPayments = await mgr
+      .getRepository(PaymentEntity)
+      .createQueryBuilder('p')
+      .where('p.order_handle = ANY(:handles)', { handles })
+      .orderBy('p.order_handle', 'ASC')
+      .addOrderBy('p.order_position', 'ASC')
       .getMany();
 
-    const projections = [];
-    let paidCount = 0;
+    const digests = memberPayments.map((p) => p.digest);
+    const allTransfers =
+      digests.length > 0
+        ? await mgr
+            .getRepository(TransferEntity)
+            .createQueryBuilder('t')
+            .where('t.digest = ANY(:digests)', { digests })
+            .getMany()
+        : [];
 
-    for (const link of links) {
-      const payment = await mgr
-        .getRepository(PaymentEntity)
-        .findOneBy({ digest: link.digest });
-      if (payment === null) continue;
-      if (PAID_STATUSES.has(payment.amountStatus)) paidCount += 1;
-      const transfers = await mgr
-        .getRepository(TransferEntity)
-        .createQueryBuilder('t')
-        .where('t.digest = :digest', { digest: payment.digest })
-        .getMany();
-      const settlements = await mgr
-        .getRepository(SettlementEntity)
-        .createQueryBuilder('s')
-        .where('s.digest = :digest', { digest: payment.digest })
-        .getMany();
-      projections.push(
-        buildPayerProjectionFromEntities(payment, transfers, settlements, order.handle),
-      );
+    const transfersByDigest = new Map<string, TransferEntity[]>();
+    for (const t of allTransfers) {
+      if (t.digest === null) continue;
+      const hex = t.digest.toString('hex');
+      const list = transfersByDigest.get(hex);
+      if (list !== undefined) list.push(t);
+      else transfersByDigest.set(hex, [t]);
     }
 
-    const status = paidCount === 0 ? 'open' : paidCount === 1 ? 'paid' : 'paid_multiple';
+    const paymentsByHandle = new Map<string, PaymentEntity[]>();
+    for (const p of memberPayments) {
+      if (p.orderHandle === null) continue;
+      const list = paymentsByHandle.get(p.orderHandle);
+      if (list !== undefined) list.push(p);
+      else paymentsByHandle.set(p.orderHandle, [p]);
+    }
 
-    return {
-      handle: order.handle,
-      status,
-      label: order.label,
-      line_items: order.lineItems,
-      fiat:
-        order.fiatCurrency !== null && order.fiatTotal !== null
-          ? { currency: order.fiatCurrency.trim(), total: order.fiatTotal }
-          : null,
-      due_date: order.dueDate,
-      ...(includeCustomer ? { customer: order.customer } : {}),
-      payments: projections,
-      short_url: `${this.runtime.config.PAY_ORIGIN}/o/${order.handle}`,
-      created_at: formatUtcSeconds(order.createdAt),
-    };
+    return orders.map((order) => {
+      const members = paymentsByHandle.get(order.handle) ?? [];
+      let paidCount = 0;
+      const projections = members.map((payment) => {
+        if (PAID_STATUSES.has(payment.amountStatus)) paidCount += 1;
+        return buildPayerProjectionFromEntities(
+          payment,
+          transfersByDigest.get(payment.digest.toString('hex')) ?? [],
+          order.handle,
+        );
+      });
+      const status = paidCount === 0 ? 'open' : paidCount === 1 ? 'paid' : 'paid_multiple';
+      return {
+        handle: order.handle,
+        status,
+        label: order.label,
+        line_items: order.lineItems,
+        fiat:
+          order.fiatCurrency !== null && order.fiatTotal !== null
+            ? { currency: order.fiatCurrency.trim(), total: order.fiatTotal }
+            : null,
+        due_date: order.dueDate,
+        ...(includeCustomer ? { customer: order.customer } : {}),
+        payments: projections,
+        short_url: `${this.runtime.config.PAY_ORIGIN}/o/${order.handle}`,
+        created_at: formatUtcSeconds(order.createdAt),
+      };
+    });
   }
 
   // ------------------------------------------------------------------
@@ -276,48 +298,50 @@ export class OrdersAndPublicController {
     }
 
     const handle = generateOrderHandle();
-    let savedOrder: OrderEntity;
-    try {
-      savedOrder = await this.runtime.dataSource.transaction(async (mgr) => {
-        const order = await mgr.getRepository(OrderEntity).save({
-          handle,
-          merchantId: ownerScope?.merchantId ?? null,
-          label,
-          lineItems,
-          fiatCurrency,
-          fiatTotal,
-          customer,
-          dueDate,
-        });
-        for (let pos = 0; pos < digests.length; pos += 1) {
-          const digest = digests[pos];
-          if (digest === undefined) continue;
-          await mgr.getRepository(OrderPaymentEntity).insert({
-            handle,
-            digest,
-            position: pos,
-          });
-        }
-        return order;
+    const savedOrder = await this.runtime.dataSource.transaction(async (mgr) => {
+      const order = await mgr.getRepository(OrderEntity).save({
+        handle,
+        merchantId: ownerScope?.merchantId ?? null,
+        label,
+        lineItems,
+        fiatCurrency,
+        fiatTotal,
+        customer,
+        dueDate,
       });
-    } catch (err: unknown) {
-      const pgCode =
-        typeof err === 'object' && err !== null
-          ? ((err as { code?: unknown; driverError?: { code?: unknown } }).code ??
-            (err as { driverError?: { code?: unknown } }).driverError?.code)
-          : undefined;
-      if (pgCode === '23505') {
-        throw new ApiDomainError(
-          409,
-          API_ERROR_CODES.paymentAlreadyRegistered,
-          'One or more payments already belong to an existing order.',
-          { param: 'payments' },
-        );
-      }
-      throw err;
-    }
 
-    return this.hydrateOrder(savedOrder, ownerScope !== null);
+      for (let pos = 0; pos < digests.length; pos += 1) {
+        const digest = digests[pos];
+        if (digest === undefined) continue;
+        const rawUpdated: unknown = await mgr.query(
+          `
+          UPDATE payments
+          SET order_handle = $1, order_position = $2, updated_at = now()
+          WHERE digest = $3 AND order_handle IS NULL
+          RETURNING digest
+          `,
+          [handle, pos, digest],
+        );
+        const updated = unwrapReturningRows<{ digest: Buffer }>(rawUpdated);
+        if (updated.length === 0) {
+          throw new ApiDomainError(
+            409,
+            API_ERROR_CODES.paymentAlreadyRegistered,
+            'One or more payments already belong to an existing order.',
+            { param: 'payments' },
+          );
+        }
+      }
+      return order;
+    });
+
+    // Invalidate cached payer projections so `order_handle` reflects immediately
+    await Promise.all(
+      digests.map((d) => invalidateCachedPayerProjection(this.runtime.redis, d.toString('hex'))),
+    );
+
+    const [hydrated] = await this.hydrateOrders([savedOrder], ownerScope !== null);
+    return hydrated;
   }
 
   @Owner('owner', 'staff')
@@ -336,7 +360,7 @@ export class OrdersAndPublicController {
       limit: Number.isFinite(limit) ? limit : 25,
       ...(cursor !== undefined && cursor.length > 0 ? { cursor } : {}),
     });
-    const hydrated = await Promise.all(data.map((o) => this.hydrateOrder(o, true)));
+    const hydrated = await this.hydrateOrders(data, true);
     return { data: hydrated, next_cursor: nextCursor };
   }
 
@@ -357,7 +381,8 @@ export class OrdersAndPublicController {
     }
     const ownerScope = tryGetOwnerScope(req);
     const isOwner = ownerScope !== null && order.merchantId === ownerScope.merchantId;
-    return this.hydrateOrder(order, isOwner);
+    const [hydrated] = await this.hydrateOrders([order], isOwner);
+    return hydrated;
   }
 
   // ------------------------------------------------------------------
@@ -398,23 +423,18 @@ export class OrdersAndPublicController {
       res.status(404).send('Order handle not found.');
       return;
     }
-    const links = await this.runtime.dataSource
-      .getRepository(OrderPaymentEntity)
-      .createQueryBuilder('op')
-      .where('op.handle = :handle', { handle })
-      .orderBy('op.position', 'ASC')
+    const members = await this.runtime.dataSource
+      .getRepository(PaymentEntity)
+      .createQueryBuilder('p')
+      .select(['p.idBytes', 'p.orderPosition'])
+      .where('p.order_handle = :handle', { handle })
+      .orderBy('p.order_position', 'ASC')
       .getMany();
-    if (links.length === 0) {
+    if (members.length === 0) {
       res.status(404).send('Order handle not found.');
       return;
     }
-    const ids: string[] = [];
-    for (const link of links) {
-      const p = await this.runtime.dataSource
-        .getRepository(PaymentEntity)
-        .findOneBy({ digest: link.digest });
-      if (p !== null) ids.push(encodeId(p.idBytes));
-    }
+    const ids = members.map((p) => encodeId(p.idBytes));
     res.redirect(302, `${this.runtime.config.PAY_ORIGIN}/o#${ids.join(',')}`);
   }
 
@@ -576,7 +596,6 @@ export class OrdersAndPublicController {
         clearTimeout(timer);
       }
     } catch {
-      // Strictly fail-open (`D-160`, `D-172`)
       return { flagged: false, source: null, checked_at: null };
     }
   }

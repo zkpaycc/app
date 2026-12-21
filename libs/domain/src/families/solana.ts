@@ -6,7 +6,7 @@ import {
   parseSolanaAddress,
   solanaAdapter,
 } from '@zkpay/family-solana';
-import type { BackendFamilySpec, ExtraWatchedAccount } from './contract.js';
+import type { BackendFamilySpec } from './contract.js';
 
 export const solanaFamilySpec: BackendFamilySpec = {
   family: 'solana',
@@ -43,27 +43,6 @@ export const solanaFamilySpec: BackendFamilySpec = {
       regAsset.standard === 'token-2022' || regAsset.tokenProgram === TOKEN_2022_PROGRAM_ID;
     const termByte = assetTerm[0];
     return isToken2022Reg ? termByte === 0x01 : termByte === 0x00;
-  },
-
-  extraWatchedAccounts({ digestBytes, deposit }): readonly ExtraWatchedAccount[] {
-    const accounts: ExtraWatchedAccount[] = [
-      {
-        address: formatSolanaAddress(digestBytes),
-        kind: 'reference',
-        asset: null,
-      },
-    ];
-    const tokenAccounts = deposit.extras.tokenAccounts;
-    if (tokenAccounts !== undefined) {
-      for (const [assetCaip19, ataAddr] of Object.entries(tokenAccounts)) {
-        accounts.push({
-          address: ataAddr,
-          kind: 'ata',
-          asset: assetCaip19,
-        });
-      }
-    }
-    return accounts;
   },
 
   prefundReason({ asset, registry }): string | null {

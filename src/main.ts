@@ -4,6 +4,26 @@ interface Stoppable {
   shutdown(): Promise<void>;
 }
 
+async function runMigrationsAndExit(): Promise<void> {
+  const databaseUrl = process.env['DATABASE_URL'];
+  if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
+    process.stderr.write('DATABASE_URL is required for migrate role.\n');
+    process.exit(1);
+  }
+  const { createAppDataSource } = await import('@app/db');
+  const ds = createAppDataSource(databaseUrl, { poolMax: 2 });
+  await ds.initialize();
+  try {
+    const applied = await ds.runMigrations({ transaction: 'each' });
+    process.stdout.write(
+      `Applied ${String(applied.length)} migration(s): ${applied.map((m) => m.name).join(', ') || '(up to date)'}\n`,
+    );
+  } finally {
+    await ds.destroy();
+  }
+  process.exit(0);
+}
+
 async function boot(): Promise<void> {
   const role = process.argv[2];
   if (!isProcessRole(role)) {
@@ -11,6 +31,11 @@ async function boot(): Promise<void> {
       `Invalid or missing process role "${role ?? ''}". Expected one of: ${PROCESS_ROLES.join(', ')}\n`,
     );
     process.exit(1);
+  }
+
+  if (role === 'migrate') {
+    await runMigrationsAndExit();
+    return;
   }
 
   let running: Stoppable;

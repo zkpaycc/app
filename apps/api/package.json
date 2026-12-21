@@ -31,6 +31,7 @@
     "@zkpay/family-solana": "link:../../../ts-sdk/packages/family-solana",
     "@zkpay/family-sui": "link:../../../ts-sdk/packages/family-sui",
     "@zkpay/registry": "link:../../../ts-sdk/packages/registry",
+    "bullmq": "6.9.0",
     "express": "5.3.0",
     "helmet": "9.0.0",
     "ioredis": "6.2.0",

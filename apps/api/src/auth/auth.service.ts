@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { Inject, Injectable } from '@nestjs/common';
 import { getChainFamily } from '@app/chain';
 import {
-  ActionSignatureEntity,
   ApiKeyEntity,
+  MerchantActionEntity,
   MerchantEntity,
   MerchantWalletEntity,
 } from '@app/db';
@@ -759,16 +759,22 @@ export class AuthService {
     };
   }
 
-  /** Helper to insert the audit row into `action_signatures` inside a transaction. */
+  /** Helper to insert the audit row into `merchant_actions` inside a transaction. */
   async recordActionSignature(
     manager: typeof this.runtime.dataSource.manager,
     payload: VerifiedActionSignaturePayload,
-  ): Promise<ActionSignatureEntity> {
-    return manager.getRepository(ActionSignatureEntity).save({
+    extra?: {
+      readonly actionOverride?: string;
+      readonly family?: string | null;
+      readonly paramsOverride?: Record<string, unknown>;
+    },
+  ): Promise<MerchantActionEntity> {
+    return manager.getRepository(MerchantActionEntity).save({
       merchantId: payload.merchantId,
       account: payload.account,
-      action: payload.action,
-      params: payload.params,
+      action: extra?.actionOverride ?? payload.action,
+      family: extra?.family ?? null,
+      params: extra?.paramsOverride ?? payload.params,
       paramsHash: payload.paramsHash,
       origin: payload.origin,
       signedText: payload.signedText,

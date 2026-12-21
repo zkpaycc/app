@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
-  DeliveryEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
   getOwnerEndpoint,
   getOwnerEvent,
@@ -522,10 +522,6 @@ export class WebhooksController {
       endpoint.status = 'disabled';
       endpoint.updatedAt = new Date();
       await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
-      await mgr.query(
-        `UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE endpoint_id = $1 AND status = 'pending'`,
-        [endpoint.id],
-      );
     });
 
     void this.runtime.sendOwnerEmailBestEffort({
@@ -629,35 +625,62 @@ export class WebhooksController {
       },
     );
 
-    const out = [];
-    for (const ev of events) {
-      const deliveries = await this.runtime.dataSource
-        .getRepository(DeliveryEntity)
-        .createQueryBuilder('d')
-        .innerJoin(WebhookEndpointEntity, 'ep', 'ep.id = d.endpoint_id AND ep.merchant_id = :mid', {
-          mid: scope.merchantId,
-        })
-        .where('d.event_seq = :seq', { seq: ev.seq })
-        .orderBy('d.created_at', 'ASC')
-        .getMany();
+    const seqs = events.map((ev) => ev.seq);
+    const attemptRows =
+      seqs.length > 0
+        ? await this.runtime.dataSource
+            .getRepository(WebhookDeliveryEntity)
+            .createQueryBuilder('wd')
+            .innerJoin(
+              WebhookEndpointEntity,
+              'ep',
+              'ep.id = wd.endpoint_id AND ep.merchant_id = :mid',
+              { mid: scope.merchantId },
+            )
+            .where('wd.event_seq = ANY(:seqs::bigint[])', { seqs })
+            .orderBy('wd.event_seq', 'ASC')
+            .addOrderBy('wd.endpoint_id', 'ASC')
+            .addOrderBy('wd.attempt', 'ASC')
+            .getMany()
+        : [];
 
-      out.push({
+    const byEventEndpoint = new Map<string, Map<string, WebhookDeliveryEntity[]>>();
+    for (const row of attemptRows) {
+      let epMap = byEventEndpoint.get(row.eventSeq);
+      if (epMap === undefined) {
+        epMap = new Map();
+        byEventEndpoint.set(row.eventSeq, epMap);
+      }
+      const list = epMap.get(row.endpointId) ?? [];
+      list.push(row);
+      epMap.set(row.endpointId, list);
+    }
+
+    const out = events.map((ev) => {
+      const epMap = byEventEndpoint.get(ev.seq);
+      const deliveries =
+        epMap !== undefined
+          ? [...epMap.entries()].map(([endpointId, attempts]) => {
+              const latest = attempts[attempts.length - 1];
+              return {
+                id: `${ev.seq}:${endpointId}`,
+                endpoint_id: endpointId,
+                envelope_version: 2,
+                status: latest?.status === 'succeeded' ? 'delivered' : (latest?.status ?? 'pending'),
+                attempt_count: attempts.length,
+                last_status_code: latest?.statusCode ?? null,
+                last_error: latest?.error ?? null,
+              };
+            })
+          : [];
+      return {
         id: ev.id,
         type: ev.type,
         created_at: formatUtcSeconds(ev.createdAt),
         payment: ev.digest !== null ? ev.digest.toString('hex') : null,
-        deliveries: deliveries.map((d) => ({
-          id: d.id,
-          endpoint_id: d.endpointId,
-          envelope_version: d.envelopeVersion,
-          status: d.status,
-          attempt_count: d.attempts,
-          next_attempt_at: d.status === 'pending' ? formatUtcSeconds(d.nextAttemptAt) : null,
-          last_status_code: d.lastStatusCode,
-          last_error: d.lastError,
-        })),
-      });
-    }
+        deliveries,
+      };
+    });
 
     return { data: out, next_cursor: nextCursor };
   }
@@ -694,18 +717,17 @@ export class WebhooksController {
       created_at: formatUtcSeconds(event.createdAt),
       payment: event.digest !== null ? event.digest.toString('hex') : null,
       bodies,
-      deliveries: deliveries.map(({ delivery: d, attempts }) => ({
-        id: d.id,
+      deliveries: deliveries.map((d) => ({
+        id: `${event.seq}:${d.endpointId}`,
         endpoint_id: d.endpointId,
-        envelope_version: d.envelopeVersion,
-        status: d.status,
-        attempt_count: d.attempts,
-        next_attempt_at: d.status === 'pending' ? formatUtcSeconds(d.nextAttemptAt) : null,
+        envelope_version: 2,
+        status: d.status === 'succeeded' ? 'delivered' : d.status,
+        attempt_count: d.attemptsCount,
         last_status_code: d.lastStatusCode,
         last_error: d.lastError,
-        attempts: attempts.map((a) => ({
+        attempts: d.attempts.map((a) => ({
           attempt: a.attempt,
-          at: formatUtcSeconds(a.at),
+          at: formatUtcSeconds(a.createdAt),
           status_code: a.statusCode,
           duration_ms: a.durationMs,
           error: a.error,
@@ -718,7 +740,7 @@ export class WebhooksController {
   @Owner('owner')
   @Post('events/:id/resend')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Resend an event with a fresh 72h delivery window (owner session only)' })
+  @ApiOperation({ summary: 'Resend an event with a fresh 72h BullMQ delivery window (owner session only)' })
   async resendEvent(
     @Req() req: ZkpayRequest,
     @Param('id') eventId: string,
@@ -730,7 +752,6 @@ export class WebhooksController {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Event not found.');
     }
 
-    // Per-merchant hourly resend rate limit in Redis, fail-closed 503 (`webhooks.md`)
     const now = new Date();
     const hourKey = `${String(now.getUTCFullYear())}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}${String(now.getUTCHours()).padStart(2, '0')}`;
     await this.runtime.enforceRateLimit({
@@ -745,25 +766,23 @@ export class WebhooksController {
         ? body['endpoint_id']
         : undefined;
 
-    const candidates =
+    const candidateEndpointIds =
       requestedEndpointId !== undefined
-        ? found.deliveries.filter((d) => d.delivery.endpointId === requestedEndpointId)
-        : found.deliveries;
+        ? [requestedEndpointId]
+        : found.deliveries.length > 0
+          ? found.deliveries.map((d) => d.endpointId)
+          : (await listOwnerEndpoints(this.runtime.dataSource.manager, scope)).map((e) => e.id);
 
-    if (candidates.length === 0) {
+    if (candidateEndpointIds.length === 0) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Delivery not found for this event.');
     }
 
-    const toReset: string[] = [];
+    const toEnqueue: WebhookEndpointEntity[] = [];
     let sawInProgress = false;
     let sawInactive = false;
 
-    for (const { delivery } of candidates) {
-      const ep = await getOwnerEndpoint(
-        this.runtime.dataSource.manager,
-        scope,
-        delivery.endpointId,
-      );
+    for (const epId of candidateEndpointIds) {
+      const ep = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, epId);
       if (ep === null || ep.status === 'disabled') {
         sawInactive = true;
         if (requestedEndpointId !== undefined) {
@@ -775,26 +794,27 @@ export class WebhooksController {
         }
         continue;
       }
-      if (delivery.status === 'pending' || delivery.status === 'in_flight') {
+      const existingSummary = found.deliveries.find((d) => d.endpointId === epId);
+      if (existingSummary !== undefined && existingSummary.status === 'retrying') {
         sawInProgress = true;
         if (requestedEndpointId !== undefined) {
           throw new ApiDomainError(
             409,
             API_ERROR_CODES.deliveryInProgress,
-            'Delivery is already pending or in flight.',
+            'Delivery is already retrying in queue.',
           );
         }
         continue;
       }
-      toReset.push(delivery.id);
+      toEnqueue.push(ep);
     }
 
-    if (toReset.length === 0) {
+    if (toEnqueue.length === 0) {
       if (sawInProgress) {
         throw new ApiDomainError(
           409,
           API_ERROR_CODES.deliveryInProgress,
-          'Delivery is already pending or in flight.',
+          'Delivery is already retrying in queue.',
         );
       }
       if (sawInactive) {
@@ -807,18 +827,31 @@ export class WebhooksController {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'No eligible deliveries to resend.');
     }
 
-    await this.runtime.dataSource.transaction(async (mgr) => {
-      await mgr.query(
-        `
-        UPDATE deliveries
-        SET status = 'pending', next_attempt_at = now(), window_started_at = now(), lease_until = NULL, updated_at = now()
-        WHERE id = ANY($1::uuid[])
-        `,
-        [toReset],
+    const nowMs = now.getTime();
+    const queue = this.runtime.getWebhookQueue();
+    const enqueuedIds: string[] = [];
+    for (const ep of toEnqueue) {
+      const jobId = `wh_${found.event.seq}_${ep.id}_r_${String(nowMs)}`;
+      await queue.add(
+        'deliver',
+        {
+          eventSeq: found.event.seq,
+          eventId: found.event.id,
+          endpointId: ep.id,
+          envelopeVersion: ep.envelopeVersion,
+          windowStartedAtMs: nowMs,
+        },
+        {
+          jobId,
+          attempts: 64,
+          backoff: { type: 'zkpay_webhook' },
+          removeOnComplete: { count: 1_000, age: 3_600 },
+          removeOnFail: { count: 5_000, age: 7 * 86_400 },
+        },
       );
-      await mgr.query(`NOTIFY zkpay_events`);
-    });
+      enqueuedIds.push(jobId);
+    }
 
-    return { deliveries: toReset };
+    return { deliveries: enqueuedIds };
   }
 }

@@ -1,4 +1,3 @@
-import type { ServerResponse } from 'node:http';
 import {
   RegistryProvider,
   RpcProviderPool,
@@ -8,11 +7,18 @@ import {
   type RpcConfigFile,
 } from '@app/chain';
 import {
+  ZKPAY_QUEUES,
+  parseBullMqConnection,
+  type PrefundJobData,
+  type WebhookJobData,
+} from '@app/db';
+import {
   API_ERROR_CODES,
   ApiDomainError,
   type ApiConfig,
 } from '@app/domain';
 import type { VerifiedAnchor } from '@zkpay/core';
+import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 
@@ -46,8 +52,9 @@ export interface ApiRuntimeOptions {
 export const API_RUNTIME_TOKEN = Symbol('API_RUNTIME');
 
 /**
- * Shared runtime container injected across NestJS controllers & services inside `apps/api`.
- * Never imports `@app/signing` (`D-167`, `API-01`).
+ * Shared stateless runtime container injected across NestJS controllers & services inside `apps/api`.
+ * Never imports `@app/signing` (`D-167`, `API-01`) and holds ZERO long-lived SSE sockets (checkout
+ * realtime runs on Cloudflare Workers Durable Objects WebSocket Hibernation).
  */
 export class ApiRuntimeService {
   readonly config: ApiConfig;
@@ -59,10 +66,10 @@ export class ApiRuntimeService {
   readonly pools = new Map<string, RpcProviderPool>();
   readonly readers = new Map<string, unknown>();
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
-  readonly sseStreams = new Map<string, Set<ServerResponse>>();
-  readonly openSseStreams = new Set<ServerResponse>();
   readonly mismatchCounters = new Map<string, number>();
   private readonly notifyFn: OwnerEmailSender;
+  private webhookQueue: Queue<WebhookJobData> | undefined;
+  private prefundQueue: Queue<PrefundJobData> | undefined;
   shuttingDown = false;
 
   constructor(options: ApiRuntimeOptions) {
@@ -73,9 +80,7 @@ export class ApiRuntimeService {
     this.registry = options.registry;
     this.allowHttpWebhookLocalhost =
       options.allowHttpWebhookLocalhost === true && options.config.NODE_ENV !== 'production';
-    this.notifyFn =
-      options.notifyOwnerEmail ??
-      (() => Promise.resolve());
+    this.notifyFn = options.notifyOwnerEmail ?? (() => Promise.resolve());
 
     const rpcConfig =
       options.rpcConfig ??
@@ -113,6 +118,36 @@ export class ApiRuntimeService {
 
   getPool(caip2: string): RpcProviderPool | undefined {
     return this.pools.get(caip2);
+  }
+
+  /** Lazily instantiated BullMQ 6 producer for `zkpay-webhooks` (event resend). */
+  getWebhookQueue(): Queue<WebhookJobData> {
+    if (this.webhookQueue === undefined) {
+      this.webhookQueue = new Queue<WebhookJobData>(ZKPAY_QUEUES.webhooks, {
+        connection: parseBullMqConnection(this.config.REDIS_URL),
+      });
+    }
+    return this.webhookQueue;
+  }
+
+  /** Lazily instantiated BullMQ 6 producer for `zkpay-prefunds` (Solana ATA prefund). */
+  getPrefundQueue(): Queue<PrefundJobData> {
+    if (this.prefundQueue === undefined) {
+      this.prefundQueue = new Queue<PrefundJobData>(ZKPAY_QUEUES.prefunds, {
+        connection: parseBullMqConnection(this.config.REDIS_URL),
+      });
+    }
+    return this.prefundQueue;
+  }
+
+  async closeQueues(): Promise<void> {
+    this.shuttingDown = true;
+    await Promise.allSettled([
+      this.webhookQueue?.close(),
+      this.prefundQueue?.close(),
+    ]);
+    this.webhookQueue = undefined;
+    this.prefundQueue = undefined;
   }
 
   async sendOwnerEmailBestEffort(notice: OwnerEmailNotification): Promise<void> {
@@ -158,36 +193,5 @@ export class ApiRuntimeService {
         );
       }
     }
-  }
-
-  registerSseStream(digestHex: string, res: ServerResponse): () => void {
-    let bucket = this.sseStreams.get(digestHex);
-    if (bucket === undefined) {
-      bucket = new Set();
-      this.sseStreams.set(digestHex, bucket);
-    }
-    bucket.add(res);
-    this.openSseStreams.add(res);
-    return () => {
-      bucket.delete(res);
-      if (bucket.size === 0) {
-        this.sseStreams.delete(digestHex);
-      }
-      this.openSseStreams.delete(res);
-    };
-  }
-
-  closeAllSseStreams(): void {
-    this.shuttingDown = true;
-    for (const stream of this.openSseStreams) {
-      try {
-        stream.write('retry: 3000\n\n');
-        stream.end();
-      } catch {
-        // Ignore already-closed sockets
-      }
-    }
-    this.openSseStreams.clear();
-    this.sseStreams.clear();
   }
 }

@@ -37,12 +37,6 @@ export interface CandidateTransfer {
   readonly method: string; // Open string (`D-170`): 'log' | 'tx' | 'trace' | 'eip7708' | 'delta' | 'bal' | ...
 }
 
-export interface WatchedAccountEntry {
-  readonly address: string;
-  readonly kind: 'deposit' | 'ata' | 'jetton_wallet' | 'reference';
-  readonly asset: string | null;
-}
-
 export interface WatchedDeposit {
   readonly digest: Buffer;
   readonly family: Family;
@@ -50,9 +44,7 @@ export interface WatchedDeposit {
   readonly deposit: string;
   readonly depositBytes: Buffer;
   readonly asset: string; // Payment's expected CAIP-19 asset
-  readonly accounts: readonly WatchedAccountEntry[];
-  readonly tier: 'hot' | 'warm' | 'cold';
-  readonly registeredAt: Date;
+  readonly createdAt: Date;
 }
 
 export interface WatchSet {
@@ -62,7 +54,8 @@ export interface WatchSet {
   lookup(address: string): WatchedDeposit | undefined;
   /**
    * Authoritative O(1)/O(log N) resolution: checks Bloom filter -> bounded LRU cache -> indexed
-   * Postgres lookup. Scales to 10M+ permanent deposit addresses in fixed memory.
+   * Postgres lookup on `payments (family, watch_address)`. Scales to 10M+ permanent deposit addresses
+   * in fixed memory with zero separate watch table.
    */
   resolve(address: string): Promise<WatchedDeposit | undefined>;
   /** Authoritative digest lookup (used by Solana program-level sweep log decoding). */
@@ -70,8 +63,6 @@ export interface WatchSet {
   /** Returns `true` when zero addresses are watched so adapters can skip heavy log/receipt reads. */
   isEmpty(): boolean;
   all(): readonly WatchedDeposit[];
-  hot(): readonly WatchedDeposit[];
-  byTier(tier: 'hot' | 'warm' | 'cold'): readonly WatchedDeposit[];
 }
 
 export interface SweepFact {
@@ -94,8 +85,9 @@ export interface SweepFact {
 
 /**
  * Complete single-pass scan output for one block (header + transfers + sweep facts).
- * Storing `sweepFacts` during tip ingestion eliminates 100% of finality-pass RPC calls while
- * still promoting `settlements` strictly at canonical finality (`SWP-05`, `D-173`).
+ * Inserting unfinalized sweep facts into unified `transfers (direction='sweep', status='detected')`
+ * during tip ingestion eliminates 100% of finality-pass RPC calls while still promoting confirmed
+ * settlements strictly at canonical finality (`SWP-05`, `D-173`).
  */
 export interface ScannedBlock {
   readonly header: BlockHeader;
@@ -103,25 +95,10 @@ export interface ScannedBlock {
   readonly sweepFacts: readonly SweepFact[];
 }
 
-export interface PolledAddressBatch {
-  readonly transfers: readonly CandidateTransfer[];
-  readonly finalizedTransfers: readonly CandidateTransfer[];
-  readonly finalizedSweepFacts: readonly SweepFact[];
-  readonly newestSignature?: string;
-  readonly newestFinalizedSignature?: string;
-}
-
-export interface ProgramSweepPollResult {
-  readonly transfers: readonly CandidateTransfer[];
-  readonly finalizedTransfers: readonly CandidateTransfer[];
-  readonly finalizedSweepFacts: readonly SweepFact[];
-  readonly newestFinalizedSignature?: string;
-}
-
 export interface FamilyAdapter {
   readonly family: Family;
   readonly network: string;
-  readonly mode: 'block_follower' | 'address_poller';
+  readonly mode: 'block_follower';
   /**
    * True for chains whose block/slot numbers can legitimately skip heights due to consensus
    * (e.g., Solana skipped slots), where continuity is proven cryptographically via `parentHash`
@@ -149,35 +126,18 @@ export interface FamilyAdapter {
   ): Promise<readonly (ScannedBlock | null)[]>;
   scan?(header: BlockHeader, watch: WatchSet): Promise<CandidateTransfer[]>;
   sweepFacts?(header: BlockHeader, watch: WatchSet): Promise<SweepFact[]>;
-  poll?(
-    address: string,
-    sinceFinalizedSignature: string | undefined,
-    watch: WatchSet,
-    options?: { readonly hasPendingUnfinalized?: boolean },
-  ): Promise<PolledAddressBatch>;
-  /** O(1) program-level sweep & pay-and-sweep watcher (Solana `zkpayProgramId`). */
-  pollProgramSweeps?(
-    sinceFinalizedSignature: string | undefined,
-    watch: WatchSet,
-  ): Promise<ProgramSweepPollResult>;
-  /** Batched balance check (Solana `getMultipleAccounts`, up to 100 accounts/call) for warm/cold tiers. */
-  checkAccountBalances?(addresses: readonly string[]): Promise<ReadonlyMap<string, bigint>>;
-  /** Live push-stream hook (`D-170`) for Sui gRPC `SubscribeCheckpoints` or Solana Yellowstone gRPC. */
+  /** Live push-stream hook (`D-170`) for Sui gRPC `SubscribeCheckpoints` or Solana WS/Yellowstone. */
   subscribeCheckpoints?(
     signal: AbortSignal,
     onFrame: (frame: ScannedBlock) => Promise<void>,
     watch: WatchSet,
   ): Promise<void>;
-  subscribe?(
-    watch: WatchSet,
-    onTransfer: (t: CandidateTransfer) => Promise<void>,
-  ): Promise<() => Promise<void>>;
   /** Optional teardown hook for closing persistent transports (HTTP/2 gRPC sessions, WebSockets). */
   close?(): Promise<void> | void;
 }
 
 // ---------------------------------------------------------------------------
-// Frozen transfer & settlement source-key builders (`MON-02`, `SWP-05`, `D-63`)
+// Frozen transfer & sweep source-key builders (`MON-02`, `SWP-05`, `D-63`)
 // ---------------------------------------------------------------------------
 
 export function buildEvmLogSource(txLocalLogIndex: number): string {

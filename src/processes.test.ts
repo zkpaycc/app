@@ -1,5 +1,5 @@
 import { startApiProcess } from '@app/api';
-import { ProcessHeartbeatEntity, createAppDataSource } from '@app/db';
+import { createAppDataSource, readRedisProcessHeartbeats } from '@app/db';
 import { startMonitorProcess } from '@app/monitor';
 import { startRelayProcess } from '@app/relay';
 import { startSweeperProcess } from '@app/sweeper';
@@ -10,7 +10,7 @@ const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
 const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
-describe('4-process runtime probes & heartbeats (API-01)', () => {
+describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
   beforeAll(async () => {
     const ds = createAppDataSource(DATABASE_URL);
     await ds.initialize();
@@ -25,7 +25,7 @@ describe('4-process runtime probes & heartbeats (API-01)', () => {
     // Cleanup handled per test
   });
 
-  it('starts api, monitor, sweeper, relay with /livez, /readyz, /v2/registry, and worker heartbeats', async () => {
+  it('starts api, monitor, sweeper, relay with /livez, /readyz, /v2/registry, and Redis worker heartbeats', async () => {
     const imageDigest = 'sha256:test-digest-api01';
     const baseEnv = {
       NODE_ENV: 'test',
@@ -49,7 +49,6 @@ describe('4-process runtime probes & heartbeats (API-01)', () => {
     const relay = await startRelayProcess({ ...baseEnv, PROBE_PORT: '0' });
 
     try {
-      // Check /livez and /readyz on all 4 roles
       for (const port of [api.port, monitor.probes.port, sweeper.probes.port, relay.probes.port]) {
         const live = await fetch(`http://127.0.0.1:${String(port)}/livez`);
         expect(live.status).toBe(200);
@@ -57,13 +56,12 @@ describe('4-process runtime probes & heartbeats (API-01)', () => {
         expect(ready.status).toBe(200);
       }
 
-      // Check GET /v2/registry raw bytes + sha256 header
       const regRes = await fetch(`http://127.0.0.1:${String(api.port)}/v2/registry`);
       expect(regRes.status).toBe(200);
       expect(regRes.headers.get('x-zkpay-registry-sha256')).toBe(SNAPSHOT_SHA256);
 
-      // Verify all 3 worker roles wrote ready=true rows to process_heartbeats with imageDigest
-      const heartbeats = await api.dataSource.getRepository(ProcessHeartbeatEntity).find();
+      // Verify all 3 worker roles wrote ready=true heartbeats to Redis with imageDigest
+      const heartbeats = await readRedisProcessHeartbeats(api.redis);
       const roles = new Set(
         heartbeats
           .filter((h) => h.imageDigest === imageDigest && h.ready)

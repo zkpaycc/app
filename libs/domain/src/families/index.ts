@@ -4,7 +4,6 @@ import {
   type BackendFamily,
   type BackendFamilySpec,
   type DestinationValidationIssue,
-  type ExtraWatchedAccount,
   type FamilyCapabilities,
   type PerFamily,
 } from './contract.js';
@@ -22,7 +21,6 @@ export {
   type BackendFamily,
   type BackendFamilySpec,
   type DestinationValidationIssue,
-  type ExtraWatchedAccount,
   type FamilyCapabilities,
   type PerFamily,
 };

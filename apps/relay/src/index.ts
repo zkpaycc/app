@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { RegistryProvider } from '@app/chain';
-import { checkDatabaseReadiness, createAppDataSource, upsertProcessHeartbeat } from '@app/db';
+import { checkDatabaseReadiness, createAppDataSource, writeRedisProcessHeartbeat } from '@app/db';
 import { parseRelayConfig, type RelayConfig } from '@app/domain';
 import { startProbeServer, type RunningProbeServer } from '@app/http';
 import { LogEmailTransport, type EmailTransport } from '@app/notify';
@@ -103,6 +103,11 @@ export async function startRelayProcess(
     engine = new RelayEngine({
       dataSource,
       redis,
+      redisUrl: config.REDIS_URL,
+      ...(config.REALTIME_PUSH_URL !== undefined ? { realtimePushUrl: config.REALTIME_PUSH_URL } : {}),
+      ...(config.REALTIME_PUSH_SECRET !== undefined
+        ? { realtimePushSecret: config.REALTIME_PUSH_SECRET }
+        : {}),
       signingService,
       emailTransport: overrides.emailTransport ?? new LogEmailTransport(),
       maxConcurrency: config.RELAY_MAX_CONCURRENCY,
@@ -144,7 +149,7 @@ export async function startRelayProcess(
   const beat = async (): Promise<void> => {
     try {
       const readiness = await checkReady();
-      await upsertProcessHeartbeat(dataSource.manager, {
+      await writeRedisProcessHeartbeat(redis, {
         role: 'relay',
         instanceId,
         imageDigest: config.IMAGE_DIGEST,

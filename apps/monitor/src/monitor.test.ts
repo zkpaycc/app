@@ -1,9 +1,9 @@
 import { RegistryProvider, RpcProviderPool, type SuiCheckpointClient, type SuiNormalizedCheckpoint } from '@app/chain';
 import {
   PaymentEntity,
-  SettlementEntity,
   TransferEntity,
   createAppDataSource,
+  getMonitorRingBlock,
 } from '@app/db';
 import {
   CORE_TERM_TAGS,
@@ -14,6 +14,7 @@ import {
   paymentRef,
 } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
+import { Redis } from 'ioredis';
 import { encodeAbiParameters, parseAbiItem, toEventSelector } from 'viem';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -38,6 +39,7 @@ import { BlockFollowerWorker } from './worker.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
+const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const DEST_ADDR = '0x1111111111111111111111111111111111111111';
 const DEPOSIT_ADDR = '0x3333333333333333333333333333333333333333';
@@ -101,22 +103,25 @@ class ScriptedChainAdapter implements FamilyAdapter {
 
 describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger (MON-01, MON-02)', () => {
   let dataSource: DataSource;
+  let redis: Redis;
   let registry: RegistryProvider;
   let paymentDigest: Buffer;
   let watch: WatchSetManager;
 
   beforeAll(async () => {
     dataSource = createAppDataSource(DATABASE_URL);
+    redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
     await dataSource.initialize();
     await dataSource.runMigrations();
     await dataSource.query(`
       TRUNCATE TABLE
-        delivery_attempts, deliveries, events, webhook_endpoints,
-        order_payments, orders, settlements, transfers,
-        prefund_requests, watched_deposits, sweep_jobs, sweep_transactions, payments,
-        monitor_pending_sweep_facts, monitor_blocks, monitor_address_cursors, monitor_cursors, monitor_leases
+        webhook_deliveries, events, webhook_endpoints,
+        operator_txs, transfers, payments, orders,
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
+        monitor_cursors
       RESTART IDENTITY CASCADE
     `);
+    await redis.flushdb();
 
     registry = new RegistryProvider({ nodeEnv: 'test' });
 
@@ -153,6 +158,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       quoteExpiry: null,
       depositBytes: Buffer.from(hexToBytes(DEPOSIT_ADDR)),
       depositAddress: DEPOSIT_ADDR,
+      watchAddress: DEPOSIT_ADDR.toLowerCase(),
       ref: paymentRef(paymentDigest).replace(/-/g, ''),
       kind: 'single',
       livemode: true,
@@ -166,22 +172,16 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       redirectUrl: null,
     });
 
-    await dataSource.query(
-      `
-      INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
-      VALUES ($1, 'eip155', 'eip155:8453', $2, 'deposit', NULL, 'hot')
-      `,
-      [paymentDigest, DEPOSIT_ADDR.toLowerCase()],
-    );
-
     watch = new WatchSetManager({ dataSource, family: 'eip155' });
     await watch.reload();
   });
 
   afterAll(async () => {
+    const tasks: Array<Promise<unknown>> = [redis.quit()];
     if (dataSource.isInitialized) {
-      await dataSource.destroy();
+      tasks.push(dataSource.destroy());
     }
+    await Promise.allSettled(tasks);
   });
 
   it('MON-02: freezes canonical source keys per launch family', () => {
@@ -294,6 +294,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     const worker1 = new BlockFollowerWorker({
       adapter,
       dataSource,
+      redis,
       watch,
       registry: registry.client,
       holderId: 'mon-1',
@@ -302,10 +303,11 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       prefundSenders: new Set([PREFUND_SENDER.toLowerCase()]),
     });
 
-    // Second worker started on SAME network must NOT steal the live lease (`MON-01`)
+    // Second worker started on SAME network must NOT steal the live Redis lease (`MON-01`)
     const worker2 = new BlockFollowerWorker({
       adapter,
       dataSource,
+      redis,
       watch,
       registry: registry.client,
       holderId: 'mon-2',
@@ -417,10 +419,13 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(payRows[0]?.blockHash).toBe(h3b);
     expect(payRows[0]?.status).toBe('confirmed');
 
-    // Finalized SweepFact wrote `settlements` row and moved payment to `paid` + `forwarded`!
-    const settlements = await dataSource.getRepository(SettlementEntity).find();
+    // Finalized SweepFact promoted unified `transfers (direction='sweep', status='confirmed')` & moved payment to `paid` + `forwarded`!
+    const settlements = await dataSource.getRepository(TransferEntity).find({
+      where: { direction: 'sweep', status: 'confirmed' },
+    });
     expect(settlements).toHaveLength(1);
-    expect(settlements[0]?.merchantAmount).toBe('99500000');
+    expect(settlements[0]?.amount).toBe('99500000');
+    expect(settlements[0]?.feeAmount).toBe('500000');
 
     const refreshedPayment = await dataSource
       .getRepository(PaymentEntity)
@@ -527,17 +532,13 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
         quoteExpiry: null,
         depositBytes: Buffer.from(hexToBytes(depAddr)),
         depositAddress: depAddr,
+        watchAddress: depAddr.toLowerCase(),
         ref: paymentRef(dig).replace(/-/g, ''),
         kind: 'single',
         livemode: true,
         merchantId: null,
         registeredVia: 'anonymous',
       });
-      await dataSource.query(
-        `INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
-         VALUES ($1, 'eip155', 'eip155:8453', $2, 'deposit', $3, 'hot')`,
-        [dig, depAddr, `eip155:8453/erc20:${BASE_USDC}`],
-      );
     }
 
     // Incremental `addByDigest` adds the newest payment without a full-table reload
@@ -575,6 +576,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     const worker = new BlockFollowerWorker({
       adapter,
       dataSource,
+      redis,
       watch,
       registry: registry.client,
       holderId: 'mon-poison',
@@ -620,13 +622,9 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(worker.metrics.blocksFailed).toBe(1);
     expect(worker.metrics.blocksIngested).toBe(4); // blocks 1, 2, 3, 5
 
-    const failedRows: Array<{ block_number: string; status: string; error_message: string | null }> =
-      await dataSource.query(
-        `SELECT block_number::text AS block_number, status, error_message FROM monitor_blocks WHERE network = 'eip155:10' AND status = 'failed'`,
-      );
-    expect(failedRows).toHaveLength(1);
-    expect(failedRows[0]?.block_number).toBe('4');
-    expect(failedRows[0]?.error_message).toBe('null_block_response');
+    const failedBlock = await getMonitorRingBlock(redis, 'eip155:10', 4n);
+    expect(failedBlock?.status).toBe('failed');
+    expect(failedBlock?.errorMessage).toBe('null_block_response');
 
     await worker.stop();
   });
@@ -880,7 +878,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(fbFrames[0]?.candidates[0]?.amount).toBe(100_000_000n);
   });
 
-  it('SuiMonitorAdapter uses 1 gRPC call per checkpoint (0 extra finalHead calls) and Solana skips finalized calls when confirmed is empty + batches getMultipleAccounts', async () => {
+  it('SuiMonitorAdapter uses 1 gRPC call per checkpoint (0 extra finalHead calls) and canonicalizes Move coin types accurately', async () => {
     // 1. Sui gRPC single-call checkpoint & 0-call finalHead verification
     const suiDeposit = `0x${'77'.repeat(32)}`;
     const suiWatch = {
@@ -896,16 +894,12 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                 deposit: suiDeposit,
                 depositBytes: Buffer.alloc(32, 0x77),
                 asset: 'sui:mainnet/slip44:784',
-                accounts: [],
-                tier: 'hot' as const,
-                registeredAt: new Date(),
+                createdAt: new Date(),
               }
             : undefined,
         ),
       isEmpty: () => false,
       all: () => [],
-      hot: () => [],
-      byTier: () => [],
     };
 
     let suiCalls = 0;
@@ -971,80 +965,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(cpFrames[0]?.candidates).toHaveLength(1);
     expect(cpFrames[0]?.candidates[0]?.amount).toBe(2_500_000_000n);
 
-    // 2. Solana confirmed-gated poll + batched `getMultipleAccounts` balance decoding
-    const solCalls: Array<{ method: string; commitment?: string }> = [];
-    const splBuf = Buffer.alloc(165);
-    splBuf.writeBigUInt64LE(42_000_000n, 64);
-
-    const solPool = new RpcProviderPool({
-      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-      jitterMs: 0,
-      providers: [
-        {
-          name: 'sol',
-          url: 'https://sol.example.com',
-          capabilities: {
-            trace: false,
-            archive: false,
-            blockReceipts: true,
-            maxBatchSize: 16,
-            maxLogRange: 1000,
-            maxOrList: 100,
-          },
-        },
-      ],
-      fetchFn: (_input, init) => {
-        const req = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-          method: string;
-          params: unknown[];
-        };
-        const cfg = req.params[1] as { commitment?: string } | undefined;
-        solCalls.push({ method: req.method, ...(cfg?.commitment !== undefined ? { commitment: cfg.commitment } : {}) });
-        if (req.method === 'getSignaturesForAddress') {
-          return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: [] }), { status: 200 }));
-        }
-        if (req.method === 'getMultipleAccounts') {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: 1,
-                result: {
-                  value: [
-                    { lamports: 1_500_000_000, owner: '11111111111111111111111111111111', data: ['', 'base64'] },
-                    {
-                      lamports: 2_039_280,
-                      owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
-                      data: [splBuf.toString('base64'), 'base64'],
-                    },
-                  ],
-                },
-              }),
-              { status: 200 },
-            ),
-          );
-        }
-        return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }));
-      },
-    });
-
-    const solAdapter = new SolanaMonitorAdapter({
-      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-      pool: solPool,
-      registry: registry.client,
-    });
-
-    // When `confirmed` returns empty & no pending unfinalized txs -> MUST skip `finalized` call!
-    await solAdapter.poll('11111111111111111111111111111111', undefined, suiWatch);
-    expect(solCalls).toEqual([{ method: 'getSignaturesForAddress', commitment: 'confirmed' }]);
-
-    // Batched `getMultipleAccounts` decodes native lamports AND SPL byte-offset-64 amount in 1 RPC call!
-    const balances = await solAdapter.checkAccountBalances(['pda1', 'ata1']);
-    expect(balances.get('pda1')).toBe(1_500_000_000n);
-    expect(balances.get('ata1')).toBe(42_000_000n);
-    expect(solCalls.filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(1);
-
-    // 3. Sui exact native coin canonicalization (prevents spoofed `0xevil::sui::SUI`!)
+    // 2. Sui exact native coin canonicalization (prevents spoofed `0xevil::sui::SUI`!)
     expect(encodeSuiCoinCaip19('sui:mainnet', '0x2::sui::SUI')).toBe('sui:mainnet/slip44:784');
     expect(
       encodeSuiCoinCaip19(
@@ -1055,7 +976,6 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(encodeSuiCoinCaip19('sui:mainnet', '0xdead::sui::SUI')).toBe(
       'sui:mainnet/coin:0x000000000000000000000000000000000000000000000000000000000000dead%3A%3Asui%3A%3ASUI',
     );
-    // Generic Move coin type normalizes nested addresses + removes spaces + percent-encodes `<`, `,`, `>` matching `@zkpay/core` `toCaip19`!
     expect(
       encodeSuiCoinCaip19(
         'sui:mainnet',
@@ -1066,77 +986,6 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
         '0x0000000000000000000000000000000000000000000000000000000000000abc::pool::LP<0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI,0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC>',
       )}`,
     );
-
-    // 4. Solana `getTransaction -> null` lag guard: NEVER advances `newestFinalizedSignature` past an unindexed tx!
-    let sig2Available = false;
-    const lagPool = new RpcProviderPool({
-      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-      jitterMs: 0,
-      providers: [
-        {
-          name: 'laggy-sol',
-          url: 'https://laggy-sol.example.com',
-          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-        },
-      ],
-      fetchFn: (_input, init) => {
-        const req = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-          method: string;
-          params: unknown[];
-        };
-        if (req.method === 'getSignaturesForAddress') {
-          // Newest-first order from Solana RPC: [sig2, sig1] -> chronological [sig1, sig2]
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: 1,
-                result: [
-                  { signature: 'sig2', slot: 101, err: null },
-                  { signature: 'sig1', slot: 100, err: null },
-                ],
-              }),
-              { status: 200 },
-            ),
-          );
-        }
-        if (req.method === 'getTransaction') {
-          const sig = String(req.params[0]);
-          if (sig === 'sig2' && !sig2Available) {
-            return Promise.resolve(
-              new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }),
-            );
-          }
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: 1,
-                result: {
-                  slot: sig === 'sig1' ? 100 : 101,
-                  transaction: { message: { accountKeys: ['11111111111111111111111111111111'] } },
-                  meta: { err: null, preBalances: [0], postBalances: [0], logMessages: [] },
-                },
-              }),
-              { status: 200 },
-            ),
-          );
-        }
-        return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }));
-      },
-    });
-    const lagSol = new SolanaMonitorAdapter({
-      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-      pool: lagPool,
-      registry: registry.client,
-    });
-    const batch1 = await lagSol.poll('11111111111111111111111111111111', undefined, suiWatch);
-    // MUST stop at `sig1` and NOT skip `sig2` while `getTransaction('sig2')` is null!
-    expect(batch1.newestFinalizedSignature).toBe('sig1');
-
-    sig2Available = true;
-    const batch2 = await lagSol.poll('11111111111111111111111111111111', 'sig1', suiWatch);
-    expect(batch2.newestFinalizedSignature).toBe('sig2');
   });
 
   it('Solana O(1) block_follower scans getBlocks/getBlock(accounts) with owner-based unknown SPL detection, cryptographic skipped-slot fast path, and WatchSet negative LRU caching', async () => {
@@ -1169,9 +1018,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
               deposit: solDeposit,
               depositBytes: Buffer.alloc(32, 0x99),
               asset: `${solNet}/slip44:501`,
-              accounts: [],
-              tier: 'hot' as const,
-              registeredAt: new Date(),
+              createdAt: new Date(),
             }
           : undefined,
       resolve: (a: string) =>
@@ -1184,16 +1031,12 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                 deposit: solDeposit,
                 depositBytes: Buffer.alloc(32, 0x99),
                 asset: `${solNet}/slip44:501`,
-                accounts: [],
-                tier: 'hot' as const,
-                registeredAt: new Date(),
+                createdAt: new Date(),
               }
             : undefined,
         ),
       isEmpty: () => false,
       all: () => [],
-      hot: () => [],
-      byTier: () => [],
     };
 
     const calledMethods: string[] = [];
@@ -1328,6 +1171,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       quoteExpiry: null,
       depositBytes: Buffer.alloc(32, 0x99),
       depositAddress: solDeposit,
+      watchAddress: solDeposit,
       ref: paymentRef(solDigest).replace(/-/g, ''),
       kind: 'single',
       livemode: true,
@@ -1338,6 +1182,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     const solWorker = new BlockFollowerWorker({
       adapter: solAdapter,
       dataSource,
+      redis,
       watch: solWatch,
       registry: registry.client,
       holderId: 'sol-sparse-test',
