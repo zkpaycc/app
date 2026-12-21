@@ -1,4 +1,5 @@
 import { applyTransition, unwrapReturningRows } from '@app/db';
+import { canonicalWatchAddressForFamily, getFamilySpec } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import { Client as PgClient } from 'pg';
 import type { DataSource, EntityManager } from 'typeorm';
@@ -208,10 +209,7 @@ export class WatchSetManager implements WatchSet {
   }
 
   private normalizeLookupKey(address: string): string {
-    if (this.family === 'eip155' || this.family === 'sui') {
-      return address.toLowerCase();
-    }
-    return address;
+    return canonicalWatchAddressForFamily(this.family, address);
   }
 
   private cacheWatchedDeposit(watched: WatchedDeposit): void {
@@ -461,7 +459,7 @@ export class WatchSetManager implements WatchSet {
       return undefined;
     }
 
-    const useLower = this.family === 'eip155' || this.family === 'sui';
+    const useLower = getFamilySpec(this.family)?.addressCaseInsensitive === true;
     const params: unknown[] = [this.family, key];
     const sql = `
       SELECT

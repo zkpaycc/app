@@ -1,4 +1,7 @@
-import { formatEip55Address, parseEip55Address } from '@zkpay/family-evm';
+import {
+  canonicalTxHashForNetwork,
+  formatDisplayIdentifierForNetwork,
+} from '../families/index.js';
 
 export interface PayerTransferProjection {
   readonly network: string;
@@ -104,20 +107,9 @@ export function naturalCompareSource(a: string, b: string): number {
   return partsA.length - partsB.length;
 }
 
-/** Normalizes any `eip155:<chain>:0x...` CAIP-10 or bare `0x...` EVM address to EIP-55 mixed case. */
-export function normalizeEvmDisplayString(value: string): string {
-  const caip10 = /^(eip155:[0-9]+:)(0x[0-9a-fA-F]{40})$/.exec(value);
-  if (caip10?.[1] !== undefined && caip10[2] !== undefined) {
-    return `${caip10[1]}${formatEip55Address(parseEip55Address(caip10[2]))}`;
-  }
-  const caip19 = /^(eip155:[0-9]+\/erc20:)(0x[0-9a-fA-F]{40})$/.exec(value);
-  if (caip19?.[1] !== undefined && caip19[2] !== undefined) {
-    return `${caip19[1]}${formatEip55Address(parseEip55Address(caip19[2]))}`;
-  }
-  if (/^0x[0-9a-fA-F]{40}$/.test(value)) {
-    return formatEip55Address(parseEip55Address(value));
-  }
-  return value;
+/** Formats any CAIP-10 / CAIP-19 / bare address identifier using the network's family display rules. */
+export function formatProjectionIdentifier(network: string, value: string): string {
+  return formatDisplayIdentifierForNetwork(network, value);
 }
 
 /**
@@ -231,11 +223,14 @@ export function serializePayerProjection(
       .filter((t) => t.role === 'payment')
       .map((t) => ({
         network: t.network,
-        tx_hash: t.network.startsWith('eip155:') ? t.txHash.toLowerCase() : t.txHash,
+        tx_hash: canonicalTxHashForNetwork(t.network, t.txHash),
         source: t.source,
-        asset: normalizeEvmDisplayString(t.asset),
+        asset: formatDisplayIdentifierForNetwork(t.network, t.asset),
         amount: t.amount.toString(10),
-        from: t.fromAddress !== null ? normalizeEvmDisplayString(t.fromAddress) : null,
+        from:
+          t.fromAddress !== null
+            ? formatDisplayIdentifierForNetwork(t.network, t.fromAddress)
+            : null,
         status: t.status,
         confirmations: t.confirmations,
         confirmations_required: t.confirmationsRequired,
@@ -248,13 +243,14 @@ export function serializePayerProjection(
   const sortedSettlements = sortSettlementsForProjection(
     settlements.map((s) => ({
       network: s.network,
-      tx_hash: s.network.startsWith('eip155:') ? s.txHash.toLowerCase() : s.txHash,
+      tx_hash: canonicalTxHashForNetwork(s.network, s.txHash),
       source: s.source,
-      asset: normalizeEvmDisplayString(s.asset),
+      asset: formatDisplayIdentifierForNetwork(s.network, s.asset),
       merchant_amount: s.merchantAmount.toString(10),
       fee_amount: s.feeAmount.toString(10),
       kind: s.kind,
-      swept_by: s.sweptBy !== null ? normalizeEvmDisplayString(s.sweptBy) : null,
+      swept_by:
+        s.sweptBy !== null ? formatDisplayIdentifierForNetwork(s.network, s.sweptBy) : null,
       block_time: formatUtcSeconds(s.blockTime),
     })),
   );
@@ -272,10 +268,10 @@ export function serializePayerProjection(
     ref: formatPaymentRefWithHyphen(payment.ref),
     scheme: payment.scheme,
     network: payment.network,
-    anchor: normalizeEvmDisplayString(payment.anchorCaip10),
-    destination: normalizeEvmDisplayString(payment.destinationCaip10),
-    deposit_address: normalizeEvmDisplayString(payment.depositAddress),
-    asset: normalizeEvmDisplayString(payment.asset),
+    anchor: formatDisplayIdentifierForNetwork(payment.network, payment.anchorCaip10),
+    destination: formatDisplayIdentifierForNetwork(payment.network, payment.destinationCaip10),
+    deposit_address: formatDisplayIdentifierForNetwork(payment.network, payment.depositAddress),
+    asset: formatDisplayIdentifierForNetwork(payment.network, payment.asset),
     amount: payment.amount !== null ? payment.amount.toString(10) : null,
     quote_expiry: payment.quoteExpiry !== null ? formatUtcSeconds(payment.quoteExpiry) : null,
     kind: payment.kind,

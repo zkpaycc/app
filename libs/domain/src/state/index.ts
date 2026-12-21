@@ -1,4 +1,5 @@
 import { INTERNAL_STATE_CHANGED_EVENT } from '../events/index.js';
+import { canonicalTxHashForNetwork } from '../families/index.js';
 
 export interface PaymentIdentity {
   readonly digestHex: string;
@@ -70,7 +71,7 @@ export interface StateOutput {
 }
 
 export function formatFactKey(network: string, txHash: string, source: string): string {
-  const normHash = network.startsWith('eip155:') ? txHash.toLowerCase() : txHash;
+  const normHash = canonicalTxHashForNetwork(network, txHash);
   return `${network}:${normHash}:${source}`;
 }
 

@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { createAdapterSet, type AdapterSet } from '@zkpay/core';
-import { eip155Adapter } from '@zkpay/family-evm';
-import { solanaAdapter } from '@zkpay/family-solana';
-import { suiAdapter } from '@zkpay/family-sui';
+import { getFamilySdkAdapters } from '@app/domain';
+import { createAdapterSet, type AdapterSet, type AnyFamilyAdapter } from '@zkpay/core';
 import {
   SNAPSHOT_SHA256,
   createRegistryClient,
@@ -16,6 +14,8 @@ export interface RegistryProviderOptions {
   readonly overridePath?: string;
   readonly nodeEnv?: string;
   readonly enabledNetworks?: readonly string[];
+  /** Optional explicit or extended `@zkpay/core` adapters (defaults to all registered `BackendFamilySpec` adapters). */
+  readonly adapters?: readonly AnyFamilyAdapter[];
 }
 
 export class RegistryProvider {
@@ -54,7 +54,7 @@ export class RegistryProvider {
 
     const parsed = JSON.parse(this.rawBytes.toString('utf8')) as Snapshot;
     this.client = createRegistryClient(parsed);
-    this.adapterSet = createAdapterSet([eip155Adapter, solanaAdapter, suiAdapter]);
+    this.adapterSet = createAdapterSet(options.adapters ?? getFamilySdkAdapters());
 
     const enabled = new Set<string>();
     for (const caip2 of options.enabledNetworks ?? []) {

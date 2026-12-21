@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import { getChainFamily } from '@app/chain';
 import {
   ActionSignatureEntity,
   ApiKeyEntity,
@@ -9,11 +10,10 @@ import {
 import {
   API_ERROR_CODES,
   ApiDomainError,
+  BACKEND_FAMILIES,
   canonicalAccountAddress,
   formatUtcSeconds,
 } from '@app/domain';
-import type { Eip155Reader } from '@zkpay/core';
-import { NETWORKS } from '@zkpay/registry';
 import jwt from 'jsonwebtoken';
 import { generateSiweNonce } from 'viem/siwe';
 import type { ApiKeyScope, RequestAuth, Role, ZkpayRequest } from '../common/http.types.js';
@@ -23,22 +23,17 @@ import {
   asText,
   assertNoControlChars,
   buildActionSigningText,
-  buildSuiSignInText,
   hashCanonicalActionParams,
-  verifyEip155SignIn,
   verifyFamilyTextSignature,
-  verifySolanaSignIn,
-  verifySuiSignIn,
   type SolanaSignInInput,
   type StoredSignInNonce,
-  type VerifiedSignInResult,
 } from './verifiers.js';
 
 const API_KEY_RE = /^zk_(live|test)_([0-9A-Za-z]{8})_([0-9A-Za-z]{32})$/;
 const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const NONCE_TTL_SECONDS = 300;
 const ACTION_NONCE_TTL_SECONDS = 300;
-const EIP7702_DESIGNATOR_PREFIX = Uint8Array.from([0xef, 0x01, 0x00]);
+const DEFAULT_AUTH_FAMILY = BACKEND_FAMILIES[0];
 
 interface SessionJwtPayload {
   sub?: unknown;
@@ -150,33 +145,6 @@ export class AuthService {
     return parsed.origin;
   }
 
-  private getAllowedEip155Chains(): {
-    readonly chainIds: ReadonlySet<number>;
-    readonly rpcUrlByChainId: ReadonlyMap<number, string>;
-  } {
-    const chainIds = new Set<number>();
-    const rpcUrlByChainId = new Map<number, string>();
-    const networks =
-      this.runtime.config.enabledNetworks.length > 0
-        ? this.runtime.config.enabledNetworks
-        : this.runtime.registry.client
-            .listNetworks({ family: 'eip155' })
-            .map((n) => n.caip2);
-
-    for (const caip2 of networks) {
-      if (!caip2.startsWith('eip155:')) continue;
-      const cid = Number.parseInt(caip2.slice('eip155:'.length), 10);
-      if (!Number.isInteger(cid) || cid <= 0) continue;
-      chainIds.add(cid);
-      const pool = this.runtime.getPool(caip2);
-      const firstUrl = pool?.providers[0]?.url;
-      if (firstUrl !== undefined) {
-        rpcUrlByChainId.set(cid, firstUrl);
-      }
-    }
-    return { chainIds, rpcUrlByChainId };
-  }
-
   async issueNonce(params: {
     readonly family: string;
     readonly originHeader?: string;
@@ -189,8 +157,9 @@ export class AuthService {
     readonly input?: SolanaSignInInput;
     readonly text?: string;
   }> {
-    const family = params.family || 'eip155';
-    if (family !== 'eip155' && family !== 'solana' && family !== 'sui') {
+    const family = params.family || DEFAULT_AUTH_FAMILY;
+    const chainFamily = getChainFamily(family);
+    if (chainFamily === undefined) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.unsupportedFamily,
@@ -214,61 +183,23 @@ export class AuthService {
     const domain = new URL(origin).host;
     const issuedAtIso = formatUtcSeconds(now);
 
-    let storedBase: Omit<StoredSignInNonce, 't'> & { readonly t: number };
-    let extraResp: { readonly input?: SolanaSignInInput; readonly text?: string } = {};
-
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const nonce = generateSiweNonce();
-      if (family === 'eip155') {
-        storedBase = { family, origin, t: now.getTime() };
-      } else if (family === 'solana') {
-        if (params.address === undefined || params.address.trim().length === 0) {
-          throw new ApiDomainError(
-            400,
-            API_ERROR_CODES.invalidRequest,
-            'Query parameter "address" is required for solana sign-in.',
-            { param: 'address' },
-          );
-        }
-        const canonicalAddr = canonicalAccountAddress('solana', params.address);
-        const input: SolanaSignInInput = {
-          domain,
-          address: canonicalAddr,
-          statement: 'Sign in to zkpay.',
-          uri: origin,
-          version: '1',
-          chainId: this.runtime.config.NODE_ENV === 'production' ? 'mainnet' : 'devnet',
-          nonce,
-          issuedAt: issuedAtIso,
-        };
-        storedBase = { family, origin, t: now.getTime(), address: canonicalAddr, input };
-        extraResp = { input };
-      } else {
-        if (params.address === undefined || params.address.trim().length === 0) {
-          throw new ApiDomainError(
-            400,
-            API_ERROR_CODES.invalidRequest,
-            'Query parameter "address" is required for sui sign-in.',
-            { param: 'address' },
-          );
-        }
-        const canonicalAddr = canonicalAccountAddress('sui', params.address);
-        const text = buildSuiSignInText({
-          domain,
-          address: canonicalAddr,
-          uri: origin,
-          chainId: this.runtime.config.NODE_ENV === 'production' ? 'mainnet' : 'testnet',
-          nonce,
-          issuedAt: issuedAtIso,
-        });
-        storedBase = { family, origin, t: now.getTime(), address: canonicalAddr, text };
-        extraResp = { text };
-      }
+      const challenge = chainFamily.auth.issueSignInChallenge({
+        nonce,
+        origin,
+        domain,
+        issuedAtIso,
+        nowMs: now.getTime(),
+        ...(params.address !== undefined ? { address: params.address } : {}),
+        nodeEnv: this.runtime.config.NODE_ENV,
+        registry: this.runtime.registry.client,
+      });
 
       try {
         const res = await this.runtime.redis.set(
           `siwe:nonce:${nonce}`,
-          JSON.stringify(storedBase),
+          JSON.stringify(challenge.stored),
           'EX',
           NONCE_TTL_SECONDS,
           'NX',
@@ -277,7 +208,7 @@ export class AuthService {
           return {
             nonce,
             expires_at: formatUtcSeconds(expiresAt),
-            ...extraResp,
+            ...(challenge.responseExtra ?? {}),
           };
         }
       } catch {
@@ -304,8 +235,9 @@ export class AuthService {
       readonly role: Role;
     } | null;
   }> {
-    const family = typeof body['family'] === 'string' ? body['family'] : 'eip155';
-    if (family !== 'eip155' && family !== 'solana' && family !== 'sui') {
+    const family = typeof body['family'] === 'string' ? body['family'] : DEFAULT_AUTH_FAMILY;
+    const chainFamily = getChainFamily(family);
+    if (chainFamily === undefined) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.unsupportedFamily,
@@ -314,42 +246,7 @@ export class AuthService {
       );
     }
 
-    let nonce: string;
-    if (family === 'eip155') {
-      if (typeof body['message'] !== 'string' || typeof body['signature'] !== 'string') {
-        throw new ApiDomainError(
-          401,
-          API_ERROR_CODES.siweInvalid,
-          'Sign-in failed. Request a new sign-in message.',
-        );
-      }
-      if (body['message'].length > 2_048) {
-        throw new ApiDomainError(
-          401,
-          API_ERROR_CODES.siweInvalid,
-          'Sign-in failed. Request a new sign-in message.',
-        );
-      }
-      // Extract nonce via quick regex/parse before atomic GETDEL
-      const match = /\bNonce:\s*([A-Za-z0-9]+)/.exec(body['message']);
-      if (match?.[1] === undefined) {
-        throw new ApiDomainError(
-          401,
-          API_ERROR_CODES.siweInvalid,
-          'Sign-in failed. Request a new sign-in message.',
-        );
-      }
-      nonce = match[1];
-    } else {
-      if (typeof body['nonce'] !== 'string' || body['nonce'].length === 0) {
-        throw new ApiDomainError(
-          401,
-          API_ERROR_CODES.siweInvalid,
-          'Sign-in failed. Request a new sign-in message.',
-        );
-      }
-      nonce = body['nonce'];
-    }
+    const nonce = chainFamily.auth.extractSignInNonce(body);
 
     // Atomic single-use burn BEFORE signature verification (`AUTH-01`, `D-59`)
     let rawStored: string | null;
@@ -381,51 +278,15 @@ export class AuthService {
       );
     }
 
-    let verified: VerifiedSignInResult;
-    if (family === 'eip155') {
-      const { chainIds, rpcUrlByChainId } = this.getAllowedEip155Chains();
-      verified = await verifyEip155SignIn({
-        stored,
-        nonce,
-        message: body['message'] as string,
-        signature: body['signature'] as string,
-        allowedChainIds: chainIds,
-        rpcUrlByChainId,
-      });
-    } else if (family === 'solana') {
-      if (typeof body['signed_message'] !== 'string' || typeof body['signature'] !== 'string') {
-        throw new ApiDomainError(
-          401,
-          API_ERROR_CODES.siweInvalid,
-          'Sign-in failed. Request a new sign-in message.',
-        );
-      }
-      verified = verifySolanaSignIn({
-        stored,
-        signedMessageBase64: body['signed_message'],
-        signatureBase64: body['signature'],
-        solanaCaip2:
-          this.runtime.config.NODE_ENV === 'production'
-            ? NETWORKS.SOLANA_MAINNET
-            : NETWORKS.SOLANA_DEVNET,
-      });
-    } else {
-      if (typeof body['signature'] !== 'string') {
-        throw new ApiDomainError(
-          401,
-          API_ERROR_CODES.siweInvalid,
-          'Sign-in failed. Request a new sign-in message.',
-        );
-      }
-      verified = await verifySuiSignIn({
-        stored,
-        signatureBase64: body['signature'],
-        suiCaip2:
-          this.runtime.config.NODE_ENV === 'production'
-            ? NETWORKS.SUI_MAINNET
-            : NETWORKS.SUI_TESTNET,
-      });
-    }
+    const verified = await chainFamily.auth.verifySignIn({
+      stored,
+      nonce,
+      body,
+      nodeEnv: this.runtime.config.NODE_ENV,
+      enabledNetworks: this.runtime.config.enabledNetworks,
+      registry: this.runtime.registry.client,
+      getRpcUrl: (caip2) => this.runtime.getPool(caip2)?.providers[0]?.url,
+    });
 
     const nowSec = Math.floor(Date.now() / 1000);
     let ttl = this.runtime.config.JWT_TTL_SECONDS;
@@ -511,9 +372,17 @@ export class AuthService {
 
     if (walletRow.verifiedChain === null) {
       if (walletKind === 'contract') {
-        // D-173: EOA that later delegated via EIP-7702 matches ONLY if bytecode begins with 0xef0100
-        const is7702 = await this.isEip7702Delegated(chain, storedAddress);
-        if (!is7702) return null;
+        // D-173: Allow family-specific EOA delegation fallback (e.g. EIP-7702 0xef0100)
+        const driver = getChainFamily(family);
+        const allowed =
+          driver?.auth.canContractWalletMatchEoa !== undefined
+            ? await driver.auth.canContractWalletMatchEoa({
+                chain,
+                address: storedAddress,
+                reader: this.runtime.getReader(chain),
+              })
+            : false;
+        if (!allowed) return null;
       }
     } else if (walletKind !== 'contract' || walletRow.verifiedChain !== chain) {
       return null;
@@ -525,22 +394,6 @@ export class AuthService {
     if (merchant === null || merchant.status !== 'active') return null;
 
     return { wallet: walletRow, merchant };
-  }
-
-  private async isEip7702Delegated(chain: string, address: string): Promise<boolean> {
-    const reader = this.runtime.getReader(chain) as Eip155Reader | undefined;
-    if (reader === undefined) return false;
-    try {
-      const code = await reader.getCode(address);
-      return (
-        code.length >= 3 &&
-        code[0] === EIP7702_DESIGNATOR_PREFIX[0] &&
-        code[1] === EIP7702_DESIGNATOR_PREFIX[1] &&
-        code[2] === EIP7702_DESIGNATOR_PREFIX[2]
-      );
-    } catch {
-      return false;
-    }
   }
 
   /**

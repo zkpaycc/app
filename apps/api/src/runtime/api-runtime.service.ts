@@ -2,9 +2,7 @@ import type { ServerResponse } from 'node:http';
 import {
   RegistryProvider,
   RpcProviderPool,
-  createPoolEip155Reader,
-  createPoolSolanaReader,
-  createPoolSuiReader,
+  createPoolReaderForFamily,
   parseRpcConfigFile,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
@@ -93,12 +91,11 @@ export class ApiRuntimeService {
         const pool = new RpcProviderPool({ network: caip2, providers });
         this.pools.set(caip2, pool);
         const net = this.registry.client.getNetwork(caip2);
-        if (net?.family === 'eip155') {
-          this.readers.set(caip2, createPoolEip155Reader(pool));
-        } else if (net?.family === 'solana') {
-          this.readers.set(caip2, createPoolSolanaReader(pool));
-        } else if (net?.family === 'sui') {
-          this.readers.set(caip2, createPoolSuiReader(pool));
+        if (net !== undefined) {
+          const reader = createPoolReaderForFamily(net.family, pool);
+          if (reader !== undefined) {
+            this.readers.set(caip2, reader);
+          }
         }
       }
     }

@@ -11,6 +11,12 @@ import {
 import type { RegistryClient } from '@zkpay/registry';
 import { Client as PgClient } from 'pg';
 import type { DataSource } from 'typeorm';
+import type { SweepCandidate } from '../selector.js';
+import type {
+  BroadcastTrackOutcome,
+  FamilySweepExecutor,
+  SweepExecutionOutcome,
+} from './contract.js';
 
 export interface PrefundBudgetConfig {
   readonly network: string;
@@ -280,4 +286,76 @@ export function isSuiFundsMovedAbort(errorMessage: string): boolean {
     errorMessage.includes('MoveAbort') &&
     (errorMessage.includes('funds_accumulator') || errorMessage.includes(', 5)'))
   );
+}
+
+/**
+ * Solana `FamilySweepExecutor`: runs the `SolanaPrefundExecutor` lifecycle alongside the
+ * per-network sweeper worker and coordinates Solana sweep execution passes.
+ */
+export class SolanaSweepExecutor implements FamilySweepExecutor {
+  readonly family = 'solana';
+  readonly network: string;
+  private readonly prefund: SolanaPrefundExecutor;
+  private readonly databaseUrl: string | undefined;
+
+  constructor(options: {
+    readonly network: string;
+    readonly dataSource: DataSource;
+    readonly pool: RpcProviderPool;
+    readonly registry: RegistryClient;
+    readonly signingService: SigningService;
+    readonly databaseUrl?: string;
+    readonly budget?: PrefundBudgetConfig;
+  }) {
+    this.network = options.network;
+    this.databaseUrl = options.databaseUrl;
+    this.prefund = new SolanaPrefundExecutor({
+      dataSource: options.dataSource,
+      pool: options.pool,
+      registry: options.registry,
+      signingService: options.signingService,
+      budget: options.budget ?? {
+        network: options.network,
+        globalDailyCapLamports: 1_000_000_000n,
+        perMerchantDailyCapLamports: 100_000_000n,
+      },
+    });
+  }
+
+  async start(): Promise<void> {
+    await this.prefund.start(this.databaseUrl);
+  }
+
+  async stop(): Promise<void> {
+    await this.prefund.stop();
+  }
+
+  trackBroadcastTransactions(): Promise<BroadcastTrackOutcome> {
+    return Promise.resolve({ included: 0, bumped: 0 });
+  }
+
+  async executeCandidates(_candidates: readonly SweepCandidate[]): Promise<SweepExecutionOutcome> {
+    await this.prefund.processQueuedOnce();
+    return { sweptCount: 0 };
+  }
+}
+
+/**
+ * Sui `FamilySweepExecutor`: coordinates Sui sweep passes for a single network.
+ */
+export class SuiSweepExecutor implements FamilySweepExecutor {
+  readonly family = 'sui';
+  readonly network: string;
+
+  constructor(options: { readonly network: string }) {
+    this.network = options.network;
+  }
+
+  trackBroadcastTransactions(): Promise<BroadcastTrackOutcome> {
+    return Promise.resolve({ included: 0, bumped: 0 });
+  }
+
+  executeCandidates(_candidates: readonly SweepCandidate[]): Promise<SweepExecutionOutcome> {
+    return Promise.resolve({ sweptCount: 0 });
+  }
 }

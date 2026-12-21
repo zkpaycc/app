@@ -172,6 +172,8 @@ export interface FamilyAdapter {
     watch: WatchSet,
     onTransfer: (t: CandidateTransfer) => Promise<void>,
   ): Promise<() => Promise<void>>;
+  /** Optional teardown hook for closing persistent transports (HTTP/2 gRPC sessions, WebSockets). */
+  close?(): Promise<void> | void;
 }
 
 // ---------------------------------------------------------------------------

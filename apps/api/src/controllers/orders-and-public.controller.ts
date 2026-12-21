@@ -12,6 +12,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { getChainFamilyByTxRequestChannel } from '@app/chain';
 import {
   OrderEntity,
   OrderPaymentEntity,
@@ -29,7 +30,6 @@ import {
   validateDestination,
 } from '@app/domain';
 import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
-import { formatSolanaAddress } from '@zkpay/family-solana';
 import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
@@ -638,10 +638,11 @@ export class OrdersAndPublicController {
     if (!DIGEST_HEX_RE.test(clean)) {
       throw new ApiDomainError(400, API_ERROR_CODES.invalidKey, 'Invalid 64-hex digest.');
     }
+    const txDriver = getChainFamilyByTxRequestChannel('solana');
     const payment = await this.runtime.dataSource
       .getRepository(PaymentEntity)
       .findOneBy({ digest: Buffer.from(clean, 'hex') });
-    if (payment === null || payment.family !== 'solana') {
+    if (payment === null || txDriver === undefined || payment.family !== txDriver.family) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Solana payment not found.');
     }
     return {
@@ -668,10 +669,16 @@ export class OrdersAndPublicController {
         param: 'account',
       });
     }
+    const txDriver = getChainFamilyByTxRequestChannel('solana');
     const payment = await this.runtime.dataSource
       .getRepository(PaymentEntity)
       .findOneBy({ digest: Buffer.from(clean, 'hex') });
-    if (payment === null || payment.family !== 'solana') {
+    if (
+      payment === null ||
+      txDriver === undefined ||
+      payment.family !== txDriver.family ||
+      txDriver.buildTransactionRequest === undefined
+    ) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Solana payment not found.');
     }
 
@@ -685,34 +692,14 @@ export class OrdersAndPublicController {
       );
     }
 
-    const { value: bhRes } = await pool.jsonRpc<{ value?: { blockhash?: string } }>(
-      'getLatestBlockhash',
-      [{ commitment: 'confirmed' }],
-      { methodClass: 'head' },
-    );
-    const blockhash = bhRes.value?.blockhash;
-    if (blockhash === undefined) {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        'Unable to obtain recent Solana blockhash.',
-        { retryAfterSeconds: 5 },
-      );
-    }
-
-    return {
-      transaction: Buffer.from(
-        JSON.stringify({
-          payer: account,
-          deposit: payment.depositAddress,
-          asset: payment.asset,
-          amount: payment.amount,
-          reference: formatSolanaAddress(payment.digest),
-          recentBlockhash: blockhash,
-        }),
-        'utf8',
-      ).toString('base64'),
-      message: `Pay to zkpay deposit ${payment.depositAddress}`,
-    };
+    return txDriver.buildTransactionRequest({
+      payerAccount: account,
+      network: payment.network,
+      depositAddress: payment.depositAddress,
+      asset: payment.asset,
+      amount: payment.amount,
+      digestBytes: payment.digest,
+      pool,
+    });
   }
 }

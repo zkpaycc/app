@@ -3,7 +3,9 @@ import type { SigningService } from '@app/signing';
 import type { RegistryClient } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
 import type { DualSourcePriceReader } from './economics.js';
-import { EvmSweepExecutor, type EvmSweeperNetworkConfig } from './executors/evm.js';
+import type { FamilySweepExecutor } from './executors/contract.js';
+import type { EvmSweeperNetworkConfig } from './executors/evm.js';
+import { createSweepExecutor } from './families/index.js';
 import {
   acquireOrRenewSweeperLease,
   releaseSweeperLease,
@@ -19,6 +21,8 @@ export interface SweeperWorkerOptions {
   readonly signingService: SigningService;
   readonly holderId: string;
   readonly pollIntervalMs?: number;
+  /** Family-agnostic sweep executor. When omitted, resolved automatically from registry + `SWEEPER_FAMILIES`. */
+  readonly executor?: FamilySweepExecutor;
   readonly evmConfig?: EvmSweeperNetworkConfig;
   readonly priceReader?: DualSourcePriceReader;
 }
@@ -26,7 +30,7 @@ export interface SweeperWorkerOptions {
 /**
  * Per-network single-writer sweeper worker (`SWP-01`, `SWP-03`, `SWP-04`, `D-167`):
  * acquires `sweeper_leases`, selects eligible confirmed unsettled pairs, runs receipt tracking +
- * fee bumping, and executes batches via the family executor.
+ * fee bumping, and delegates execution to any family implementing `FamilySweepExecutor`.
  */
 export class SweeperNetworkWorker {
   readonly network: string;
@@ -34,7 +38,7 @@ export class SweeperNetworkWorker {
   private readonly registry: RegistryClient;
   private readonly holderId: string;
   private readonly pollIntervalMs: number;
-  private readonly evmExecutor: EvmSweepExecutor | undefined;
+  private readonly executor: FamilySweepExecutor | undefined;
 
   private lease: SweeperLease | null = null;
   private stopped = false;
@@ -49,20 +53,32 @@ export class SweeperNetworkWorker {
     this.holderId = options.holderId;
     this.pollIntervalMs = options.pollIntervalMs ?? 5_000;
 
-    if (options.evmConfig !== undefined) {
-      this.evmExecutor = new EvmSweepExecutor({
-        dataSource: options.dataSource,
-        pool: options.pool,
-        registry: options.registry,
-        signingService: options.signingService,
-        config: options.evmConfig,
-        ...(options.priceReader !== undefined ? { priceReader: options.priceReader } : {}),
-      });
+    if (options.executor !== undefined) {
+      this.executor = options.executor;
+    } else {
+      const net = options.registry.getNetwork(options.network);
+      if (net !== undefined) {
+        this.executor = createSweepExecutor(net.family, {
+          network: options.network,
+          dataSource: options.dataSource,
+          pool: options.pool,
+          providers: options.pool.providers,
+          registry: options.registry,
+          signingService: options.signingService,
+          margin: options.evmConfig?.margin ?? 1.5,
+          ...(options.priceReader !== undefined ? { priceReader: options.priceReader } : {}),
+          ...(options.evmConfig !== undefined
+            ? { evmNetworkConfigs: { [options.network]: options.evmConfig } }
+            : {}),
+        });
+      }
     }
   }
 
   async start(): Promise<void> {
     this.stopped = false;
+    await this.executor?.start?.();
+
     this.leaseTimer = setInterval(() => {
       void acquireOrRenewSweeperLease(this.ds, this.network, this.holderId).then((l) => {
         this.lease = l;
@@ -94,10 +110,10 @@ export class SweeperNetworkWorker {
         return { swept: 0, included: 0, bumped: 0 };
       }
 
-      if (this.evmExecutor !== undefined) {
-        const tracked = await this.evmExecutor.trackBroadcastTransactions();
+      if (this.executor !== undefined) {
+        const tracked = await this.executor.trackBroadcastTransactions();
         const candidates = await selectSweepCandidates(this.ds, this.registry, this.network, 50);
-        const executed = await this.evmExecutor.executeCandidates(candidates);
+        const executed = await this.executor.executeCandidates(candidates);
         return {
           swept: executed.sweptCount,
           included: tracked.included,
@@ -121,6 +137,7 @@ export class SweeperNetworkWorker {
       clearInterval(this.leaseTimer);
       this.leaseTimer = undefined;
     }
+    await this.executor?.stop?.();
     if (this.lease !== null) {
       await releaseSweeperLease(this.ds, this.lease);
       this.lease = null;

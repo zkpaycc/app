@@ -1,16 +1,4 @@
 import { readFileSync } from 'node:fs';
-import type {
-  Eip155Reader,
-  SolanaAccountInfo,
-  SolanaReader,
-  SuiBalanceBreakdown,
-  SuiCoinObject,
-  SuiObjectInfo,
-  SuiPackageInfo,
-  SuiReader,
-} from '@zkpay/core';
-import { createSolanaRpcReader } from '@zkpay/family-solana';
-import { createSuiGraphqlReader } from '@zkpay/family-sui';
 import { z } from 'zod';
 
 export type RpcMethodClass = 'head' | 'block' | 'trace';
@@ -125,9 +113,16 @@ const ProviderCapabilitiesSchema = z
   })
   .loose();
 
+const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest', 'ws']);
+export type ProviderTransport = z.infer<typeof ProviderTransportSchema>;
+
 const ProviderEntrySchema = z.object({
   name: z.string().min(1),
   url: z.url(),
+  /** Optional explicit wire transport (`'json-rpc'`, `'grpc'`, `'graphql'`, `'rest'`, `'ws'`). */
+  transport: ProviderTransportSchema.optional(),
+  /** Optional explicit WebSocket URL for families using WS push streams alongside HTTP backfill. */
+  wsUrl: z.url().optional(),
   headers: z.record(z.string(), z.string()).optional(),
   capabilities: ProviderCapabilitiesSchema.default({
     trace: false,
@@ -191,6 +186,8 @@ export interface CallOptions {
   readonly requireTrace?: boolean;
   readonly requireArchive?: boolean;
   readonly requireCapability?: string;
+  /** Restricts provider selection to endpoints speaking this wire transport (or untagged endpoints). */
+  readonly requireTransport?: ProviderTransport;
   /** Number of logical RPC calls charged to the provider's `rateLimitRps` token bucket (default `1`). */
   readonly rateLimitCost?: number;
 }
@@ -407,8 +404,23 @@ export class RpcProviderPool {
     });
   }
 
+  /** Returns configured providers compatible with `transport` (matching explicit transport or untagged). */
+  getProvidersForTransport(transport?: ProviderTransport): readonly ProviderEntry[] {
+    if (transport === undefined) return this.providers;
+    return this.providers.filter(
+      (p) => p.transport === undefined || p.transport === transport,
+    );
+  }
+
   private eligibleProviders(options: CallOptions): ProviderEntry[] {
     return this.providers.filter((p) => {
+      if (
+        options.requireTransport !== undefined &&
+        p.transport !== undefined &&
+        p.transport !== options.requireTransport
+      ) {
+        return false;
+      }
       if (options.requireTrace === true && !p.capabilities.trace) return false;
       if (options.requireArchive === true && !p.capabilities.archive) return false;
       if (options.requireCapability !== undefined) {
@@ -806,193 +818,4 @@ export class RpcProviderPool {
     }
     return out;
   }
-}
-
-function hexToUint8Array(hex: string): Uint8Array {
-  const clean = hex.startsWith('0x') ? hex.slice(2) : hex;
-  return Uint8Array.from(Buffer.from(clean, 'hex'));
-}
-
-function uint8ArrayToHex(bytes: Uint8Array): string {
-  return `0x${Buffer.from(bytes).toString('hex')}`;
-}
-
-/**
- * Builds a `@zkpay/core` `Eip155Reader` backed by a read-only `RpcProviderPool`.
- */
-export function createPoolEip155Reader(pool: RpcProviderPool): Eip155Reader {
-  return {
-    async getCode(address: string): Promise<Uint8Array> {
-      const { value } = await pool.jsonRpc<string>(
-        'eth_getCode',
-        [address, 'latest'],
-        { methodClass: 'block' },
-        (v) => typeof v === 'string' && v.startsWith('0x'),
-      );
-      return hexToUint8Array(value);
-    },
-    async getBalance(address: string): Promise<bigint> {
-      const { value } = await pool.jsonRpc<string>(
-        'eth_getBalance',
-        [address, 'latest'],
-        { methodClass: 'block' },
-        (v) => typeof v === 'string' && v.startsWith('0x'),
-      );
-      return BigInt(value);
-    },
-    async call(params): Promise<Uint8Array> {
-      const callObj: Record<string, string> = {
-        to: params.to,
-        data: uint8ArrayToHex(params.data),
-      };
-      let overrides: Record<string, Record<string, string>> | undefined;
-      if (params.stateOverride !== undefined) {
-        overrides = {};
-        for (const [addr, entry] of Object.entries(params.stateOverride)) {
-          const mapped: Record<string, string> = {};
-          if (entry.balance !== undefined) mapped['balance'] = `0x${entry.balance.toString(16)}`;
-          if (entry.code !== undefined) mapped['code'] = uint8ArrayToHex(entry.code);
-          overrides[addr] = mapped;
-        }
-      }
-      const rpcParams: unknown[] =
-        overrides !== undefined ? [callObj, 'latest', overrides] : [callObj, 'latest'];
-      const { value } = await pool.jsonRpc<string>(
-        'eth_call',
-        rpcParams,
-        { methodClass: 'block' },
-        (v) => typeof v === 'string' && v.startsWith('0x'),
-      );
-      return hexToUint8Array(value);
-    },
-  };
-}
-
-/**
- * Builds a `@zkpay/core` `SolanaReader` backed by a read-only `RpcProviderPool`.
- */
-export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
-  return {
-    async getGenesisHash(): Promise<string> {
-      const { value } = await pool.read(
-        'getGenesisHash',
-        { methodClass: 'head' },
-        async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
-          return reader.getGenesisHash();
-        },
-      );
-      return value;
-    },
-    async getAccountInfo(address: string): Promise<SolanaAccountInfo | null> {
-      const { value } = await pool.read(
-        'getAccountInfo',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
-          return reader.getAccountInfo(address);
-        },
-      );
-      return value;
-    },
-    async getBalance(address: string): Promise<bigint> {
-      const { value } = await pool.read(
-        'getBalance',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
-          return reader.getBalance(address);
-        },
-      );
-      return value;
-    },
-    async getTokenAccountBalance(ata: string): Promise<bigint | null> {
-      const { value } = await pool.read(
-        'getTokenAccountBalance',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
-          return reader.getTokenAccountBalance(ata);
-        },
-      );
-      return value;
-    },
-    async getSignaturesForAddress(
-      address: string,
-      opts?: { readonly limit?: number },
-    ): Promise<readonly string[]> {
-      const { value } = await pool.read(
-        'getSignaturesForAddress',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
-          return reader.getSignaturesForAddress(address, opts);
-        },
-      );
-      return value;
-    },
-  };
-}
-
-/**
- * Builds a `@zkpay/core` `SuiReader` backed by a read-only `RpcProviderPool` (GraphQL endpoint).
- */
-export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
-  return {
-    async chainIdentifier(): Promise<string> {
-      const { value } = await pool.read(
-        'sui_chainIdentifier',
-        { methodClass: 'head' },
-        async (provider) => {
-          const reader = createSuiGraphqlReader([provider.url]);
-          return reader.chainIdentifier();
-        },
-      );
-      return value;
-    },
-    async getPackage(packageId: string): Promise<SuiPackageInfo | null> {
-      const { value } = await pool.read(
-        'sui_getPackage',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSuiGraphqlReader([provider.url]);
-          return reader.getPackage(packageId);
-        },
-      );
-      return value;
-    },
-    async getObject(objectId: string): Promise<SuiObjectInfo | null> {
-      const { value } = await pool.read(
-        'sui_getObject',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSuiGraphqlReader([provider.url]);
-          return reader.getObject(objectId);
-        },
-      );
-      return value;
-    },
-    async getBalance(owner: string, coinType: string): Promise<SuiBalanceBreakdown> {
-      const { value } = await pool.read(
-        'sui_getBalance',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSuiGraphqlReader([provider.url]);
-          return reader.getBalance(owner, coinType);
-        },
-      );
-      return value;
-    },
-    async listCoins(owner: string, coinType: string): Promise<readonly SuiCoinObject[]> {
-      const { value } = await pool.read(
-        'sui_listCoins',
-        { methodClass: 'block' },
-        async (provider) => {
-          const reader = createSuiGraphqlReader([provider.url]);
-          return reader.listCoins(owner, coinType);
-        },
-      );
-      return value;
-    },
-  };
 }

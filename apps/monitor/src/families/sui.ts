@@ -281,4 +281,8 @@ export class SuiMonitorAdapter implements FamilyAdapter {
     const [scanned] = await this.fetchWindow(header.number, header.number, watch);
     return scanned !== null && scanned !== undefined ? [...scanned.sweepFacts] : [];
   }
+
+  close(): void {
+    this.grpcClient.close?.();
+  }
 }

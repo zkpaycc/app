@@ -122,6 +122,9 @@ function readSplAccountAmountFromBase64(base64Data: string): bigint | null {
 }
 
 function deriveWsUrl(provider: ProviderEntry): string | null {
+  if (typeof provider.wsUrl === 'string' && /^wss?:\/\//i.test(provider.wsUrl)) {
+    return provider.wsUrl;
+  }
   const explicit = (provider.capabilities as Record<string, unknown>)['wsUrl'];
   if (typeof explicit === 'string' && /^wss?:\/\//i.test(explicit)) {
     return explicit;

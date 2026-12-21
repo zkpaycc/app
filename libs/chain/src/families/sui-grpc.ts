@@ -1,7 +1,7 @@
 import http2, { type ClientHttp2Session } from 'node:http2';
 import { gunzipSync } from 'node:zlib';
 import { GrpcTypes } from '@mysten/sui/grpc';
-import type { ProviderEntry, RpcProviderPool } from './provider-pool.js';
+import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
 
 /**
  * Minimal Sui gRPC v2 `readMask` requesting ONLY the exact fields required by zkpay's monitor:
@@ -520,7 +520,7 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
     );
     const { value } = await this.pool.read<bigint>(
       'sui.grpc.getServiceInfo',
-      { methodClass: 'head' },
+      { methodClass: 'head', requireTransport: 'grpc' },
       async (provider, signal) => {
         const resBytes = await this.unaryCall(provider, PATH_GET_SERVICE_INFO, reqBytes, signal);
         const resp = GrpcTypes.GetServiceInfoResponse.fromBinary(resBytes);
@@ -546,7 +546,7 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
     ): Promise<SuiNormalizedCheckpoint | null> => {
       const { value } = await this.pool.read<SuiNormalizedCheckpoint | null>(
         'sui.grpc.getCheckpoint',
-        { methodClass: 'block', requireArchive },
+        { methodClass: 'block', requireArchive, requireTransport: 'grpc' },
         async (provider, signal) => {
           const resBytes = await this.unaryCall(provider, PATH_GET_CHECKPOINT, reqBytes, signal);
           const resp = GrpcTypes.GetCheckpointResponse.fromBinary(resBytes);
@@ -571,7 +571,8 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
     signal: AbortSignal,
     onCheckpoint: (checkpoint: SuiNormalizedCheckpoint) => Promise<void>,
   ): Promise<void> {
-    if (this.pool.providers.length === 0) {
+    const grpcProviders = this.pool.getProvidersForTransport('grpc');
+    if (grpcProviders.length === 0) {
       throw new Error(`No Sui gRPC providers configured for ${this.pool.network}`);
     }
     const reqBytes = GrpcTypes.SubscribeCheckpointsRequest.toBinary(
@@ -582,7 +583,7 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
 
     const isAborted = (): boolean => signal.aborted;
     const errors: string[] = [];
-    for (const provider of this.pool.providers) {
+    for (const provider of grpcProviders) {
       if (isAborted()) return;
       try {
         await this.streamCall(

@@ -1,22 +1,12 @@
-import {
-  FAMILY_CODES,
-  createAdapterSet,
-  type AnyFamilyAdapter,
-  type SolanaReader,
-} from '@zkpay/core';
-import { eip155Adapter } from '@zkpay/family-evm';
-import {
-  computeFreshDestinationMinimum,
-  solanaAdapter,
-} from '@zkpay/family-solana';
-import { suiAdapter } from '@zkpay/family-sui';
+import { createAdapterSet, type AnyFamilyAdapter } from '@zkpay/core';
 import type { RegistryClient } from '@zkpay/registry';
+import {
+  getFamilySdkAdapters,
+  getFamilySpec,
+  type DestinationValidationIssue,
+} from '../families/index.js';
 
-export interface DestinationValidationIssue {
-  readonly code: string;
-  readonly message: string;
-  readonly reason?: string;
-}
+export type { DestinationValidationIssue };
 
 export interface DestinationValidationResult {
   readonly valid: boolean;
@@ -25,12 +15,6 @@ export interface DestinationValidationResult {
   readonly warnings: readonly DestinationValidationIssue[];
   readonly payableAssets: readonly string[];
 }
-
-const DEFAULT_ADAPTERS: readonly AnyFamilyAdapter[] = [
-  eip155Adapter,
-  solanaAdapter,
-  suiAdapter,
-];
 
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.startsWith('0x') ? hex.slice(2) : hex;
@@ -51,8 +35,9 @@ function stripCaip10Prefix(networkCaip2: string, destinationInput: string): stri
 
 /**
  * Shared destination validation library (`API-04`, `D-111`, `D-140`, `D-154`):
- * runs the family adapter's address parsing + live `checkDestination` probe and checks requested
- * assets against the loaded registry snapshot.
+ * runs the family adapter's address parsing + live `checkDestination` probe, delegates family-specific
+ * refusal mapping & optional warnings to `BackendFamilySpec`, and checks requested assets against
+ * the loaded registry snapshot.
  */
 export async function validateDestination(params: {
   readonly network: string;
@@ -76,9 +61,9 @@ export async function validateDestination(params: {
     };
   }
 
-  const adapterSet = createAdapterSet(params.adapters ?? DEFAULT_ADAPTERS);
-  const familyCode = (FAMILY_CODES as Readonly<Record<string, number>>)[net.family];
-  const adapter = familyCode !== undefined ? adapterSet.getByCode(familyCode) : undefined;
+  const familySpec = getFamilySpec(net.family);
+  const adapterSet = createAdapterSet(params.adapters ?? getFamilySdkAdapters());
+  const adapter = adapterSet.getByFamily(net.family);
   if (adapter === undefined) {
     return {
       valid: false,
@@ -109,18 +94,14 @@ export async function validateDestination(params: {
     };
   }
 
-  // 2. Run D-111 live destination check when a reader is provided
+  // 2. Run D-111 live destination check + optional family warnings when a reader is provided
   let readerFailed = false;
   if (params.reader !== undefined) {
     const netRefBytes = hexToBytes(net.networkRef);
     const check = await adapter.checkDestination(destBytes, netRefBytes, params.reader);
     if (check.status === 'refused') {
-      if (net.family === 'eip155') {
-        errors.push({
-          code: check.code,
-          message:
-            'This address refused a 1 wei test payment, so native coin sent to a deposit for it could never leave. Use an address that accepts the native coin.',
-        });
+      if (familySpec?.formatDestinationRefusal !== undefined) {
+        errors.push(familySpec.formatDestinationRefusal(check.code));
       } else {
         errors.push({
           code: 'destination_invalid',
@@ -132,20 +113,17 @@ export async function validateDestination(params: {
       readerFailed = true;
     }
 
-    // Solana fresh-destination 0-lamport rent warning (`D-119`, `05-backend/README.md`)
-    if (errors.length === 0 && !readerFailed && net.family === 'solana') {
-      try {
-        const info = await (params.reader as SolanaReader).getAccountInfo(addrText);
-        if (info === null || info.lamports === 0n) {
-          const minLamports = computeFreshDestinationMinimum(2_575n);
-          warnings.push({
-            code: 'solana_unfunded_destination',
-            message: `Destination currently holds 0 lamports: the first native SOL payment must cover at least ${minLamports.toString(10)} lamports so the sweep leaves the destination rent-exempt (D-119).`,
-          });
-        }
-      } catch {
-        // Non-blocking warning read
-      }
+    if (
+      errors.length === 0 &&
+      !readerFailed &&
+      familySpec?.checkDestinationWarnings !== undefined
+    ) {
+      const extraWarnings = await familySpec.checkDestinationWarnings({
+        address: addrText,
+        network: params.network,
+        reader: params.reader,
+      });
+      warnings.push(...extraWarnings);
     }
   }
 

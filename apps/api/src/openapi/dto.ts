@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { BACKEND_FAMILIES } from '@app/domain';
 import type {
   DestinationChangeData,
   PayerPaymentProjection,
@@ -493,7 +494,7 @@ export class ResolutionRequestDto {
 }
 
 export class CreateSessionRequestDto {
-  @ApiProperty({ enum: ['eip155', 'solana', 'sui'] })
+  @ApiProperty({ enum: [...BACKEND_FAMILIES] })
   family!: string;
 
   @ApiPropertyOptional()

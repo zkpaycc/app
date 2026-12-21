@@ -244,7 +244,8 @@ export class EvmMonitorAdapter implements FamilyAdapter {
     this.nativeAssetId = nativeId;
 
     const net = options.registry.getNetwork(options.network);
-    const eip7708 = net?.capabilities['eip7708Logs'];
+    const caps = net?.capabilities as Readonly<Record<string, unknown>> | undefined;
+    const eip7708 = caps?.['eip7708Logs'];
     this.eip7708ActivationHeight =
       typeof eip7708 === 'number' && Number.isInteger(eip7708) && eip7708 >= 0
         ? BigInt(eip7708)

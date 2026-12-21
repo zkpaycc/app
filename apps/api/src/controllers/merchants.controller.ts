@@ -13,6 +13,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { hasChainFamily } from '@app/chain';
 import {
   ActionSignatureEntity,
   ApiKeyEntity,
@@ -37,7 +38,6 @@ import {
   formatUtcSeconds,
   generateEventId,
 } from '@app/domain';
-import { FAMILY_CODES } from '@zkpay/core';
 import { generateSiweNonce } from 'viem/siwe';
 import { AuthService, generateApiKeyToken } from '../auth/auth.service.js';
 import { Owner, Session, requireOwnerScope } from '../auth/decorators.js';
@@ -67,9 +67,7 @@ function parseDestinationInput(
   destinationStr: string,
   runtime: ApiRuntimeService,
 ): { readonly rawBytes: Buffer; readonly caip10: string; readonly display: string } {
-  const familyCode = (FAMILY_CODES as Readonly<Record<string, number>>)[family];
-  const adapter =
-    familyCode !== undefined ? runtime.registry.adapterSet.getByCode(familyCode) : undefined;
+  const adapter = runtime.registry.adapterSet.getByFamily(family);
   if (adapter === undefined) {
     throw new ApiDomainError(
       422,
@@ -529,7 +527,7 @@ export class MerchantsController {
       throw new ApiDomainError(403, API_ERROR_CODES.forbidden, 'Owner session required.');
     }
     const family = typeof body['family'] === 'string' ? body['family'] : '';
-    if (family !== 'eip155' && family !== 'solana' && family !== 'sui') {
+    if (!hasChainFamily(family)) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.unsupportedFamily,

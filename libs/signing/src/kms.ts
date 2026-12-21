@@ -13,8 +13,7 @@ import {
   recoverPublicKey,
   signAsync,
 } from '@noble/secp256k1';
-import { formatEip55Address } from '@zkpay/family-evm';
-import type { Address, Hex } from 'viem';
+import { getAddress, type Address, type Hex } from 'viem';
 
 const SECP256K1_N = Point.CURVE().n;
 const SECP256K1_HALF_N = SECP256K1_N >> 1n;
@@ -63,7 +62,7 @@ export function uncompressedSecp256k1ToEvmAddress(uncompressed65: Uint8Array): A
     throw new RangeError('Expected 65-byte uncompressed secp256k1 public key');
   }
   const addr20 = keccak_256(uncompressed65.subarray(1)).subarray(12);
-  return formatEip55Address(addr20) as Address;
+  return getAddress(`0x${Buffer.from(addr20).toString('hex')}`);
 }
 
 /**

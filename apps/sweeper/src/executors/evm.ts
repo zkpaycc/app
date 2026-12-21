@@ -22,6 +22,7 @@ import {
   isHeldByFirstSweepRule,
   type SweepCandidate,
 } from '../selector.js';
+import type { FamilySweepExecutor } from './contract.js';
 
 const ZERO_ADDRESS: Address = '0x0000000000000000000000000000000000000000';
 const BALANCE_OF_SELECTOR = '0x70a08231';
@@ -89,7 +90,9 @@ async function jsonRpcPost<T>(url: string, method: string, params: readonly unkn
  *   BEFORE broadcasting**, updates `payments.settlement_status = 'pending'`, tracks receipts,
  *   and performs +12.5% same-nonce fee-bump replacement for stuck transactions.
  */
-export class EvmSweepExecutor {
+export class EvmSweepExecutor implements FamilySweepExecutor {
+  readonly family = 'eip155';
+  readonly network: string;
   private readonly ds: DataSource;
   private readonly pool: RpcProviderPool;
   private readonly registry: RegistryClient;
@@ -109,6 +112,7 @@ export class EvmSweepExecutor {
     readonly priceReader?: DualSourcePriceReader;
     readonly nowFn?: () => Date;
   }) {
+    this.network = options.config.network;
     this.ds = options.dataSource;
     this.pool = options.pool;
     this.registry = options.registry;

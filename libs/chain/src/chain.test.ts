@@ -378,4 +378,58 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
     await pacedPool.jsonRpcBatch<string>(calls4, { methodClass: 'block' });
     expect(Date.now() - t0).toBeGreaterThanOrEqual(80);
   });
+
+  it('routes transport-tagged providers cleanly across gRPC, GraphQL, and JSON-RPC on the same pool', async () => {
+    const pool = new RpcProviderPool({
+      network: 'sui:mainnet',
+      jitterMs: 0,
+      providers: [
+        {
+          name: 'sui-graphql',
+          url: 'https://graphql.mainnet.sui.io/graphql',
+          transport: 'graphql',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+        {
+          name: 'sui-grpc-primary',
+          url: 'https://sui-grpc.publicnode.com:443',
+          transport: 'grpc',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+        {
+          name: 'sui-grpc-archive',
+          url: 'https://archive.mainnet.sui.io:443',
+          transport: 'grpc',
+          capabilities: { trace: false, archive: true, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+    });
+
+    expect(pool.getProvidersForTransport('grpc').map((p) => p.name)).toEqual([
+      'sui-grpc-primary',
+      'sui-grpc-archive',
+    ]);
+    expect(pool.getProvidersForTransport('graphql').map((p) => p.name)).toEqual(['sui-graphql']);
+
+    const grpcHit = await pool.read(
+      'sui.grpc.getServiceInfo',
+      { methodClass: 'head', requireTransport: 'grpc' },
+      (provider) => Promise.resolve(provider.name),
+    );
+    expect(grpcHit.value).toBe('sui-grpc-primary');
+
+    const archiveGrpcHit = await pool.read(
+      'sui.grpc.getCheckpoint',
+      { methodClass: 'block', requireTransport: 'grpc', requireArchive: true },
+      (provider) => Promise.resolve(provider.name),
+    );
+    expect(archiveGrpcHit.value).toBe('sui-grpc-archive');
+
+    const gqlHit = await pool.read(
+      'sui.graphql.query',
+      { methodClass: 'block', requireTransport: 'graphql' },
+      (provider) => Promise.resolve(provider.name),
+    );
+    expect(gqlHit.value).toBe('sui-graphql');
+  });
 });

@@ -12,8 +12,8 @@ import {
   toCaip19,
   toCaip2,
 } from '@zkpay/core';
-import { SUI_NETWORK_REF_MAP } from '@zkpay/registry';
-import { formatFamilyRawBytes } from '@app/domain';
+import { createRegistryClient, getSnapshot } from '@zkpay/registry';
+import { depositByteLengthForFamily, formatFamilyRawBytes } from '@app/domain';
 import type { DataSource } from 'typeorm';
 import { createAppDataSource } from '../data-source.js';
 
@@ -23,15 +23,6 @@ interface FormatVector {
   readonly digest: string;
   readonly paymentRef: string;
 }
-
-const DEPOSIT_LENGTH_BY_FAMILY: Readonly<Record<string, number>> = {
-  eip155: 20,
-  tron: 20,
-  solana: 32,
-  tvm: 32,
-  sui: 32,
-  near: 20,
-};
 
 const ALLOWED_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'postgres']);
 
@@ -65,6 +56,7 @@ export async function seedFormatVectors(
   const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8')) as FormatVector[];
 
   const prefix = new TextEncoder().encode('zkpay-seed');
+  const suiRefMap = createRegistryClient(getSnapshot()).getSuiNetworkRefMap();
   let inserted = 0;
 
   for (const vec of vectors) {
@@ -84,10 +76,10 @@ export async function seedFormatVectors(
     if (family === undefined) {
       throw new Error(`Unknown family code ${String(fields.family)} in ${vec.name}`);
     }
-    const network = toCaip2(family, fields.networkRef, SUI_NETWORK_REF_MAP);
-    const asset = toCaip19(family, fields.networkRef, decoded.terms.asset, SUI_NETWORK_REF_MAP);
+    const network = toCaip2(family, fields.networkRef, suiRefMap);
+    const asset = toCaip19(family, fields.networkRef, decoded.terms.asset, suiRefMap);
     const destDisplay = formatFamilyRawBytes(family, fields.destination);
-    const destCaip10 = toCaip10(family, fields.networkRef, destDisplay, SUI_NETWORK_REF_MAP);
+    const destCaip10 = toCaip10(family, fields.networkRef, destDisplay, suiRefMap);
     if (network === undefined || asset === undefined || destCaip10 === undefined) {
       throw new Error(`Failed to compute CAIP identifiers for seed vector ${vec.name}`);
     }
@@ -100,7 +92,7 @@ export async function seedFormatVectors(
     seedHashInput.set(prefix, 0);
     seedHashInput.set(actualDigest, prefix.length);
     const seedHash = keccak_256(seedHashInput);
-    const depLen = DEPOSIT_LENGTH_BY_FAMILY[family] ?? 32;
+    const depLen = depositByteLengthForFamily(family);
     const depositBytes = Buffer.from(seedHash.subarray(0, depLen));
     const depositAddress = `seed:${depositBytes.toString('hex')}`;
     const rawRef = actualRef.replace(/-/g, '');

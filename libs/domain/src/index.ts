@@ -3,6 +3,7 @@ export * from './config.js';
 export * from './destinations/index.js';
 export * from './errors.js';
 export * from './events/index.js';
+export * from './families/index.js';
 export * from './ip-hash.js';
 export * from './projection/index.js';
 export * from './secrets-guard.js';

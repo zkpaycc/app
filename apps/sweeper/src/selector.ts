@@ -1,3 +1,4 @@
+import { getFamilySpec } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
 
@@ -88,7 +89,9 @@ export function isHeldByFirstSweepRule(params: {
   readonly depositAlreadyDeployed: boolean;
   readonly now: Date;
 }): boolean {
-  if (params.family !== 'eip155') return false;
+  if (getFamilySpec(params.family)?.capabilities.requiresFirstSweepActivityHold !== true) {
+    return false;
+  }
   if (params.depositAlreadyDeployed) return false;
   // Rule applies ONLY when native coin is an option for this payment (`sweeper.md`)
   const isNativeOption = params.paymentAsset.includes('/slip44:');

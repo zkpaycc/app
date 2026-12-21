@@ -1,23 +1,22 @@
 import type { RegistryClient } from '@zkpay/registry';
-import {
-  keccak256,
-  serializeTransaction,
-  type Address,
-  type Hex,
-  type TransactionSerializableEIP1559,
-} from 'viem';
+import type { Address, Hex } from 'viem';
 import {
   DailyGasCapTracker,
   SigningPolicyError,
   computeValidatedWebhookDigest,
-  validateEip155SweepTx,
-  validateSolanaSweepInstructions,
-  validateSuiSweepCalls,
-  type Eip155SweepTxRequest,
-  type SolanaSweepAllowlistRequest,
-  type SuiMoveCallSummary,
   type WebhookSignFields,
 } from './allowlist.js';
+import {
+  eip155SigningDriver,
+  getSigningFamily,
+  listSigningFamilies,
+  solanaSigningDriver,
+  suiSigningDriver,
+  type SignedEip155Tx,
+  type SolanaSweepSignRequest,
+  type SuiSweepSignRequest,
+  type UnsignedEip155SweepTxRequest,
+} from './families/index.js';
 import {
   CloudKmsKeyBackend,
   LocalDevKeyBackend,
@@ -45,23 +44,20 @@ export {
 };
 
 export * from './allowlist.js';
+export * from './families/index.js';
 
 export interface SignedWebhookEntry {
   readonly signer: Address;
   readonly signature: Hex;
 }
 
-export interface SignedEip155Tx {
-  readonly rawTxHex: Hex;
-  readonly txHash: Hex;
-  readonly signerAddress: Address;
-  readonly unsignedHex: Hex;
-}
-
 export interface SigningServiceOptions {
   readonly backend: KeyBackend;
   readonly registry: RegistryClient;
   readonly webhookKeyIds?: readonly string[];
+  /** Generic map of family name -> signing key ID (supports built-in & plugin families). */
+  readonly familyKeyIds?: Readonly<Record<string, string>>;
+  /** Convenience aliases for launch families (merged into `familyKeyIds`). */
   readonly evmKeyId?: string;
   readonly solanaKeyId?: string;
   readonly suiKeyId?: string;
@@ -78,9 +74,7 @@ export class SigningService {
   private readonly backend: KeyBackend;
   private readonly registry: RegistryClient;
   private readonly webhookKeyIds: readonly string[];
-  private readonly evmKeyId: string | undefined;
-  private readonly solanaKeyId: string | undefined;
-  private readonly suiKeyId: string | undefined;
+  private readonly familyKeyIds: ReadonlyMap<string, string>;
   private readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
   private readonly gasCapTracker: DailyGasCapTracker;
   private readonly nowSecondsFn: () => number;
@@ -89,12 +83,21 @@ export class SigningService {
     this.backend = options.backend;
     this.registry = options.registry;
     this.webhookKeyIds = options.webhookKeyIds ?? [];
-    this.evmKeyId = options.evmKeyId;
-    this.solanaKeyId = options.solanaKeyId;
-    this.suiKeyId = options.suiKeyId;
+    const keyMap = new Map<string, string>();
+    if (options.evmKeyId !== undefined) keyMap.set(eip155SigningDriver.family, options.evmKeyId);
+    if (options.solanaKeyId !== undefined) keyMap.set(solanaSigningDriver.family, options.solanaKeyId);
+    if (options.suiKeyId !== undefined) keyMap.set(suiSigningDriver.family, options.suiKeyId);
+    for (const [family, keyId] of Object.entries(options.familyKeyIds ?? {})) {
+      keyMap.set(family, keyId);
+    }
+    this.familyKeyIds = keyMap;
     this.dailyGasFeeCaps = options.dailyGasFeeCaps ?? {};
     this.gasCapTracker = options.gasCapTracker ?? new DailyGasCapTracker();
     this.nowSecondsFn = options.nowSecondsFn ?? (() => Math.floor(Date.now() / 1000));
+  }
+
+  hasFamilyKey(family: string): boolean {
+    return this.familyKeyIds.has(family);
   }
 
   /**
@@ -126,96 +129,122 @@ export class SigningService {
   }
 
   /**
-   * Validates, gas-cap checks, and signs an `eip155/1` EIP-1559 sweep or fee-bump replacement tx.
+   * Generic family sweep signing entrypoint: resolves the registered `SigningFamilyDriver`,
+   * enforces the family's key & allowlist & daily gas-fee cap, and returns the signed payload.
    */
-  async signEip155Sweep(
-    request: Omit<Eip155SweepTxRequest, 'signerAddress'>,
-  ): Promise<SignedEip155Tx> {
-    if (this.evmKeyId === undefined) {
-      throw new SigningPolicyError('no_evm_key', 'No EVM operator signing key configured');
+  async signSweep<TRes = unknown>(family: string, request: unknown): Promise<TRes> {
+    const driver = getSigningFamily(family);
+    if (driver === undefined) {
+      throw new SigningPolicyError(
+        'unsupported_signing_family',
+        `No signing driver registered for family "${family}"`,
+      );
     }
-    const signerAddress = await this.backend.getSecp256k1Address(this.evmKeyId);
-    const { maxGasCostWei } = validateEip155SweepTx(
-      { ...request, signerAddress },
-      this.registry,
+    const keyId = this.familyKeyIds.get(family);
+    if (keyId === undefined) {
+      throw new SigningPolicyError(
+        `no_${family}_key`,
+        `No operator signing key configured for family "${family}"`,
+      );
+    }
+    const result = await driver.signSweep(
+      {
+        backend: this.backend,
+        registry: this.registry,
+        keyId,
+        reserveGasCap: (network, estimatedFee) => {
+          const dailyCap = this.dailyGasFeeCaps[network];
+          if (dailyCap !== undefined) {
+            this.gasCapTracker.checkAndReserve(network, keyId, estimatedFee, dailyCap);
+          }
+        },
+      },
+      request,
     );
+    return result as TRes;
+  }
 
-    const dailyCap = this.dailyGasFeeCaps[request.network];
-    if (dailyCap !== undefined) {
-      this.gasCapTracker.checkAndReserve(request.network, this.evmKeyId, maxGasCostWei, dailyCap);
+  /** Typed convenience wrapper for `eip155/1` sweep signing. */
+  async signEip155Sweep(request: UnsignedEip155SweepTxRequest): Promise<SignedEip155Tx> {
+    return this.signSweep<SignedEip155Tx>(eip155SigningDriver.family, request);
+  }
+
+  /** Typed convenience wrapper for `solana/1` sweep & deposit-ATA-prefund signing. */
+  async signSolanaSweep(request: SolanaSweepSignRequest): Promise<Ed25519SignatureResult> {
+    return this.signSweep<Ed25519SignatureResult>(solanaSigningDriver.family, request);
+  }
+
+  /** Typed convenience wrapper for `sui/1` PTB sweep signing. */
+  async signSuiSweep(request: SuiSweepSignRequest): Promise<Secp256k1SignatureResult> {
+    return this.signSweep<Secp256k1SignatureResult>(suiSigningDriver.family, request);
+  }
+}
+
+/**
+ * Builds a `SigningService` dynamically from registered `SigningFamilyDriver` env key specs
+ * so `apps/sweeper` never hardcodes per-family KMS/local key names.
+ */
+export function createSweeperSigningServiceFromEnv(params: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly nodeEnv: string;
+  readonly signerBackend: 'kms' | 'local-dev';
+  readonly registry: RegistryClient;
+}): SigningService | undefined {
+  const drivers = listSigningFamilies();
+  const familyKeyIds: Record<string, string> = {};
+
+  if (params.signerBackend === 'kms') {
+    for (const driver of drivers) {
+      const keyName = params.env[driver.keyEnv.kmsEnvVar];
+      if (keyName !== undefined && keyName.length > 0) {
+        familyKeyIds[driver.family] = keyName;
+      }
     }
-
-    const tx: TransactionSerializableEIP1559 = {
-      type: 'eip1559',
-      chainId: request.chainId,
-      nonce: Number(request.nonce),
-      to: request.to,
-      value: request.value,
-      data: request.data,
-      gas: request.gas,
-      maxFeePerGas: request.maxFeePerGas,
-      maxPriorityFeePerGas: request.maxPriorityFeePerGas,
-    };
-
-    const unsignedHex = serializeTransaction(tx);
-    const signingDigestHex = keccak256(unsignedHex);
-    const signingDigest32 = Uint8Array.from(Buffer.from(signingDigestHex.slice(2), 'hex'));
-
-    const sig = await this.backend.signSecp256k1Digest(this.evmKeyId, signingDigest32);
-    const rawTxHex = serializeTransaction(tx, {
-      r: `0x${Buffer.from(sig.r).toString('hex')}`,
-      s: `0x${Buffer.from(sig.s).toString('hex')}`,
-      yParity: sig.recovery,
+    if (Object.keys(familyKeyIds).length === 0) {
+      return undefined;
+    }
+    return new SigningService({
+      backend: new CloudKmsKeyBackend(),
+      registry: params.registry,
+      familyKeyIds,
     });
-    const txHash = keccak256(rawTxHex);
-
-    return { rawTxHex, txHash, signerAddress, unsignedHex };
   }
 
-  /**
-   * Validates, gas-cap checks, and signs a Solana sweep or deposit-ATA-prefund message.
-   */
-  async signSolanaSweep(
-    request: SolanaSweepAllowlistRequest & { readonly serializedMessage: Uint8Array },
-  ): Promise<Ed25519SignatureResult> {
-    if (this.solanaKeyId === undefined) {
-      throw new SigningPolicyError('no_solana_key', 'No Solana operator signing key configured');
+  const secp256k1Keys: Record<string, Hex> = {};
+  const ed25519Seeds: Record<string, Uint8Array> = {};
+
+  for (const driver of drivers) {
+    const raw = params.env[driver.keyEnv.localEnvVar];
+    if (raw === undefined || raw.trim().length === 0) continue;
+
+    if (driver.keyEnv.curve === 'secp256k1') {
+      secp256k1Keys[driver.keyEnv.localKeyId] = (
+        raw.startsWith('0x') ? raw : `0x${raw}`
+      ) as Hex;
+      familyKeyIds[driver.family] = driver.keyEnv.localKeyId;
+    } else {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed) || (parsed.length !== 32 && parsed.length !== 64)) {
+        throw new RangeError(
+          `Invalid Ed25519 JSON keypair in ${driver.keyEnv.localEnvVar}: expected 32 or 64 byte array`,
+        );
+      }
+      ed25519Seeds[driver.keyEnv.localKeyId] = Uint8Array.from(parsed as number[]);
+      familyKeyIds[driver.family] = driver.keyEnv.localKeyId;
     }
-    validateSolanaSweepInstructions(request, this.registry);
-    const dailyCap = this.dailyGasFeeCaps[request.network];
-    if (dailyCap !== undefined) {
-      this.gasCapTracker.checkAndReserve(
-        request.network,
-        this.solanaKeyId,
-        request.estimatedFeeLamports,
-        dailyCap,
-      );
-    }
-    return this.backend.signEd25519Message(this.solanaKeyId, request.serializedMessage);
   }
 
-  /**
-   * Validates, gas-cap checks, and signs a Sui PTB intent digest using the Sui secp256k1 key.
-   */
-  async signSuiSweep(input: {
-    readonly network: string;
-    readonly calls: readonly SuiMoveCallSummary[];
-    readonly intentDigest32: Uint8Array;
-    readonly estimatedGasMist: bigint;
-  }): Promise<Secp256k1SignatureResult> {
-    if (this.suiKeyId === undefined) {
-      throw new SigningPolicyError('no_sui_key', 'No Sui operator signing key configured');
-    }
-    validateSuiSweepCalls(input.network, input.calls, this.registry);
-    const dailyCap = this.dailyGasFeeCaps[input.network];
-    if (dailyCap !== undefined) {
-      this.gasCapTracker.checkAndReserve(
-        input.network,
-        this.suiKeyId,
-        input.estimatedGasMist,
-        dailyCap,
-      );
-    }
-    return this.backend.signSecp256k1Digest(this.suiKeyId, input.intentDigest32);
+  if (Object.keys(familyKeyIds).length === 0) {
+    return undefined;
   }
+
+  return new SigningService({
+    backend: new LocalDevKeyBackend({
+      secp256k1Keys,
+      ed25519Seeds,
+      nodeEnv: params.nodeEnv,
+    }),
+    registry: params.registry,
+    familyKeyIds,
+  });
 }

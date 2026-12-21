@@ -11,6 +11,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { getChainFamily } from '@app/chain';
 import {
   AssetPolicyEntity,
   MerchantSettingsEntity,
@@ -29,8 +30,11 @@ import {
 import {
   API_ERROR_CODES,
   ApiDomainError,
+  canonicalTxHashForNetwork,
+  canonicalWatchAddressForFamily,
   formatPaymentRefWithHyphen,
   formatUtcSeconds,
+  getFamilySpec,
   validateDestination,
   type PayerPaymentProjection,
 } from '@app/domain';
@@ -50,8 +54,6 @@ import {
   type DecodedId,
   type VerifiedAnchor,
 } from '@zkpay/core';
-import { formatSolanaAddress } from '@zkpay/family-solana';
-import { SUI_NETWORK_REF_MAP } from '@zkpay/registry';
 import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
@@ -68,8 +70,6 @@ const DIGEST_HEX_RE = /^[0-9a-f]{64}$/;
 const VALID_KINDS = new Set(['single', 'reusable', 'per_customer']);
 const VALID_RESOLUTIONS = new Set(['marked_paid', 'refunded', 'ignored']);
 const POLICY_STALE_MS = 24 * 60 * 60 * 1000;
-const ERC20_TRANSFER_TOPIC =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 function parsePaymentKeyToDigest(key: string): Buffer {
   if (DIGEST_HEX_RE.test(key)) {
@@ -361,10 +361,10 @@ export class PaymentsController {
     }
 
     const { fields } = decoded;
-    const family = familyNameByCode(fields.family);
 
     // Check 3: Family & scheme routing
     const adapter = this.runtime.registry.adapterSet.getByCode(fields.family);
+    const family = adapter?.family ?? familyNameByCode(fields.family);
     if (adapter === undefined || family === undefined) {
       throw new ApiDomainError(
         422,
@@ -484,7 +484,18 @@ export class PaymentsController {
       );
     }
 
-    const caip19 = toCaip19(family, fields.networkRef, decoded.terms.asset, SUI_NETWORK_REF_MAP);
+    const suiRefMap = this.runtime.registry.client.getSuiNetworkRefMap();
+    const caip19 =
+      toCaip19(family, fields.networkRef, decoded.terms.asset, suiRefMap) ??
+      (decoded.terms.asset === undefined
+        ? this.runtime.registry.client
+            .getSnapshot()
+            .assets.find(
+              (a) =>
+                a.network === regNetwork.caip2 &&
+                (a.standard === 'native' || a.contract === null),
+            )?.id
+        : undefined);
     const regAsset =
       caip19 !== undefined ? this.runtime.registry.client.getAsset(caip19) : undefined;
     if (regAsset === undefined || regAsset.network !== regNetwork.caip2) {
@@ -527,7 +538,10 @@ export class PaymentsController {
         { param: 'kind' },
       );
     }
-    const isNativeEip155 = family === 'eip155' && decoded.terms.asset === undefined;
+    const familySpec = getFamilySpec(family);
+    const isNativeDisallowedForReusable =
+      decoded.terms.asset === undefined &&
+      familySpec?.capabilities.supportsReusableNative === false;
     if (kind === 'single' && !hasAmount) {
       throw new ApiDomainError(
         422,
@@ -536,11 +550,11 @@ export class PaymentsController {
         { param: 'kind' },
       );
     }
-    if ((kind === 'reusable' || kind === 'per_customer') && isNativeEip155) {
+    if ((kind === 'reusable' || kind === 'per_customer') && isNativeDisallowedForReusable) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.kindNotSupported,
-        'Reusable and per_customer kinds are not supported for native EVM coin (D-40).',
+        `Reusable and per_customer kinds are not supported for native ${family} coin.`,
         { param: 'kind' },
       );
     }
@@ -548,7 +562,7 @@ export class PaymentsController {
     // Check 8: Destination validation (shared API-04 library + D-111 check)
     const destDisplay = adapter.formatAddress(fields.destination, fields.networkRef);
     const destCaip10 =
-      toCaip10(family, fields.networkRef, destDisplay, SUI_NETWORK_REF_MAP) ??
+      toCaip10(family, fields.networkRef, destDisplay, suiRefMap) ??
       `${regNetwork.caip2}:${destDisplay}`;
 
     const destResult = await validateDestination({
@@ -712,10 +726,7 @@ export class PaymentsController {
           ? `session:${req.auth.account}`
           : 'anonymous';
 
-    const watchedDepositAddr =
-      family === 'eip155'
-        ? derivedDeposit.address.toLowerCase()
-        : derivedDeposit.address;
+    const watchedDepositAddr = canonicalWatchAddressForFamily(family, derivedDeposit.address);
 
     const txOutcome = await this.runtime.dataSource.transaction(async (mgr) => {
       const existing = await mgr
@@ -768,7 +779,7 @@ export class PaymentsController {
         redirectUrl,
       });
 
-      // Insert watched_deposits rows (deposit + Solana ATAs + Solana digest reference key)
+      // Insert watched_deposits rows (deposit + any family-specific extra accounts)
       await mgr.query(
         `
         INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
@@ -778,29 +789,28 @@ export class PaymentsController {
         [digestBytes, family, regNetwork.caip2, watchedDepositAddr],
       );
 
-      if (family === 'solana') {
-        const refKey = formatSolanaAddress(digestBytes);
+      const extraAccounts =
+        familySpec?.extraWatchedAccounts?.({
+          digestBytes,
+          network: regNetwork.caip2,
+          deposit: derivedDeposit,
+        }) ?? [];
+      for (const extra of extraAccounts) {
         await mgr.query(
           `
           INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
-          VALUES ($1, 'solana', $2, $3, 'reference', NULL, 'hot')
+          VALUES ($1, $2, $3, $4, $5, $6, 'hot')
           ON CONFLICT (digest, address) DO NOTHING
           `,
-          [digestBytes, regNetwork.caip2, refKey],
+          [
+            digestBytes,
+            family,
+            regNetwork.caip2,
+            canonicalWatchAddressForFamily(family, extra.address),
+            extra.kind,
+            extra.asset,
+          ],
         );
-        const tokenAccounts = derivedDeposit.extras.tokenAccounts;
-        if (tokenAccounts !== undefined) {
-          for (const [assetCaip19, ataAddr] of Object.entries(tokenAccounts)) {
-            await mgr.query(
-              `
-              INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
-              VALUES ($1, 'solana', $2, $3, 'ata', $4, 'hot')
-              ON CONFLICT (digest, address) DO NOTHING
-              `,
-              [digestBytes, regNetwork.caip2, ataAddr, assetCaip19],
-            );
-          }
-        }
       }
 
       if (inlineWebhookUrl !== null) {
@@ -1140,17 +1150,20 @@ export class PaymentsController {
       return { status: 'not_eligible', why: 'not_waiting' };
     }
 
-    // At launch only Solana SPL token payments need `solana_ata` pre-funding (`D-156`, `D-159`)
-    const isSolanaToken =
-      payment.family === 'solana' && !payment.asset.includes('/slip44:501');
-    if (!isSolanaToken) {
+    const prefundReason =
+      getFamilySpec(payment.family)?.prefundReason?.({
+        asset: payment.asset,
+        network: payment.network,
+        registry: this.runtime.registry.client,
+      }) ?? null;
+    if (prefundReason === null) {
       res.status(200);
       return { status: 'not_needed' };
     }
 
     const existing = await this.runtime.dataSource
       .getRepository(PrefundRequestEntity)
-      .findOneBy({ digest: digestBytes, reason: 'solana_ata' });
+      .findOneBy({ digest: digestBytes, reason: prefundReason });
     if (existing !== null) {
       res.status(200);
       return {
@@ -1164,7 +1177,7 @@ export class PaymentsController {
       const row = await mgr.getRepository(PrefundRequestEntity).save({
         digest: digestBytes,
         network: payment.network,
-        reason: 'solana_ata',
+        reason: prefundReason,
         status: 'queued',
         requestedIpHash: req.clientIpHash,
       });
@@ -1211,20 +1224,20 @@ export class PaymentsController {
     });
 
     const network = typeof body['network'] === 'string' ? body['network'] : '';
-    const txHash = typeof body['tx_hash'] === 'string' ? body['tx_hash'].toLowerCase() : '';
+    const txHash = typeof body['tx_hash'] === 'string' ? body['tx_hash'] : '';
     const regNet = this.runtime.registry.client.getNetwork(network);
-    if (regNet === undefined || regNet.family !== 'eip155' || payment.family !== 'eip155') {
+    const chainFamily = getChainFamily(payment.family);
+    if (
+      regNet === undefined ||
+      regNet.family !== payment.family ||
+      chainFamily?.recoverWrongNetworkTransfer === undefined
+    ) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.recoverNetworkInvalid,
-        `Network "${network}" is not a valid eip155 registry network for this payment.`,
+        `Network "${network}" is not a valid ${payment.family} recovery network for this payment.`,
         { param: 'network' },
       );
-    }
-    if (!/^0x[0-9a-f]{64}$/.test(txHash)) {
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, 'Invalid EVM tx_hash.', {
-        param: 'tx_hash',
-      });
     }
 
     const pool = this.runtime.getPool(network);
@@ -1237,88 +1250,19 @@ export class PaymentsController {
       );
     }
 
-    interface EvmReceipt {
-      status?: string;
-      blockNumber?: string;
-      blockHash?: string;
-      logs?: Array<{ address?: string; topics?: string[]; data?: string }>;
-    }
-    let receipt: EvmReceipt | null;
-    try {
-      const res = await pool.jsonRpc<EvmReceipt | null>(
-        'eth_getTransactionReceipt',
-        [txHash],
-        { methodClass: 'block' },
-      );
-      receipt = res.value;
-    } catch {
-      receipt = null;
-    }
+    const recoveredResult = await chainFamily.recoverWrongNetworkTransfer({
+      network,
+      txHash,
+      depositAddress: payment.depositAddress,
+      pool,
+      registry: this.runtime.registry.client,
+    });
 
-    if (receipt === null || receipt.blockNumber === undefined || receipt.blockHash === undefined) {
-      throw new ApiDomainError(
-        404,
-        API_ERROR_CODES.transactionNotFound,
-        'Transaction receipt not found on target network.',
-      );
-    }
-    if (receipt.status !== '0x1') {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.transactionNotToDeposit,
-        'Transaction reverted on chain.',
-      );
-    }
-
-    const depLower = payment.depositAddress.toLowerCase();
-    const depTopic = `0x000000000000000000000000${depLower.slice(2)}`;
-    const matchedLogs: Array<{
-      readonly source: string;
-      readonly asset: string;
-      readonly amount: bigint;
-      readonly from: string | null;
-      readonly match: 'wrong_network' | 'unknown_asset';
-    }> = [];
-
-    const logs = receipt.logs ?? [];
-    for (let i = 0; i < logs.length; i += 1) {
-      const log = logs[i];
-      if (
-        log?.topics?.length === 3 &&
-        log.topics[0]?.toLowerCase() === ERC20_TRANSFER_TOPIC &&
-        log.topics[2]?.toLowerCase() === depTopic &&
-        typeof log.address === 'string' &&
-        typeof log.data === 'string' &&
-        log.data.length === 66
-      ) {
-        const tokenCaip19 = `${network}/erc20:${log.address.toLowerCase()}`;
-        const regAsset = this.runtime.registry.client.getAsset(tokenCaip19);
-        const fromHex = log.topics[1];
-        const fromAddr =
-          fromHex !== undefined && fromHex.length === 66
-            ? `${network}:0x${fromHex.slice(26).toLowerCase()}`
-            : null;
-        matchedLogs.push({
-          source: `log:${String(i)}`,
-          asset: regAsset?.id ?? tokenCaip19,
-          amount: BigInt(log.data),
-          from: fromAddr,
-          match: regAsset !== undefined ? 'wrong_network' : 'unknown_asset',
-        });
-      }
-    }
-
-    if (matchedLogs.length === 0) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.transactionNotToDeposit,
-        'Transaction did not credit this payment deposit address.',
-      );
-    }
-
-    const blockNum = BigInt(receipt.blockNumber);
-    const blockHash = receipt.blockHash.toLowerCase();
-    const blockTime = new Date();
+    const normalizedTxHash = recoveredResult.txHash;
+    const blockNum = recoveredResult.blockNumber;
+    const blockHash = recoveredResult.blockHash;
+    const blockTime = recoveredResult.blockTime;
+    const matchedLogs = recoveredResult.transfers;
     let recorded = 0;
 
     await this.runtime.dataSource.transaction(async (mgr) => {
@@ -1337,7 +1281,7 @@ export class PaymentsController {
           `,
           [
             network,
-            txHash,
+            normalizedTxHash,
             item.source,
             blockNum.toString(10),
             blockHash,
@@ -1356,7 +1300,7 @@ export class PaymentsController {
             await applyTransition(mgr, payment.digest, {
               kind: 'transfer',
               network,
-              txHash,
+              txHash: normalizedTxHash,
               source: item.source,
             });
           }
@@ -1368,7 +1312,7 @@ export class PaymentsController {
       recorded,
       transfers: matchedLogs.map((item) => ({
         network,
-        tx_hash: txHash,
+        tx_hash: normalizedTxHash,
         source: item.source,
         asset: item.asset,
         amount: item.amount.toString(10),
@@ -1473,7 +1417,7 @@ export class PaymentsController {
         'Query parameters "network" and "tx_hash" are required.',
       );
     }
-    const normalizedHash = network.startsWith('eip155:') ? txHash.toLowerCase() : txHash;
+    const normalizedHash = canonicalTxHashForNetwork(network, txHash);
     const rows = await this.runtime.dataSource
       .getRepository(TransferEntity)
       .createQueryBuilder('t')

@@ -847,6 +847,7 @@ export class BlockFollowerWorker {
       await releaseMonitorLease(this.ds, this.lease);
       this.lease = null;
     }
+    await this.adapter.close?.();
   }
 }
 
@@ -1186,5 +1187,6 @@ export class AddressPollerWorker {
       await releaseMonitorLease(this.ds, this.lease);
       this.lease = null;
     }
+    await this.adapter.close?.();
   }
 }

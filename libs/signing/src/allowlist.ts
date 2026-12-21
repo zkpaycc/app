@@ -1,15 +1,23 @@
 import { keccak_256 } from '@noble/hashes/sha3.js';
-import { decodeId, digest as computeDigest } from '@zkpay/core';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
-import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  deriveSolanaAta,
-  deriveSolanaDepositPda,
-  eip155AddressToLower,
-  parseSolanaAddress,
-} from './helpers.js';
-import type { RegistryClient } from '@zkpay/registry';
-import { decodeFunctionData, type Address, type Hex } from 'viem';
+import type { Hex } from 'viem';
+import { SigningPolicyError } from './policy-error.js';
+
+export { SigningPolicyError };
+export {
+  SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
+  validateEip155SweepTx,
+  validateSolanaSweepInstructions,
+  validateSuiSweepCalls,
+  type Eip155ReplacementContext,
+  type Eip155SweepTxRequest,
+  type SignedEip155Tx,
+  type SolanaInstructionSummary,
+  type SolanaSweepAllowlistRequest,
+  type SolanaSweepSignRequest,
+  type SuiMoveCallSummary,
+  type SuiSweepSignRequest,
+  type UnsignedEip155SweepTxRequest,
+} from './families/index.js';
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -68,16 +76,6 @@ export const WEBHOOK_TYPEHASH: Uint8Array = keccak_256(
   TEXT_ENCODER.encode('Webhook(string id,uint64 timestamp,bytes32 bodyHash)'),
 );
 
-export class SigningPolicyError extends Error {
-  readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(`Signing policy refused (${code}): ${message}`);
-    this.name = 'SigningPolicyError';
-    this.code = code;
-  }
-}
-
 export interface WebhookSignFields {
   readonly id: string;
   readonly timestamp: bigint;
@@ -114,298 +112,6 @@ export function computeValidatedWebhookDigest(
   return keccak_256(
     concatBytes(new Uint8Array([0x19, 0x01]), WEBHOOK_DOMAIN_SEPARATOR, structHash),
   );
-}
-
-export interface Eip155ReplacementContext {
-  readonly network: string;
-  readonly signerAddress: Address;
-  readonly status: string;
-  readonly nonce: bigint;
-  readonly maxFeePerGas: bigint;
-  readonly maxPriorityFeePerGas: bigint;
-}
-
-export interface Eip155SweepTxRequest {
-  readonly network: string;
-  readonly chainId: number;
-  readonly to: Address;
-  readonly value: bigint;
-  readonly data: Hex;
-  readonly nonce: bigint;
-  readonly gas: bigint;
-  readonly maxFeePerGas: bigint;
-  readonly maxPriorityFeePerGas: bigint;
-  readonly paymentIds: readonly string[];
-  readonly maxFeePerGasCapWei: bigint;
-  readonly replaces?: Eip155ReplacementContext;
-  readonly signerAddress: Address;
-}
-
-/**
- * Strictly validates an unsigned `eip155/1` sweep transaction (`SWP-03`):
- * - `to` matches the registry's `eip155/1` factory anchor for `network`.
- * - `value === 0n`.
- * - Calldata decodes strictly as `sweep` or `sweepMany` on `ZKPAY_DEPOSIT_FACTORY_ABI`.
- * - Every `(destination, digest)` in the calldata matches one of `paymentIds` decoded locally.
- * - `maxFeePerGas <= maxFeePerGasCapWei`.
- * - On fee-bump replacement: same key, same network, replaced tx is `broadcast`, same nonce,
- *   and both fee fields bumped by at least +12.5%.
- */
-export function validateEip155SweepTx(
-  req: Eip155SweepTxRequest,
-  registry: RegistryClient,
-): { readonly maxGasCostWei: bigint } {
-  const deployment = registry.getSchemeDeployment(req.network, 'eip155/1');
-  if (deployment === undefined) {
-    throw new SigningPolicyError(
-      'unknown_deployment',
-      `No eip155/1 deployment in pinned registry for ${req.network}`,
-    );
-  }
-  if (eip155AddressToLower(req.to) !== eip155AddressToLower(deployment.anchor)) {
-    throw new SigningPolicyError(
-      'target_not_factory',
-      `Transaction target ${req.to} does not match pinned factory ${deployment.anchor}`,
-    );
-  }
-  if (req.value !== 0n) {
-    throw new SigningPolicyError('nonzero_value', 'EVM sweep transaction must have value = 0');
-  }
-  if (req.maxFeePerGas > req.maxFeePerGasCapWei) {
-    throw new SigningPolicyError(
-      'fee_cap_exceeded',
-      `maxFeePerGas ${req.maxFeePerGas.toString(10)} exceeds cap ${req.maxFeePerGasCapWei.toString(10)}`,
-    );
-  }
-
-  if (req.replaces !== undefined) {
-    const prev = req.replaces;
-    if (prev.status !== 'broadcast') {
-      throw new SigningPolicyError(
-        'replace_not_broadcast',
-        `Cannot replace tx in status "${prev.status}"`,
-      );
-    }
-    if (
-      prev.network !== req.network ||
-      eip155AddressToLower(prev.signerAddress) !== eip155AddressToLower(req.signerAddress)
-    ) {
-      throw new SigningPolicyError(
-        'replace_mismatch',
-        'Replacement tx must match replaced row network and signer',
-      );
-    }
-    if (req.nonce !== prev.nonce) {
-      throw new SigningPolicyError(
-        'replace_nonce_mismatch',
-        `Replacement nonce ${req.nonce.toString(10)} != previous ${prev.nonce.toString(10)}`,
-      );
-    }
-    const minMaxFee = (prev.maxFeePerGas * 1125n + 999n) / 1000n;
-    const minPriority = (prev.maxPriorityFeePerGas * 1125n + 999n) / 1000n;
-    if (req.maxFeePerGas < minMaxFee || req.maxPriorityFeePerGas < minPriority) {
-      throw new SigningPolicyError(
-        'replace_bump_too_small',
-        'Replacement fee bump must raise both maxFeePerGas and maxPriorityFeePerGas by >= 12.5%',
-      );
-    }
-  }
-
-  let decodedCall: ReturnType<typeof decodeFunctionData<typeof ZKPAY_DEPOSIT_FACTORY_ABI>>;
-  try {
-    decodedCall = decodeFunctionData({
-      abi: ZKPAY_DEPOSIT_FACTORY_ABI,
-      data: req.data,
-    });
-  } catch {
-    throw new SigningPolicyError('disallowed_selector', 'Calldata is not a valid factory sweep call');
-  }
-
-  if (decodedCall.functionName !== 'sweep' && decodedCall.functionName !== 'sweepMany') {
-    throw new SigningPolicyError(
-      'disallowed_selector',
-      `Factory function "${decodedCall.functionName}" is not on the sweep allow-list`,
-    );
-  }
-
-  // Re-derive allowed `(destination, digest)` pairs from `paymentIds`
-  const allowedPairs = new Set<string>();
-  for (const idText of req.paymentIds) {
-    const parsed = decodeId(idText);
-    const idDigest = `0x${Buffer.from(computeDigest(parsed.payload)).toString('hex')}`;
-    const destLower = `0x${Buffer.from(parsed.fields.destination).toString('hex')}`;
-    allowedPairs.add(`${destLower}:${idDigest}`);
-  }
-
-  if (decodedCall.functionName === 'sweep') {
-    const [dest, digestHex] = decodedCall.args;
-    const key = `${eip155AddressToLower(dest)}:${digestHex.toLowerCase()}`;
-    if (!allowedPairs.has(key)) {
-      throw new SigningPolicyError(
-        'payment_id_mismatch',
-        'sweep(destination, digest) does not match any provided payment ID',
-      );
-    }
-  } else {
-    const [items] = decodedCall.args;
-    if (items.length === 0) {
-      throw new SigningPolicyError('empty_batch', 'sweepMany items cannot be empty');
-    }
-    for (const item of items) {
-      const key = `${eip155AddressToLower(item.destination)}:${item.digest.toLowerCase()}`;
-      if (!allowedPairs.has(key)) {
-        throw new SigningPolicyError(
-          'payment_id_mismatch',
-          'sweepMany item does not match any provided payment ID',
-        );
-      }
-    }
-  }
-
-  return { maxGasCostWei: req.gas * req.maxFeePerGas };
-}
-
-export const SOLANA_COMPUTE_BUDGET_PROGRAM_ID =
-  'ComputeBudget111111111111111111111111111111';
-
-export interface SolanaInstructionSummary {
-  readonly programId: string;
-  readonly data: Uint8Array;
-  readonly accountAddresses: readonly string[];
-}
-
-export interface SolanaSweepAllowlistRequest {
-  readonly network: string;
-  readonly instructions: readonly SolanaInstructionSummary[];
-  readonly paymentIds: readonly string[];
-  readonly estimatedFeeLamports: bigint;
-}
-
-/**
- * Validates Solana sweep / deposit-ATA-prefund instructions against the `SWP-03` allow-list:
- * - Only `solana/1` program instructions (`sweep_native` tag `0` or `sweep_token` tag `1`),
- *   `ComputeBudget` instructions, or `CreateIdempotent` (byte `1`) on Associated Token Program
- *   for a deposit ATA `@app/signing` derives itself from `paymentIds` + pinned registry.
- */
-export function validateSolanaSweepInstructions(
-  req: SolanaSweepAllowlistRequest,
-  registry: RegistryClient,
-): void {
-  const deployment = registry.getSchemeDeployment(req.network, 'solana/1');
-  if (deployment === undefined) {
-    throw new SigningPolicyError(
-      'unknown_deployment',
-      `No solana/1 deployment in pinned registry for ${req.network}`,
-    );
-  }
-  const programId = deployment.anchor;
-  const programBytes = parseSolanaAddress(programId);
-
-  const allowedDepositAtas = new Set<string>();
-  for (const idText of req.paymentIds) {
-    const parsed = decodeId(idText);
-    const idDigest = computeDigest(parsed.payload);
-    const depositPda = deriveSolanaDepositPda(
-      programBytes,
-      parsed.fields.destination,
-      idDigest,
-    ).addressBytes;
-    if (parsed.terms.asset !== undefined && parsed.terms.asset.length === 33) {
-      const tokenProgFlag = parsed.terms.asset[0];
-      const mintBytes = parsed.terms.asset.subarray(1);
-      const tokenProgram =
-        tokenProgFlag === 1
-          ? 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
-          : 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-      const ata = deriveSolanaAta(depositPda, mintBytes, parseSolanaAddress(tokenProgram));
-      allowedDepositAtas.add(ata.address);
-    }
-  }
-
-  if (req.instructions.length === 0) {
-    throw new SigningPolicyError('empty_instructions', 'Solana transaction has no instructions');
-  }
-
-  for (const ix of req.instructions) {
-    if (ix.programId === SOLANA_COMPUTE_BUDGET_PROGRAM_ID) {
-      continue;
-    }
-    if (ix.programId === programId) {
-      const tag = ix.data[0];
-      if (tag !== 0 && tag !== 1) {
-        throw new SigningPolicyError(
-          'disallowed_solana_ix',
-          `Solana program instruction tag ${String(tag)} is not sweep_native (0) or sweep_token (1)`,
-        );
-      }
-      continue;
-    }
-    if (ix.programId === ASSOCIATED_TOKEN_PROGRAM_ID) {
-      // CreateIdempotent discriminator = 1; account[1] is the ATA being created
-      if (ix.data.length !== 1 || ix.data[0] !== 1) {
-        throw new SigningPolicyError(
-          'disallowed_ata_ix',
-          'Associated Token Program instruction must be CreateIdempotent (byte 1)',
-        );
-      }
-      const targetAta = ix.accountAddresses[1];
-      if (targetAta === undefined || !allowedDepositAtas.has(targetAta)) {
-        throw new SigningPolicyError(
-          'ata_not_derived_deposit',
-          `ATA target ${targetAta ?? 'missing'} is not a derived deposit ATA for paymentIds`,
-        );
-      }
-      continue;
-    }
-
-    throw new SigningPolicyError(
-      'disallowed_solana_program',
-      `Solana instruction targets disallowed program ${ix.programId}`,
-    );
-  }
-}
-
-export interface SuiMoveCallSummary {
-  readonly packageId: string;
-  readonly module: string;
-  readonly functionName: string;
-}
-
-const ALLOWED_SUI_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
-
-/**
- * Validates every Move call in a Sui PTB targets the pinned `sui/1` package's sweep functions (`SWP-03`).
- */
-export function validateSuiSweepCalls(
-  network: string,
-  calls: readonly SuiMoveCallSummary[],
-  registry: RegistryClient,
-): void {
-  const deployment = registry.getSchemeDeployment(network, 'sui/1');
-  if (deployment === undefined) {
-    throw new SigningPolicyError(
-      'unknown_deployment',
-      `No sui/1 deployment in pinned registry for ${network}`,
-    );
-  }
-  const pinnedPkg = deployment.anchor.toLowerCase();
-  if (calls.length === 0) {
-    throw new SigningPolicyError('empty_ptb', 'Sui PTB has no Move calls');
-  }
-  for (const call of calls) {
-    if (call.packageId.toLowerCase() !== pinnedPkg) {
-      throw new SigningPolicyError(
-        'disallowed_sui_package',
-        `Sui MoveCall package ${call.packageId} does not match pinned ${deployment.anchor}`,
-      );
-    }
-    if (call.module !== 'deposit' || !ALLOWED_SUI_FUNCTIONS.has(call.functionName)) {
-      throw new SigningPolicyError(
-        'disallowed_sui_function',
-        `Sui MoveCall ${call.module}::${call.functionName} is not on the sweep allow-list`,
-      );
-    }
-  }
 }
 
 /**

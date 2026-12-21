@@ -8,20 +8,19 @@ import {
   type RpcConfigFile,
 } from '@app/chain';
 import { checkDatabaseReadiness, createAppDataSource, upsertProcessHeartbeat } from '@app/db';
-import { parseMonitorConfig, type MonitorConfig } from '@app/domain';
+import { getFamilySpec, parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { startProbeServer, type RunningProbeServer } from '@app/http';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { FamilyAdapter } from './families/adapter.js';
-import { EvmMonitorAdapter } from './families/evm.js';
-import { SolanaMonitorAdapter } from './families/solana.js';
-import { SuiMonitorAdapter } from './families/sui.js';
+import { createMonitorAdapter } from './families/index.js';
 import { WatchSetManager } from './store.js';
 import { AddressPollerWorker, BlockFollowerWorker } from './worker.js';
 
 export * from './bloom.js';
 export * from './families/adapter.js';
 export * from './families/evm.js';
+export * from './families/index.js';
 export * from './families/solana.js';
 export * from './families/sui.js';
 export * from './store.js';
@@ -94,14 +93,16 @@ export async function startMonitorProcess(
     family: string,
     network: string,
   ): Promise<WatchSetManager> => {
-    // EVM shares ONE watch set across all eip155 networks for automatic wrong-network detection (`MON-05`)
-    const key = family === 'eip155' ? 'eip155' : network;
+    // Families with sharedWatchSetAcrossNetworks share ONE watch set for wrong-network detection (`MON-05`)
+    const sharedAcrossNetworks =
+      getFamilySpec(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
+    const key = sharedAcrossNetworks ? family : network;
     let wm = watchManagers.get(key);
     if (wm === undefined) {
       wm = new WatchSetManager({
         dataSource,
         family,
-        ...(family === 'eip155' ? {} : { networkFilter: network }),
+        ...(sharedAcrossNetworks ? {} : { networkFilter: network }),
       });
       await wm.reload();
       await wm.startListening(config.DATABASE_URL);
@@ -121,22 +122,12 @@ export async function startMonitorProcess(
       const providers = rpcConfig.networks[caip2];
       if (providers !== undefined && providers.length > 0) {
         const pool = new RpcProviderPool({ network: caip2, providers });
-        if (net.family === 'eip155') {
-          adapter = new EvmMonitorAdapter({
-            network: caip2,
-            pool,
-            registry: registry.client,
-            enableTraces: providers.some((p) => p.capabilities.trace),
-          });
-        } else if (net.family === 'solana') {
-          adapter = new SolanaMonitorAdapter({
-            network: caip2,
-            pool,
-            registry: registry.client,
-          });
-        } else if (net.family === 'sui') {
-          adapter = new SuiMonitorAdapter({ network: caip2, pool, registry: registry.client });
-        }
+        adapter = createMonitorAdapter(net.family, {
+          network: caip2,
+          pool,
+          providers,
+          registry: registry.client,
+        });
       }
     }
 

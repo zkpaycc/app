@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Post, Query, Req } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
+import { API_ERROR_CODES, ApiDomainError, BACKEND_FAMILIES } from '@app/domain';
 import { AuthService } from '../auth/auth.service.js';
 import { Owner, Public, Session } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
@@ -29,7 +29,7 @@ export class AuthController {
   ) {
     const originHeader = req.header('origin');
     return this.authService.issueNonce({
-      family: family ?? 'eip155',
+      family: family ?? BACKEND_FAMILIES[0],
       ...(originHeader !== undefined ? { originHeader } : {}),
       ...(originQuery !== undefined ? { originQuery } : {}),
       ...(address !== undefined ? { address } : {}),

@@ -1,7 +1,7 @@
-import { encodeId, toCaip10 } from '@zkpay/core';
-import { SUI_NETWORK_REF_MAP } from '@zkpay/registry';
+import { encodeId } from '@zkpay/core';
 import {
   buildPaymentEventData,
+  canonicalTxHashForNetwork,
   computeState,
   formatFactKey,
   formatFamilyRawBytes,
@@ -43,9 +43,7 @@ export function buildPayerProjectionFromEntities(
 ): PayerPaymentProjection {
   const idText = encodeId(payment.idBytes);
   const anchorDisplay = formatFamilyRawBytes(payment.family, payment.anchor);
-  const anchorCaip10 =
-    toCaip10(payment.family, payment.networkRef, anchorDisplay, SUI_NETWORK_REF_MAP) ??
-    `${payment.network}:${anchorDisplay}`;
+  const anchorCaip10 = `${payment.network}:${anchorDisplay}`;
 
   return serializePayerProjection(
     {
@@ -247,7 +245,7 @@ export async function applyTransition(
     const matchingProj = projection.settlements.find(
       (ps) =>
         ps.network === s.network &&
-        ps.tx_hash === (s.network.startsWith('eip155:') ? s.txHash.toLowerCase() : s.txHash) &&
+        ps.tx_hash === canonicalTxHashForNetwork(s.network, s.txHash) &&
         ps.asset.toLowerCase() === s.asset.toLowerCase() &&
         ps.merchant_amount === s.merchantAmount &&
         ps.fee_amount === s.feeAmount,
