@@ -1,3 +1,5 @@
+import { canonicalizeAssetFilter, formatUtcSeconds } from '@app/domain';
+import { decodeId, digestHex as computeDigestHex, parsePaymentRef } from '@zkpay/core';
 import type { EntityManager } from 'typeorm';
 import {
   ApiKeyEntity,
@@ -130,7 +132,7 @@ export async function listOwnerPayments(
     qb.andWhere('p.network = :network', { network: filter.network });
   }
   if (filter.asset !== undefined) {
-    qb.andWhere('p.asset = :asset', { asset: filter.asset });
+    qb.andWhere('p.asset = :asset', { asset: canonicalizeAssetFilter(filter.asset) });
   }
   if (filter.kind !== undefined) {
     qb.andWhere('p.kind = :kind', { kind: filter.kind });
@@ -149,13 +151,27 @@ export async function listOwnerPayments(
   }
   if (filter.query !== undefined && filter.query.trim().length > 0) {
     const q = filter.query.trim();
-    const cleanRef = q.replace(/-/g, '').toUpperCase();
+    let cleanRef = q.replace(/[\s-]+/g, '').toUpperCase();
+    try {
+      cleanRef = parsePaymentRef(q).replace(/-/g, '');
+    } catch {
+      // Not a Crockford payment ref; keep raw normalized token for non-matching equality check
+    }
+    let qHex = q.replace(/^0x/i, '').toLowerCase();
+    if (/^zkpay1/i.test(q)) {
+      try {
+        qHex = computeDigestHex(decodeId(q).payload);
+      } catch {
+        // Invalid zkpay1 text; fall through without throwing
+      }
+    }
+    const escapedLike = q.replace(/[\\%_]/g, (m) => `\\${m}`);
     qb.andWhere(
-      '(p.ref = :qRef OR p.merchant_reference ILIKE :qLike OR p.deposit_address ILIKE :qLike OR encode(p.digest, \'hex\') = :qHex)',
+      `(p.ref = :qRef OR p.merchant_reference ILIKE :qLike ESCAPE '\\' OR p.deposit_address ILIKE :qLike ESCAPE '\\' OR encode(p.digest, 'hex') = :qHex)`,
       {
         qRef: cleanRef,
-        qLike: `%${q}%`,
-        qHex: q.replace(/^0x/i, '').toLowerCase(),
+        qLike: `%${escapedLike}%`,
+        qHex,
       },
     );
   }
@@ -260,7 +276,7 @@ export async function listOwnerForwards(
     conditions.push(`s.network = $${String(params.length)}`);
   }
   if (filter.asset !== undefined) {
-    params.push(filter.asset);
+    params.push(canonicalizeAssetFilter(filter.asset));
     conditions.push(`s.asset = $${String(params.length)}`);
   }
   if (filter.from !== undefined) {
@@ -349,14 +365,13 @@ export async function listOwnerForwards(
       `,
       [scope.merchantId, g.network, g.tx_hash, g.asset],
     );
-    const bt = g.block_time instanceof Date ? g.block_time : new Date(g.block_time);
     items.push({
       network: g.network,
       tx_hash: g.tx_hash,
       asset: g.asset,
       destination: g.destination,
       swept_by: g.swept_by,
-      block_time: `${bt.toISOString().slice(0, 19)}Z`,
+      block_time: formatUtcSeconds(g.block_time),
       gross_amount: g.gross_amount,
       fee_amount: g.fee_amount,
       net_amount: g.net_amount,

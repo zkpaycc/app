@@ -1,4 +1,9 @@
-import { decodeId, digest as computeDigest } from '@zkpay/core';
+import {
+  FAMILY_CODES,
+  decodeId,
+  digest as computeDigest,
+  toCaip2,
+} from '@zkpay/core';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import {
@@ -71,7 +76,8 @@ export function validateEip155SweepTx(
       `No eip155/1 deployment in pinned registry for ${req.network}`,
     );
   }
-  if (eip155AddressToLower(req.to) !== eip155AddressToLower(deployment.anchor)) {
+  const pinnedFactoryLower = eip155AddressToLower(deployment.anchor);
+  if (eip155AddressToLower(req.to) !== pinnedFactoryLower) {
     throw new SigningPolicyError(
       'target_not_factory',
       `Transaction target ${req.to} does not match pinned factory ${deployment.anchor}`,
@@ -139,7 +145,32 @@ export function validateEip155SweepTx(
 
   const allowedPairs = new Set<string>();
   for (const idText of req.paymentIds) {
-    const parsed = decodeId(idText);
+    let parsed: ReturnType<typeof decodeId>;
+    try {
+      parsed = decodeId(idText);
+    } catch {
+      throw new SigningPolicyError('invalid_payment_id', 'EVM sweep paymentId failed strict decodeId');
+    }
+    if (parsed.fields.family !== FAMILY_CODES.eip155 || parsed.fields.scheme !== 1) {
+      throw new SigningPolicyError(
+        'payment_id_family_mismatch',
+        `Expected eip155/1 paymentId, got family 0x${parsed.fields.family.toString(16)} scheme ${String(parsed.fields.scheme)}`,
+      );
+    }
+    const idNetwork = toCaip2('eip155', parsed.fields.networkRef);
+    if (idNetwork !== req.network) {
+      throw new SigningPolicyError(
+        'payment_id_network_mismatch',
+        `EVM paymentId network (${idNetwork ?? 'unknown'}) does not match ${req.network}`,
+      );
+    }
+    const idAnchorLower = `0x${Buffer.from(parsed.fields.anchor).toString('hex')}`;
+    if (idAnchorLower !== pinnedFactoryLower) {
+      throw new SigningPolicyError(
+        'payment_id_anchor_mismatch',
+        `EVM paymentId anchor ${idAnchorLower} does not match pinned factory ${pinnedFactoryLower}`,
+      );
+    }
     const idDigest = `0x${Buffer.from(computeDigest(parsed.payload)).toString('hex')}`;
     const destLower = `0x${Buffer.from(parsed.fields.destination).toString('hex')}`;
     allowedPairs.add(`${destLower}:${idDigest}`);

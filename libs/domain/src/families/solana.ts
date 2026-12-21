@@ -1,5 +1,6 @@
 import type { SolanaReader } from '@zkpay/core';
 import {
+  TOKEN_2022_PROGRAM_ID,
   computeFreshDestinationMinimum,
   formatSolanaAddress,
   parseSolanaAddress,
@@ -34,6 +35,14 @@ export const solanaFamilySpec: BackendFamilySpec = {
       return formatSolanaAddress(raw);
     }
     return `0x${Buffer.from(raw).toString('hex')}`;
+  },
+
+  matchesRegistryAsset(assetTerm, regAsset): boolean {
+    if (assetTerm.length !== 33) return false;
+    const isToken2022Reg =
+      regAsset.standard === 'token-2022' || regAsset.tokenProgram === TOKEN_2022_PROGRAM_ID;
+    const termByte = assetTerm[0];
+    return isToken2022Reg ? termByte === 0x01 : termByte === 0x00;
   },
 
   extraWatchedAccounts({ digestBytes, deposit }): readonly ExtraWatchedAccount[] {

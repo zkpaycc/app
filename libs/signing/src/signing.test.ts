@@ -33,6 +33,8 @@ const GOLDEN_SIGNATURE: Hex =
 
 const TEST_EVM_FACTORY: Address = '0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1';
 const TEST_SOL_PROGRAM = '11111111111111111111111111111112';
+const TEST_SUI_REGISTRY =
+  '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const TEST_SUI_PACKAGE =
   '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -69,7 +71,8 @@ function makeTestRegistry() {
         caip2: 'sui:mainnet',
         scheme: 'sui/1',
         status: 'active',
-        anchor: TEST_SUI_PACKAGE,
+        anchor: TEST_SUI_REGISTRY,
+        packageId: TEST_SUI_PACKAGE,
         deployTx: '11111111111111111111111111111111',
         deployBlock: 1,
         treasury: '0x' + '9'.repeat(64),
@@ -311,9 +314,16 @@ describe('@app/signing (SWP-03, WH-03)', () => {
     const depositPda = deriveSolanaDepositPda(programBytes, destBytes, payloadDigest).addressBytes;
     const depositAta = deriveSolanaAta(
       depositPda,
+      parseSolanaAddress('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
+      mintBytes,
+    ).address;
+    // Also confirm swapped (mint, tokenProgram) does NOT pass the allowlist!
+    const swappedBogusAta = deriveSolanaAta(
+      depositPda,
       mintBytes,
       parseSolanaAddress('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
     ).address;
+    expect(swappedBogusAta).not.toBe(depositAta);
 
     expect(() => { validateSolanaSweepInstructions(
         {
@@ -353,6 +363,31 @@ describe('@app/signing (SWP-03, WH-03)', () => {
         registry,
       ); },
     ).not.toThrow();
+
+    // Must reject calling the Registry object ID (`anchor`) as a Move packageId!
+    expect(() => { validateSuiSweepCalls(
+        'sui:mainnet',
+        [{ packageId: TEST_SUI_REGISTRY, module: 'deposit', functionName: 'sweep_coins' }],
+        registry,
+      ); },
+    ).toThrow(SigningPolicyError);
+
+    expect(() => { validateSolanaSweepInstructions(
+        {
+          network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+          paymentIds: [solId],
+          estimatedFeeLamports: 10_000n,
+          instructions: [
+            {
+              programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+              data: Uint8Array.from([1]),
+              accountAddresses: ['payer', swappedBogusAta],
+            },
+          ],
+        },
+        registry,
+      ); },
+    ).toThrow(SigningPolicyError);
 
     expect(() => { validateSuiSweepCalls(
         'sui:mainnet',

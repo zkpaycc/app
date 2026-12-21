@@ -1,3 +1,4 @@
+import { normalizeSuiAddress } from '@zkpay/family-sui';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Secp256k1SignatureResult } from '../kms.js';
 import { SigningPolicyError } from '../policy-error.js';
@@ -19,7 +20,9 @@ export interface SuiSweepSignRequest {
 const ALLOWED_SUI_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
 
 /**
- * Validates every Move call in a Sui PTB targets the pinned `sui/1` package's sweep functions (`SWP-03`).
+ * Validates every Move call in a Sui PTB targets the pinned `sui/1` published Move package's
+ * sweep functions (`SWP-03`). Uses `deployment.packageId` (distinct from `deployment.anchor`,
+ * which per `SPEC.md` `F-sui-2` is the shared Registry object ID).
  */
 export function validateSuiSweepCalls(
   network: string,
@@ -33,15 +36,39 @@ export function validateSuiSweepCalls(
       `No sui/1 deployment in pinned registry for ${network}`,
     );
   }
-  const pinnedPkg = deployment.anchor.toLowerCase();
+  const rawPkg = deployment['packageId'];
+  if (typeof rawPkg !== 'string' || rawPkg.length === 0) {
+    throw new SigningPolicyError(
+      'missing_sui_package_id',
+      `sui/1 deployment for ${network} is missing required packageId (anchor is Registry object ID, not Move package ID)`,
+    );
+  }
+  let pinnedPkg: string;
+  try {
+    pinnedPkg = normalizeSuiAddress(rawPkg).toLowerCase();
+  } catch {
+    throw new SigningPolicyError(
+      'invalid_sui_package_id',
+      `Invalid sui/1 packageId "${rawPkg}" in pinned registry for ${network}`,
+    );
+  }
   if (calls.length === 0) {
     throw new SigningPolicyError('empty_ptb', 'Sui PTB has no Move calls');
   }
   for (const call of calls) {
-    if (call.packageId.toLowerCase() !== pinnedPkg) {
+    let normCallPkg: string;
+    try {
+      normCallPkg = normalizeSuiAddress(call.packageId).toLowerCase();
+    } catch {
       throw new SigningPolicyError(
         'disallowed_sui_package',
-        `Sui MoveCall package ${call.packageId} does not match pinned ${deployment.anchor}`,
+        `Invalid Sui MoveCall packageId "${call.packageId}"`,
+      );
+    }
+    if (normCallPkg !== pinnedPkg) {
+      throw new SigningPolicyError(
+        'disallowed_sui_package',
+        `Sui MoveCall package ${normCallPkg} does not match pinned ${pinnedPkg}`,
       );
     }
     if (call.module !== 'deposit' || !ALLOWED_SUI_FUNCTIONS.has(call.functionName)) {

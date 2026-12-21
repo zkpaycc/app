@@ -63,17 +63,70 @@ export interface PayerPaymentProjection {
   readonly sequence?: number;
 }
 
+/** RFC 3339 upper bound (`9999-12-31T23:59:59Z`) in Unix epoch seconds. */
+export const MAX_RFC3339_EPOCH_SECONDS = 253_402_300_799n;
+
+/**
+ * Extracts the exact raw TLV `terms` byte slice from a canonical format `0x02` payload (`SPEC.md` §1).
+ * Handles both 1-byte and `0xff + u16` escaped family codes as well as `0xff + u16` field lengths
+ * (`>= 255` bytes), never assuming fixed header or 1-byte length offsets.
+ */
+export function extractRawTermsBytes(payload: Uint8Array): Uint8Array {
+  let offset = 1; // skip format byte (0x02)
+  const familyByte = payload[offset];
+  if (familyByte === undefined) {
+    throw new RangeError('Truncated format 0x02 payload before family byte');
+  }
+  offset += familyByte === 0xff ? 3 : 1; // escaped 0xff+u16 or single-byte family
+  offset += 1; // scheme byte
+
+  // Skip length-prefixed networkRef, anchor, destination
+  for (let i = 0; i < 3; i += 1) {
+    const lenByte = payload[offset];
+    if (lenByte === undefined) {
+      throw new RangeError('Truncated format 0x02 payload reading field length');
+    }
+    let fieldLen: number;
+    if (lenByte < 0xff) {
+      fieldLen = lenByte;
+      offset += 1;
+    } else {
+      const hi = payload[offset + 1];
+      const lo = payload[offset + 2];
+      if (hi === undefined || lo === undefined) {
+        throw new RangeError('Truncated format 0x02 payload reading escaped field length');
+      }
+      fieldLen = (hi << 8) | lo;
+      offset += 3;
+    }
+    offset += fieldLen;
+  }
+
+  // Skip fixed 16-byte nonce
+  offset += 16;
+  if (offset > payload.length) {
+    throw new RangeError('Truncated format 0x02 payload inside nonce');
+  }
+  return payload.subarray(offset);
+}
+
 /**
  * Formats a `Date` or ISO string as RFC 3339 UTC truncated to whole seconds (`Z` suffix, zero fractional ms)
- * per `05-backend/webhooks.md` "Formats that change bytes".
+ * per `05-backend/webhooks.md` "Formats that change bytes". Refuses dates outside 0000..9999 AD
+ * so expanded JS ISO strings (`+010000-...`) can never silently corrupt RFC 3339 timestamps.
  */
 export function formatUtcSeconds(input: Date | string): string {
   const d = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(d.getTime())) {
     throw new RangeError(`Invalid timestamp: ${String(input)}`);
   }
-  const iso = d.toISOString();
-  return `${iso.slice(0, 19)}Z`;
+  const year = d.getUTCFullYear();
+  if (year < 0 || year > 9999) {
+    throw new RangeError(`Timestamp year ${String(year)} is outside RFC 3339 range 0000..9999`);
+  }
+  const pad2 = (n: number): string => String(n).padStart(2, '0');
+  const yyyy = String(year).padStart(4, '0');
+  return `${yyyy}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}Z`;
 }
 
 /** Bytewise ASCII/UTF-8 string comparison (matches Postgres C collation and webhooks.md). */

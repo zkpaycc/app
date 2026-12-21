@@ -1,4 +1,9 @@
-import { decodeId, digest as computeDigest } from '@zkpay/core';
+import {
+  FAMILY_CODES,
+  decodeId,
+  digest as computeDigest,
+  toCaip2,
+} from '@zkpay/core';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   deriveSolanaAta,
@@ -52,7 +57,34 @@ export function validateSolanaSweepInstructions(
 
   const allowedDepositAtas = new Set<string>();
   for (const idText of req.paymentIds) {
-    const parsed = decodeId(idText);
+    let parsed: ReturnType<typeof decodeId>;
+    try {
+      parsed = decodeId(idText);
+    } catch {
+      throw new SigningPolicyError('invalid_payment_id', 'Solana sweep paymentId failed strict decodeId');
+    }
+    if (parsed.fields.family !== FAMILY_CODES.solana || parsed.fields.scheme !== 1) {
+      throw new SigningPolicyError(
+        'payment_id_family_mismatch',
+        `Expected solana/1 paymentId, got family 0x${parsed.fields.family.toString(16)} scheme ${String(parsed.fields.scheme)}`,
+      );
+    }
+    const idNetwork = toCaip2('solana', parsed.fields.networkRef);
+    if (idNetwork !== req.network) {
+      throw new SigningPolicyError(
+        'payment_id_network_mismatch',
+        `Solana paymentId network (${idNetwork ?? 'unknown'}) does not match ${req.network}`,
+      );
+    }
+    if (
+      parsed.fields.anchor.length !== programBytes.length ||
+      !parsed.fields.anchor.every((b, idx) => b === programBytes[idx])
+    ) {
+      throw new SigningPolicyError(
+        'payment_id_anchor_mismatch',
+        'Solana paymentId anchor does not match pinned solana/1 program ID',
+      );
+    }
     const idDigest = computeDigest(parsed.payload);
     const depositPda = deriveSolanaDepositPda(
       programBytes,
@@ -66,7 +98,7 @@ export function validateSolanaSweepInstructions(
         tokenProgFlag === 1
           ? 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
           : 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-      const ata = deriveSolanaAta(depositPda, mintBytes, parseSolanaAddress(tokenProgram));
+      const ata = deriveSolanaAta(depositPda, parseSolanaAddress(tokenProgram), mintBytes);
       allowedDepositAtas.add(ata.address);
     }
   }

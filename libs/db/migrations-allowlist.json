@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "migration": "IdHardeningAndNumericAccumulators1766200004000",
+    "statement": "ALTER TABLE payments ALTER COLUMN received_confirmed TYPE numeric, ALTER COLUMN received_pending TYPE numeric",
+    "reason": "Metadata-only typmod relaxation in Postgres (numeric(78,0) -> unconstrained numeric, zero heap rewrite) so summing multiple max-uint256 transfers never overflows"
+  }
+]

@@ -326,10 +326,10 @@ export class PaymentEntity {
   @Column({ type: 'text', array: true, default: () => `'{}'::text[]` })
   exceptions!: string[];
 
-  @Column({ name: 'received_confirmed', type: 'numeric', precision: 78, scale: 0, default: '0' })
+  @Column({ name: 'received_confirmed', type: 'numeric', default: '0' })
   receivedConfirmed!: string;
 
-  @Column({ name: 'received_pending', type: 'numeric', precision: 78, scale: 0, default: '0' })
+  @Column({ name: 'received_pending', type: 'numeric', default: '0' })
   receivedPending!: string;
 
   @Column({ name: 'first_seen_at', type: 'timestamptz', nullable: true })

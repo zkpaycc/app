@@ -176,8 +176,8 @@ export class SolanaPrefundExecutor {
       const tokenProgram = regAsset.tokenProgram ?? TOKEN_PROGRAM_ID;
       const ata = deriveSolanaAta(
         payment.depositBytes,
-        parseSolanaAddress(regAsset.contract),
         parseSolanaAddress(tokenProgram),
+        parseSolanaAddress(regAsset.contract),
       );
 
       // Re-check ATA on chain before spending (`SWP-12`)

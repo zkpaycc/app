@@ -261,29 +261,61 @@ export class OrdersAndPublicController {
       }
     }
 
-    const handle = generateOrderHandle();
-    const savedOrder = await this.runtime.dataSource.transaction(async (mgr) => {
-      const order = await mgr.getRepository(OrderEntity).save({
-        handle,
-        merchantId: ownerScope?.merchantId ?? null,
-        label,
-        lineItems,
-        fiatCurrency,
-        fiatTotal,
-        customer,
-        dueDate,
-      });
-      for (let pos = 0; pos < digests.length; pos += 1) {
-        const digest = digests[pos];
-        if (digest === undefined) continue;
-        await mgr.getRepository(OrderPaymentEntity).insert({
-          handle,
-          digest,
-          position: pos,
-        });
+    const seenDigests = new Set<string>();
+    for (const d of digests) {
+      const hex = d.toString('hex');
+      if (seenDigests.has(hex)) {
+        throw new ApiDomainError(
+          400,
+          API_ERROR_CODES.invalidRequest,
+          `Duplicate payment ${hex} in order payments list.`,
+          { param: 'payments' },
+        );
       }
-      return order;
-    });
+      seenDigests.add(hex);
+    }
+
+    const handle = generateOrderHandle();
+    let savedOrder: OrderEntity;
+    try {
+      savedOrder = await this.runtime.dataSource.transaction(async (mgr) => {
+        const order = await mgr.getRepository(OrderEntity).save({
+          handle,
+          merchantId: ownerScope?.merchantId ?? null,
+          label,
+          lineItems,
+          fiatCurrency,
+          fiatTotal,
+          customer,
+          dueDate,
+        });
+        for (let pos = 0; pos < digests.length; pos += 1) {
+          const digest = digests[pos];
+          if (digest === undefined) continue;
+          await mgr.getRepository(OrderPaymentEntity).insert({
+            handle,
+            digest,
+            position: pos,
+          });
+        }
+        return order;
+      });
+    } catch (err: unknown) {
+      const pgCode =
+        typeof err === 'object' && err !== null
+          ? ((err as { code?: unknown; driverError?: { code?: unknown } }).code ??
+            (err as { driverError?: { code?: unknown } }).driverError?.code)
+          : undefined;
+      if (pgCode === '23505') {
+        throw new ApiDomainError(
+          409,
+          API_ERROR_CODES.paymentAlreadyRegistered,
+          'One or more payments already belong to an existing order.',
+          { param: 'payments' },
+        );
+      }
+      throw err;
+    }
 
     return this.hydrateOrder(savedOrder, ownerScope !== null);
   }

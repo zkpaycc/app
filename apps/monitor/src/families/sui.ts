@@ -24,27 +24,30 @@ const SUI_NATIVE_COIN_TYPE = '0x2::sui::SUI';
 const DEFAULT_FETCH_CONCURRENCY = 4;
 
 /**
- * Canonicalizes a Sui Move coin type (`<pkg>::<module>::<struct>`) so both short (`0x2::sui::SUI`)
- * and full 64-hex gRPC (`0x000...0002::sui::SUI`) forms map unambiguously to CAIP-19 without
- * allowing any third-party `0xevil::sui::SUI` contract to spoof native SUI.
+ * Canonicalizes a Sui Move coin type (`<pkg>::<module>::<struct>[<generics>]`) to match
+ * `SPEC.md` `F-sui-4` (`@mysten/sui` `normalizeStructTag`): pads every `0x...` address (including
+ * inside nested generic parameters) to 64 lowercase hex digits, strips spaces around `,`, maps
+ * exact native `0x000...0002::sui::SUI` to `slip44:784`, and percent-encodes via
+ * `encodeURIComponent` (matching `@zkpay/core` `toCaip19`).
  */
-export function encodeSuiCoinCaip19(network: string, coinType: string): string {
-  const firstSep = coinType.indexOf('::');
-  if (firstSep > 0) {
-    const pkgPart = coinType.slice(0, firstSep);
-    const rest = coinType.slice(firstSep + 2);
+export function normalizeSuiMoveType(coinType: string): string {
+  // Remove spaces around generic delimiters `<`, `>`, `,` and pad every `0x[0-9a-fA-F]{1,64}` address.
+  const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
+  return compact.replace(/0x[0-9a-fA-F]{1,64}(?=::)/g, (addr) => {
     try {
-      const normPkg = normalizeSuiAddress(pkgPart).toLowerCase();
-      if (normPkg === SUI_FRAMEWORK_PKG_NORMALIZED && rest === 'sui::SUI') {
-        return `${network}/slip44:784`;
-      }
-      const canonical = `${normPkg}::${rest}`;
-      return `${network}/coin:${canonical.replace(/::/g, '%3A%3A')}`;
+      return normalizeSuiAddress(addr).toLowerCase();
     } catch {
-      // Fall through to raw encoding if non-hex package prefix
+      return addr.toLowerCase();
     }
+  });
+}
+
+export function encodeSuiCoinCaip19(network: string, coinType: string): string {
+  const canonical = normalizeSuiMoveType(coinType);
+  if (canonical === `${SUI_FRAMEWORK_PKG_NORMALIZED}::sui::SUI`) {
+    return `${network}/slip44:784`;
   }
-  return `${network}/coin:${coinType.replace(/::/g, '%3A%3A')}`;
+  return `${network}/coin:${encodeURIComponent(canonical)}`;
 }
 
 export interface SuiMonitorAdapterOptions {
@@ -82,9 +85,10 @@ export class SuiMonitorAdapter implements FamilyAdapter {
     this.grpcClient = options.grpcClient ?? new SuiGrpcPoolClient(options.pool);
     this.fetchConcurrency = Math.max(1, options.fetchConcurrency ?? DEFAULT_FETCH_CONCURRENCY);
     const dep = options.registry.getSchemeDeployment(options.network, 'sui/1');
+    const rawPkg = dep?.['packageId'];
     this.packageIdLower =
-      dep !== undefined && dep.anchor.startsWith('0x')
-        ? normalizeSuiAddress(dep.anchor).toLowerCase()
+      typeof rawPkg === 'string' && rawPkg.startsWith('0x')
+        ? normalizeSuiAddress(rawPkg).toLowerCase()
         : null;
   }
 

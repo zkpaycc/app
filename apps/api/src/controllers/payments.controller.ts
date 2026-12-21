@@ -30,8 +30,10 @@ import {
 import {
   API_ERROR_CODES,
   ApiDomainError,
+  MAX_RFC3339_EPOCH_SECONDS,
   canonicalTxHashForNetwork,
   canonicalWatchAddressForFamily,
+  extractRawTermsBytes,
   formatPaymentRefWithHyphen,
   formatUtcSeconds,
   getFamilySpec,
@@ -70,6 +72,12 @@ const DIGEST_HEX_RE = /^[0-9a-f]{64}$/;
 const VALID_KINDS = new Set(['single', 'reusable', 'per_customer']);
 const VALID_RESOLUTIONS = new Set(['marked_paid', 'refunded', 'ignored']);
 const POLICY_STALE_MS = 24 * 60 * 60 * 1000;
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const e = err as { code?: unknown; driverError?: { code?: unknown } };
+  return (e.code ?? e.driverError?.code) === '23505';
+}
 
 function parsePaymentKeyToDigest(key: string): Buffer {
   if (DIGEST_HEX_RE.test(key)) {
@@ -393,10 +401,7 @@ export class PaymentsController {
         { param: 'id' },
       );
     }
-    if (
-      this.runtime.registry.enabledNetworks.size > 0 &&
-      !this.runtime.registry.isNetworkEnabled(regNetwork.caip2)
-    ) {
+    if (!this.runtime.registry.isNetworkEnabled(regNetwork.caip2)) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.networkNotActive,
@@ -474,8 +479,8 @@ export class PaymentsController {
       this.runtime.verifiedAnchorCache.set(anchorCacheKey, verifiedAnchor);
     }
 
-    // Check 6: Terms (must-understand unknown tags, registry asset, quote_expiry >= 60s)
-    if (decoded.unknownTerms.some((t) => t.mustUnderstand)) {
+    // Check 6: Terms (must-understand unknown tags, registry asset, family asset-term match, quote_expiry)
+    if (!decoded.payable || decoded.unknownTerms.some((t) => t.mustUnderstand)) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.unknownTerm,
@@ -484,6 +489,7 @@ export class PaymentsController {
       );
     }
 
+    const familySpec = getFamilySpec(family);
     const suiRefMap = this.runtime.registry.client.getSuiNetworkRefMap();
     const caip19 =
       toCaip19(family, fields.networkRef, decoded.terms.asset, suiRefMap) ??
@@ -498,7 +504,12 @@ export class PaymentsController {
         : undefined);
     const regAsset =
       caip19 !== undefined ? this.runtime.registry.client.getAsset(caip19) : undefined;
-    if (regAsset === undefined || regAsset.network !== regNetwork.caip2) {
+    if (
+      regAsset === undefined ||
+      regAsset.network !== regNetwork.caip2 ||
+      (decoded.terms.asset !== undefined &&
+        familySpec?.matchesRegistryAsset?.(decoded.terms.asset, regAsset) === false)
+    ) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.assetNotSupported,
@@ -509,8 +520,7 @@ export class PaymentsController {
 
     let quoteExpiryDate: Date | null = null;
     if (decoded.terms.quoteExpiry !== undefined) {
-      const expiryMs = Number(decoded.terms.quoteExpiry) * 1000;
-      if (expiryMs < Date.now() + 60_000) {
+      if (decoded.terms.quoteExpiry * 1000n < BigInt(Date.now()) + 60_000n) {
         throw new ApiDomainError(
           422,
           API_ERROR_CODES.quoteExpired,
@@ -518,11 +528,27 @@ export class PaymentsController {
           { param: 'id' },
         );
       }
-      quoteExpiryDate = new Date(expiryMs);
+      if (decoded.terms.quoteExpiry > MAX_RFC3339_EPOCH_SECONDS) {
+        throw new ApiDomainError(
+          422,
+          API_ERROR_CODES.invalidRequest,
+          'quote_expiry exceeds RFC 3339 maximum (9999-12-31T23:59:59Z).',
+          { param: 'id', details: { reason: 'quote_expiry_out_of_range' } },
+        );
+      }
+      quoteExpiryDate = new Date(Number(decoded.terms.quoteExpiry) * 1000);
     }
 
     // Check 7: Kind rules
     const hasAmount = decoded.terms.amount !== undefined;
+    if (body['kind'] !== undefined && typeof body['kind'] !== 'string') {
+      throw new ApiDomainError(
+        400,
+        API_ERROR_CODES.invalidRequest,
+        'Field "kind" must be a string when provided.',
+        { param: 'kind' },
+      );
+    }
     const kind =
       typeof body['kind'] === 'string' && body['kind'].length > 0
         ? body['kind']
@@ -538,7 +564,6 @@ export class PaymentsController {
         { param: 'kind' },
       );
     }
-    const familySpec = getFamilySpec(family);
     const isNativeDisallowedForReusable =
       decoded.terms.asset === undefined &&
       familySpec?.capabilities.supportsReusableNative === false;
@@ -700,16 +725,7 @@ export class PaymentsController {
     const rawRef = paymentRef(digestBytes).replace(/-/g, '');
     const sweepThreshold = await this.resolveEffectiveSweepThreshold(regNetwork.caip2, regAsset.id);
 
-    const termsOffset =
-      3 +
-      1 +
-      fields.networkRef.length +
-      1 +
-      fields.anchor.length +
-      1 +
-      fields.destination.length +
-      16;
-    const rawTermsBytes = Buffer.from(decoded.payload.subarray(termsOffset));
+    const rawTermsBytes = Buffer.from(extractRawTermsBytes(decoded.payload));
 
     let toleranceBps = 0;
     if (ownerScope !== null) {
@@ -728,105 +744,129 @@ export class PaymentsController {
 
     const watchedDepositAddr = canonicalWatchAddressForFamily(family, derivedDeposit.address);
 
-    const txOutcome = await this.runtime.dataSource.transaction(async (mgr) => {
-      const existing = await mgr
+    let txOutcome: { readonly created: boolean; readonly payment: PaymentEntity; readonly includeOwner: boolean };
+    try {
+      txOutcome = await this.runtime.dataSource.transaction(async (mgr) => {
+        const existing = await mgr
+          .getRepository(PaymentEntity)
+          .findOneBy({ digest: digestBytes });
+
+        if (existing !== null) {
+          if (ownerScope === null) {
+            return { created: false as const, payment: existing, includeOwner: false };
+          }
+          if (existing.merchantId === ownerScope.merchantId) {
+            return { created: false as const, payment: existing, includeOwner: true };
+          }
+          // D-173: NO unauthenticated claim rule!
+          throw new ApiDomainError(
+            409,
+            API_ERROR_CODES.paymentAlreadyRegistered,
+            'This payment ID is already registered.',
+          );
+        }
+
+        const inserted = await mgr.getRepository(PaymentEntity).save({
+          digest: digestBytes,
+          idBytes: Buffer.from(decoded.payload),
+          format: 2,
+          family,
+          scheme: fields.scheme,
+          networkRef: Buffer.from(fields.networkRef),
+          network: regNetwork.caip2,
+          anchor: Buffer.from(fields.anchor),
+          destination: Buffer.from(fields.destination),
+          destinationCaip10: destCaip10,
+          nonce: Buffer.from(fields.nonce),
+          terms: rawTermsBytes,
+          asset: regAsset.id,
+          amount: decoded.terms.amount !== undefined ? decoded.terms.amount.toString(10) : null,
+          quoteExpiry: quoteExpiryDate,
+          depositBytes: Buffer.from(derivedDeposit.raw),
+          depositAddress: derivedDeposit.address,
+          ref: rawRef,
+          kind,
+          livemode,
+          merchantId: ownerScope?.merchantId ?? null,
+          registeredVia,
+          registrantIpHash: req.clientIpHash,
+          toleranceBps,
+          sweepThreshold: sweepThreshold.toString(10),
+          metadata,
+          merchantReference: ownerScope !== null ? merchantReference : null,
+          redirectUrl,
+        });
+
+        // Insert watched_deposits rows (deposit + any family-specific extra accounts)
+        await mgr.query(
+          `
+          INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
+          VALUES ($1, $2, $3, $4, 'deposit', NULL, 'hot')
+          ON CONFLICT (digest, address) DO NOTHING
+          `,
+          [digestBytes, family, regNetwork.caip2, watchedDepositAddr],
+        );
+
+        const extraAccounts =
+          familySpec?.extraWatchedAccounts?.({
+            digestBytes,
+            network: regNetwork.caip2,
+            deposit: derivedDeposit,
+          }) ?? [];
+        for (const extra of extraAccounts) {
+          await mgr.query(
+            `
+            INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
+            VALUES ($1, $2, $3, $4, $5, $6, 'hot')
+            ON CONFLICT (digest, address) DO NOTHING
+            `,
+            [
+              digestBytes,
+              family,
+              regNetwork.caip2,
+              canonicalWatchAddressForFamily(family, extra.address),
+              extra.kind,
+              extra.asset,
+            ],
+          );
+        }
+
+        if (inlineWebhookUrl !== null) {
+          await mgr.query(
+            `
+            INSERT INTO webhook_endpoints (merchant_id, payment_digest, url, envelope_version, status)
+            VALUES (NULL, $1, $2, 2, 'active')
+            ON CONFLICT DO NOTHING
+            `,
+            [digestBytes, inlineWebhookUrl],
+          );
+        }
+
+        await mgr.query(`SELECT pg_notify('watched_deposits', $1)`, [digestHex]);
+        return { created: true as const, payment: inserted, includeOwner: ownerScope !== null };
+      });
+    } catch (err: unknown) {
+      if (!isPgUniqueViolation(err)) {
+        throw err;
+      }
+      const existing = await this.runtime.dataSource
         .getRepository(PaymentEntity)
         .findOneBy({ digest: digestBytes });
-
-      if (existing !== null) {
-        if (ownerScope === null) {
-          return { created: false as const, payment: existing, includeOwner: false };
-        }
-        if (existing.merchantId === ownerScope.merchantId) {
-          return { created: false as const, payment: existing, includeOwner: true };
-        }
-        // D-173: NO unauthenticated claim rule!
+      if (existing === null) {
+        throw err;
+      }
+      if (ownerScope === null) {
+        txOutcome = { created: false, payment: existing, includeOwner: false };
+      } else if (existing.merchantId === ownerScope.merchantId) {
+        txOutcome = { created: false, payment: existing, includeOwner: true };
+      } else {
         throw new ApiDomainError(
           409,
           API_ERROR_CODES.paymentAlreadyRegistered,
           'This payment ID is already registered.',
         );
       }
-
-      const inserted = await mgr.getRepository(PaymentEntity).save({
-        digest: digestBytes,
-        idBytes: Buffer.from(decoded.payload),
-        format: 2,
-        family,
-        scheme: fields.scheme,
-        networkRef: Buffer.from(fields.networkRef),
-        network: regNetwork.caip2,
-        anchor: Buffer.from(fields.anchor),
-        destination: Buffer.from(fields.destination),
-        destinationCaip10: destCaip10,
-        nonce: Buffer.from(fields.nonce),
-        terms: rawTermsBytes,
-        asset: regAsset.id,
-        amount: decoded.terms.amount !== undefined ? decoded.terms.amount.toString(10) : null,
-        quoteExpiry: quoteExpiryDate,
-        depositBytes: Buffer.from(derivedDeposit.raw),
-        depositAddress: derivedDeposit.address,
-        ref: rawRef,
-        kind,
-        livemode,
-        merchantId: ownerScope?.merchantId ?? null,
-        registeredVia,
-        registrantIpHash: req.clientIpHash,
-        toleranceBps,
-        sweepThreshold: sweepThreshold.toString(10),
-        metadata,
-        merchantReference: ownerScope !== null ? merchantReference : null,
-        redirectUrl,
-      });
-
-      // Insert watched_deposits rows (deposit + any family-specific extra accounts)
-      await mgr.query(
-        `
-        INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
-        VALUES ($1, $2, $3, $4, 'deposit', NULL, 'hot')
-        ON CONFLICT (digest, address) DO NOTHING
-        `,
-        [digestBytes, family, regNetwork.caip2, watchedDepositAddr],
-      );
-
-      const extraAccounts =
-        familySpec?.extraWatchedAccounts?.({
-          digestBytes,
-          network: regNetwork.caip2,
-          deposit: derivedDeposit,
-        }) ?? [];
-      for (const extra of extraAccounts) {
-        await mgr.query(
-          `
-          INSERT INTO watched_deposits (digest, family, network, address, kind, asset, tier)
-          VALUES ($1, $2, $3, $4, $5, $6, 'hot')
-          ON CONFLICT (digest, address) DO NOTHING
-          `,
-          [
-            digestBytes,
-            family,
-            regNetwork.caip2,
-            canonicalWatchAddressForFamily(family, extra.address),
-            extra.kind,
-            extra.asset,
-          ],
-        );
-      }
-
-      if (inlineWebhookUrl !== null) {
-        await mgr.query(
-          `
-          INSERT INTO webhook_endpoints (merchant_id, payment_digest, url, envelope_version, status)
-          VALUES (NULL, $1, $2, 2, 'active')
-          ON CONFLICT DO NOTHING
-          `,
-          [digestBytes, inlineWebhookUrl],
-        );
-      }
-
-      await mgr.query(`SELECT pg_notify('watched_deposits', $1)`, [digestHex]);
-      return { created: true as const, payment: inserted, includeOwner: ownerScope !== null };
-    });
+    }
 
     const payload = await this.loadProjectionWithOwner(txOutcome.payment, txOutcome.includeOwner);
     if (txOutcome.created) {

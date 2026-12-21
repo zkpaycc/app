@@ -75,6 +75,13 @@ export interface BackendFamilySpec {
   formatRawBytes(raw: Uint8Array): string;
   /** Optional display normalizer for CAIP-10 / CAIP-19 / bare addresses in API & webhook projections. */
   formatDisplayIdentifier?(value: string): string;
+  /** Optional canonicalizer for CAIP-19 asset filter strings against stored DB values. */
+  canonicalizeAssetFilter?(asset: string): string;
+  /** Optional family-specific check verifying a decoded ID's asset term bytes match a registry asset (e.g. Solana SPL vs Token-2022 byte 0). */
+  matchesRegistryAsset?(
+    assetTerm: Uint8Array,
+    regAsset: { readonly standard: string; readonly contract: string | null; readonly tokenProgram?: string },
+  ): boolean;
   /** Optional additional accounts to watch alongside the deposit address (e.g. Solana ATAs & digest ref). */
   extraWatchedAccounts?(params: {
     readonly digestBytes: Buffer;

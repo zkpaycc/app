@@ -54,6 +54,14 @@ export const eip155FamilySpec: BackendFamilySpec = {
     return normalizeEvmDisplayString(value);
   },
 
+  canonicalizeAssetFilter(asset: string): string {
+    const m = /^(eip155:[0-9]+\/erc20:)(0x[0-9a-fA-F]{40})$/.exec(asset);
+    if (m?.[1] !== undefined && m[2] !== undefined) {
+      return `${m[1]}${m[2].toLowerCase()}`;
+    }
+    return asset;
+  },
+
   formatDestinationRefusal(code: string) {
     return {
       code,

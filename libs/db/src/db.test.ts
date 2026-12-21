@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { renderEvent } from '@app/domain';
 import { decodeId, digest as computeDigest, paymentRef } from '@zkpay/core';
 import type { DataSource, MigrationInterface, QueryRunner } from 'typeorm';
@@ -20,6 +23,7 @@ import {
   listOwnerForwards,
   listOwnerPayments,
   seedFormatVectors,
+  type MigrationAllowlistEntry,
 } from './index.js';
 
 const DATABASE_URL =
@@ -45,7 +49,11 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
   });
 
   it('passes expand-only migration lint and catches destructive up() while ignoring down()', async () => {
-    const clean = await lintMigrations(ALL_V2_MIGRATIONS, []);
+    const here = dirname(fileURLToPath(import.meta.url));
+    const allowlist = JSON.parse(
+      readFileSync(resolve(here, '../migrations-allowlist.json'), 'utf8'),
+    ) as MigrationAllowlistEntry[];
+    const clean = await lintMigrations(ALL_V2_MIGRATIONS, allowlist);
     expect(clean).toEqual([]);
 
     class BadDropMigration implements MigrationInterface {
@@ -232,6 +240,64 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
         [randomBytes(32), Buffer.alloc(513, 1), Buffer.alloc(20, 1), Buffer.alloc(16, 1), randomBytes(20)],
       ),
     ).rejects.toThrow();
+
+    // scheme = 0 fails payments_scheme_range CHECK constraint
+    await expect(
+      ds.query(
+        `INSERT INTO payments (
+          digest, id_bytes, format, family, scheme, network_ref, network,
+          anchor, destination, destination_caip10, nonce, terms, asset,
+          deposit_bytes, deposit_address, ref, kind, livemode, registered_via
+        ) VALUES (
+          $1, $2, 2, 'eip155', 0, '\\x2105', 'eip155:8453',
+          $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60',
+          $5, '0x4445', '7W301Z651K', 'single', true, 'api'
+        )`,
+        [randomBytes(32), Buffer.alloc(64, 1), Buffer.alloc(20, 1), Buffer.alloc(16, 1), randomBytes(20)],
+      ),
+    ).rejects.toThrow();
+
+    // amount = 0 fails payments_amount_positive CHECK constraint
+    await expect(
+      ds.query(
+        `INSERT INTO payments (
+          digest, id_bytes, format, family, scheme, network_ref, network,
+          anchor, destination, destination_caip10, nonce, terms, asset, amount,
+          deposit_bytes, deposit_address, ref, kind, livemode, registered_via
+        ) VALUES (
+          $1, $2, 2, 'eip155', 1, '\\x2105', 'eip155:8453',
+          $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60', 0,
+          $5, '0x4446', '7W301Z651K', 'single', true, 'api'
+        )`,
+        [randomBytes(32), Buffer.alloc(64, 1), Buffer.alloc(20, 1), Buffer.alloc(16, 1), randomBytes(20)],
+      ),
+    ).rejects.toThrow();
+
+    // received_confirmed stores >78-digit sums (e.g. 2 * max-uint256) without numeric(78,0) overflow
+    const overUint256 = (2n * ((1n << 256n) - 1n)).toString();
+    const bigDigest = randomBytes(32);
+    await ds.query(
+      `INSERT INTO payments (
+        digest, id_bytes, format, family, scheme, network_ref, network,
+        anchor, destination, destination_caip10, nonce, terms, asset,
+        deposit_bytes, deposit_address, ref, kind, livemode, registered_via,
+        received_confirmed
+      ) VALUES (
+        $1, $2, 2, 'eip155', 1, '\\x2105', 'eip155:8453',
+        $3, $3, 'eip155:8453:0x1111111111111111111111111111111111111111', $4, '\\x', 'eip155:8453/slip44:60',
+        $5, '0x4447', '7W301Z651K', 'reusable', true, 'api', $6
+      )`,
+      [
+        bigDigest,
+        Buffer.alloc(64, 1),
+        Buffer.alloc(20, 1),
+        Buffer.alloc(16, 1),
+        randomBytes(20),
+        overUint256,
+      ],
+    );
+    const storedBig = await ds.getRepository(PaymentEntity).findOneByOrFail({ digest: bigDigest });
+    expect(storedBig.receivedConfirmed).toBe(overUint256);
   });
 
   it('runs applyTransition atomically, handles concurrency, replays idempotently, and preserves jsonb UTF-8 metadata order', async () => {

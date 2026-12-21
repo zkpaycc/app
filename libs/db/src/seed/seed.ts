@@ -13,7 +13,12 @@ import {
   toCaip2,
 } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
-import { depositByteLengthForFamily, formatFamilyRawBytes } from '@app/domain';
+import {
+  MAX_RFC3339_EPOCH_SECONDS,
+  depositByteLengthForFamily,
+  extractRawTermsBytes,
+  formatFamilyRawBytes,
+} from '@app/domain';
 import type { DataSource } from 'typeorm';
 import { createAppDataSource } from '../data-source.js';
 
@@ -84,9 +89,7 @@ export async function seedFormatVectors(
       throw new Error(`Failed to compute CAIP identifiers for seed vector ${vec.name}`);
     }
 
-    const termsOffset =
-      3 + 1 + fields.networkRef.length + 1 + fields.anchor.length + 1 + fields.destination.length + 16;
-    const rawTermsBytes = decoded.payload.subarray(termsOffset);
+    const rawTermsBytes = extractRawTermsBytes(decoded.payload);
 
     const seedHashInput = new Uint8Array(prefix.length + actualDigest.length);
     seedHashInput.set(prefix, 0);
@@ -127,7 +130,8 @@ export async function seedFormatVectors(
         Buffer.from(rawTermsBytes),
         asset,
         decoded.terms.amount !== undefined ? decoded.terms.amount.toString(10) : null,
-        decoded.terms.quoteExpiry !== undefined
+        decoded.terms.quoteExpiry !== undefined &&
+        decoded.terms.quoteExpiry <= MAX_RFC3339_EPOCH_SECONDS
           ? new Date(Number(decoded.terms.quoteExpiry) * 1000)
           : null,
         depositBytes,

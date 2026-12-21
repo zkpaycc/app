@@ -115,6 +115,18 @@ export function formatDisplayIdentifierForNetwork(network: string, value: string
   return value;
 }
 
+/** Canonicalizes a CAIP-19 asset filter string to match the canonical DB representation. */
+export function canonicalizeAssetFilter(asset: string): string {
+  const slashIdx = asset.indexOf('/');
+  if (slashIdx <= 0) return asset;
+  const network = asset.slice(0, slashIdx);
+  const spec = getFamilySpecForNetwork(network);
+  if (spec?.canonicalizeAssetFilter !== undefined) {
+    return spec.canonicalizeAssetFilter(asset);
+  }
+  return asset;
+}
+
 /** Returns the deposit byte length for any built-in, plugin, or reserved protocol family. */
 export function depositByteLengthForFamily(family: string): number {
   const spec = getFamilySpec(family);

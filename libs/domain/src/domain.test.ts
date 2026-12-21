@@ -1,10 +1,14 @@
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_RFC3339_EPOCH_SECONDS,
   MAX_WEBHOOK_BODY_BYTES,
   WebhookBodyTooLargeError,
   buildPaymentEventData,
   computeState,
+  extractRawTermsBytes,
+  formatUtcSeconds,
+  getFamilySpec,
   hashSecretForGuard,
   parseApiConfig,
   parseRelayConfig,
@@ -436,5 +440,90 @@ describe('@app/domain config & SEC-01 secret guard (API-01)', () => {
     expect(() =>
       parseApiConfig({ ...validApiEnv, JWT_SECRET: testBadSecret }, hashSet),
     ).toThrow(/known example or burned secret/);
+  });
+});
+
+describe('@app/domain ID terms extraction, RFC 3339 bounds, and family asset helpers', () => {
+  it('extracts raw TLV terms across standard, 0xff-escaped family, and 0xff+u16 length-prefixed payloads', () => {
+    const terms = Uint8Array.from([0x02, 0x01, 0x05, 0x80, 0x02, 0xaa, 0xbb]);
+    // Standard 1-byte family (0x01), scheme=1, 2B ref, 20B anchor, 20B dest, 16B nonce + terms
+    const standard = Uint8Array.from([
+      0x02,
+      0x01,
+      0x01,
+      2,
+      0x21,
+      0x05,
+      20,
+      ...new Uint8Array(20).fill(0x11),
+      20,
+      ...new Uint8Array(20).fill(0x22),
+      ...new Uint8Array(16).fill(0x33),
+      ...terms,
+    ]);
+    expect(Buffer.from(extractRawTermsBytes(standard))).toEqual(Buffer.from(terms));
+
+    // Escaped 2-byte family (0xff 0x01 0x00) + 260-byte destination using 0xff u16 length prefix
+    const escaped = Uint8Array.from([
+      0x02,
+      0xff,
+      0x01,
+      0x00,
+      0x01,
+      1,
+      0x01,
+      4,
+      0xaa,
+      0xbb,
+      0xcc,
+      0xdd,
+      0xff,
+      0x01,
+      0x04,
+      ...new Uint8Array(260).fill(0x44),
+      ...new Uint8Array(16).fill(0x55),
+      ...terms,
+    ]);
+    expect(Buffer.from(extractRawTermsBytes(escaped))).toEqual(Buffer.from(terms));
+  });
+
+  it('enforces RFC 3339 year bounds in formatUtcSeconds', () => {
+    expect(formatUtcSeconds(new Date(Number(MAX_RFC3339_EPOCH_SECONDS) * 1000))).toBe(
+      '9999-12-31T23:59:59Z',
+    );
+    expect(() => formatUtcSeconds(new Date('10000-01-01T00:00:00Z'))).toThrow(RangeError);
+    expect(() => formatUtcSeconds(new Date(Number.NaN))).toThrow(RangeError);
+  });
+
+  it('canonicalizes EIP-55 asset filters and enforces Solana SPL vs Token-2022 program prefix', () => {
+    const evmSpec = getFamilySpec('eip155');
+    expect(
+      evmSpec?.canonicalizeAssetFilter?.(
+        'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      ),
+    ).toBe('eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');
+
+    const solSpec = getFamilySpec('solana');
+    const splAssetTerm = Uint8Array.from([0x00, ...new Uint8Array(32).fill(0x11)]);
+    const token2022AssetTerm = Uint8Array.from([0x01, ...new Uint8Array(32).fill(0x11)]);
+    const classicSplReg = {
+      id: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      standard: 'spl',
+      contract: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+      decimals: 6,
+      symbol: 'USDC',
+      sweepThreshold: '100000',
+    };
+    const t22Reg = {
+      ...classicSplReg,
+      standard: 'token-2022',
+      tokenProgram: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+    };
+    expect(solSpec?.matchesRegistryAsset?.(splAssetTerm, classicSplReg)).toBe(true);
+    expect(solSpec?.matchesRegistryAsset?.(token2022AssetTerm, classicSplReg)).toBe(false);
+    expect(solSpec?.matchesRegistryAsset?.(token2022AssetTerm, t22Reg)).toBe(true);
+    expect(solSpec?.matchesRegistryAsset?.(splAssetTerm, t22Reg)).toBe(false);
   });
 });

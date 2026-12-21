@@ -115,6 +115,7 @@ function mintTestEvmPaymentId(params: {
   readonly destination: string;
   readonly tokenAddress?: string;
   readonly amount?: bigint;
+  readonly quoteExpiry?: bigint;
   readonly nonceByte: number;
 }): string {
   const networkRef = hexToBytes(params.chainIdHex);
@@ -126,6 +127,9 @@ function mintTestEvmPaymentId(params: {
   }
   if (params.amount !== undefined) {
     terms.push({ tag: CORE_TERM_TAGS.amount, value: encodeMinimalUint(params.amount) });
+  }
+  if (params.quoteExpiry !== undefined) {
+    terms.push({ tag: CORE_TERM_TAGS.quoteExpiry, value: encodeMinimalUint(params.quoteExpiry) });
   }
   return encodeId({
     family: FAMILY_CODES.eip155,
@@ -1280,5 +1284,128 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('X-Zkpay-Action-Nonce', delSig.action_nonce)
       .set('X-Zkpay-Action-Signature', delSig.action_signature)
       .expect(204);
+  });
+
+  // -------------------------------------------------------------------------
+  // 9. Payment ID Hardening Regressions (quote_expiry overflow, kind validation,
+  //    concurrent registration, order duplicates, EIP-55 asset & Crockford/zkpay1 search)
+  // -------------------------------------------------------------------------
+  it('ID-hardening: rejects >9999 quote_expiry cleanly, non-string kind, duplicate order digests, handles concurrent register & canonical filters', async () => {
+    // 1. quote_expiry = 2^64 - 1 (exceeds RFC 3339 9999-12-31T23:59:59Z) -> clean 422, never 500
+    const maxU64ExpiryId = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_ALT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 1_000_000n,
+      quoteExpiry: (1n << 64n) - 1n,
+      nonceByte: 0x71,
+    });
+    const expiryErr = await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ id: maxU64ExpiryId })
+      .expect(422);
+    expect(bodyOf<ErrorBody>(expiryErr).error.details?.['reason']).toBe(
+      'quote_expiry_out_of_range',
+    );
+
+    // 2. Non-string kind -> clean 400 (never silently coerced)
+    const nonStringKindId = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_ALT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 1_000_000n,
+      nonceByte: 0x72,
+    });
+    await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ id: nonStringKindId, kind: 123 })
+      .expect(400);
+
+    // 3. Concurrent duplicate POST /v2/payments by same merchant -> clean 201 + 200 (never 500)
+    const raceId = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_ALT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 2_000_000n,
+      nonceByte: 0x73,
+    });
+    const [race1, race2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/v2/payments')
+        .set('Authorization', `Bearer ${liveKeyA}`)
+        .send({ id: raceId }),
+      request(app.getHttpServer())
+        .post('/v2/payments')
+        .set('Authorization', `Bearer ${liveKeyA}`)
+        .send({ id: raceId }),
+    ]);
+    expect([race1.status, race2.status].sort((a, b) => a - b)).toEqual([200, 201]);
+    const raceDigest = bodyOf<PaymentViewBody>(race1).digest;
+
+    // 4. Duplicate digests inside POST /v2/orders -> 400; already-ordered digest -> 409
+    await request(app.getHttpServer())
+      .post('/v2/orders')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ payments: [raceDigest, raceDigest] })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/v2/orders')
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .send({ payments: [baseMainnetDigest] })
+      .expect(409);
+
+    // 5. EIP-55 checksummed ?asset= filter matches lowercase stored ERC-20 asset
+    const checksumUsdc = 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+    const byChecksumAsset = await request(app.getHttpServer())
+      .get(`/v2/payments?asset=${encodeURIComponent(checksumUsdc)}`)
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    expect(
+      bodyOf<{ data: Array<{ digest: string }> }>(byChecksumAsset).data.map((p) => p.digest),
+    ).toContain(baseMainnetDigest);
+
+    // 6. ?q=<full zkpay1...> resolves cleanly by digest
+    const byFullId = await request(app.getHttpServer())
+      .get(`/v2/payments?q=${encodeURIComponent(baseMainnetPaymentId)}`)
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    expect(
+      bodyOf<{ data: Array<{ digest: string }> }>(byFullId).data.map((p) => p.digest),
+    ).toEqual([baseMainnetDigest]);
+
+    // 7. ?q=<Crockford ref with spaces and lowercase> resolves cleanly
+    const detail = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetDigest}`)
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    const refStr = bodyOf<{ ref: string }>(detail).ref;
+    const spacedRef = refStr.replace('-', ' ').toLowerCase();
+    const byCrockford = await request(app.getHttpServer())
+      .get(`/v2/payments?q=${encodeURIComponent(spacedRef)}`)
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200);
+    expect(
+      bodyOf<{ data: Array<{ digest: string }> }>(byCrockford).data.map((p) => p.digest),
+    ).toEqual([baseMainnetDigest]);
+
+    // 8. ENABLED_NETWORKS="" fails closed (isNetworkEnabled === false for all networks)
+    const emptyCfg = parseApiConfig({
+      NODE_ENV: 'test',
+      PORT: '0',
+      DATABASE_URL,
+      REDIS_URL,
+      JWT_SECRET: 'e2e-test-jwt-secret-key-minimum-32-characters-long',
+      IP_HASH_PEPPER: 'b'.repeat(64),
+      ENABLED_NETWORKS: '',
+    });
+    expect(emptyCfg.enabledNetworks).toEqual([]);
+    const closedRegistry = new RegistryProvider({
+      nodeEnv: 'test',
+      enabledNetworks: emptyCfg.enabledNetworks,
+    });
+    expect(closedRegistry.isNetworkEnabled('eip155:8453')).toBe(false);
   });
 });
