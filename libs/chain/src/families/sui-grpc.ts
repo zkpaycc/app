@@ -15,6 +15,7 @@ export const SUI_MONITOR_CHECKPOINT_READ_MASK: readonly string[] = [
   'summary.timestamp',
   'transactions.digest',
   'transactions.transaction.sender',
+  'transactions.transaction.kind',
   'transactions.effects.status',
   'transactions.balance_changes',
   'transactions.events.events.event_type',
@@ -40,10 +41,20 @@ export interface SuiNormalizedEvent {
   readonly parsedJson?: Record<string, unknown>;
 }
 
+export interface SuiNormalizedFailedMoveCall {
+  readonly packageId: string;
+  readonly module: string;
+  readonly functionName: string;
+  readonly coinType?: string;
+  readonly digestHex?: string;
+}
+
 export interface SuiNormalizedTransaction {
   readonly digest: string;
   readonly sender?: string;
   readonly succeeded: boolean;
+  readonly errorMessage?: string;
+  readonly failedMoveCalls?: readonly SuiNormalizedFailedMoveCall[];
   readonly balanceChanges: readonly SuiNormalizedBalanceChange[];
   readonly events: readonly SuiNormalizedEvent[];
 }
@@ -127,7 +138,75 @@ function normalizeProtoTimestamp(
   return new Date(ms);
 }
 
-function normalizeCheckpointProto(cp: GrpcTypes.Checkpoint): SuiNormalizedCheckpoint | null {
+function formatProtoExecutionError(
+  err: GrpcTypes.ExecutionError | undefined,
+): string | undefined {
+  if (err === undefined) return undefined;
+  const parts: string[] = [];
+  if (err.errorDetails.oneofKind === 'abort') {
+    const abort = err.errorDetails.abort;
+    const loc = abort.location;
+    const mod = loc?.module ?? '';
+    const code = abort.abortCode !== undefined ? abort.abortCode.toString(10) : '';
+    parts.push(`MoveAbort(${mod}, ${code})`);
+  }
+  if (err.description !== undefined && err.description.length > 0) {
+    parts.push(err.description);
+  }
+  return parts.length > 0 ? parts.join(': ') : undefined;
+}
+
+function decodePureDigestHex(pure: Uint8Array | undefined): string | undefined {
+  if (pure === undefined) return undefined;
+  if (pure.length === 33 && pure[0] === 32) {
+    return Buffer.from(pure.subarray(1, 33)).toString('hex');
+  }
+  if (pure.length === 32) {
+    return Buffer.from(pure).toString('hex');
+  }
+  return undefined;
+}
+
+function extractFailedMoveCalls(
+  tx: GrpcTypes.ExecutedTransaction,
+): SuiNormalizedFailedMoveCall[] {
+  const kindData = tx.transaction?.kind?.data;
+  if (kindData?.oneofKind !== 'programmableTransaction') {
+    return [];
+  }
+  const ptb = kindData.programmableTransaction;
+  const out: SuiNormalizedFailedMoveCall[] = [];
+  for (const cmd of ptb.commands) {
+    if (cmd.command.oneofKind !== 'moveCall') continue;
+    const mc = cmd.command.moveCall;
+    if (mc.package === undefined || mc.module === undefined || mc.function === undefined) {
+      continue;
+    }
+    const coinType = mc.typeArguments[0];
+    let digestHex: string | undefined;
+    for (const arg of mc.arguments) {
+      if (arg.input === undefined) continue;
+      const input = ptb.inputs[arg.input];
+      const decoded = decodePureDigestHex(input?.pure);
+      if (decoded !== undefined) {
+        digestHex = decoded;
+        break;
+      }
+    }
+    out.push({
+      packageId: mc.package,
+      module: mc.module,
+      functionName: mc.function,
+      ...(coinType !== undefined ? { coinType } : {}),
+      ...(digestHex !== undefined ? { digestHex } : {}),
+    });
+  }
+  return out;
+}
+
+export function normalizeSuiCheckpointProto(
+  cp: GrpcTypes.Checkpoint,
+): SuiNormalizedCheckpoint | null {
   if (cp.sequenceNumber === undefined || cp.digest === undefined) return null;
 
   const transactions: SuiNormalizedTransaction[] = [];
@@ -135,6 +214,10 @@ function normalizeCheckpointProto(cp: GrpcTypes.Checkpoint): SuiNormalizedCheckp
     if (tx.digest === undefined) continue;
     const succeeded = tx.effects?.status?.success === true;
     const sender = tx.transaction?.sender;
+    const errorMessage = !succeeded
+      ? formatProtoExecutionError(tx.effects?.status?.error)
+      : undefined;
+    const failedMoveCalls = !succeeded ? extractFailedMoveCalls(tx) : undefined;
 
     const balanceChanges: SuiNormalizedBalanceChange[] = [];
     for (const bc of tx.balanceChanges) {
@@ -165,6 +248,8 @@ function normalizeCheckpointProto(cp: GrpcTypes.Checkpoint): SuiNormalizedCheckp
       digest: tx.digest,
       ...(sender !== undefined ? { sender } : {}),
       succeeded,
+      ...(errorMessage !== undefined ? { errorMessage } : {}),
+      ...(failedMoveCalls !== undefined && failedMoveCalls.length > 0 ? { failedMoveCalls } : {}),
       balanceChanges,
       events,
     });
@@ -551,7 +636,7 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
           const resBytes = await this.unaryCall(provider, PATH_GET_CHECKPOINT, reqBytes, signal);
           const resp = GrpcTypes.GetCheckpointResponse.fromBinary(resBytes);
           if (resp.checkpoint === undefined) return null;
-          return normalizeCheckpointProto(resp.checkpoint);
+          return normalizeSuiCheckpointProto(resp.checkpoint);
         },
       );
       return value;
@@ -594,7 +679,7 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
           async (payload) => {
             const resp = GrpcTypes.SubscribeCheckpointsResponse.fromBinary(payload);
             if (resp.checkpoint === undefined) return;
-            const normalized = normalizeCheckpointProto(resp.checkpoint);
+            const normalized = normalizeSuiCheckpointProto(resp.checkpoint);
             if (normalized !== null) {
               await onCheckpoint(normalized);
             }

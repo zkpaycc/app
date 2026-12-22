@@ -1061,6 +1061,20 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
     );
     expect(signingLeakRules).toContain('no-restricted-imports');
 
+    // D-89 Solana Agave 4.5 ban on getProgramAccounts -> blocked everywhere
+    const gpaLeakRules = await lintSnippet(
+      'apps/monitor/src/families/solana.ts',
+      `export const m = 'getProgramAccounts';\n`,
+    );
+    expect(gpaLeakRules).toContain('no-restricted-syntax');
+
+    // D-91 Sui JSON-RPC ban -> blocked everywhere
+    const suiJsonRpcLeakRules = await lintSnippet(
+      'apps/monitor/src/families/sui.ts',
+      `import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';\nexport const c = SuiJsonRpcClient;\n`,
+    );
+    expect(suiJsonRpcLeakRules).toContain('no-restricted-imports');
+
     // Legitimate family adapter inside families/ IS allowed to import @zkpay/family-* and compare its family
     const allowedRules = await lintSnippet(
       'libs/domain/src/families/eip155.ts',

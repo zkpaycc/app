@@ -755,10 +755,11 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
 
     // 3. Emit sweep facts & detect pay-and-sweep-in-one-tx credits (`monitor.md`)
     for (const rec of parsedLogs) {
+      const cleanDigestHex = rec.digestHex.replace(/^0x/i, '').toLowerCase();
       const watched =
         watch.resolveByDigest !== undefined
-          ? await watch.resolveByDigest(rec.digestHex)
-          : watch.all().find((w) => w.digest.toString('hex').toLowerCase() === rec.digestHex.toLowerCase());
+          ? await watch.resolveByDigest(cleanDigestHex)
+          : watch.all().find((w) => w.digest.toString('hex').toLowerCase() === cleanDigestHex);
       if (watched === undefined) continue;
 
       const depositAddr = watched.deposit;

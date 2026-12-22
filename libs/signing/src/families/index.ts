@@ -25,15 +25,20 @@ import {
   type SolanaSweepSignRequest,
 } from './solana.js';
 import {
+  computeSuiSecp256k1Digest,
+  formatSuiSecp256k1SerializedSignature,
   suiSigningDriver,
   validateSuiSweepCalls,
+  type SignedSuiTx,
   type SuiMoveCallSummary,
   type SuiSweepSignRequest,
 } from './sui.js';
 
 export {
   SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
+  computeSuiSecp256k1Digest,
   eip155SigningDriver,
+  formatSuiSecp256k1SerializedSignature,
   signEip155PlainTransfer,
   solanaSigningDriver,
   suiSigningDriver,
@@ -47,6 +52,7 @@ export {
   type FamilySigningContext,
   type FamilySigningKeyEnvSpec,
   type SignedEip155Tx,
+  type SignedSuiTx,
   type SigningFamilyDriver,
   type SigningKeyCurve,
   type SolanaInstructionSummary,
