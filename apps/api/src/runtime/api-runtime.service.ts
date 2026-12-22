@@ -2,7 +2,7 @@ import {
   RegistryProvider,
   RpcProviderPool,
   createPoolReaderForFamily,
-  loadRpcConfig,
+  resolveRpcConfigForNetworks,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
@@ -84,13 +84,14 @@ export class ApiRuntimeService {
 
     const rpcConfig =
       options.rpcConfig ??
-      loadRpcConfig({
+      resolveRpcConfigForNetworks({
         ...(options.config.RPC_CONFIG_JSON !== undefined
           ? { rpcConfigJson: options.config.RPC_CONFIG_JSON }
           : {}),
         ...(options.config.RPC_CONFIG_PATH !== undefined
           ? { rpcConfigPath: options.config.RPC_CONFIG_PATH }
           : {}),
+        enabledNetworks: options.config.enabledNetworks,
       });
 
     if (rpcConfig !== undefined) {

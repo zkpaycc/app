@@ -10,6 +10,6 @@ terraform {
 }
 
 provider "google" {
-  project = var.ci_project_id
+  project = var.project_id
   region  = var.region
 }

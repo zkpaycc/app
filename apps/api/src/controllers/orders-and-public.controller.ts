@@ -42,7 +42,6 @@ import {
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const DIGEST_HEX_RE = /^[0-9a-f]{64}$/;
 const HANDLE_RE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'paid_late', 'overpaid']);
 const USD_PEGGED_SYMBOLS = new Set(['USDC', 'USDT']);
@@ -55,11 +54,7 @@ function generateOrderHandle(): string {
   return out;
 }
 
-function parsePaymentRefToDigest(input: string): Buffer {
-  const stripped = input.replace(/^0x/i, '').toLowerCase();
-  if (DIGEST_HEX_RE.test(stripped)) {
-    return Buffer.from(stripped, 'hex');
-  }
+function parsePaymentIdToDigest(input: string, param = 'payments'): Buffer {
   try {
     const decoded = decodeId(input);
     return Buffer.from(computeDigest(decoded.payload));
@@ -67,8 +62,8 @@ function parsePaymentRefToDigest(input: string): Buffer {
     throw new ApiDomainError(
       400,
       API_ERROR_CODES.invalidKey,
-      `Invalid payment digest or ID "${input}".`,
-      { param: 'payments' },
+      `Invalid payment ID "${input}". Must be a canonical bech32m payment ID (zkpay1...).`,
+      { param },
     );
   }
 }
@@ -169,7 +164,7 @@ export class OrdersAndPublicController {
       throw new ApiDomainError(
         400,
         API_ERROR_CODES.invalidRequest,
-        'payments must be an array of 1 to 10 registered payment IDs or digests.',
+        'payments must be an array of 1 to 10 registered payment IDs (zkpay1...).',
         { param: 'payments' },
       );
     }
@@ -183,7 +178,7 @@ export class OrdersAndPublicController {
           { param: 'payments' },
         );
       }
-      return parsePaymentRefToDigest(item);
+      return parsePaymentIdToDigest(item, 'payments');
     });
 
     if (ownerScope === null && body['customer'] !== undefined && body['customer'] !== null) {
@@ -383,36 +378,6 @@ export class OrdersAndPublicController {
     const isOwner = ownerScope !== null && order.merchantId === ownerScope.merchantId;
     const [hydrated] = await this.hydrateOrders([order], isOwner);
     return hydrated;
-  }
-
-  // ------------------------------------------------------------------
-  // Short-link redirects (`/r/:digest`, `/o/:handle`, `API-08`)
-  // ------------------------------------------------------------------
-
-  @Public()
-  @Get('r/:digest')
-  @ApiOperation({ summary: '302 redirect from short digest link to hosted /p/<id>' })
-  async redirectPayment(@Param('digest') digestParam: string, @Res() res: Response): Promise<void> {
-    const clean = digestParam.toLowerCase();
-    if (!DIGEST_HEX_RE.test(clean)) {
-      res
-        .status(404)
-        .setHeader('content-type', 'text/plain; charset=utf-8')
-        .send('Short links require zkpay registration. Full /p/<id> links work on any mirror.');
-      return;
-    }
-    const payment = await this.runtime.dataSource
-      .getRepository(PaymentEntity)
-      .findOneBy({ digest: Buffer.from(clean, 'hex') });
-    if (payment === null) {
-      res
-        .status(404)
-        .setHeader('content-type', 'text/plain; charset=utf-8')
-        .send('Short links require zkpay registration. Full /p/<id> links work on any mirror.');
-      return;
-    }
-    const idText = encodeId(payment.idBytes);
-    res.redirect(302, `${this.runtime.config.PAY_ORIGIN}/p/${idText}`);
   }
 
   @Public()
@@ -677,22 +642,15 @@ export class OrdersAndPublicController {
     return { fiat, amount: amountStr, quotes };
   }
 
-  // ------------------------------------------------------------------
-  // Solana Transaction Request (`/api/solana/tx/:digest`, `API-13`, `D-172`)
-  // ------------------------------------------------------------------
-
   @Public()
-  @Get('api/solana/tx/:digest')
-  @ApiOperation({ summary: 'Solana Pay Transaction Request metadata (short 64-hex digest URL)' })
-  async getSolanaTxMeta(@Param('digest') digestParam: string) {
-    const clean = digestParam.toLowerCase();
-    if (!DIGEST_HEX_RE.test(clean)) {
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidKey, 'Invalid 64-hex digest.');
-    }
+  @Get('api/solana/tx/:id')
+  @ApiOperation({ summary: 'Solana Pay Transaction Request metadata by canonical payment ID (zkpay1...)' })
+  async getSolanaTxMeta(@Param('id') idParam: string) {
+    const digestBytes = parsePaymentIdToDigest(idParam, 'id');
     const txDriver = getChainFamilyByTxRequestChannel('solana');
     const payment = await this.runtime.dataSource
       .getRepository(PaymentEntity)
-      .findOneBy({ digest: Buffer.from(clean, 'hex') });
+      .findOneBy({ digest: digestBytes });
     if (payment === null || txDriver === undefined || payment.family !== txDriver.family) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Solana payment not found.');
     }
@@ -703,17 +661,14 @@ export class OrdersAndPublicController {
   }
 
   @Public()
-  @Post('api/solana/tx/:digest')
+  @Post('api/solana/tx/:id')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Build Solana Pay Transaction Request response for registered Solana payment' })
+  @ApiOperation({ summary: 'Build Solana Pay Transaction Request response for registered Solana payment ID' })
   async postSolanaTx(
-    @Param('digest') digestParam: string,
+    @Param('id') idParam: string,
     @Body() body: Record<string, unknown>,
   ) {
-    const clean = digestParam.toLowerCase();
-    if (!DIGEST_HEX_RE.test(clean)) {
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidKey, 'Invalid 64-hex digest.');
-    }
+    const digestBytes = parsePaymentIdToDigest(idParam, 'id');
     const account = typeof body['account'] === 'string' ? body['account'].trim() : '';
     if (account.length === 0) {
       throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, 'account pubkey is required.', {
@@ -723,7 +678,7 @@ export class OrdersAndPublicController {
     const txDriver = getChainFamilyByTxRequestChannel('solana');
     const payment = await this.runtime.dataSource
       .getRepository(PaymentEntity)
-      .findOneBy({ digest: Buffer.from(clean, 'hex') });
+      .findOneBy({ digest: digestBytes });
     if (
       payment === null ||
       txDriver === undefined ||

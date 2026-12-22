@@ -14,7 +14,7 @@
 # =============================================================================
 
 locals {
-  name_prefix = "zkpay-${var.environment}"
+  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
   app_image   = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}/zkpay-app:${var.bootstrap_app_image_tag}"
 
   smokescreen_proxy_url = "http://${google_compute_address.smokescreen_ilb.address}:${var.smokescreen_port}"
@@ -117,30 +117,34 @@ resource "google_compute_instance_template" "smokescreen" {
 
   metadata = {
     enable-oslogin = "TRUE"
-    gce-container-declaration = yamlencode({
-      spec = {
-        containers = [
-          {
-            name  = "smokescreen"
-            image = var.smokescreen_image
-            args = [
-              "--listen-ip=0.0.0.0",
-              "--listen-port=${var.smokescreen_port}",
-              "--allow-missing-role",
-              "--deny-range=10.0.0.0/8",
-              "--deny-range=172.16.0.0/12",
-              "--deny-range=192.168.0.0/16",
-              "--deny-range=169.254.0.0/16",
-              "--deny-range=100.64.0.0/10",
-            ]
-            securityContext = {
-              readOnlyRootFilesystem = true
-            }
-          }
-        ]
-        restartPolicy = "Always"
-      }
-    })
+    user-data      = <<-EOT
+      #cloud-config
+      write_files:
+        - path: /etc/systemd/system/smokescreen.service
+          permissions: 0644
+          owner: root
+          content: |
+            [Unit]
+            Description=Stripe Smokescreen SSRF egress proxy
+            Requires=docker.service
+            After=docker.service network-online.target
+            Wants=network-online.target
+
+            [Service]
+            Restart=always
+            RestartSec=5s
+            ExecStartPre=-/usr/bin/docker rm -f smokescreen
+            ExecStartPre=/usr/bin/docker pull ${var.smokescreen_image}
+            ExecStart=/usr/bin/docker run --rm --name=smokescreen --read-only --cap-drop=ALL --security-opt=no-new-privileges --network=host ${var.smokescreen_image} --listen-ip=0.0.0.0 --listen-port=${var.smokescreen_port} --deny-range=10.0.0.0/8 --deny-range=172.16.0.0/12 --deny-range=192.168.0.0/16 --deny-range=169.254.0.0/16 --deny-range=100.64.0.0/10
+            ExecStop=/usr/bin/docker stop -t 10 smokescreen
+
+            [Install]
+            WantedBy=multi-user.target
+      runcmd:
+        - iptables -w -A INPUT -p tcp --dport ${var.smokescreen_port} -j ACCEPT
+        - systemctl daemon-reload
+        - systemctl enable --now smokescreen.service
+    EOT
   }
 
   shielded_instance_config {
@@ -159,7 +163,7 @@ resource "google_compute_region_instance_group_manager" "smokescreen" {
   name               = "${local.name_prefix}-smokescreen-mig"
   region             = var.region
   base_instance_name = "${local.name_prefix}-smokescreen"
-  target_size        = var.environment == "production" ? 2 : 1
+  target_size        = var.smokescreen_target_size
 
   version {
     instance_template = google_compute_instance_template.smokescreen.id
@@ -180,7 +184,8 @@ resource "google_compute_region_backend_service" "smokescreen" {
   health_checks         = [google_compute_region_health_check.smokescreen.id]
 
   backend {
-    group = google_compute_region_instance_group_manager.smokescreen.instance_group
+    group          = google_compute_region_instance_group_manager.smokescreen.instance_group
+    balancing_mode = "CONNECTION"
   }
 }
 
@@ -205,7 +210,7 @@ resource "google_cloud_run_v2_service" "api" {
   name                = "${local.name_prefix}-api"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
-  deletion_protection = var.environment == "production"
+  deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "api" })
 
   template {
@@ -268,6 +273,14 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.pay_origin
       }
       env {
+        name  = "JWT_ISSUER"
+        value = var.jwt_issuer
+      }
+      env {
+        name  = "REALTIME_WS_URL"
+        value = replace(var.realtime_publish_base_url, "https://", "wss://")
+      }
+      env {
         name  = "CORS_ORIGINS"
         value = var.cors_allowed_origins
       }
@@ -315,30 +328,39 @@ resource "google_cloud_run_v2_service" "api" {
           }
         }
       }
-      env {
-        name = "RPC_CONFIG_JSON"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["rpc-config-json"]
-            version = "latest"
+      dynamic "env" {
+        for_each = contains(keys(var.secret_ids), "rpc-config-json") ? [1] : []
+        content {
+          name = "RPC_CONFIG_JSON"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["rpc-config-json"]
+              version = "latest"
+            }
           }
         }
       }
-      env {
-        name = "NOTIFY_MAIL_API_KEY"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["notify-mail-api-key"]
-            version = "latest"
+      dynamic "env" {
+        for_each = contains(keys(var.secret_ids), "notify-mail-api-key") ? [1] : []
+        content {
+          name = "NOTIFY_MAIL_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["notify-mail-api-key"]
+              version = "latest"
+            }
           }
         }
       }
-      env {
-        name = "SCAM_INTEL_API_KEY"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["scam-intel-api-key"]
-            version = "latest"
+      dynamic "env" {
+        for_each = contains(keys(var.secret_ids), "scam-intel-api-key") ? [1] : []
+        content {
+          name = "SCAM_INTEL_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["scam-intel-api-key"]
+              version = "latest"
+            }
           }
         }
       }
@@ -393,7 +415,7 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
   project             = var.project_id
   name                = "${local.name_prefix}-monitor"
   location            = var.region
-  deletion_protection = var.environment == "production"
+  deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "monitor" })
 
   scaling {
@@ -466,12 +488,15 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
           }
         }
       }
-      env {
-        name = "RPC_CONFIG_JSON"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["rpc-config-json"]
-            version = "latest"
+      dynamic "env" {
+        for_each = contains(keys(var.secret_ids), "rpc-config-json") ? [1] : []
+        content {
+          name = "RPC_CONFIG_JSON"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["rpc-config-json"]
+              version = "latest"
+            }
           }
         }
       }
@@ -516,7 +541,7 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
   project             = var.project_id
   name                = "${local.name_prefix}-sweeper"
   location            = var.region
-  deletion_protection = var.environment == "production"
+  deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "sweeper" })
 
   scaling {
@@ -605,12 +630,15 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
           }
         }
       }
-      env {
-        name = "RPC_CONFIG_JSON"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["rpc-config-json"]
-            version = "latest"
+      dynamic "env" {
+        for_each = contains(keys(var.secret_ids), "rpc-config-json") ? [1] : []
+        content {
+          name = "RPC_CONFIG_JSON"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["rpc-config-json"]
+              version = "latest"
+            }
           }
         }
       }
@@ -655,7 +683,7 @@ resource "google_cloud_run_v2_worker_pool" "relay" {
   project             = var.project_id
   name                = "${local.name_prefix}-relay"
   location            = var.region
-  deletion_protection = var.environment == "production"
+  deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "relay" })
 
   scaling {
@@ -723,17 +751,12 @@ resource "google_cloud_run_v2_worker_pool" "relay" {
         value = var.realtime_publish_base_url
       }
       env {
-        name  = "REDIS_TLS_CA_CERT"
-        value = var.valkey_server_ca_pem
+        name  = "REALTIME_PUSH_AUTH_MODE"
+        value = "gcp_oidc"
       }
       env {
-        name = "REALTIME_PUSH_SECRET"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["realtime-push-secret"]
-            version = "latest"
-          }
-        }
+        name  = "REDIS_TLS_CA_CERT"
+        value = var.valkey_server_ca_pem
       }
       env {
         name = "DATABASE_URL"
@@ -753,12 +776,15 @@ resource "google_cloud_run_v2_worker_pool" "relay" {
           }
         }
       }
-      env {
-        name = "NOTIFY_MAIL_API_KEY"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["notify-mail-api-key"]
-            version = "latest"
+      dynamic "env" {
+        for_each = contains(keys(var.secret_ids), "notify-mail-api-key") ? [1] : []
+        content {
+          name = "NOTIFY_MAIL_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["notify-mail-api-key"]
+              version = "latest"
+            }
           }
         }
       }
@@ -803,7 +829,7 @@ resource "google_cloud_run_v2_job" "migrate" {
   project             = var.project_id
   name                = "${local.name_prefix}-migrate"
   location            = var.region
-  deletion_protection = var.environment == "production"
+  deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "migrate" })
 
   template {
@@ -868,7 +894,7 @@ resource "google_cloud_run_v2_job" "check_readiness" {
   project             = var.project_id
   name                = "${local.name_prefix}-check-readiness"
   location            = var.region
-  deletion_protection = var.environment == "production"
+  deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "check-readiness" })
 
   template {

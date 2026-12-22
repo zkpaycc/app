@@ -1,5 +1,5 @@
 locals {
-  production_apis = toset([
+  project_apis = toset([
     "artifactregistry.googleapis.com",
     "certificatemanager.googleapis.com",
     "cloudkms.googleapis.com",
@@ -17,17 +17,17 @@ locals {
   ])
 
   runtime_roles = {
-    api         = "zkpay production API runtime SA (zero KMS permissions)"
-    monitor     = "zkpay production monitor runtime SA (zero KMS permissions)"
-    sweeper     = "zkpay production sweeper runtime SA (KMS sweep keys)"
-    relay       = "zkpay production relay runtime SA (KMS EVM webhook key only)"
-    migrate     = "zkpay production DB migration job SA"
-    smokescreen = "zkpay production Smokescreen webhook proxy SA"
+    api         = "zkpay API runtime SA (zero KMS permissions)"
+    monitor     = "zkpay monitor runtime SA (zero KMS permissions)"
+    sweeper     = "zkpay sweeper runtime SA (KMS sweep keys)"
+    relay       = "zkpay relay runtime SA (KMS EVM webhook key only)"
+    migrate     = "zkpay DB migration job SA"
+    smokescreen = "zkpay Smokescreen webhook proxy SA"
   }
 }
 
 resource "google_project_service" "apis" {
-  for_each = local.production_apis
+  for_each = local.project_apis
 
   project            = var.project_id
   service            = each.value
@@ -38,12 +38,11 @@ resource "google_service_account" "runtime" {
   for_each = local.runtime_roles
 
   project      = var.project_id
-  account_id   = "zkpay-prod-${each.key}"
+  account_id   = "zkpay-${each.key}"
   display_name = each.value
   depends_on   = [google_project_service.apis]
 }
 
-# Allow production CD deploy SA to attach the 5 backend runtime service accounts only
 resource "google_service_account_iam_member" "cd_act_as_runtime" {
   for_each = toset(["api", "monitor", "sweeper", "relay", "migrate"])
 
@@ -52,7 +51,6 @@ resource "google_service_account_iam_member" "cd_act_as_runtime" {
   member             = "serviceAccount:${var.cd_deploy_service_account_email}"
 }
 
-# Allow runtime SAs to emit OpenTelemetry metrics and structured JSON logs
 resource "google_project_iam_member" "runtime_metric_writer" {
   for_each = toset(["api", "monitor", "sweeper", "relay"])
 

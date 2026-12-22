@@ -34,10 +34,22 @@ variable "smokescreen_port" {
   default     = 4750
 }
 
+variable "smokescreen_target_size" {
+  description = "Number of Smokescreen SSRF proxy instances in the managed instance group."
+  type        = number
+  default     = 1
+}
+
+variable "deletion_protection" {
+  description = "Enable Cloud Run service, worker pool, and job deletion protection."
+  type        = bool
+  default     = false
+}
+
 variable "smokescreen_image" {
   description = "Explicitly version-tagged Smokescreen container image (no :latest and no @sha256)."
   type        = string
-  default     = "stripe/smokescreen:0.0.5"
+  default     = "ghcr.io/stripe/smokescreen:v1.0.1"
 
   validation {
     condition     = !endswith(var.smokescreen_image, ":latest") && !can(regex("@sha256:", var.smokescreen_image))
@@ -48,7 +60,7 @@ variable "smokescreen_image" {
 variable "bootstrap_app_image_tag" {
   description = "Initial version-tagged backend image used on first Terraform create; CD owns subsequent image tags via lifecycle ignore_changes (D-177)."
   type        = string
-  default     = "v2.0.0-bootstrap"
+  default     = "v2.0.7-bootstrap"
 
   validation {
     condition     = var.bootstrap_app_image_tag != "latest" && !can(regex("@sha256:", var.bootstrap_app_image_tag))
@@ -89,12 +101,12 @@ variable "kms_webhook_key_names" {
 }
 
 variable "network_env" {
-  description = "Network environment guard passed as NETWORK_ENV ('testnet' refuses mainnet CAIP-2 at boot, OPS-07)."
+  description = "Network environment guard passed as NETWORK_ENV ('testnet' refuses mainnet CAIP-2 at boot; 'all' allows both testnet and mainnet)."
   type        = string
 
   validation {
-    condition     = contains(["testnet", "mainnet"], var.network_env)
-    error_message = "network_env must be either \"testnet\" or \"mainnet\"."
+    condition     = contains(["testnet", "mainnet", "all"], var.network_env)
+    error_message = "network_env must be one of \"testnet\", \"mainnet\", or \"all\"."
   }
 }
 
@@ -117,6 +129,11 @@ variable "issuance_closed_networks" {
 
 variable "pay_origin" {
   description = "Public origin URL of the hosted checkout app (e.g. https://pay.zkpay.cc)."
+  type        = string
+}
+
+variable "jwt_issuer" {
+  description = "Public API origin URL used as JWT_ISSUER (e.g. https://api.staging.zkpay.cc)."
   type        = string
 }
 

@@ -53,6 +53,7 @@ import {
   UnsupportedSchemeError,
   decodeId,
   digest as computeDigest,
+  encodeId,
   familyNameByCode,
   paymentRef,
   toCaip10,
@@ -72,7 +73,6 @@ import {
 } from '../openapi/dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
-const DIGEST_HEX_RE = /^[0-9a-f]{64}$/;
 const SCHEME_SLUG_RE = /^([a-z0-9-]+)\/([0-9]+)$/;
 const VALID_KINDS = new Set(['single', 'reusable', 'per_customer']);
 const VALID_RESOLUTIONS = new Set(['marked_paid', 'refunded', 'ignored']);
@@ -113,19 +113,16 @@ function isPgUniqueViolation(err: unknown): boolean {
   return (e.code ?? e.driverError?.code) === '23505';
 }
 
-function parsePaymentKeyToDigest(key: string): Buffer {
-  if (DIGEST_HEX_RE.test(key)) {
-    return Buffer.from(key, 'hex');
-  }
+function parsePaymentIdToDigest(id: string): Buffer {
   try {
-    const decoded = decodeId(key);
+    const decoded = decodeId(id);
     return Buffer.from(computeDigest(decoded.payload));
   } catch {
     throw new ApiDomainError(
       400,
       API_ERROR_CODES.invalidKey,
-      'Payment key must be a canonical bech32m payment ID or a 64-character lowercase hex digest.',
-      { param: 'key' },
+      'Payment identifier must be a canonical bech32m payment ID (zkpay1...).',
+      { param: 'id' },
     );
   }
 }
@@ -224,7 +221,7 @@ export class PaymentsController {
             payment.orderHandle !== null
               ? (orderCustomerByHandle.get(payment.orderHandle) ?? null)
               : null,
-          deliveries_url: `/v2/events?payment=${hex}`,
+          deliveries_url: `/v2/events?payment=${encodeId(payment.idBytes)}`,
         },
       };
     });
@@ -1054,16 +1051,16 @@ export class PaymentsController {
    */
   @Public()
   @Scopes('payments:read')
-  @Get('payments/:key')
-  @ApiOperation({ summary: 'Read a payment by canonical ID or 64-hex digest' })
+  @Get('payments/:id')
+  @ApiOperation({ summary: 'Read a payment by canonical payment ID (zkpay1...)' })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   @ApiResponse({ status: 304, description: 'Not Modified (ETag matches state_version)' })
   async getPayment(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
-    @Param('key') key: string,
+    @Param('id') id: string,
   ) {
-    const digestBytes = parsePaymentKeyToDigest(key);
+    const digestBytes = parsePaymentIdToDigest(id);
     const digestHex = digestBytes.toString('hex');
     const ownerScope = tryGetOwnerScope(req);
 
@@ -1134,17 +1131,17 @@ export class PaymentsController {
    */
   @Owner('owner', 'staff')
   @Scopes('payments:write')
-  @Post('payments/:key/resolution')
+  @Post('payments/:id/resolution')
   @HttpCode(200)
   @ApiOperation({ summary: 'Record or clear manual merchant resolution (with optional refund_tx_hash)' })
   @ApiBody({ type: ResolutionRequestDto })
   async setResolution(
     @Req() req: ZkpayRequest,
-    @Param('key') key: string,
+    @Param('id') id: string,
     @Body() body: Record<string, unknown>,
   ) {
     const scope = requireOwnerScope(req);
-    const digestBytes = parsePaymentKeyToDigest(key);
+    const digestBytes = parsePaymentIdToDigest(id);
     const payment = await getOwnerPaymentByDigest(
       this.runtime.dataSource.manager,
       scope,
@@ -1194,14 +1191,14 @@ export class PaymentsController {
    * + Redis status tracking (`API-10`, `SWP-12`, `D-156`). Fails closed with `503` if Redis is down.
    */
   @Public()
-  @Post('payments/:key/prefund')
+  @Post('payments/:id/prefund')
   @ApiOperation({ summary: 'Request deposit pre-funding (e.g., Solana deposit ATA creation)' })
   async requestPrefund(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
-    @Param('key') key: string,
+    @Param('id') id: string,
   ) {
-    const digestBytes = parsePaymentKeyToDigest(key);
+    const digestBytes = parsePaymentIdToDigest(id);
     const digestHex = digestBytes.toString('hex');
 
     await this.runtime.enforceRateLimit({
@@ -1288,16 +1285,16 @@ export class PaymentsController {
    */
   @Owner('owner', 'staff')
   @Scopes('payments:write')
-  @Post('payments/:key/recover')
+  @Post('payments/:id/recover')
   @HttpCode(200)
   @ApiOperation({ summary: 'Record a wrong-network EVM transfer from chain receipt (never auto-forwards)' })
   async recoverWrongNetwork(
     @Req() req: ZkpayRequest,
-    @Param('key') key: string,
+    @Param('id') id: string,
     @Body() body: Record<string, unknown>,
   ) {
     const scope = requireOwnerScope(req);
-    const digestBytes = parsePaymentKeyToDigest(key);
+    const digestBytes = parsePaymentIdToDigest(id);
     const payment = await getOwnerPaymentByDigest(
       this.runtime.dataSource.manager,
       scope,
@@ -1465,7 +1462,7 @@ export class PaymentsController {
 
     if (format === 'csv') {
       const header =
-        'network,tx_hash,asset,destination,swept_by,block_time,gross_amount,fee_amount,net_amount,payment_refs';
+        'network,tx_hash,asset,destination,swept_by,block_time,gross_amount,fee_amount,net_amount,payment_ids,payment_refs';
       const lines = result.data.map((row) =>
         [
           csvEscape(row.network),
@@ -1477,6 +1474,7 @@ export class PaymentsController {
           csvEscape(row.gross_amount),
           csvEscape(row.fee_amount),
           csvEscape(row.net_amount),
+          csvEscape(row.payments.map((p) => p.id).join(';')),
           csvEscape(row.payments.map((p) => p.ref).join(';')),
         ].join(','),
       );
@@ -1602,10 +1600,10 @@ export class PaymentsController {
     }
 
     const header =
-      'digest,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,merchant_reference,resolution,refund_tx_hash,created_at';
+      'id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,merchant_reference,resolution,refund_tx_hash,created_at';
     const lines = all.map((p) =>
       [
-        csvEscape(p.digest.toString('hex')),
+        csvEscape(encodeId(p.idBytes)),
         csvEscape(formatPaymentRefWithHyphen(p.ref)),
         csvEscape(p.network),
         csvEscape(p.asset),

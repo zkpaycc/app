@@ -2,6 +2,7 @@ import {
   acquireOrRenewRedisLease,
   applyTransition,
   assertRedisLeaseFence,
+  invalidateCachedPayerProjection,
   pruneMonitorRingAbove,
   recordMonitorRingBlock,
   releaseRedisLease,
@@ -690,6 +691,7 @@ export async function ingestCanonicalBlock(
 
   let insertedTransfers = 0;
   let bufferedSweeps = 0;
+  const affectedDigests = new Set<string>();
 
   if (needsDbTx) {
     const result = await ds.transaction(async (mgr) => {
@@ -707,6 +709,7 @@ export async function ingestCanonicalBlock(
         if (res.changed) {
           inserted += 1;
           if (res.digest !== null) {
+            affectedDigests.add(res.digest.toString('hex'));
             await applyTransition(mgr, res.digest, {
               kind: 'transfer',
               network: candidate.network,
@@ -761,6 +764,10 @@ export async function ingestCanonicalBlock(
 
     insertedTransfers = result.inserted;
     bufferedSweeps = result.sweeps;
+  }
+
+  for (const digestHex of affectedDigests) {
+    await invalidateCachedPayerProjection(redis, digestHex);
   }
 
   // Record header in Redis reorg ring + cursor cache AFTER durable Postgres commit (if any)
@@ -882,11 +889,13 @@ export async function confirmUpToFinalHead(
 
     let confirmedIn = 0;
     let promotedSweeps = 0;
+    const confirmedDigests = new Set<string>();
 
     for (const r of rows) {
       if (r.direction === 'in') {
         confirmedIn += 1;
         if (r.digest !== null && r.role === 'payment') {
+          confirmedDigests.add(r.digest.toString('hex'));
           await applyTransition(mgr, r.digest, {
             kind: 'transfer',
             network: r.network,
@@ -909,6 +918,7 @@ export async function confirmUpToFinalHead(
           [r.network, r.tx_hash, r.block_number],
         );
         if (r.digest !== null) {
+          confirmedDigests.add(r.digest.toString('hex'));
           await applyTransition(mgr, r.digest, {
             kind: 'settlement',
             network: r.network,
@@ -923,6 +933,10 @@ export async function confirmUpToFinalHead(
       params.finalizedSweepFacts.length > 0
         ? await applyFinalizedSweepFacts(mgr, params.finalizedSweepFacts, params.watch)
         : 0;
+    for (const fact of params.finalizedSweepFacts) {
+      const w = await params.watch.resolve(fact.deposit);
+      if (w !== undefined) confirmedDigests.add(w.digest.toString('hex'));
+    }
 
     const remRows: Array<{ cnt: string }> = await mgr.query(
       `SELECT count(*)::text AS cnt FROM transfers WHERE network = $1 AND status IN ('detected', 'confirming')`,
@@ -966,8 +980,13 @@ export async function confirmUpToFinalHead(
       confirmedTransfers: confirmedIn,
       recordedSettlements: promotedSweeps + extraSweeps,
       remainingUnconfirmed,
+      confirmedDigests,
     };
   });
+
+  for (const digestHex of result.confirmedDigests) {
+    await invalidateCachedPayerProjection(redis, digestHex);
+  }
 
   if (params.cursorTipHeight !== undefined) {
     await setMonitorCursorCache(redis, params.lease.network, {
@@ -977,7 +996,11 @@ export async function confirmUpToFinalHead(
     });
   }
 
-  return result;
+  return {
+    confirmedTransfers: result.confirmedTransfers,
+    recordedSettlements: result.recordedSettlements,
+    remainingUnconfirmed: result.remainingUnconfirmed,
+  };
 }
 
 /**

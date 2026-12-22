@@ -1,19 +1,24 @@
 locals {
-  name_prefix = "zkpay-${var.environment}"
+  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 
-  # Secret shells provisioned in Secret Manager; values are populated out-of-band
-  # via `gcloud secrets versions add` so no secret material ever enters Terraform state.
-  secret_access_matrix = {
+  core_secret_access_matrix = {
     "database-url-app"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper, var.service_account_emails.relay]
     "database-url-migrate" = [var.service_account_emails.migrate]
     "redis-url"            = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper, var.service_account_emails.relay]
     "jwt-secret"           = [var.service_account_emails.api]
     "ip-hash-pepper"       = [var.service_account_emails.api]
-    "realtime-push-secret" = [var.service_account_emails.relay]
-    "rpc-config-json"      = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper]
-    "notify-mail-api-key"  = [var.service_account_emails.api, var.service_account_emails.relay]
-    "scam-intel-api-key"   = [var.service_account_emails.api]
   }
+
+  optional_secret_catalog = {
+    "rpc-config-json"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper]
+    "notify-mail-api-key" = [var.service_account_emails.api, var.service_account_emails.relay]
+    "scam-intel-api-key"  = [var.service_account_emails.api]
+  }
+
+  secret_access_matrix = merge(
+    local.core_secret_access_matrix,
+    { for k in var.optional_secrets : k => local.optional_secret_catalog[k] },
+  )
 
   secret_iam_bindings = merge([
     for secret_name, members in local.secret_access_matrix : {
@@ -29,14 +34,24 @@ locals {
 # Cloud SQL for PostgreSQL 18 (HA, private IP only, CMEK, PITR, OPS-03)
 # ---------------------------------------------------------------------------
 
-data "google_project" "this" {
-  project_id = var.project_id
+resource "terraform_data" "psa_ready" {
+  input = var.psa_connection_id
+}
+
+resource "terraform_data" "memorystore_psc_ready" {
+  input = var.memorystore_psc_policy_id
+}
+
+resource "google_project_service_identity" "cloudsql" {
+  provider = google-beta
+  project  = var.project_id
+  service  = "sqladmin.googleapis.com"
 }
 
 resource "google_kms_crypto_key_iam_member" "cloudsql_cmek" {
   crypto_key_id = var.cloudsql_cmek_key_id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
-  member        = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-cloud-sql.iam.gserviceaccount.com"
+  member        = "serviceAccount:${google_project_service_identity.cloudsql.email}"
 }
 
 resource "google_sql_database_instance" "postgres" {
@@ -48,6 +63,7 @@ resource "google_sql_database_instance" "postgres" {
   deletion_protection = var.postgres_deletion_protection
 
   settings {
+    edition                     = "ENTERPRISE"
     tier                        = var.postgres_tier
     availability_type           = var.postgres_availability_type
     disk_type                   = "PD_SSD"
@@ -95,6 +111,7 @@ resource "google_sql_database_instance" "postgres" {
 
   depends_on = [
     google_kms_crypto_key_iam_member.cloudsql_cmek,
+    terraform_data.psa_ready,
   ]
 }
 
@@ -104,26 +121,30 @@ resource "google_sql_database" "zkpay" {
   name     = "zkpay"
 }
 
-# Separate least-privilege DB roles (passwords rotated out-of-band into Secret Manager)
+# Separate least-privilege DB roles (write-only bootstrap password never stored in state; rotated out-of-band into Secret Manager)
 resource "google_sql_user" "app" {
-  project  = var.project_id
-  instance = google_sql_database_instance.postgres.name
-  name     = "zkpay_app"
-  type     = "BUILT_IN"
+  project             = var.project_id
+  instance            = google_sql_database_instance.postgres.name
+  name                = "zkpay_app"
+  type                = "BUILT_IN"
+  password_wo         = "bootstrap-rotated-out-of-band-immediately-app"
+  password_wo_version = 1
 
   lifecycle {
-    ignore_changes = [password]
+    ignore_changes = [password, password_wo, password_wo_version]
   }
 }
 
 resource "google_sql_user" "migrate" {
-  project  = var.project_id
-  instance = google_sql_database_instance.postgres.name
-  name     = "zkpay_migrate"
-  type     = "BUILT_IN"
+  project             = var.project_id
+  instance            = google_sql_database_instance.postgres.name
+  name                = "zkpay_migrate"
+  type                = "BUILT_IN"
+  password_wo         = "bootstrap-rotated-out-of-band-immediately-migrate"
+  password_wo_version = 1
 
   lifecycle {
-    ignore_changes = [password]
+    ignore_changes = [password, password_wo, password_wo_version]
   }
 }
 
@@ -139,7 +160,7 @@ resource "google_memorystore_instance" "valkey" {
   shard_count                 = 1
   replica_count               = var.valkey_replica_count
   node_type                   = var.valkey_node_type
-  engine_version              = "VALKEY_8_0"
+  engine_version              = "VALKEY_9_1"
   mode                        = "CLUSTER_DISABLED"
   transit_encryption_mode     = "SERVER_AUTHENTICATION"
   authorization_mode          = "TOKEN_AUTH"
@@ -154,6 +175,10 @@ resource "google_memorystore_instance" "valkey" {
   engine_configs = {
     "maxmemory-policy" = "noeviction"
   }
+
+  depends_on = [
+    terraform_data.memorystore_psc_ready,
+  ]
 }
 
 # ---------------------------------------------------------------------------

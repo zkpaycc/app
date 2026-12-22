@@ -4,7 +4,7 @@ import {
   RegistryProvider,
   RpcProviderPool,
   createPoolReaderForFamily,
-  loadRpcConfig,
+  resolveRpcConfigForNetworks,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
@@ -84,9 +84,10 @@ export async function startMonitorProcess(
 
   const rpcConfig =
     overrides.rpcConfig ??
-    loadRpcConfig({
+    resolveRpcConfigForNetworks({
       ...(config.RPC_CONFIG_JSON !== undefined ? { rpcConfigJson: config.RPC_CONFIG_JSON } : {}),
       ...(config.RPC_CONFIG_PATH !== undefined ? { rpcConfigPath: config.RPC_CONFIG_PATH } : {}),
+      enabledNetworks: config.enabledNetworks,
     });
 
   if (config.enabledNetworks.length > 0 && overrides.adapterOverrides === undefined) {

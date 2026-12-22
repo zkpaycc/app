@@ -1,5 +1,5 @@
 locals {
-  name_prefix = "zkpay-${var.environment}"
+  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 }
 
 # Static global IPv4 reserved for the external HTTPS load balancer (exported to modules/cloudflare-edge)

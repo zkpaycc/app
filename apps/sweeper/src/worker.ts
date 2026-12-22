@@ -1,4 +1,5 @@
 import type { RpcProviderPool } from '@app/chain';
+import { createLogger, type StructuredLogger } from '@app/domain';
 import type { SigningService } from '@app/signing';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
@@ -28,6 +29,7 @@ export interface SweeperWorkerOptions {
   readonly executor?: FamilySweepExecutor;
   readonly evmConfig?: EvmSweeperNetworkConfig;
   readonly priceReader?: DualSourcePriceReader;
+  readonly logger?: StructuredLogger;
 }
 
 /**
@@ -44,6 +46,7 @@ export class SweeperNetworkWorker {
   private readonly registry: RegistryClient;
   private readonly holderId: string;
   private readonly pollIntervalMs: number;
+  private readonly logger: StructuredLogger;
 
   private lease: SweeperLease | null = null;
   private stopped = false;
@@ -58,6 +61,7 @@ export class SweeperNetworkWorker {
     this.registry = options.registry;
     this.holderId = options.holderId;
     this.pollIntervalMs = options.pollIntervalMs ?? 5_000;
+    this.logger = options.logger ?? createLogger('sweeper');
 
     if (options.executor !== undefined) {
       this.executor = options.executor;
@@ -88,18 +92,32 @@ export class SweeperNetworkWorker {
     await this.executor?.start?.();
 
     this.leaseTimer = setInterval(() => {
-      void acquireOrRenewSweeperLease(this.redis, this.network, this.holderId).then((l) => {
-        this.lease = l;
-      });
+      void acquireOrRenewSweeperLease(this.redis, this.network, this.holderId)
+        .then((l) => {
+          this.lease = l;
+        })
+        .catch(() => {});
     }, 10_000);
     this.leaseTimer.unref();
 
     this.loopTimer = setInterval(() => {
-      void this.runPassOnce();
+      void this.runPassOnce().catch((err: unknown) => {
+        this.logger.warn('sweeper_pass_error', {
+          network: this.network,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }, this.pollIntervalMs);
     this.loopTimer.unref();
 
-    await this.runPassOnce();
+    try {
+      await this.runPassOnce();
+    } catch (err) {
+      this.logger.warn('sweeper_initial_pass_error', {
+        network: this.network,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   async runPassOnce(): Promise<{
@@ -128,6 +146,15 @@ export class SweeperNetworkWorker {
           50,
         );
         const executed = await this.executor.executeCandidates(candidates);
+        if (executed.sweptCount > 0 || tracked.included > 0 || tracked.bumped > 0) {
+          this.logger.info('sweeper_pass_done', {
+            network: this.network,
+            candidates: candidates.length,
+            swept: executed.sweptCount,
+            included: tracked.included,
+            bumped: tracked.bumped,
+          });
+        }
         return {
           swept: executed.sweptCount,
           included: tracked.included,

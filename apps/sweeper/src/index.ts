@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   RegistryProvider,
   RpcProviderPool,
-  loadRpcConfig,
+  resolveRpcConfigForNetworks,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
@@ -80,9 +80,10 @@ export async function startSweeperProcess(
 
   const rpcConfig =
     overrides.rpcConfig ??
-    loadRpcConfig({
+    resolveRpcConfigForNetworks({
       ...(config.RPC_CONFIG_JSON !== undefined ? { rpcConfigJson: config.RPC_CONFIG_JSON } : {}),
       ...(config.RPC_CONFIG_PATH !== undefined ? { rpcConfigPath: config.RPC_CONFIG_PATH } : {}),
+      enabledNetworks: config.enabledNetworks,
     });
 
   if (config.enabledNetworks.length > 0 && rpcConfig !== undefined) {

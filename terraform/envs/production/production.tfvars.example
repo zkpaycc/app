@@ -1,8 +1,0 @@
-project_id                      = "zkpay-production"
-region                          = "us-central1"
-cd_deploy_service_account_email = "zkpay-cd-deploy-prod@zkpay-ci-ops.iam.gserviceaccount.com"
-cloudflare_account_id           = "00000000000000000000000000000000"
-cloudflare_zone_id              = "00000000000000000000000000000000"
-root_domain                     = "zkpay.cc"
-pager_email                     = "pager@zkpay.cc"
-team_email                      = "ops@zkpay.cc"

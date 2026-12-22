@@ -1137,6 +1137,22 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
         '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI',
       ),
     ).toBe('sui:mainnet/slip44:784');
+    expect(
+      encodeSuiCoinCaip19(
+        'sui:testnet',
+        '0000000000000000000000000000000000000000000000000000000000000002::sui::SUI',
+      ),
+    ).toBe('sui:testnet/slip44:784');
+    expect(
+      encodeSuiCoinCaip19(
+        'sui:testnet',
+        'a1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::fee::FEE',
+      ),
+    ).toBe(
+      `sui:testnet/coin:${encodeURIComponent(
+        '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::fee::FEE',
+      )}`,
+    );
     expect(encodeSuiCoinCaip19('sui:mainnet', '0xdead::sui::SUI')).toBe(
       'sui:mainnet/coin:0x000000000000000000000000000000000000000000000000000000000000dead%3A%3Asui%3A%3ASUI',
     );

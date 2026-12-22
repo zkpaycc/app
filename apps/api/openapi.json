@@ -173,7 +173,7 @@
             "type": "array"
           },
           "payments": {
-            "description": "1 to 10 registered payment digests or IDs",
+            "description": "1 to 10 registered canonical payment IDs (zkpay1...)",
             "items": {
               "type": "string"
             },
@@ -422,6 +422,9 @@
           "digest": {
             "type": "string"
           },
+          "id": {
+            "type": "string"
+          },
           "merchant_reference": {
             "type": [
               "string",
@@ -433,6 +436,7 @@
           }
         },
         "required": [
+          "id",
           "digest",
           "ref",
           "merchant_reference"
@@ -876,7 +880,7 @@
       "PaymentOwnerBlockDto": {
         "properties": {
           "deliveries_url": {
-            "example": "/v2/events?payment=3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437",
+            "example": "/v2/events?payment=zkpay1...",
             "type": "string"
           },
           "merchant_reference": {
@@ -1292,13 +1296,13 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/solana/tx/{digest}": {
+    "/api/solana/tx/{id}": {
       "get": {
         "operationId": "OrdersAndPublicController_getSolanaTxMeta",
         "parameters": [
           {
             "in": "path",
-            "name": "digest",
+            "name": "id",
             "required": true,
             "schema": {
               "type": "string"
@@ -1310,7 +1314,7 @@
             "description": ""
           }
         },
-        "summary": "Solana Pay Transaction Request metadata (short 64-hex digest URL)",
+        "summary": "Solana Pay Transaction Request metadata by canonical payment ID (zkpay1...)",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]
@@ -1320,7 +1324,7 @@
         "parameters": [
           {
             "in": "path",
-            "name": "digest",
+            "name": "id",
             "required": true,
             "schema": {
               "type": "string"
@@ -1332,7 +1336,7 @@
             "description": ""
           }
         },
-        "summary": "Build Solana Pay Transaction Request response for registered Solana payment",
+        "summary": "Build Solana Pay Transaction Request response for registered Solana payment ID",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]
@@ -1372,30 +1376,6 @@
           }
         },
         "summary": "302 redirect from short order handle to hosted /o#<id1>,<id2>,...",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/r/{digest}": {
-      "get": {
-        "operationId": "OrdersAndPublicController_redirectPayment",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "digest",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "302 redirect from short digest link to hosted /p/<id>",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]
@@ -2367,13 +2347,13 @@
         ]
       }
     },
-    "/v2/payments/{key}": {
+    "/v2/payments/{id}": {
       "get": {
         "operationId": "PaymentsController_getPayment",
         "parameters": [
           {
             "in": "path",
-            "name": "key",
+            "name": "id",
             "required": true,
             "schema": {
               "type": "string"
@@ -2395,19 +2375,19 @@
             "description": "Not Modified (ETag matches state_version)"
           }
         },
-        "summary": "Read a payment by canonical ID or 64-hex digest",
+        "summary": "Read a payment by canonical payment ID (zkpay1...)",
         "tags": [
           "Payments & Forwards"
         ]
       }
     },
-    "/v2/payments/{key}/prefund": {
+    "/v2/payments/{id}/prefund": {
       "post": {
         "operationId": "PaymentsController_requestPrefund",
         "parameters": [
           {
             "in": "path",
-            "name": "key",
+            "name": "id",
             "required": true,
             "schema": {
               "type": "string"
@@ -2425,13 +2405,13 @@
         ]
       }
     },
-    "/v2/payments/{key}/recover": {
+    "/v2/payments/{id}/recover": {
       "post": {
         "operationId": "PaymentsController_recoverWrongNetwork",
         "parameters": [
           {
             "in": "path",
-            "name": "key",
+            "name": "id",
             "required": true,
             "schema": {
               "type": "string"
@@ -2449,13 +2429,13 @@
         ]
       }
     },
-    "/v2/payments/{key}/resolution": {
+    "/v2/payments/{id}/resolution": {
       "post": {
         "operationId": "PaymentsController_setResolution",
         "parameters": [
           {
             "in": "path",
-            "name": "key",
+            "name": "id",
             "required": true,
             "schema": {
               "type": "string"

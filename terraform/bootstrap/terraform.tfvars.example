@@ -1,13 +1,4 @@
-ci_project_id           = "zkpay-ci-ops"
-staging_project_id      = "zkpay-staging"
-production_project_id   = "zkpay-production"
-region                  = "us-central1"
-state_bucket_name       = "zkpay-v2-tfstate-prod"
-github_repository       = "zkpaycc/app"
-github_repository_owner = "zkpaycc"
-
-# Numeric GitHub user IDs (`gh api users/<login> --jq .id`) authorized to run
-# manual production Terraform apply or CD deploys (SEC-07, D-151).
-authorized_prod_actor_ids = [
-  "12345678",
-]
+project_id           = "zkpay-518416"
+region               = "us-central1"
+state_bucket_name    = "zkpay-tfstate-518416"
+authorized_actor_ids = ["6657053"]

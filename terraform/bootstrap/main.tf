@@ -1,6 +1,5 @@
 locals {
-  # Build a strict CEL list literal for assertion.actor_id in [...] (SEC-07, D-151)
-  prod_actor_cel_list = "[${join(", ", [for id in var.authorized_prod_actor_ids : "'${id}'"])}]"
+  actor_cel_list = "[${join(", ", [for id in var.authorized_actor_ids : "'${id}'"])}]"
 
   ci_apis = toset([
     "cloudkms.googleapis.com",
@@ -10,12 +9,34 @@ locals {
     "storage.googleapis.com",
     "sts.googleapis.com",
   ])
+
+  # Scoped infrastructure apply roles (zero roles/owner, zero roles/cloudkms.signer)
+  tf_apply_roles = toset([
+    "roles/artifactregistry.admin",
+    "roles/certificatemanager.owner",
+    "roles/cloudkms.admin",
+    "roles/cloudsql.admin",
+    "roles/compute.admin",
+    "roles/compute.securityAdmin",
+    "roles/iam.serviceAccountAdmin",
+    "roles/iam.serviceAccountUser",
+    "roles/logging.configWriter",
+    "roles/memorystore.admin",
+    "roles/monitoring.admin",
+    "roles/networkconnectivity.admin",
+    "roles/networksecurity.admin",
+    "roles/resourcemanager.projectIamAdmin",
+    "roles/run.admin",
+    "roles/secretmanager.admin",
+    "roles/servicenetworking.networksAdmin",
+    "roles/serviceusage.serviceUsageAdmin",
+  ])
 }
 
 resource "google_project_service" "ci_apis" {
   for_each = local.ci_apis
 
-  project            = var.ci_project_id
+  project            = var.project_id
   service            = each.value
   disable_on_destroy = false
 }
@@ -25,14 +46,14 @@ resource "google_project_service" "ci_apis" {
 # ---------------------------------------------------------------------------
 
 data "google_storage_project_service_account" "gcs_account" {
-  project    = var.ci_project_id
+  project    = var.project_id
   depends_on = [google_project_service.ci_apis]
 }
 
 resource "google_kms_key_ring" "tfstate" {
   name       = "zkpay-tfstate"
   location   = var.region
-  project    = var.ci_project_id
+  project    = var.project_id
   depends_on = [google_project_service.ci_apis]
 }
 
@@ -55,7 +76,7 @@ resource "google_kms_crypto_key_iam_member" "gcs_encrypter" {
 
 resource "google_storage_bucket" "tfstate" {
   name                        = var.state_bucket_name
-  project                     = var.ci_project_id
+  project                     = var.project_id
   location                    = var.region
   storage_class               = "STANDARD"
   uniform_bucket_level_access = true
@@ -88,23 +109,23 @@ resource "google_storage_bucket" "tfstate" {
 }
 
 # ---------------------------------------------------------------------------
-# Dedicated Workload Identity Federation pools (SEC-07, D-151)
-# Separate pools ensure a staging OIDC token can never impersonate production.
+# Dedicated Workload Identity Federation pools (SEC-07, D-151, D-182)
+# Separate pools ensure PR tokens can only run read-only plans and never deploy.
 # ---------------------------------------------------------------------------
 
-resource "google_iam_workload_identity_pool" "staging" {
-  project                   = var.ci_project_id
-  workload_identity_pool_id = "github-staging"
-  display_name              = "GitHub Actions Staging"
-  description               = "OIDC pool for zkpaycc/app PR plans and staging deployments."
+resource "google_iam_workload_identity_pool" "plan" {
+  project                   = var.project_id
+  workload_identity_pool_id = "github-plan"
+  display_name              = "GitHub Actions PR Plan"
+  description               = "Read-only OIDC pool for zkpaycc/app PR Terraform plans."
   depends_on                = [google_project_service.ci_apis]
 }
 
-resource "google_iam_workload_identity_pool_provider" "github_staging" {
-  project                            = var.ci_project_id
-  workload_identity_pool_id          = google_iam_workload_identity_pool.staging.workload_identity_pool_id
+resource "google_iam_workload_identity_pool_provider" "github_plan" {
+  project                            = var.project_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.plan.workload_identity_pool_id
   workload_identity_pool_provider_id = "github-oidc"
-  display_name                       = "GitHub OIDC (Staging + PR Plan)"
+  display_name                       = "GitHub OIDC (PR Plan)"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -120,23 +141,22 @@ resource "google_iam_workload_identity_pool_provider" "github_staging" {
     "attribute.repository_own" = "assertion.repository_owner"
   }
 
-  # Allows PR plans and staging applies/deploys from zkpaycc/app only.
-  attribute_condition = "assertion.repository == '${var.github_repository}' && assertion.repository_owner == '${var.github_repository_owner}' && (assertion.event_name == 'pull_request' || assertion.event_name == 'workflow_run' || assertion.event_name == 'workflow_dispatch')"
+  attribute_condition = "assertion.repository == '${var.github_repository}' && assertion.repository_owner == '${var.github_repository_owner}' && assertion.event_name == 'pull_request'"
 }
 
-resource "google_iam_workload_identity_pool" "production" {
-  project                   = var.ci_project_id
-  workload_identity_pool_id = "github-production"
-  display_name              = "GitHub Actions Production"
-  description               = "Strict OIDC pool for manual main-branch production applies and deploys (D-151)."
+resource "google_iam_workload_identity_pool" "deploy" {
+  project                   = var.project_id
+  workload_identity_pool_id = "github-deploy"
+  display_name              = "GitHub Actions Live Deploy"
+  description               = "Strict main-branch OIDC pool for live CD deploys and actor-gated Terraform apply (D-151, D-182)."
   depends_on                = [google_project_service.ci_apis]
 }
 
-resource "google_iam_workload_identity_pool_provider" "github_production" {
-  project                            = var.ci_project_id
-  workload_identity_pool_id          = google_iam_workload_identity_pool.production.workload_identity_pool_id
+resource "google_iam_workload_identity_pool_provider" "github_deploy" {
+  project                            = var.project_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.deploy.workload_identity_pool_id
   workload_identity_pool_provider_id = "github-oidc"
-  display_name                       = "GitHub OIDC (Production Manual Gate)"
+  display_name                       = "GitHub OIDC (Live Deploy)"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -151,8 +171,7 @@ resource "google_iam_workload_identity_pool_provider" "github_production" {
     "attribute.actor_id"     = "assertion.actor_id"
   }
 
-  # Strict D-151 / SEC-07 gate: manual workflow_dispatch on main by a named actor running terraform.yml or cd.yml.
-  attribute_condition = "assertion.repository == '${var.github_repository}' && assertion.ref == 'refs/heads/main' && assertion.event_name == 'workflow_dispatch' && (assertion.workflow_ref == '${var.terraform_workflow_ref}' || assertion.workflow_ref == '${var.cd_workflow_ref}') && assertion.actor_id in ${local.prod_actor_cel_list}"
+  attribute_condition = "assertion.repository == '${var.github_repository}' && ((assertion.event_name == 'workflow_dispatch' && assertion.ref == 'refs/heads/main' && (assertion.workflow_ref == '${var.terraform_workflow_ref}' || assertion.workflow_ref == '${var.cd_workflow_ref}') && assertion.actor_id in ${local.actor_cel_list}) || (assertion.event_name == 'workflow_run' && assertion.workflow_ref == '${var.cd_workflow_ref}'))"
 }
 
 # ---------------------------------------------------------------------------
@@ -160,70 +179,44 @@ resource "google_iam_workload_identity_pool_provider" "github_production" {
 # ---------------------------------------------------------------------------
 
 resource "google_service_account" "tf_plan" {
-  project      = var.ci_project_id
+  project      = var.project_id
   account_id   = "zkpay-tf-plan"
   display_name = "zkpay Terraform Read-Only Plan SA"
   depends_on   = [google_project_service.ci_apis]
 }
 
-resource "google_service_account" "tf_apply_staging" {
-  project      = var.ci_project_id
-  account_id   = "zkpay-tf-apply-staging"
-  display_name = "zkpay Terraform Apply SA (Staging)"
+resource "google_service_account" "tf_apply" {
+  project      = var.project_id
+  account_id   = "zkpay-tf-apply"
+  display_name = "zkpay Terraform Apply SA"
   depends_on   = [google_project_service.ci_apis]
 }
 
-resource "google_service_account" "tf_apply_production" {
-  project      = var.ci_project_id
-  account_id   = "zkpay-tf-apply-prod"
-  display_name = "zkpay Terraform Apply SA (Production)"
+resource "google_service_account" "cd_deploy" {
+  project      = var.project_id
+  account_id   = "zkpay-cd-deploy"
+  display_name = "zkpay CD Deploy SA"
   depends_on   = [google_project_service.ci_apis]
 }
 
-resource "google_service_account" "cd_deploy_staging" {
-  project      = var.ci_project_id
-  account_id   = "zkpay-cd-deploy-staging"
-  display_name = "zkpay CD Deploy SA (Staging)"
-  depends_on   = [google_project_service.ci_apis]
-}
-
-resource "google_service_account" "cd_deploy_production" {
-  project      = var.ci_project_id
-  account_id   = "zkpay-cd-deploy-prod"
-  display_name = "zkpay CD Deploy SA (Production)"
-  depends_on   = [google_project_service.ci_apis]
-}
-
-# WIF bindings (staging pool -> plan / staging SAs; production pool -> prod SAs only)
+# WIF bindings (PR pool -> read-only plan SA; deploy pool -> apply & CD SAs)
 
 resource "google_service_account_iam_member" "wif_tf_plan" {
   service_account_id = google_service_account.tf_plan.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.staging.name}/attribute.repository/${var.github_repository}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.plan.name}/attribute.repository/${var.github_repository}"
 }
 
-resource "google_service_account_iam_member" "wif_tf_apply_staging" {
-  service_account_id = google_service_account.tf_apply_staging.name
+resource "google_service_account_iam_member" "wif_tf_apply" {
+  service_account_id = google_service_account.tf_apply.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.staging.name}/attribute.repository/${var.github_repository}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.deploy.name}/attribute.repository/${var.github_repository}"
 }
 
-resource "google_service_account_iam_member" "wif_cd_deploy_staging" {
-  service_account_id = google_service_account.cd_deploy_staging.name
+resource "google_service_account_iam_member" "wif_cd_deploy" {
+  service_account_id = google_service_account.cd_deploy.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.staging.name}/attribute.repository/${var.github_repository}"
-}
-
-resource "google_service_account_iam_member" "wif_tf_apply_production" {
-  service_account_id = google_service_account.tf_apply_production.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.production.name}/attribute.repository/${var.github_repository}"
-}
-
-resource "google_service_account_iam_member" "wif_cd_deploy_production" {
-  service_account_id = google_service_account.cd_deploy_production.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.production.name}/attribute.repository/${var.github_repository}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.deploy.name}/attribute.repository/${var.github_repository}"
 }
 
 # State bucket permissions
@@ -235,66 +228,41 @@ resource "google_storage_bucket_iam_member" "tf_plan_state_viewer" {
 }
 
 resource "google_storage_bucket_iam_member" "tf_plan_state_lock" {
-  # GCS state locking requires creating/deleting temporary .tflock objects during `terraform plan`.
   bucket = google_storage_bucket.tfstate.name
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.tf_plan.email}"
 }
 
-resource "google_storage_bucket_iam_member" "tf_apply_staging_state" {
+resource "google_storage_bucket_iam_member" "tf_apply_state" {
   bucket = google_storage_bucket.tfstate.name
   role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${google_service_account.tf_apply_staging.email}"
+  member = "serviceAccount:${google_service_account.tf_apply.email}"
 }
 
-resource "google_storage_bucket_iam_member" "tf_apply_prod_state" {
-  bucket = google_storage_bucket.tfstate.name
-  role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${google_service_account.tf_apply_production.email}"
-}
+# Project IAM permissions
 
-# Read-only viewer for `terraform plan` across staging and production projects
-
-resource "google_project_iam_member" "tf_plan_staging_viewer" {
-  project = var.staging_project_id
+resource "google_project_iam_member" "tf_plan_viewer" {
+  project = var.project_id
   role    = "roles/viewer"
   member  = "serviceAccount:${google_service_account.tf_plan.email}"
 }
 
-resource "google_project_iam_member" "tf_plan_prod_viewer" {
-  project = var.production_project_id
-  role    = "roles/viewer"
-  member  = "serviceAccount:${google_service_account.tf_plan.email}"
+resource "google_project_iam_member" "tf_apply_roles" {
+  for_each = local.tf_apply_roles
+
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.tf_apply.email}"
 }
 
-# Scoped CD deploy roles (push images + deploy Cloud Run services/workers/jobs; never touches KMS or IAM)
-
-resource "google_project_iam_member" "cd_staging_ar_writer" {
-  project = var.staging_project_id
+resource "google_project_iam_member" "cd_deploy_ar_writer" {
+  project = var.project_id
   role    = "roles/artifactregistry.writer"
-  member  = "serviceAccount:${google_service_account.cd_deploy_staging.email}"
+  member  = "serviceAccount:${google_service_account.cd_deploy.email}"
 }
 
-resource "google_project_iam_member" "cd_staging_run_developer" {
-  project = var.staging_project_id
+resource "google_project_iam_member" "cd_deploy_run_developer" {
+  project = var.project_id
   role    = "roles/run.developer"
-  member  = "serviceAccount:${google_service_account.cd_deploy_staging.email}"
-}
-
-resource "google_project_iam_member" "cd_prod_ar_writer" {
-  project = var.production_project_id
-  role    = "roles/artifactregistry.writer"
-  member  = "serviceAccount:${google_service_account.cd_deploy_production.email}"
-}
-
-resource "google_project_iam_member" "cd_prod_staging_ar_reader" {
-  project = var.staging_project_id
-  role    = "roles/artifactregistry.reader"
-  member  = "serviceAccount:${google_service_account.cd_deploy_production.email}"
-}
-
-resource "google_project_iam_member" "cd_prod_run_developer" {
-  project = var.production_project_id
-  role    = "roles/run.developer"
-  member  = "serviceAccount:${google_service_account.cd_deploy_production.email}"
+  member  = "serviceAccount:${google_service_account.cd_deploy.email}"
 }

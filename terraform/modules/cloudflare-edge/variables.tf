@@ -97,6 +97,23 @@ variable "aop_client_key_pem" {
   default     = null
 }
 
+variable "cloudflare_plan" {
+  description = "Cloudflare zone plan tier governing http_ratelimit ruleset limits (free: 1 rule / 10 s window; pro+: 3 per-route 60 s rules)."
+  type        = string
+  default     = "free"
+
+  validation {
+    condition     = contains(["free", "pro", "business", "enterprise"], var.cloudflare_plan)
+    error_message = "cloudflare_plan must be one of free, pro, business, or enterprise."
+  }
+}
+
+variable "rate_limit_free_plan_per_10s" {
+  description = "Combined edge IP rate limit per 10 s on unauthenticated POST write routes when cloudflare_plan == \"free\"."
+  type        = number
+  default     = 10
+}
+
 variable "rate_limit_payments_per_minute" {
   description = "Edge IP rate limit per minute on POST /v2/payments (protects noeviction Redis, D-167)."
   type        = number

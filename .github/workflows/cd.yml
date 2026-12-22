@@ -7,16 +7,8 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      environment:
-        description: Target environment (staging or production; production requires main branch)
-        type: choice
-        required: true
-        default: staging
-        options:
-          - staging
-          - production
       image_tag:
-        description: Immutable version tag to deploy (required for production unless rollback_to is set)
+        description: Existing immutable version tag to deploy (leave blank to build from HEAD)
         type: string
         required: false
         default: ''
@@ -30,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cd-${{ github.event.inputs.environment || 'staging' }}
+  group: cd-live
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +30,7 @@ jobs:
     name: Build immutable version-tagged image & attest provenance
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'staging' && github.event.inputs.rollback_to == '' && github.event.inputs.image_tag == '')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.inputs.rollback_to == '' && github.event.inputs.image_tag == '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,11 +68,11 @@ jobs:
           ref: ${{ vars.TS_SDK_REF || 'main' }}
           path: ts-sdk
 
-      - name: Authenticate to Google Cloud Staging via WIF
+      - name: Authenticate to Google Cloud via Deploy WIF Pool
         uses: google-github-actions/auth@v3.1.0
         with:
-          workload_identity_provider: ${{ vars.GCP_STAGING_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_CD_DEPLOY_STAGING_SA }}
+          workload_identity_provider: ${{ vars.GCP_DEPLOY_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CD_DEPLOY_SA }}
 
       - name: Setup Google Cloud SDK
         uses: google-github-actions/setup-gcloud@v3.0.1
@@ -102,7 +94,7 @@ jobs:
           build-args: |
             APP_IMAGE_TAG=${{ steps.meta.outputs.image_tag }}
           push: true
-          tags: ${{ vars.STAGING_AR_REPO }}/zkpay-app:${{ steps.meta.outputs.image_tag }}
+          tags: ${{ vars.LIVE_AR_REPO }}/zkpay-app:${{ steps.meta.outputs.image_tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -110,7 +102,7 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
-          image-ref: ${{ vars.STAGING_AR_REPO }}/zkpay-app:${{ steps.meta.outputs.image_tag }}
+          image-ref: ${{ vars.LIVE_AR_REPO }}/zkpay-app:${{ steps.meta.outputs.image_tag }}
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: '1'
@@ -118,18 +110,18 @@ jobs:
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@v4.2.2
         with:
-          subject-name: ${{ vars.STAGING_AR_REPO }}/zkpay-app
+          subject-name: ${{ vars.LIVE_AR_REPO }}/zkpay-app
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: false
 
-  deploy-staging:
-    name: Deploy staging (migrate -> api -> worker pools -> readiness -> smoke)
+  deploy:
+    name: Deploy live (migrate -> api -> worker pools -> readiness -> smoke)
     needs: [build-and-push]
     if: >-
       always() &&
       (
         (github.event_name == 'workflow_run' && needs.build-and-push.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'staging' && (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped'))
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped'))
       )
     runs-on: ubuntu-latest
     permissions:
@@ -155,14 +147,14 @@ jobs:
             exit 1
           fi
           echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "image_ref=${{ vars.STAGING_AR_REPO }}/zkpay-app:${TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=${{ vars.LIVE_AR_REPO }}/zkpay-app:${TAG}" >> "$GITHUB_OUTPUT"
           echo "is_rollback=${IS_ROLLBACK}" >> "$GITHUB_OUTPUT"
 
-      - name: Authenticate to Google Cloud Staging via WIF
+      - name: Authenticate to Google Cloud via Deploy WIF Pool
         uses: google-github-actions/auth@v3.1.0
         with:
-          workload_identity_provider: ${{ vars.GCP_STAGING_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_CD_DEPLOY_STAGING_SA }}
+          workload_identity_provider: ${{ vars.GCP_DEPLOY_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CD_DEPLOY_SA }}
 
       - name: Setup Google Cloud SDK
         uses: google-github-actions/setup-gcloud@v3.0.1
@@ -170,182 +162,63 @@ jobs:
       - name: Record previous deployed images for automatic rollback
         id: prev
         env:
-          PROJECT: ${{ vars.GCP_STAGING_PROJECT_ID }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION || 'us-central1' }}
         run: |
           for role in monitor sweeper relay; do
-            PREV=$(gcloud run worker-pools describe "zkpay-staging-${role}" --project="$PROJECT" --region="$REGION" --format='value(template.containers[0].image)' || true)
+            PREV=$(gcloud run worker-pools describe "zkpay-${role}" --project="$PROJECT" --region="$REGION" --format='value(template.containers[0].image)' || true)
             echo "${role}=${PREV}" >> "$GITHUB_OUTPUT"
           done
 
       - name: Run expand-only migrations job first (skipped on rollback)
         if: steps.target.outputs.is_rollback != 'true'
         env:
-          PROJECT: ${{ vars.GCP_STAGING_PROJECT_ID }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION || 'us-central1' }}
           IMAGE: ${{ steps.target.outputs.image_ref }}
         run: |
-          gcloud run jobs update zkpay-staging-migrate --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          gcloud run jobs execute zkpay-staging-migrate --project="$PROJECT" --region="$REGION" --wait
+          gcloud run jobs update zkpay-migrate --project="$PROJECT" --region="$REGION" --image="$IMAGE"
+          gcloud run jobs execute zkpay-migrate --project="$PROJECT" --region="$REGION" --wait
 
-      - name: Deploy staging api service
+      - name: Deploy api service
         env:
-          PROJECT: ${{ vars.GCP_STAGING_PROJECT_ID }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION || 'us-central1' }}
           IMAGE: ${{ steps.target.outputs.image_ref }}
         run: |
-          gcloud run services update zkpay-staging-api --project="$PROJECT" --region="$REGION" --image="$IMAGE"
+          gcloud run services update zkpay-api --project="$PROJECT" --region="$REGION" --image="$IMAGE"
 
-      - name: Deploy staging worker pools (monitor, sweeper, relay)
+      - name: Deploy worker pools (monitor, sweeper, relay)
         env:
-          PROJECT: ${{ vars.GCP_STAGING_PROJECT_ID }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION || 'us-central1' }}
           IMAGE: ${{ steps.target.outputs.image_ref }}
         run: |
           for role in monitor sweeper relay; do
-            gcloud run worker-pools update "zkpay-staging-${role}" --project="$PROJECT" --region="$REGION" --image="$IMAGE"
+            gcloud run worker-pools update "zkpay-${role}" --project="$PROJECT" --region="$REGION" --image="$IMAGE"
           done
 
       - name: Verify worker Redis heartbeats via check-readiness job (rollback on failure)
         env:
-          PROJECT: ${{ vars.GCP_STAGING_PROJECT_ID }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION || 'us-central1' }}
           IMAGE: ${{ steps.target.outputs.image_ref }}
           PREV_MONITOR: ${{ steps.prev.outputs.monitor }}
           PREV_SWEEPER: ${{ steps.prev.outputs.sweeper }}
           PREV_RELAY: ${{ steps.prev.outputs.relay }}
         run: |
-          gcloud run jobs update zkpay-staging-check-readiness --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          if ! gcloud run jobs execute zkpay-staging-check-readiness --project="$PROJECT" --region="$REGION" --wait; then
-            echo "ERROR: Worker readiness verification failed; rolling back staging worker pools..."
-            [ -n "$PREV_MONITOR" ] && gcloud run worker-pools update zkpay-staging-monitor --project="$PROJECT" --region="$REGION" --image="$PREV_MONITOR" || true
-            [ -n "$PREV_SWEEPER" ] && gcloud run worker-pools update zkpay-staging-sweeper --project="$PROJECT" --region="$REGION" --image="$PREV_SWEEPER" || true
-            [ -n "$PREV_RELAY" ] && gcloud run worker-pools update zkpay-staging-relay --project="$PROJECT" --region="$REGION" --image="$PREV_RELAY" || true
+          gcloud run jobs update zkpay-check-readiness --project="$PROJECT" --region="$REGION" --image="$IMAGE"
+          if ! gcloud run jobs execute zkpay-check-readiness --project="$PROJECT" --region="$REGION" --wait; then
+            echo "ERROR: Worker readiness verification failed; rolling back worker pools..."
+            [ -n "$PREV_MONITOR" ] && gcloud run worker-pools update zkpay-monitor --project="$PROJECT" --region="$REGION" --image="$PREV_MONITOR" || true
+            [ -n "$PREV_SWEEPER" ] && gcloud run worker-pools update zkpay-sweeper --project="$PROJECT" --region="$REGION" --image="$PREV_SWEEPER" || true
+            [ -n "$PREV_RELAY" ] && gcloud run worker-pools update zkpay-relay --project="$PROJECT" --region="$REGION" --image="$PREV_RELAY" || true
             exit 1
           fi
 
-      - name: Smoke check staging /readyz and /v2/registry
+      - name: Smoke check /readyz and /v2/registry
         env:
-          API_HOST: ${{ vars.STAGING_API_HOST || 'api.staging.zkpay.cc' }}
-        run: |
-          curl --fail --silent --show-error --max-time 15 "https://${API_HOST}/readyz"
-          curl --fail --silent --show-error --max-time 15 -I "https://${API_HOST}/v2/registry" | grep -i '^x-zkpay-registry-sha256:'
-
-  deploy-production:
-    name: Deploy production (manual main dispatch; promote -> migrate -> api -> workers -> readiness -> smoke)
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Enforce main-branch manual dispatch gate and validate immutable version tag
-        id: target
-        run: |
-          if [ "${{ github.ref }}" != "refs/heads/main" ] || [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-            echo "ERROR: Production deployment requires manual workflow_dispatch on refs/heads/main."
-            exit 1
-          fi
-          ROLLBACK_TO="${{ github.event.inputs.rollback_to }}"
-          if [ -n "$ROLLBACK_TO" ]; then
-            TAG="$ROLLBACK_TO"
-            IS_ROLLBACK="true"
-          else
-            TAG="${{ github.event.inputs.image_tag }}"
-            IS_ROLLBACK="false"
-          fi
-          if [ -z "$TAG" ] || [ "$TAG" = "latest" ] || printf '%s' "$TAG" | grep -qE '(@sha256:|:latest$)'; then
-            echo "ERROR: Production requires an explicit immutable version tag via image_tag or rollback_to."
-            exit 1
-          fi
-          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "staging_image=${{ vars.STAGING_AR_REPO }}/zkpay-app:${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prod_image=${{ vars.PROD_AR_REPO }}/zkpay-app:${TAG}" >> "$GITHUB_OUTPUT"
-          echo "is_rollback=${IS_ROLLBACK}" >> "$GITHUB_OUTPUT"
-
-      - name: Authenticate to Google Cloud Production via WIF
-        uses: google-github-actions/auth@v3.1.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_PROD_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_CD_DEPLOY_PROD_SA }}
-
-      - name: Setup Google Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3.0.1
-
-      - name: Promote staging-verified immutable image tag into production Artifact Registry
-        if: steps.target.outputs.is_rollback != 'true'
-        env:
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          STAGING_IMAGE: ${{ steps.target.outputs.staging_image }}
-          PROD_IMAGE: ${{ steps.target.outputs.prod_image }}
-        run: |
-          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          if ! gcloud artifacts docker tags list "${{ vars.PROD_AR_REPO }}/zkpay-app" --format='value(tag)' | grep -qx "${{ steps.target.outputs.image_tag }}"; then
-            docker pull "$STAGING_IMAGE"
-            docker tag "$STAGING_IMAGE" "$PROD_IMAGE"
-            docker push "$PROD_IMAGE"
-          fi
-
-      - name: Record previous deployed images for automatic rollback
-        id: prev
-        env:
-          PROJECT: ${{ vars.GCP_PROD_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-        run: |
-          for role in monitor sweeper relay; do
-            PREV=$(gcloud run worker-pools describe "zkpay-production-${role}" --project="$PROJECT" --region="$REGION" --format='value(template.containers[0].image)' || true)
-            echo "${role}=${PREV}" >> "$GITHUB_OUTPUT"
-          done
-
-      - name: Run expand-only migrations job first (skipped on rollback)
-        if: steps.target.outputs.is_rollback != 'true'
-        env:
-          PROJECT: ${{ vars.GCP_PROD_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.prod_image }}
-        run: |
-          gcloud run jobs update zkpay-production-migrate --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          gcloud run jobs execute zkpay-production-migrate --project="$PROJECT" --region="$REGION" --wait
-
-      - name: Deploy production api service
-        env:
-          PROJECT: ${{ vars.GCP_PROD_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.prod_image }}
-        run: |
-          gcloud run services update zkpay-production-api --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-
-      - name: Deploy production worker pools (monitor, sweeper, relay)
-        env:
-          PROJECT: ${{ vars.GCP_PROD_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.prod_image }}
-        run: |
-          for role in monitor sweeper relay; do
-            gcloud run worker-pools update "zkpay-production-${role}" --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          done
-
-      - name: Verify worker Redis heartbeats via check-readiness job (rollback on failure)
-        env:
-          PROJECT: ${{ vars.GCP_PROD_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.prod_image }}
-          PREV_MONITOR: ${{ steps.prev.outputs.monitor }}
-          PREV_SWEEPER: ${{ steps.prev.outputs.sweeper }}
-          PREV_RELAY: ${{ steps.prev.outputs.relay }}
-        run: |
-          gcloud run jobs update zkpay-production-check-readiness --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          if ! gcloud run jobs execute zkpay-production-check-readiness --project="$PROJECT" --region="$REGION" --wait; then
-            echo "ERROR: Worker readiness verification failed; rolling back production worker pools..."
-            [ -n "$PREV_MONITOR" ] && gcloud run worker-pools update zkpay-production-monitor --project="$PROJECT" --region="$REGION" --image="$PREV_MONITOR" || true
-            [ -n "$PREV_SWEEPER" ] && gcloud run worker-pools update zkpay-production-sweeper --project="$PROJECT" --region="$REGION" --image="$PREV_SWEEPER" || true
-            [ -n "$PREV_RELAY" ] && gcloud run worker-pools update zkpay-production-relay --project="$PROJECT" --region="$REGION" --image="$PREV_RELAY" || true
-            exit 1
-          fi
-
-      - name: Smoke check production /readyz and /v2/registry
-        env:
-          API_HOST: ${{ vars.PROD_API_HOST || 'api.zkpay.cc' }}
+          API_HOST: ${{ vars.API_HOST || 'api.zkpay.cc' }}
         run: |
           curl --fail --silent --show-error --max-time 15 "https://${API_HOST}/readyz"
           curl --fail --silent --show-error --max-time 15 -I "https://${API_HOST}/v2/registry" | grep -i '^x-zkpay-registry-sha256:'

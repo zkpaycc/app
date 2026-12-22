@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
+  PaymentEntity,
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
   getOwnerEndpoint,
@@ -31,7 +32,7 @@ import {
   renderEvent,
 } from '@app/domain';
 import { SsrfHttpError, validateAndResolveWebhookUrl } from '@app/http';
-import { decodeId, digest as computeDigest } from '@zkpay/core';
+import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
 import type { Response } from 'express';
 import { AuthService } from '../auth/auth.service.js';
 import { Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
@@ -49,18 +50,17 @@ interface PingOutcomeMessage {
   readonly error?: string;
 }
 
-function parseOptionalDigestHex(input: string): Buffer {
-  const clean = input.replace(/^0x/i, '').toLowerCase();
-  if (/^[0-9a-f]{64}$/.test(clean)) {
-    return Buffer.from(clean, 'hex');
-  }
+function parsePaymentIdFilter(input: string): Buffer {
   try {
     const decoded = decodeId(input);
     return Buffer.from(computeDigest(decoded.payload));
   } catch {
-    throw new ApiDomainError(400, API_ERROR_CODES.invalidKey, 'Invalid payment digest or ID.', {
-      param: 'payment',
-    });
+    throw new ApiDomainError(
+      400,
+      API_ERROR_CODES.invalidKey,
+      'Invalid payment ID. Must be a canonical bech32m payment ID (zkpay1...).',
+      { param: 'payment' },
+    );
   }
 }
 
@@ -594,7 +594,7 @@ export class WebhooksController {
 
     let paymentDigest: Buffer | undefined;
     if (payment !== undefined && payment.length > 0) {
-      paymentDigest = parseOptionalDigestHex(payment);
+      paymentDigest = parsePaymentIdFilter(payment);
       const owned = await getOwnerPaymentByDigest(
         this.runtime.dataSource.manager,
         scope,
@@ -656,6 +656,22 @@ export class WebhooksController {
       epMap.set(row.endpointId, list);
     }
 
+    const eventDigests = events
+      .map((ev) => ev.digest)
+      .filter((d): d is Buffer => d !== null);
+    const paymentIdByDigest = new Map<string, string>();
+    if (eventDigests.length > 0) {
+      const paymentRows = await this.runtime.dataSource
+        .getRepository(PaymentEntity)
+        .createQueryBuilder('p')
+        .select(['p.digest', 'p.idBytes'])
+        .where('p.digest = ANY(:digests)', { digests: eventDigests })
+        .getMany();
+      for (const p of paymentRows) {
+        paymentIdByDigest.set(p.digest.toString('hex'), encodeId(p.idBytes));
+      }
+    }
+
     const out = events.map((ev) => {
       const epMap = byEventEndpoint.get(ev.seq);
       const deliveries =
@@ -677,7 +693,7 @@ export class WebhooksController {
         id: ev.id,
         type: ev.type,
         created_at: formatUtcSeconds(ev.createdAt),
-        payment: ev.digest !== null ? ev.digest.toString('hex') : null,
+        payment: ev.digest !== null ? (paymentIdByDigest.get(ev.digest.toString('hex')) ?? null) : null,
         deliveries,
       };
     });
@@ -697,6 +713,15 @@ export class WebhooksController {
     }
 
     const { event, deliveries } = found;
+    let paymentId: string | null = null;
+    if (event.digest !== null) {
+      const pay = await this.runtime.dataSource
+        .getRepository(PaymentEntity)
+        .findOne({ select: { digest: true, idBytes: true }, where: { digest: event.digest } });
+      if (pay !== null) {
+        paymentId = encodeId(pay.idBytes);
+      }
+    }
     const bodies: Record<string, string> = {};
     const body2 = new TextDecoder().decode(
       renderEvent(
@@ -715,7 +740,7 @@ export class WebhooksController {
       id: event.id,
       type: event.type,
       created_at: formatUtcSeconds(event.createdAt),
-      payment: event.digest !== null ? event.digest.toString('hex') : null,
+      payment: paymentId,
       bodies,
       deliveries: deliveries.map((d) => ({
         id: `${event.seq}:${d.endpointId}`,

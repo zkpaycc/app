@@ -1,10 +1,12 @@
 # =============================================================================
-# Staging Environment Root Stack (GCP + Cloudflare Unified Terraform, D-178)
-# Testnets only: 3 EVM testnets + Solana devnet + Sui testnet.
+# Unified Live Root Stack on zkpay.cc (GCP + Cloudflare, D-178, D-181, D-182)
+#
+# One stack serves both testnets and mainnets (Phase 1: 5 launch testnets with
+# NETWORK_ENV=testnet; Phase 2: mainnets + testnets together with NETWORK_ENV=all).
 # =============================================================================
 
 locals {
-  environment = "staging"
+  environment = "live"
 
   labels = {
     project     = "zkpay"
@@ -29,7 +31,7 @@ locals {
 
 # 1. GCP VPC, Subnets, Cloud NAT, PSA, Valkey PSC Policy & Global Static API IP
 module "gcp_network" {
-  source = "../../modules/gcp/network"
+  source = "../modules/gcp/network"
 
   project_id  = var.project_id
   region      = var.region
@@ -38,31 +40,33 @@ module "gcp_network" {
   depends_on = [google_project_service.apis]
 }
 
-# 2. Cloud-Agnostic Cloudflare Edge (DNS, Pages, Workers rt.<domain>, live CF IP ranges)
+# 2. Cloud-Agnostic Cloudflare Edge (DNS, Zone TLS, WAF Rate Limits, Pages, Workers DO)
 module "cloudflare_edge" {
-  source = "../../modules/cloudflare-edge"
+  source = "../modules/cloudflare-edge"
 
   environment             = local.environment
   cloudflare_account_id   = var.cloudflare_account_id
   cloudflare_zone_id      = var.cloudflare_zone_id
+  cloudflare_plan         = var.cloudflare_plan
   root_domain             = var.root_domain
   api_hostname            = local.api_hostname
   pay_hostname            = local.pay_hostname
   dashboard_hostname      = local.dashboard_hostname
   realtime_hostname       = local.realtime_hostname
-  manage_apex_homepage    = false
-  manage_zone_settings    = false # Shared zkpay.cc zone settings are owned by envs/production
-  manage_edge_rate_limits = var.manage_edge_rate_limits
+  pos_hostname            = var.pos_hostname
+  manage_apex_homepage    = var.manage_apex_homepage
+  manage_zone_settings    = true
+  manage_edge_rate_limits = true
   api_origin_ip           = module.gcp_network.api_origin_ip
-  realtime_worker_service = "zkpay-realtime-staging"
-  pages_project_prefix    = "zkpay-staging"
+  realtime_worker_service = "zkpay-realtime"
+  pages_project_prefix    = "zkpay"
   aop_client_cert_pem     = var.aop_client_cert_pem
   aop_client_key_pem      = var.aop_client_key_pem
 }
 
 # 3. Cloud KMS Operator Keys (secp256k1 HSM for EVM+Sui, Ed25519 software for Solana)
 module "gcp_kms" {
-  source = "../../modules/gcp/kms-operator"
+  source = "../modules/gcp/kms-operator"
 
   project_id                    = var.project_id
   region                        = var.region
@@ -74,9 +78,9 @@ module "gcp_kms" {
   depends_on = [google_project_service.apis]
 }
 
-# 4. Data Stores: Cloud SQL PostgreSQL 18 + Managed Valkey (noeviction) + Secret Manager
+# 4. Data Stores: Cloud SQL PostgreSQL 18 + Memorystore Valkey 9.1 (noeviction) + Secret Manager
 module "gcp_data" {
-  source = "../../modules/gcp/data"
+  source = "../modules/gcp/data"
 
   project_id                   = var.project_id
   region                       = var.region
@@ -86,11 +90,11 @@ module "gcp_data" {
   memorystore_psc_policy_id    = module.gcp_network.memorystore_psc_policy_id
   cloudsql_cmek_key_id         = module.gcp_kms.cloudsql_cmek_key_id
   postgres_tier                = var.postgres_tier
-  postgres_availability_type   = "ZONAL"
-  postgres_deletion_protection = false
+  postgres_availability_type   = var.postgres_availability_type
+  postgres_deletion_protection = var.deletion_protection
   valkey_node_type             = var.valkey_node_type
-  valkey_replica_count         = 0
-  valkey_deletion_protection   = false
+  valkey_replica_count         = var.valkey_replica_count
+  valkey_deletion_protection   = var.deletion_protection
   service_account_emails = {
     api     = local.sa_emails.api
     monitor = local.sa_emails.monitor
@@ -98,12 +102,13 @@ module "gcp_data" {
     relay   = local.sa_emails.relay
     migrate = local.sa_emails.migrate
   }
-  labels = local.labels
+  optional_secrets = var.optional_secrets
+  labels           = local.labels
 }
 
-# 5. Backend Compute: Artifact Registry + 4 Cloud Run Roles + Migrate Job + Smokescreen
+# 5. Backend Compute: Artifact Registry + 4 Cloud Run Roles + Jobs + Smokescreen
 module "gcp_compute" {
-  source = "../../modules/gcp/compute"
+  source = "../modules/gcp/compute"
 
   project_id              = var.project_id
   region                  = var.region
@@ -111,6 +116,8 @@ module "gcp_compute" {
   vpc_name                = module.gcp_network.vpc_name
   cloudrun_subnet_name    = module.gcp_network.cloudrun_subnet_name
   smokescreen_subnet_id   = module.gcp_network.smokescreen_subnet_id
+  smokescreen_target_size = var.smokescreen_target_size
+  deletion_protection     = var.deletion_protection
   bootstrap_app_image_tag = var.bootstrap_app_image_tag
   service_account_emails  = local.sa_emails
   secret_ids              = module.gcp_data.secret_ids
@@ -120,26 +127,29 @@ module "gcp_compute" {
     solana = module.gcp_kms.solana_operator_key_version_name
   }
   kms_webhook_key_names     = var.kms_webhook_key_names
-  network_env               = "testnet"
+  network_env               = var.network_env
   valkey_server_ca_pem      = module.gcp_data.valkey_server_ca_pem
   enabled_networks          = var.enabled_networks
   issuance_closed_networks  = var.issuance_closed_networks
   pay_origin                = "https://${local.pay_hostname}"
+  jwt_issuer                = "https://${local.api_hostname}"
   cors_allowed_origins      = "https://${local.pay_hostname},https://${local.dashboard_hostname}"
   realtime_publish_base_url = "https://${local.realtime_hostname}"
-  api_min_instances         = 1
-  api_max_instances         = 3
+  api_min_instances         = var.api_min_instances
+  api_max_instances         = var.api_max_instances
   worker_instance_counts = {
     monitor = 1
     sweeper = 1
     relay   = 1
   }
   labels = local.labels
+
+  depends_on = [google_project_service.apis]
 }
 
 # 6. GCP External ALB + Cloud Armor (strict Cloudflare CIDRs) + ALB mTLS + Cert Manager
 module "gcp_edge" {
-  source = "../../modules/gcp/edge"
+  source = "../modules/gcp/edge"
 
   project_id                   = var.project_id
   region                       = var.region
@@ -167,7 +177,7 @@ resource "cloudflare_dns_record" "gcp_cert_dns_auth" {
 
 # 7. Observability: Uptime Checks & Runbook-Linked Alert Policies
 module "gcp_observability" {
-  source = "../../modules/gcp/observability"
+  source = "../modules/gcp/observability"
 
   project_id             = var.project_id
   environment            = local.environment
@@ -175,7 +185,7 @@ module "gcp_observability" {
   pay_hostname           = local.pay_hostname
   postgres_instance_name = module.gcp_data.postgres_instance_name
   valkey_instance_id     = module.gcp_data.valkey_instance_id
-  valkey_has_replicas    = false
+  valkey_has_replicas    = var.valkey_replica_count > 0
   pager_email            = var.pager_email
   team_email             = var.team_email
 }

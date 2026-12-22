@@ -245,7 +245,7 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
     }
 
     expect(compose).toContain('image: postgres:18.6');
-    expect(compose).toContain('image: redis:8.12.2');
+    expect(compose).toContain('image: valkey/valkey:9.1.5');
     expect(compose).toContain('target: monitor-selfhost');
     expect(license).toContain('Apache License');
     expect(guide).toContain('WATCH_IDS_PATH');

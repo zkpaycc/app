@@ -10,9 +10,13 @@
 # - No human holds roles/cloudkms.signer on operator keys.
 # =============================================================================
 
+locals {
+  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+}
+
 resource "google_kms_key_ring" "operators" {
   project  = var.project_id
-  name     = "zkpay-${var.environment}-operators"
+  name     = "${local.name_prefix}-operators"
   location = var.region
 }
 

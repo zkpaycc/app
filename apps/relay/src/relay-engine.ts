@@ -20,6 +20,7 @@ import {
   type EmailTransport,
 } from '@app/notify';
 import { SigningService } from '@app/signing';
+import { encodeId } from '@zkpay/core';
 import { DelayedError, Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { Client as PgClient } from 'pg';
@@ -31,6 +32,7 @@ import {
   computeNextAttempt,
 } from './backoff.js';
 import { HostRateLimiter } from './host-limiter.js';
+import type { RealtimeAuthTokenProvider } from './oidc-token.js';
 
 const MAX_INFLIGHT_PER_ENDPOINT = 4;
 const DEFAULT_SHUTDOWN_GRACE_MS = 7_500; // Inside Cloud Run 10s SIGTERM window (`D-173`)
@@ -55,10 +57,8 @@ export interface RelayEngineOptions {
   /** Redis connection URL for BullMQ 6 `zkpay-webhooks` Queue + Worker. */
   readonly redisUrl?: string;
   readonly redisCaCertPem?: string;
-  /** Optional Cloudflare Workers Durable Object publish base URL (`https://realtime.zkpay.cc`). */
   readonly realtimePushUrl?: string;
-  /** Shared bearer secret authenticating `POST /internal/publish/:digest` on the realtime worker. */
-  readonly realtimePushSecret?: string;
+  readonly realtimeAuthTokenProvider?: RealtimeAuthTokenProvider;
   readonly signingService: SigningService;
   readonly emailTransport?: EmailTransport;
   readonly hostLimiter?: HostRateLimiter;
@@ -111,7 +111,7 @@ export class RelayEngine {
   private readonly redisUrl: string | undefined;
   private readonly redisCaCertPem: string | undefined;
   private readonly realtimePushUrl: string | undefined;
-  private readonly realtimePushSecret: string | undefined;
+  private readonly realtimeAuthTokenProvider: RealtimeAuthTokenProvider | undefined;
   private readonly signingService: SigningService;
   private readonly emailTransport: EmailTransport;
   private readonly hostLimiter: HostRateLimiter;
@@ -161,7 +161,7 @@ export class RelayEngine {
     this.redisUrl = options.redisUrl;
     this.redisCaCertPem = options.redisCaCertPem;
     this.realtimePushUrl = options.realtimePushUrl?.replace(/\/+$/, '');
-    this.realtimePushSecret = options.realtimePushSecret;
+    this.realtimeAuthTokenProvider = options.realtimeAuthTokenProvider;
     this.signingService = options.signingService;
     this.emailTransport = options.emailTransport ?? new LogEmailTransport();
     this.hostLimiter =
@@ -276,6 +276,7 @@ export class RelayEngine {
   }> {
     const realtimeItems: Array<{
       readonly digestHex: string;
+      readonly paymentId: string | null;
       readonly seq: number;
       readonly id: string;
       readonly type: string;
@@ -291,16 +292,18 @@ export class RelayEngine {
         id: string;
         type: string;
         digest: Buffer | null;
+        payment_id_bytes: Buffer | null;
         merchant_id: string | null;
         data: Record<string, unknown>;
       }> = await mgr.query(
         `
-        SELECT seq::text AS seq, id, type, digest, merchant_id, data
-        FROM events
-        WHERE fanned_out_at IS NULL
-        ORDER BY seq ASC
+        SELECT e.seq::text AS seq, e.id, e.type, e.digest, p.id_bytes AS payment_id_bytes, e.merchant_id, e.data
+        FROM events e
+        LEFT JOIN payments p ON p.digest = e.digest
+        WHERE e.fanned_out_at IS NULL
+        ORDER BY e.seq ASC
         LIMIT $1
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF e SKIP LOCKED
         `,
         [limit],
       );
@@ -309,14 +312,25 @@ export class RelayEngine {
 
       for (const ev of rows) {
         if (ev.digest !== null) {
-          const stateVersion =
-            typeof ev.data['state_version'] === 'number' ? ev.data['state_version'] : null;
           const payment =
             typeof ev.data['payment'] === 'object' && ev.data['payment'] !== null
-              ? (ev.data['payment'] as PayerPaymentProjection)
+              ? (ev.data['payment'] as PayerPaymentProjection & { readonly sequence?: unknown })
               : null;
+          const paymentId =
+            typeof payment?.id === 'string' && payment.id.length > 0
+              ? payment.id
+              : ev.payment_id_bytes !== null
+                ? encodeId(ev.payment_id_bytes)
+                : null;
+          const stateVersion =
+            typeof ev.data['state_version'] === 'number'
+              ? ev.data['state_version']
+              : typeof payment?.sequence === 'number'
+                ? payment.sequence
+                : null;
           realtimeItems.push({
             digestHex: ev.digest.toString('hex'),
+            paymentId,
             seq: Number(ev.seq),
             id: ev.id,
             type: ev.type,
@@ -454,13 +468,14 @@ export class RelayEngine {
 
   private async pushRealtimeFrame(item: {
     readonly digestHex: string;
+    readonly paymentId: string | null;
     readonly seq: number;
     readonly id: string;
     readonly type: string;
     readonly stateVersion: number | null;
     readonly payment: PayerPaymentProjection | null;
   }): Promise<void> {
-    if (this.realtimePushUrl === undefined) return;
+    if (this.realtimePushUrl === undefined || item.paymentId === null) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
@@ -468,11 +483,14 @@ export class RelayEngine {
     timer.unref();
     try {
       const headers: Record<string, string> = { 'content-type': 'application/json' };
-      if (this.realtimePushSecret !== undefined && this.realtimePushSecret.length > 0) {
-        headers['authorization'] = `Bearer ${this.realtimePushSecret}`;
+      if (this.realtimeAuthTokenProvider !== undefined) {
+        const token = await this.realtimeAuthTokenProvider();
+        if (token !== undefined && token.length > 0) {
+          headers['authorization'] = `Bearer ${token}`;
+        }
       }
       const res = await this.realtimeFetchFn(
-        `${this.realtimePushUrl}/internal/publish/${item.digestHex}`,
+        `${this.realtimePushUrl}/internal/publish/${encodeURIComponent(item.paymentId)}`,
         {
           method: 'POST',
           headers,

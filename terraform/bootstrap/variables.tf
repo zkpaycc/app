@@ -1,15 +1,5 @@
-variable "ci_project_id" {
-  description = "Google Cloud project holding Terraform state and GitHub Actions Workload Identity Federation pools."
-  type        = string
-}
-
-variable "staging_project_id" {
-  description = "Google Cloud project ID for the staging environment (testnets only)."
-  type        = string
-}
-
-variable "production_project_id" {
-  description = "Google Cloud project ID for the production environment."
+variable "project_id" {
+  description = "Google Cloud project ID holding Terraform state, GitHub Actions WIF pools, and the unified zkpay stack (D-182)."
   type        = string
 }
 
@@ -32,7 +22,7 @@ variable "github_repository_owner" {
 }
 
 variable "terraform_workflow_ref" {
-  description = "Full GitHub workflow_ref permitted to apply Terraform in production (SEC-07, D-151)."
+  description = "Full GitHub workflow_ref permitted to apply Terraform (SEC-07, D-151)."
   type        = string
   default     = "zkpaycc/app/.github/workflows/terraform.yml@refs/heads/main"
 }
@@ -43,13 +33,13 @@ variable "cd_workflow_ref" {
   default     = "zkpaycc/app/.github/workflows/cd.yml@refs/heads/main"
 }
 
-variable "authorized_prod_actor_ids" {
-  description = "Numeric GitHub actor IDs permitted to trigger production Terraform apply or CD deploys (D-151)."
+variable "authorized_actor_ids" {
+  description = "Numeric GitHub actor IDs permitted to trigger manual Terraform apply or CD dispatch on main (D-151)."
   type        = list(string)
 
   validation {
-    condition     = length(var.authorized_prod_actor_ids) > 0
-    error_message = "At least one authorized GitHub actor_id must be configured for production WIF conditions."
+    condition     = length(var.authorized_actor_ids) > 0
+    error_message = "At least one authorized GitHub actor_id must be configured."
   }
 }
 

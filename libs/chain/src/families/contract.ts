@@ -1,5 +1,5 @@
 import type { RegistryClient } from '@zkpay/registry';
-import type { RpcProviderPool } from '../provider-pool.js';
+import type { ProviderTransport, RpcProviderPool } from '../provider-pool.js';
 
 export interface SolanaSignInInput {
   readonly domain: string;
@@ -133,15 +133,12 @@ export interface TransactionRequestResult {
  */
 export interface ChainFamilyDriver {
   readonly family: string;
-  /** Creates a read-only `@zkpay/core` `FamilyReader` backed by an `RpcProviderPool`. */
   createReader(pool: RpcProviderPool): unknown;
-  /** Wallet sign-in (CAIP-122) & owner action text-signature verification for this family. */
+  inferPublicRpcTransport?(url: string): ProviderTransport;
   readonly auth: FamilyAuthDriver;
-  /** Optional wrong-network transaction receipt recovery (`POST /v2/payments/:key/recover`). */
   recoverWrongNetworkTransfer?(
     ctx: WrongNetworkRecoveryContext,
   ): Promise<WrongNetworkRecoveryResult>;
-  /** Optional server-assisted transaction request builder (e.g. Solana Pay `/api/solana/tx/:digest`). */
   readonly transactionRequestChannel?: string;
   buildTransactionRequest?(ctx: TransactionRequestContext): Promise<TransactionRequestResult>;
 }

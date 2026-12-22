@@ -6,7 +6,7 @@
 # =============================================================================
 
 locals {
-  name_prefix = "zkpay-${var.environment}"
+  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 }
 
 resource "google_monitoring_notification_channel" "pager" {
@@ -270,15 +270,15 @@ resource "google_monitoring_alert_policy" "valkey_evictions" {
   notification_channels = [google_monitoring_notification_channel.pager.id]
 
   conditions {
-    display_name = "Valkey evicted_keys > 0 in 1 minute"
+    display_name = "Valkey total_evicted_keys_count > 0 in 1 minute"
     condition_threshold {
-      filter          = "metric.type=\"memorystore.googleapis.com/instance/stats/evicted_keys\" AND resource.type=\"memorystore.googleapis.com/Instance\" AND resource.labels.instance_id=\"${var.valkey_instance_id}\""
+      filter          = "metric.type=\"memorystore.googleapis.com/instance/stats/total_evicted_keys_count\" AND resource.type=\"memorystore.googleapis.com/Instance\" AND resource.labels.instance_id=\"${var.valkey_instance_id}\""
       comparison      = "COMPARISON_GT"
       threshold_value = 0
       duration        = "0s"
       aggregations {
         alignment_period   = "60s"
-        per_series_aligner = "ALIGN_DELTA"
+        per_series_aligner = "ALIGN_SUM"
       }
     }
   }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderEvent } from '@app/domain';
-import { decodeId, digest as computeDigest, paymentRef } from '@zkpay/core';
+import { decodeId, digest as computeDigest, encodePayload, paymentRef } from '@zkpay/core';
 import type { DataSource, MigrationInterface, QueryRunner } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -503,20 +503,35 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
       livemode: boolean,
       tag: number,
     ): Promise<Buffer> => {
-      const digest = randomBytes(32);
+      const networkRef = livemode ? Buffer.from([0x21, 0x05]) : Buffer.from([0x01, 0x4a, 0x34]);
+      const anchor = Buffer.alloc(20, 0xa1);
+      const destination = Buffer.alloc(20, 0x11);
+      const nonce = randomBytes(16);
+      const idBytes = Buffer.from(
+        encodePayload({
+          family: 0x01,
+          scheme: 1,
+          networkRef,
+          anchor,
+          destination,
+          nonce,
+          terms: [],
+        }),
+      );
+      const digest = Buffer.from(computeDigest(idBytes));
       const dep = randomBytes(20);
       await ds.getRepository(PaymentEntity).insert({
         digest,
-        idBytes: Buffer.alloc(64, tag),
+        idBytes,
         format: 2,
         family: 'eip155',
         scheme: 1,
-        networkRef: Buffer.from([0x21, 0x05]),
+        networkRef,
         network: livemode ? 'eip155:8453' : 'eip155:84532',
-        anchor: Buffer.alloc(20, 0xa1),
-        destination: Buffer.alloc(20, 0x11),
+        anchor,
+        destination,
         destinationCaip10: `${livemode ? 'eip155:8453' : 'eip155:84532'}:0x1111111111111111111111111111111111111111`,
-        nonce: randomBytes(16),
+        nonce,
         terms: Buffer.alloc(0),
         asset: `${livemode ? 'eip155:8453' : 'eip155:84532'}/slip44:60`,
         amount: '1000',

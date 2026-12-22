@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
 
 export type RpcMethodClass = 'head' | 'block' | 'trace';
@@ -152,12 +153,38 @@ export function parseRpcConfigFile(path: string): RpcConfigFile {
 export function loadRpcConfig(options: {
   readonly rpcConfigJson?: string;
   readonly rpcConfigPath?: string;
+  readonly enabledNetworks?: readonly string[];
+  readonly resolveTransport?: (caip2: string, url: string) => ProviderTransport | undefined;
 }): RpcConfigFile | undefined {
   if (options.rpcConfigJson !== undefined && options.rpcConfigJson.trim().length > 0) {
     return parseRpcConfigJson(options.rpcConfigJson);
   }
   if (options.rpcConfigPath !== undefined && options.rpcConfigPath.trim().length > 0) {
     return parseRpcConfigFile(options.rpcConfigPath);
+  }
+  if (options.enabledNetworks !== undefined && options.enabledNetworks.length > 0) {
+    const networks: Record<string, ProviderEntry[]> = {};
+    for (const caip2 of options.enabledNetworks) {
+      const urls = getPublicRpcs(caip2);
+      if (urls.length === 0) continue;
+      networks[caip2] = urls.map((url, idx) => {
+        const transport = options.resolveTransport?.(caip2, url);
+        return {
+          name: `public-${String(idx + 1)}`,
+          url,
+          ...(transport !== undefined ? { transport } : {}),
+          capabilities: {
+            trace: false,
+            archive: false,
+            maxLogRange: 2_000,
+            maxOrList: 200,
+          },
+        };
+      });
+    }
+    if (Object.keys(networks).length > 0) {
+      return { networks };
+    }
   }
   return undefined;
 }

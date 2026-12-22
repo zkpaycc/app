@@ -23,7 +23,7 @@ const SUI_FRAMEWORK_PKG_NORMALIZED =
   '0x0000000000000000000000000000000000000000000000000000000000000002';
 const SUI_NATIVE_COIN_TYPE = '0x2::sui::SUI';
 const SUI_SWEEP_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
-const DEFAULT_FETCH_CONCURRENCY = 4;
+const DEFAULT_FETCH_CONCURRENCY = 8;
 
 function isSuiFundsMovedError(errorMessage: string | undefined): boolean {
   if (errorMessage === undefined) return false;
@@ -41,13 +41,12 @@ function isSuiFundsMovedError(errorMessage: string | undefined): boolean {
  * `encodeURIComponent` (matching `@zkpay/core` `toCaip19`).
  */
 export function normalizeSuiMoveType(coinType: string): string {
-  // Remove spaces around generic delimiters `<`, `>`, `,` and pad every `0x[0-9a-fA-F]{1,64}` address.
   const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
-  return compact.replace(/0x[0-9a-fA-F]{1,64}(?=::)/g, (addr) => {
+  return compact.replace(/(^|[<,])(?:0x)?([0-9a-fA-F]{1,64})(?=::)/g, (_match, sep: string, hex: string) => {
     try {
-      return normalizeSuiAddress(addr).toLowerCase();
+      return `${sep}${normalizeSuiAddress(`0x${hex}`).toLowerCase()}`;
     } catch {
-      return addr.toLowerCase();
+      return `${sep}0x${hex.toLowerCase()}`;
     }
   });
 }

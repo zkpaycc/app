@@ -1,5 +1,5 @@
 import { canonicalizeAssetFilter, formatUtcSeconds } from '@app/domain';
-import { decodeId, digestHex as computeDigestHex, parsePaymentRef } from '@zkpay/core';
+import { decodeId, digestHex as computeDigestHex, encodeId, parsePaymentRef } from '@zkpay/core';
 import type { EntityManager } from 'typeorm';
 import {
   ApiKeyEntity,
@@ -229,6 +229,7 @@ export interface ForwardLedgerItem {
   readonly fee_amount: string;
   readonly net_amount: string;
   readonly payments: readonly {
+    readonly id: string;
     readonly digest: string;
     readonly ref: string;
     readonly merchant_reference: string | null;
@@ -340,6 +341,7 @@ export async function listOwnerForwards(
   const membersByKey = new Map<
     string,
     Array<{
+      readonly id: string;
       readonly digest: string;
       readonly ref: string;
       readonly merchant_reference: string | null;
@@ -354,6 +356,7 @@ export async function listOwnerForwards(
       network: string;
       tx_hash: string;
       asset: string;
+      id_bytes: Buffer;
       digest_hex: string;
       ref: string;
       merchant_reference: string | null;
@@ -366,6 +369,7 @@ export async function listOwnerForwards(
         t.network,
         t.tx_hash,
         t.asset,
+        p.id_bytes,
         encode(p.digest, 'hex') AS digest_hex,
         p.ref,
         p.merchant_reference,
@@ -386,6 +390,7 @@ export async function listOwnerForwards(
       const k = `${m.network}\0${m.tx_hash}\0${m.asset}`;
       const list = membersByKey.get(k) ?? [];
       list.push({
+        id: encodeId(m.id_bytes),
         digest: m.digest_hex,
         ref: `${m.ref.slice(0, 5)}-${m.ref.slice(5, 10)}`,
         merchant_reference: m.merchant_reference,

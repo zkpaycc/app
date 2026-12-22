@@ -884,21 +884,24 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(409);
     expect(bodyOf<ErrorBody>(claimAttemptRes).error.code).toBe('payment_already_registered');
 
-    // IDOR: anon & Merchant B see public payer projection WITHOUT `owner` block
     const anonViewRes = await request(app.getHttpServer())
-      .get(`/v2/payments/${baseMainnetDigest}`)
+      .get(`/v2/payments/${baseMainnetPaymentId}`)
       .expect(200);
     expect(bodyOf<PaymentViewBody>(anonViewRes).owner).toBeUndefined();
 
-    const merchantBViewRes = await request(app.getHttpServer())
+    const bareDigestRes = await request(app.getHttpServer())
       .get(`/v2/payments/${baseMainnetDigest}`)
+      .expect(400);
+    expect(bodyOf<ErrorBody>(bareDigestRes).error.code).toBe('invalid_key');
+
+    const merchantBViewRes = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetPaymentId}`)
       .set('Authorization', `Bearer ${liveKeyB}`)
       .expect(200);
     expect(bodyOf<PaymentViewBody>(merchantBViewRes).owner).toBeUndefined();
 
-    // D-175: zk_test_ key hides live payment's owner block & lists ONLY test payments
     const testKeyReadLiveRes = await request(app.getHttpServer())
-      .get(`/v2/payments/${baseMainnetDigest}`)
+      .get(`/v2/payments/${baseMainnetPaymentId}`)
       .set('Authorization', `Bearer ${testKeyA}`)
       .expect(200);
     expect(bodyOf<PaymentViewBody>(testKeyReadLiveRes).owner).toBeUndefined();
@@ -925,10 +928,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(200);
     expect(bodyOf<{ data: unknown[] }>(liveListBRes).data).toEqual([]);
 
-    // Manual resolution with refund_tx_hash (`D-172`)
     const refundHash = `0x${'ab'.repeat(32)}`;
     const resolvedRes = await request(app.getHttpServer())
-      .post(`/v2/payments/${baseMainnetDigest}/resolution`)
+      .post(`/v2/payments/${baseMainnetPaymentId}/resolution`)
       .set('Authorization', `Bearer ${liveKeyA}`)
       .send({ resolution: 'refunded', refund_tx_hash: refundHash })
       .expect(200);
@@ -936,9 +938,8 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     expect(resolved.owner?.resolution).toBe('refunded');
     expect(resolved.owner?.refund_tx_hash).toBe(refundHash);
 
-    // Merchant B CANNOT resolve Merchant A's payment (404)
     await request(app.getHttpServer())
-      .post(`/v2/payments/${baseMainnetDigest}/resolution`)
+      .post(`/v2/payments/${baseMainnetPaymentId}/resolution`)
       .set('Authorization', `Bearer ${liveKeyB}`)
       .send({ resolution: 'ignored' })
       .expect(404);
@@ -970,9 +971,12 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .get('/v2/forwards')
       .set('Authorization', `Bearer ${liveKeyA}`)
       .expect(200);
-    const forwardsJsonA = bodyOf<{ data: Array<{ net_amount: string }> }>(forwardsJsonARes);
+    const forwardsJsonA = bodyOf<{
+      data: Array<{ net_amount: string; payments: Array<{ id: string }> }>;
+    }>(forwardsJsonARes);
     expect(forwardsJsonA.data).toHaveLength(1);
     expect(forwardsJsonA.data[0]?.net_amount).toBe('24750000');
+    expect(forwardsJsonA.data[0]?.payments[0]?.id).toBe(baseMainnetPaymentId);
 
     const forwardsCsvA = await request(app.getHttpServer())
       .get('/v2/forwards?format=csv')
@@ -980,6 +984,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(200);
     expect(forwardsCsvA.headers['content-type']).toContain('text/csv');
     expect(forwardsCsvA.text).toContain('24750000');
+    expect(forwardsCsvA.text).toContain(baseMainnetPaymentId);
 
     const forwardsBRes = await request(app.getHttpServer())
       .get('/v2/forwards')
@@ -987,15 +992,14 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(200);
     expect(bodyOf<{ data: unknown[] }>(forwardsBRes).data).toEqual([]);
 
-    // Exports CSV includes refund_tx_hash & mode isolation
     const exportCsv = await request(app.getHttpServer())
       .get('/v2/exports?format=csv')
       .set('Authorization', `Bearer ${liveKeyA}`)
       .expect(200);
+    expect(exportCsv.text).toContain(baseMainnetPaymentId);
     expect(exportCsv.text).toContain(refundHash);
     expect(exportCsv.text).not.toContain(baseSepoliaDigest);
 
-    // Destination retire stamps `destination_retired_at` on existing payments
     const retireSig = await signOwnerAction(app, ownerAToken, ownerA, 'destination.retire', {
       destination_id: firstDestIdA,
     });
@@ -1007,7 +1011,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(200);
 
     const retiredViewRes = await request(app.getHttpServer())
-      .get(`/v2/payments/${baseMainnetDigest}`)
+      .get(`/v2/payments/${baseMainnetPaymentId}`)
       .expect(200);
     expect(typeof bodyOf<PaymentViewBody>(retiredViewRes).destination_retired_at).toBe('string');
 
@@ -1043,30 +1047,28 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents + Prefund
   // -------------------------------------------------------------------------
   it('API-06/08/10/12: public GET serves Redis cache with ETag/304 & Redis checkout activity, plus orders/redirects/quotes/risk/incidents/prefund', async () => {
-    const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetDigest}`);
+    const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`);
     expect(firstGet.status).toBe(200);
     const etag = firstGet.headers.get('etag');
     expect(etag).toMatch(/^W\/"[0-9]+"$/);
     expect(firstGet.headers.get('cache-control')).toContain('s-maxage=2');
-    const firstJson = (await firstGet.json()) as { digest: string };
+    const firstJson = (await firstGet.json()) as { id: string; digest: string };
+    expect(firstJson.id).toBe(baseMainnetPaymentId);
     expect(firstJson.digest).toBe(baseMainnetDigest);
 
-    // Conditional GET with matching ETag -> instant 304 Not Modified from Redis cache
-    const notMod = await fetch(`${baseUrl}/v2/payments/${baseMainnetDigest}`, {
+    const notMod = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`, {
       headers: { 'if-none-match': etag ?? '' },
     });
     expect(notMod.status).toBe(304);
 
-    // Checkout activity TTL recorded in Redis (`D-40`, zero Postgres UPDATEs!)
     const activityAt = await getCheckoutActivityAt(redis, baseMainnetDigest);
     expect(activityAt).not.toBeNull();
 
-    // Orders & customer redaction & /r/ /o/ redirects
     const orderRes = await request(app.getHttpServer())
       .post('/v2/orders')
       .set('Authorization', `Bearer ${liveKeyA}`)
       .send({
-        payments: [baseMainnetDigest],
+        payments: [baseMainnetPaymentId],
         label: 'Pro Subscription',
         fiat: { currency: 'USD', total: '25.00' },
         customer: { email: 'buyer@example.com' },
@@ -1082,10 +1084,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(200);
     expect(bodyOf<{ customer?: unknown }>(publicOrderRes).customer).toBeUndefined();
 
-    const rRedirect = await request(app.getHttpServer())
-      .get(`/r/${baseMainnetDigest}`)
-      .expect(302);
-    expect(rRedirect.headers['location']).toBe(`https://pay.zkpay.cc/p/${baseMainnetPaymentId}`);
+    await request(app.getHttpServer()).get(`/r/${baseMainnetDigest}`).expect(404);
 
     const oRedirect = await request(app.getHttpServer()).get(`/o/${handle}`).expect(302);
     expect(oRedirect.headers['location']).toBe(`https://pay.zkpay.cc/o#${baseMainnetPaymentId}`);
@@ -1120,7 +1119,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(400);
 
     const prefundRes = await request(app.getHttpServer())
-      .post(`/v2/payments/${baseMainnetDigest}/prefund`)
+      .post(`/v2/payments/${baseMainnetPaymentId}/prefund`)
       .expect(200);
     expect(bodyOf<{ status: string }>(prefundRes).status).toBe('not_needed');
   });
@@ -1332,19 +1331,17 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
         .send({ id: raceId }),
     ]);
     expect([race1.status, race2.status].sort((a, b) => a - b)).toEqual([200, 201]);
-    const raceDigest = bodyOf<PaymentViewBody>(race1).digest;
 
-    // 4. Duplicate digests inside POST /v2/orders -> 400; already-ordered digest -> 409
     await request(app.getHttpServer())
       .post('/v2/orders')
       .set('Authorization', `Bearer ${liveKeyA}`)
-      .send({ payments: [raceDigest, raceDigest] })
+      .send({ payments: [raceId, raceId] })
       .expect(400);
 
     await request(app.getHttpServer())
       .post('/v2/orders')
       .set('Authorization', `Bearer ${liveKeyA}`)
-      .send({ payments: [baseMainnetDigest] })
+      .send({ payments: [baseMainnetPaymentId] })
       .expect(409);
 
     // 5. EIP-55 checksummed ?asset= filter matches lowercase stored ERC-20 asset
@@ -1368,7 +1365,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
     // 7. ?q=<Crockford ref with spaces and lowercase> resolves cleanly
     const detail = await request(app.getHttpServer())
-      .get(`/v2/payments/${baseMainnetDigest}`)
+      .get(`/v2/payments/${baseMainnetPaymentId}`)
       .set('Authorization', `Bearer ${liveKeyA}`)
       .expect(200);
     const refStr = bodyOf<{ ref: string }>(detail).ref;
@@ -1568,7 +1565,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       });
 
       const existingRead = await request(rotationApp.getHttpServer())
-        .get(`/v2/payments/${baseMainnetDigest}`)
+        .get(`/v2/payments/${baseMainnetPaymentId}`)
         .expect(200);
       expect(bodyOf<PaymentViewBody>(existingRead).digest).toBe(baseMainnetDigest);
     } finally {

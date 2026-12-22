@@ -3,6 +3,7 @@ import {
   getMonitorCursorCache,
   getMonitorRingBlock,
 } from '@app/db';
+import { createLogger, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -69,8 +70,8 @@ export interface BlockFollowerWorkerOptions {
   readonly maxBlockRetries?: number;
   readonly startBlockNumber?: bigint;
   readonly prefundSenders?: ReadonlySet<string>;
-  /** Enables live gRPC/WS checkpoint streaming when `adapter.subscribeCheckpoints` exists. */
   readonly useLiveStream?: boolean;
+  readonly logger?: StructuredLogger;
 }
 
 /**
@@ -119,6 +120,7 @@ export class BlockFollowerWorker {
   private readonly startBlockNumber: bigint | undefined;
   private readonly prefundSenders: ReadonlySet<string> | undefined;
   private readonly useLiveStream: boolean;
+  private readonly logger: StructuredLogger;
 
   private lease: MonitorLease | null = null;
   private stopped = false;
@@ -126,6 +128,8 @@ export class BlockFollowerWorker {
   private loopTimer: ReturnType<typeof setTimeout> | undefined;
   private leaseTimer: ReturnType<typeof setInterval> | undefined;
   private streamAbort: AbortController | undefined;
+  private streamGapOverflow = false;
+  private hasSyncedTip = false;
   private stepping = false;
 
   private lastFinalRef: BlockRef | null = null;
@@ -153,6 +157,7 @@ export class BlockFollowerWorker {
     this.startBlockNumber = options.startBlockNumber;
     this.prefundSenders = options.prefundSenders;
     this.useLiveStream = options.useLiveStream ?? true;
+    this.logger = options.logger ?? createLogger('monitor');
   }
 
   get isHalted(): boolean {
@@ -170,32 +175,17 @@ export class BlockFollowerWorker {
     }, 10_000);
     this.leaseTimer.unref();
 
-    // Run initial catch-up sync before opening live streams so streams start near tip (0 giant gap!)
-    await this.stepOnce();
+    try {
+      await this.stepOnce();
+      this.hasSyncedTip = true;
+    } catch (err) {
+      this.logger.warn('monitor_initial_sync_failed', {
+        network: this.network,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     if (this.useLiveStream && this.adapter.subscribeCheckpoints !== undefined) {
-      for (let pass = 0; pass < 5 && this.metrics.tipLagBlocks > 4 && this.isActive(); pass += 1) {
-        const res = await this.stepOnce();
-        if (res.advanced === 0) break;
-      }
       this.startLiveStreamLoop();
-      // Low-frequency safety poll only fires when the live stream has been silent for >15s
-      const scheduleSafety = (): void => {
-        if (!this.isActive()) return;
-        this.loopTimer = setTimeout(() => {
-          void (async () => {
-            if (Date.now() - this.lastStreamFrameMs > 15_000) {
-              try {
-                await this.stepOnce();
-              } catch {
-                // Retry on next safety tick
-              }
-            }
-            scheduleSafety();
-          })();
-        }, Math.max(this.pollIntervalMs, 30_000));
-        this.loopTimer.unref();
-      };
-      scheduleSafety();
     } else {
       this.startPollingLoop();
     }
@@ -214,6 +204,7 @@ export class BlockFollowerWorker {
           let nextDelayMs: number;
           try {
             const res = await this.stepOnce();
+            this.hasSyncedTip = true;
             if (res.advanced > 0) {
               consecutiveStalls = 0;
               nextDelayMs = this.metrics.tipLagBlocks > 0 ? 50 : this.pollIntervalMs;
@@ -227,8 +218,15 @@ export class BlockFollowerWorker {
               consecutiveStalls = 0;
               nextDelayMs = this.pollIntervalMs;
             }
-          } catch {
+          } catch (err) {
             consecutiveStalls += 1;
+            if (consecutiveStalls === 1 || consecutiveStalls % 10 === 0) {
+              this.logger.warn('monitor_poll_error', {
+                network: this.network,
+                consecutive_stalls: consecutiveStalls,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
             nextDelayMs = Math.min(
               this.pollIntervalMs,
               500 * 2 ** Math.min(4, consecutiveStalls - 1),
@@ -246,14 +244,80 @@ export class BlockFollowerWorker {
     return !this.stopped && this.haltedReason === null;
   }
 
+  private hasStreamGapOverflow(): boolean {
+    return this.streamGapOverflow;
+  }
+
+  private consumeStreamGapOverflow(): boolean {
+    if (!this.streamGapOverflow) return false;
+    this.streamGapOverflow = false;
+    return true;
+  }
+
+  private async catchUpNearTip(): Promise<void> {
+    let consecutiveStalls = 0;
+    let totalAdvanced = 0;
+    while (this.isActive() && (!this.hasSyncedTip || this.metrics.tipLagBlocks > 4)) {
+      try {
+        const res = await this.stepOnce();
+        this.hasSyncedTip = true;
+        if (res.advanced > 0) {
+          consecutiveStalls = 0;
+          totalAdvanced += res.advanced;
+          if (totalAdvanced % 200 < res.advanced && this.metrics.tipLagBlocks > 4) {
+            this.logger.info('monitor_catchup_progress', {
+              network: this.network,
+              tip_lag_blocks: this.metrics.tipLagBlocks,
+              blocks_ingested: this.metrics.blocksIngested,
+            });
+          }
+          if (this.metrics.tipLagBlocks > 4) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 50);
+            });
+          }
+        } else {
+          consecutiveStalls += 1;
+          const delayMs = Math.min(
+            this.pollIntervalMs,
+            500 * 2 ** Math.min(4, consecutiveStalls - 1),
+          );
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, delayMs);
+          });
+        }
+      } catch (err) {
+        consecutiveStalls += 1;
+        if (consecutiveStalls === 1 || consecutiveStalls % 10 === 0) {
+          this.logger.warn('monitor_catchup_error', {
+            network: this.network,
+            consecutive_stalls: consecutiveStalls,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        const delayMs = Math.min(
+          this.pollIntervalMs,
+          500 * 2 ** Math.min(4, consecutiveStalls - 1),
+        );
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, delayMs);
+        });
+      }
+    }
+  }
+
   private startLiveStreamLoop(): void {
     if (this.adapter.subscribeCheckpoints === undefined) return;
 
     const run = async (): Promise<void> => {
       let emptyAttempts = 0;
       while (this.isActive()) {
+        await this.catchUpNearTip();
+        if (!this.isActive()) break;
+
         const controller = new AbortController();
         this.streamAbort = controller;
+        this.streamGapOverflow = false;
         const beforeFrames = this.metrics.blocksIngested;
         try {
           await this.adapter.subscribeCheckpoints?.(
@@ -263,15 +327,27 @@ export class BlockFollowerWorker {
             },
             this.watch,
           );
-        } catch {
-          // Stream dropped -> backfill gap
+        } catch (err) {
+          if (!this.hasStreamGapOverflow() && this.isActive()) {
+            this.logger.warn('monitor_stream_dropped', {
+              network: this.network,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
         if (!this.isActive()) break;
+        if (this.consumeStreamGapOverflow()) {
+          emptyAttempts = 0;
+          continue;
+        }
         if (this.metrics.blocksIngested > beforeFrames) {
           emptyAttempts = 0;
         } else {
           emptyAttempts += 1;
           if (emptyAttempts >= 3) {
+            this.logger.info('monitor_stream_fallback_to_polling', {
+              network: this.network,
+            });
             this.startPollingLoop();
             return;
           }
@@ -279,7 +355,15 @@ export class BlockFollowerWorker {
         await new Promise<void>((resolve) => {
           setTimeout(resolve, 2_000);
         });
-        await this.stepOnce();
+        if (!this.isActive()) break;
+        try {
+          await this.stepOnce();
+        } catch (err) {
+          this.logger.warn('monitor_stream_backfill_error', {
+            network: this.network,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     };
     void run();
@@ -322,6 +406,9 @@ export class BlockFollowerWorker {
         const gapEnd = frame.header.number - 1n;
         const maxStreamGap = BigInt(Math.max(this.windowSize * 8, 128));
         if (gapEnd - gapStart + 1n > maxStreamGap) {
+          this.metrics.tipLagBlocks = Number(frame.header.number - cursor.height);
+          this.streamGapOverflow = true;
+          this.streamAbort?.abort();
           return;
         }
         const chunkSpan = BigInt(this.windowSize);

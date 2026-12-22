@@ -6,6 +6,7 @@ import {
   RegistryProvider,
   RpcProviderPool,
   loadRpcConfig,
+  resolveRpcConfigForNetworks,
 } from './index.js';
 
 describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
@@ -78,6 +79,23 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
       }),
     });
     expect(parsed?.networks['eip155:84532']?.[0]?.url).toBe('https://sepolia.base.org');
+
+    const fallback = resolveRpcConfigForNetworks({
+      enabledNetworks: [
+        'eip155:11155111',
+        'eip155:84532',
+        'eip155:97',
+        'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+        'sui:testnet',
+      ],
+    });
+    expect(fallback?.networks['eip155:84532']?.length).toBeGreaterThanOrEqual(1);
+    expect(fallback?.networks['sui:testnet']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ transport: 'graphql' }),
+        expect.objectContaining({ transport: 'grpc' }),
+      ]),
+    );
   });
 
   it('strictly refuses every write/broadcast RPC method on the read-only pool', async () => {

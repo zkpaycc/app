@@ -129,11 +129,24 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"
-  description = "Coarse per-IP edge throttling on unauthenticated write routes before traffic hits origin/Redis (D-167)."
+  description = "Coarse per-IP edge throttling on unauthenticated write routes before traffic hits origin/Valkey (D-167)."
   kind        = "zone"
   phase       = "http_ratelimit"
 
-  rules = [
+  rules = var.cloudflare_plan == "free" ? [
+    {
+      action      = "block"
+      description = "Rate-limit unauthenticated POST write routes per IP (Free plan 10 s window)"
+      enabled     = true
+      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\" \"/v2/auth/challenge\"})"
+      ratelimit = {
+        characteristics     = ["cf.colo.id", "ip.src"]
+        period              = 10
+        requests_per_period = var.rate_limit_free_plan_per_10s
+        mitigation_timeout  = 10
+      }
+    }
+    ] : [
     {
       action      = "block"
       description = "Rate-limit unauthenticated POST /v2/payments per IP"
@@ -207,9 +220,8 @@ resource "cloudflare_pages_domain" "apps" {
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_workers_custom_domain" "realtime" {
-  account_id  = var.cloudflare_account_id
-  zone_id     = var.cloudflare_zone_id
-  hostname    = var.realtime_hostname
-  service     = var.realtime_worker_service
-  environment = var.environment
+  account_id = var.cloudflare_account_id
+  zone_id    = var.cloudflare_zone_id
+  hostname   = var.realtime_hostname
+  service    = var.realtime_worker_service
 }

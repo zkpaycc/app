@@ -19,10 +19,12 @@ import {
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { Hex } from 'viem';
+import { createGcpMetadataOidcProvider } from './oidc-token.js';
 import { RelayEngine } from './relay-engine.js';
 
 export * from './backoff.js';
 export * from './host-limiter.js';
+export * from './oidc-token.js';
 export * from './relay-engine.js';
 
 export interface StartRelayProcessOverrides {
@@ -111,15 +113,19 @@ export async function startRelayProcess(
   const signingService = overrides.signingService ?? createRelaySigningService(config, registry);
   let engine: RelayEngine | undefined;
   if (signingService !== undefined) {
+    const realtimeAuthTokenProvider =
+      config.REALTIME_PUSH_URL !== undefined && config.REALTIME_PUSH_AUTH_MODE === 'gcp_oidc'
+        ? createGcpMetadataOidcProvider(
+            config.REALTIME_PUSH_AUDIENCE ?? config.REALTIME_PUSH_URL.replace(/\/+$/, ''),
+          )
+        : undefined;
     engine = new RelayEngine({
       dataSource,
       redis,
       redisUrl: config.REDIS_URL,
       ...(config.REDIS_TLS_CA_CERT !== undefined ? { redisCaCertPem: config.REDIS_TLS_CA_CERT } : {}),
       ...(config.REALTIME_PUSH_URL !== undefined ? { realtimePushUrl: config.REALTIME_PUSH_URL } : {}),
-      ...(config.REALTIME_PUSH_SECRET !== undefined
-        ? { realtimePushSecret: config.REALTIME_PUSH_SECRET }
-        : {}),
+      ...(realtimeAuthTokenProvider !== undefined ? { realtimeAuthTokenProvider } : {}),
       ...(config.WEBHOOK_EGRESS_PROXY_URL !== undefined
         ? { egressProxyUrl: config.WEBHOOK_EGRESS_PROXY_URL }
         : {}),

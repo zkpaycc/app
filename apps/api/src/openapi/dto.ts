@@ -119,7 +119,7 @@ export class PaymentOwnerBlockDto {
   @ApiProperty({ type: 'object', nullable: true, additionalProperties: true })
   order_customer!: Record<string, unknown> | null;
 
-  @ApiProperty({ example: '/v2/events?payment=3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437' })
+  @ApiProperty({ example: '/v2/events?payment=zkpay1...' })
   deliveries_url!: string;
 }
 
@@ -359,7 +359,7 @@ export class PaymentListResponseDto {
 }
 
 export class CreateOrderRequestDto {
-  @ApiProperty({ type: [String], description: '1 to 10 registered payment digests or IDs' })
+  @ApiProperty({ type: [String], description: '1 to 10 registered canonical payment IDs (zkpay1...)' })
   payments!: string[];
 
   @ApiPropertyOptional()
@@ -427,6 +427,9 @@ export class OrderListResponseDto {
 }
 
 export class ForwardPaymentItemDto {
+  @ApiProperty()
+  id!: string;
+
   @ApiProperty()
   digest!: string;
 

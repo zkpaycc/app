@@ -34,7 +34,7 @@ const OptionalNonEmptyString = z
 
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  NETWORK_ENV: z.enum(['mainnet', 'testnet']).optional(),
+  NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
   STAGING_TESTNET_ONLY: z
     .enum(['true', 'false'])
     .default('false')
@@ -105,7 +105,8 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
     .default('false')
     .transform((v) => v === 'true'),
   REALTIME_PUSH_URL: z.url().optional(),
-  REALTIME_PUSH_SECRET: z.string().min(16).optional(),
+  REALTIME_PUSH_AUTH_MODE: z.enum(['gcp_oidc', 'none']).default('none'),
+  REALTIME_PUSH_AUDIENCE: z.url().optional(),
 });
 
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & {

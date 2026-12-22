@@ -16,12 +16,12 @@ services:
       - postgres_data:/var/lib/postgresql
 
   redis:
-    image: redis:8.12.2
-    command: ['redis-server', '--maxmemory-policy', 'noeviction']
+    image: valkey/valkey:9.1.5
+    command: ['valkey-server', '--maxmemory-policy', 'noeviction']
     ports:
       - '6379:6379'
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ['CMD', 'valkey-cli', 'ping']
       interval: 5s
       timeout: 3s
       retries: 10

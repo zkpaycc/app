@@ -161,6 +161,10 @@ export const suiChainFamily: ChainFamilyDriver = {
     return createPoolSuiReader(pool);
   },
 
+  inferPublicRpcTransport(url: string) {
+    return /\/graphql(?:[/?#]|$)/i.test(url) ? 'graphql' : 'grpc';
+  },
+
   auth: {
     issueSignInChallenge(ctx) {
       if (ctx.address === undefined || ctx.address.trim().length === 0) {

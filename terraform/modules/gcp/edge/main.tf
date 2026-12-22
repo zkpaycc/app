@@ -10,7 +10,7 @@
 # =============================================================================
 
 locals {
-  name_prefix = "zkpay-${var.environment}"
+  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 
   # Cloud Armor allows up to 10 CIDR ranges per srcIpRanges rule.
   cloudflare_cidr_chunks = chunklist(concat(var.cloudflare_ipv4_cidrs, var.cloudflare_ipv6_cidrs), 10)
@@ -23,29 +23,7 @@ locals {
 resource "google_compute_security_policy" "api_edge" {
   project     = var.project_id
   name        = "${local.name_prefix}-api-armor"
-  description = "Allow only Cloudflare edge IP ranges + backup rate limiting on write routes (OPS-02, D-167)."
-
-  # Backup origin rate limit for unauthenticated POST writes (defense-in-depth behind Cloudflare WAF)
-  rule {
-    action      = "throttle"
-    priority    = 100
-    description = "Backup per-IP throttle on POST /v2/payments, /v2/orders, /v2/auth/challenge"
-    match {
-      expr {
-        expression = "request.method == 'POST' && (request.path == '/v2/payments' || request.path == '/v2/orders' || request.path == '/v2/auth/challenge')"
-      }
-    }
-    rate_limit_options {
-      conform_action      = "allow"
-      exceed_action       = "deny(429)"
-      enforce_on_key      = "HTTP_HEADER"
-      enforce_on_key_name = "CF-Connecting-IP"
-      rate_limit_threshold {
-        count        = 60
-        interval_sec = 60
-      }
-    }
-  }
+  description = "Strictly allow only Cloudflare edge IP ranges; deny all direct origin traffic (OPS-02, D-167)."
 
   dynamic "rule" {
     for_each = { for idx, cidrs in local.cloudflare_cidr_chunks : idx => cidrs }

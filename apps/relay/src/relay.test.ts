@@ -24,6 +24,7 @@ import {
   computeNextAttempt,
 } from './backoff.js';
 import { HostRateLimiter } from './host-limiter.js';
+import { createGcpMetadataOidcProvider } from './oidc-token.js';
 import { RelayEngine } from './relay-engine.js';
 
 const DATABASE_URL =
@@ -219,6 +220,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
       // Insert internal `payment.state_changed` event -> updates Redis projection cache & pushes realtime DO, ZERO webhook deliveries
       const fakeDigest = Buffer.alloc(32, 0x77);
       const fakeDigestHex = fakeDigest.toString('hex');
+      const fakePaymentId = 'zkpay1qrelaytest00000000000000000000000000000000000000000000000000';
       await dataSource.getRepository(PaymentEntity).save({
         digest: fakeDigest,
         idBytes: Buffer.from('relay-test-id-bytes'),
@@ -262,7 +264,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
           merchant.id,
           JSON.stringify({
             state_version: 3,
-            payment: { digest: fakeDigestHex, status: 'paid' },
+            payment: { id: fakePaymentId, digest: fakeDigestHex, status: 'paid' },
           }),
           `state:${stateEvId}`,
         ],
@@ -274,7 +276,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
         redisUrl: REDIS_URL,
         queueName: `zkpay-wh-test-${String(Date.now())}`,
         realtimePushUrl: 'https://realtime.zkpay.test',
-        realtimePushSecret: 'test-push-secret',
+        realtimeAuthTokenProvider: () => Promise.resolve('oidc.test.jwt'),
         realtimeFetchFn: fakeRealtimeFetch,
         signingService,
         allowHttpLocalhost: true,
@@ -326,12 +328,11 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
       expect(pingOutcome).not.toBeNull();
       expect(JSON.parse(pingOutcome ?? '{}')).toMatchObject({ ok: true, status_code: 204 });
 
-      // 3. `payment.state_changed` updated Redis payer projection cache + pushed DO realtime frame + 0 webhook deliveries!
       const cachedProj = await getCachedPayerProjection(redis, fakeDigestHex);
       expect(cachedProj?.stateVersion).toBe(3);
       expect(realtimePushes).toHaveLength(1);
-      expect(realtimePushes[0]?.url).toBe(`https://realtime.zkpay.test/internal/publish/${fakeDigestHex}`);
-      expect(realtimePushes[0]?.auth).toBe('Bearer test-push-secret');
+      expect(realtimePushes[0]?.url).toBe(`https://realtime.zkpay.test/internal/publish/${fakePaymentId}`);
+      expect(realtimePushes[0]?.auth).toBe('Bearer oidc.test.jwt');
 
       const stateEv = await dataSource
         .getRepository(EventEntity)
@@ -463,7 +464,6 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
       expect(epAfter8d.status).toBe('disabled');
       expect(emailTransport.sent.some((m) => m.template === 'endpoint_disabled')).toBe(true);
 
-      // Further attempts against disabled endpoint are cleanly skipped without sending
       if (retryJob !== undefined) {
         const skipped = await engine.processWebhookJob(retryJob, 3);
         expect(skipped.outcome).toBe('skipped');
@@ -471,5 +471,40 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
     } finally {
       await receiver.close();
     }
+  });
+
+  it('fetches and caches Cloud Run metadata OIDC identity tokens and refreshes before expiry', async () => {
+    let nowMs = 1_700_000_000_000;
+    const calls: Array<{ url: string; flavor: string | null }> = [];
+    const makeJwt = (expSec: number): string => {
+      const hdr = Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'k1' })).toString('base64url');
+      const pay = Buffer.from(JSON.stringify({ aud: 'https://rt.zkpay.cc', exp: expSec })).toString('base64url');
+      return `${hdr}.${pay}.sig`;
+    };
+    const fakeFetch: typeof fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = new Headers(init?.headers);
+      calls.push({ url, flavor: headers.get('Metadata-Flavor') });
+      const expSec = Math.floor(nowMs / 1_000) + 3_600;
+      return Promise.resolve(new Response(makeJwt(expSec), { status: 200 }));
+    };
+
+    const provider = createGcpMetadataOidcProvider('https://rt.zkpay.cc', {
+      fetchFn: fakeFetch,
+      nowFn: () => nowMs,
+    });
+
+    const t1 = await provider();
+    const t2 = await provider();
+    expect(t1).toBe(t2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.flavor).toBe('Google');
+    expect(calls[0]?.url).toContain('audience=https%3A%2F%2Frt.zkpay.cc');
+    expect(calls[0]?.url).toContain('format=full');
+
+    nowMs += 3_400_000;
+    const t3 = await provider();
+    expect(t3).not.toBe(t1);
+    expect(calls).toHaveLength(2);
   });
 });

@@ -79,6 +79,19 @@ variable "service_account_emails" {
   })
 }
 
+variable "optional_secrets" {
+  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json, notify-mail-api-key, scam-intel-api-key)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for s in var.optional_secrets : contains(["rpc-config-json", "notify-mail-api-key", "scam-intel-api-key"], s)
+    ])
+    error_message = "optional_secrets entries must be in [rpc-config-json, notify-mail-api-key, scam-intel-api-key]."
+  }
+}
+
 variable "labels" {
   description = "Common labels applied to data resources."
   type        = map(string)
