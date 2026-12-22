@@ -4,9 +4,14 @@
   "private": true,
   "type": "module",
   "license": "BUSL-1.1",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
   "scripts": {
     "build": "tsc -b",
@@ -19,8 +24,8 @@
   "dependencies": {
     "@app/domain": "workspace:*",
     "@noble/hashes": "2.5.1",
-    "@zkpay/core": "link:../../../ts-sdk/packages/core",
-    "@zkpay/registry": "link:../../../ts-sdk/packages/registry",
+    "@zkpay/core": "2.0.0",
+    "@zkpay/registry": "2.0.0",
     "bullmq": "6.9.0",
     "ioredis": "6.2.0",
     "pg": "8.23.1",

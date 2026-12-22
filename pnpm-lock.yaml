@@ -252,20 +252,20 @@ importers:
         specifier: 8.6.0
         version: 8.6.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
-        specifier: link:../ts-sdk/packages/core
-        version: link:../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../ts-sdk/packages/family-evm
-        version: link:../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../ts-sdk/packages/family-solana
-        version: link:../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../ts-sdk/packages/family-sui
-        version: link:../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../ts-sdk/packages/registry
-        version: link:../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       bullmq:
         specifier: 6.9.0
         version: 6.9.0(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)
@@ -331,8 +331,8 @@ importers:
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
       '@zkpay/sdk':
-        specifier: link:../ts-sdk/packages/sdk
-        version: link:../ts-sdk/packages/sdk
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       eslint:
         specifier: 10.17.0
         version: 10.17.0(supports-color@7.2.0)
@@ -397,20 +397,20 @@ importers:
         specifier: 8.6.0
         version: 8.6.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../../../ts-sdk/packages/family-evm
-        version: link:../../../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../../../ts-sdk/packages/family-solana
-        version: link:../../../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../../../ts-sdk/packages/family-sui
-        version: link:../../../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       bullmq:
         specifier: 6.9.0
         version: 6.9.0(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)
@@ -460,20 +460,20 @@ importers:
         specifier: workspace:*
         version: link:../../libs/http
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../../../ts-sdk/packages/family-evm
-        version: link:../../../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../../../ts-sdk/packages/family-solana
-        version: link:../../../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../../../ts-sdk/packages/family-sui
-        version: link:../../../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       bullmq:
         specifier: 6.9.0
         version: 6.9.0(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)
@@ -550,20 +550,20 @@ importers:
         specifier: 8.6.0
         version: 8.6.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../../../ts-sdk/packages/family-evm
-        version: link:../../../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../../../ts-sdk/packages/family-solana
-        version: link:../../../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../../../ts-sdk/packages/family-sui
-        version: link:../../../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       bullmq:
         specifier: 6.9.0
         version: 6.9.0(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)
@@ -589,20 +589,20 @@ importers:
         specifier: 3.2.0
         version: 3.2.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../../../ts-sdk/packages/family-evm
-        version: link:../../../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../../../ts-sdk/packages/family-solana
-        version: link:../../../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../../../ts-sdk/packages/family-sui
-        version: link:../../../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       viem:
         specifier: 2.58.14
         version: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
@@ -616,11 +616,11 @@ importers:
         specifier: 2.5.1
         version: 2.5.1
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       bullmq:
         specifier: 6.9.0
         version: 6.9.0(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)
@@ -643,20 +643,20 @@ importers:
         specifier: 2.5.1
         version: 2.5.1
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../../../ts-sdk/packages/family-evm
-        version: link:../../../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../../../ts-sdk/packages/family-solana
-        version: link:../../../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../../../ts-sdk/packages/family-sui
-        version: link:../../../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       ulid:
         specifier: 3.0.2
         version: 3.0.2
@@ -703,20 +703,20 @@ importers:
         specifier: 8.6.0
         version: 8.6.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
-        specifier: link:../../../ts-sdk/packages/core
-        version: link:../../../ts-sdk/packages/core
+        specifier: 2.0.0
+        version: 2.0.0
       '@zkpay/family-evm':
-        specifier: link:../../../ts-sdk/packages/family-evm
-        version: link:../../../ts-sdk/packages/family-evm
+        specifier: 2.0.0
+        version: 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       '@zkpay/family-solana':
-        specifier: link:../../../ts-sdk/packages/family-solana
-        version: link:../../../ts-sdk/packages/family-solana
+        specifier: 2.0.0
+        version: 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
       '@zkpay/family-sui':
-        specifier: link:../../../ts-sdk/packages/family-sui
-        version: link:../../../ts-sdk/packages/family-sui
+        specifier: 2.0.0
+        version: 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
       '@zkpay/registry':
-        specifier: link:../../../ts-sdk/packages/registry
-        version: link:../../../ts-sdk/packages/registry
+        specifier: 2.0.0
+        version: 2.0.0
       viem:
         specifier: 2.58.14
         version: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
@@ -2197,6 +2197,46 @@ packages:
   '@zkochan/js-yaml@0.0.7':
     resolution: {integrity: sha512-nrUSn7hzt7J6JWgWGz78ZYI8wj+gdIJdk0Ynjpp8l+trkn58Uqsf6RYrYkEK+3X18EX+TNdtJI0WxAtc+L84SQ==}
     hasBin: true
+
+  '@zkpay/core@2.0.0':
+    resolution: {integrity: sha512-A6VkMCDrCnXyC6swVKOx2EZuAArvmzlCdenWRF42MWQelMj5GtGOTroHOiMJqMXJFYTVCBIc0kTDbl+q1jtQYw==}
+    engines: {node: '>=26'}
+
+  '@zkpay/family-evm@2.0.0':
+    resolution: {integrity: sha512-J920+5H34K5hUI7uqyJa+0cIM/shDl/XpLyTLfqpOH+E6mnPaonvgR2dVlVfqb0hAjlK7u9AH5T24oB8SVwi6A==}
+    engines: {node: '>=26'}
+    peerDependencies:
+      viem: ^2.58.14
+    peerDependenciesMeta:
+      viem:
+        optional: true
+
+  '@zkpay/family-solana@2.0.0':
+    resolution: {integrity: sha512-/tlHOvgRzFmtTtynxpvL/NHW1ADJ/Rcg72Ia6UToFlnE7B4Z9dSI/sZzTmk3KEGXiFkX0eMUKfRW04SKsnOXqA==}
+    engines: {node: '>=26'}
+    peerDependencies:
+      '@solana/kit': ^8.6.0
+    peerDependenciesMeta:
+      '@solana/kit':
+        optional: true
+
+  '@zkpay/family-sui@2.0.0':
+    resolution: {integrity: sha512-t/o2uKm+6H0ZpvXo386dx1xxBrPz2GLr3m0DkOJHb9kV274EIr+ocHtC5dQ44ulo6N1mQJxsnBwVlzRPlBWSDA==}
+    engines: {node: '>=26'}
+    peerDependencies:
+      '@mysten/sui': ^3.2.0
+    peerDependenciesMeta:
+      '@mysten/sui':
+        optional: true
+
+  '@zkpay/registry@2.0.0':
+    resolution: {integrity: sha512-akbnEVBfuC05UYSPqycGohjiA0FFD8PSrGPdlPr6RjG9rt8nRqSR9vjo4zhoHsH6G5+LIljLIYPoVxwwHz6dtA==}
+    engines: {node: '>=26'}
+    hasBin: true
+
+  '@zkpay/sdk@2.0.0':
+    resolution: {integrity: sha512-uTVq4T0/0u5IJMbiz61Gj0PouH6dIcraRSQ2MjR5c/X6r76/HMd6WaxEJboLui01kgZWKKx4UYFlXi9gJY2yMA==}
+    engines: {node: '>=26'}
 
   abitype@1.2.3:
     resolution: {integrity: sha512-Ofer5QUnuUdTFsBRwARMoWKOH1ND5ehwYhJ3OJ/BQO+StkwQjHw0XyVh4vDttzHB7QOFhPHa/o413PJ82gU/Tg==}
@@ -5279,6 +5319,50 @@ snapshots:
   '@zkochan/js-yaml@0.0.7':
     dependencies:
       argparse: 2.0.1
+
+  '@zkpay/core@2.0.0':
+    dependencies:
+      '@noble/hashes': 2.5.1
+      '@scure/base': 2.5.1
+
+  '@zkpay/family-evm@2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))':
+    dependencies:
+      '@noble/hashes': 2.5.1
+      '@zkpay/core': 2.0.0
+    optionalDependencies:
+      viem: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
+
+  '@zkpay/family-solana@2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))':
+    dependencies:
+      '@noble/hashes': 2.5.1
+      '@scure/base': 2.5.1
+      '@zkpay/core': 2.0.0
+    optionalDependencies:
+      '@solana/kit': 8.6.0(@typescript/typescript6@6.0.2)
+
+  '@zkpay/family-sui@2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))':
+    dependencies:
+      '@noble/hashes': 2.5.1
+      '@scure/base': 2.5.1
+      '@zkpay/core': 2.0.0
+    optionalDependencies:
+      '@mysten/sui': 3.2.0(@typescript/typescript6@6.0.2)
+
+  '@zkpay/registry@2.0.0': {}
+
+  '@zkpay/sdk@2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))':
+    dependencies:
+      '@noble/hashes': 2.5.1
+      '@noble/secp256k1': 3.3.0
+      '@zkpay/core': 2.0.0
+      '@zkpay/family-evm': 2.0.0(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+      '@zkpay/family-solana': 2.0.0(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))
+      '@zkpay/family-sui': 2.0.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))
+      '@zkpay/registry': 2.0.0
+    transitivePeerDependencies:
+      - '@mysten/sui'
+      - '@solana/kit'
+      - viem
 
   abitype@1.2.3(@typescript/typescript6@6.0.2)(zod@4.6.7):
     optionalDependencies:

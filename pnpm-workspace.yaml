@@ -7,3 +7,5 @@ allowBuilds:
   msgpackr-extract: false
   nx: false
   protobufjs: false
+minimumReleaseAgeExclude:
+  - '@zkpay/*'

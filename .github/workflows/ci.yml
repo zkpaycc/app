@@ -43,15 +43,7 @@ jobs:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
         with:
-          path: app
           fetch-depth: 0
-
-      - name: Checkout @zkpay/* packages (ts-sdk)
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: zkpaycc/ts-sdk
-          ref: main
-          path: ts-sdk
 
       - name: Install Foundry v1.11.0 for 4-process Anvil E2E
         uses: foundry-rs/foundry-toolchain@v1.9.2
@@ -67,33 +59,25 @@ jobs:
         uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
-
-      - name: Build linked @zkpay/* packages
-        working-directory: ts-sdk
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+          cache: pnpm
 
       - name: Install app dependencies
-        working-directory: app
         run: pnpm install --frozen-lockfile
 
       - name: Verify D-153 tsconfigs, D-168 clean-slate v2, and SEC-07 / MON-11 hardening
-        working-directory: app
         run: |
           pnpm check:tsconfigs
           pnpm check:no-v1
           pnpm check:sec-07
 
       - name: Audit production dependencies for high/critical advisories (SEC-07, TEST-01)
-        working-directory: app
         run: pnpm audit --prod --audit-level=high
 
       - name: Scan workspace dependencies with Trivy and generate CycloneDX SBOM (SEC-07)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
-          scan-ref: app
+          scan-ref: .
           scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
@@ -103,43 +87,37 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
-          scan-ref: app
+          scan-ref: .
           format: cyclonedx
-          output: app/sbom.cdx.json
+          output: sbom.cdx.json
 
       - name: Upload CycloneDX SBOM artifact
         uses: actions/upload-artifact@v7.0.2
         with:
           name: zkpay-app-sbom-cyclonedx
-          path: app/sbom.cdx.json
+          path: sbom.cdx.json
           retention-days: 14
 
       - name: Build workspace with tsc -b (TypeScript 7.1)
-        working-directory: app
         run: pnpm build
 
       - name: Verify OpenAPI 3.1.0 zero-drift and additive compatibility (API-07, WH-01)
-        working-directory: app
         run: |
           pnpm openapi:generate
           git diff --exit-code apps/api/openapi.json
           node apps/api/dist/openapi/compat.js apps/api/openapi.json apps/api/openapi.json
 
       - name: Typecheck (prod + tests)
-        working-directory: app
         run: pnpm typecheck
 
       - name: Lint with ESLint 10 strictTypeChecked
-        working-directory: app
         run: pnpm lint
 
       - name: Lint expand-only migrations (API-02)
-        working-directory: app
         run: pnpm db:lint-migrations
 
       - name: Enforce immutability of already-committed migrations on base branch (OPS-06)
         if: github.event_name == 'pull_request'
-        working-directory: app
         run: |
           git fetch --no-tags origin "${{ github.base_ref }}"
           CHANGED=$(git diff --name-status "origin/${{ github.base_ref }}...HEAD" -- libs/db/src/migrations/)
@@ -153,8 +131,7 @@ jobs:
             fi
           fi
 
-      - name: Run full Vitest suite against Postgres 18.6 + Redis 8.12.2 + Foundry Anvil
-        working-directory: app
+      - name: Run full Vitest suite against Postgres 18.6 + Valkey 9.1.5 + Foundry Anvil
         env:
           DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
           REDIS_URL: redis://127.0.0.1:6379
@@ -162,7 +139,6 @@ jobs:
         run: pnpm test
 
       - name: Verify D-167 @app/signing boundary check rejects forbidden import in apps/api
-        working-directory: app
         run: |
           cat <<'EOF' > apps/api/src/__boundary_probe__.ts
           import '@app/signing';
@@ -208,15 +184,6 @@ jobs:
     steps:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
-        with:
-          path: app
-
-      - name: Checkout @zkpay/* packages (ts-sdk)
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: zkpaycc/ts-sdk
-          ref: main
-          path: ts-sdk
 
       - name: Install Foundry v1.11.0
         uses: foundry-rs/foundry-toolchain@v1.9.2
@@ -232,21 +199,14 @@ jobs:
         uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
-
-      - name: Build linked @zkpay/* packages
-        working-directory: ts-sdk
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+          cache: pnpm
 
       - name: Install and build app workspace
-        working-directory: app
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
       - name: Run TEST-02 EVM fork suite (${{ matrix.profile }})
-        working-directory: app
         env:
           DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
           REDIS_URL: redis://127.0.0.1:6379

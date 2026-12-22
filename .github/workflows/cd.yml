@@ -51,15 +51,7 @@ jobs:
       - name: Checkout tested app commit
         uses: actions/checkout@v7.0.1
         with:
-          path: app
           ref: ${{ steps.meta.outputs.commit_sha }}
-
-      - name: Checkout @zkpay/* workspace packages (ts-sdk)
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: zkpaycc/ts-sdk
-          ref: ${{ vars.TS_SDK_REF || 'main' }}
-          path: ts-sdk
 
       - name: Authenticate to Google Cloud via Artifact-Registry-only WIF Pool
         uses: google-github-actions/auth@v3.1.0
@@ -80,10 +72,8 @@ jobs:
         id: build
         uses: docker/build-push-action@v7.4.0
         with:
-          context: app
-          file: app/Dockerfile
-          build-contexts: |
-            ts_sdk=ts-sdk
+          context: .
+          file: Dockerfile
           build-args: |
             APP_IMAGE_TAG=${{ steps.meta.outputs.image_tag }}
           push: true

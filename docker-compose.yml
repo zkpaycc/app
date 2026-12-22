@@ -32,8 +32,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      additional_contexts:
-        ts_sdk: ../ts-sdk
     command: ['migrate']
     environment:
       NODE_ENV: production
@@ -46,8 +44,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      additional_contexts:
-        ts_sdk: ../ts-sdk
     command: ['api']
     environment:
       NODE_ENV: development
@@ -72,8 +68,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      additional_contexts:
-        ts_sdk: ../ts-sdk
     command: ['monitor']
     environment:
       NODE_ENV: development
@@ -92,8 +86,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      additional_contexts:
-        ts_sdk: ../ts-sdk
     command: ['sweeper']
     environment:
       NODE_ENV: development
@@ -112,8 +104,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      additional_contexts:
-        ts_sdk: ../ts-sdk
     command: ['relay']
     environment:
       NODE_ENV: development

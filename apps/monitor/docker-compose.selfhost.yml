@@ -29,8 +29,6 @@ services:
       context: ../..
       dockerfile: Dockerfile
       target: monitor-selfhost
-      additional_contexts:
-        ts_sdk: ../../../ts-sdk
     entrypoint: ['/nodejs/bin/node', 'dist/main.js', 'migrate']
     environment:
       NODE_ENV: ${NODE_ENV:-production}
@@ -44,8 +42,6 @@ services:
       context: ../..
       dockerfile: Dockerfile
       target: monitor-selfhost
-      additional_contexts:
-        ts_sdk: ../../../ts-sdk
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PROBE_PORT: ${PROBE_PORT:-9101}
