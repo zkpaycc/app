@@ -1,0 +1,109 @@
+{
+  "fileVersion": 1,
+  "scheme": "eip155/1",
+  "network": "eip155:11155111",
+  "anchor": "0x7226662bff074f0e23b1af96d2c9f101921d3ca6",
+  "generatedFrom": "e82667edfee1aa5341a32ba64d528249a69fb837+22bcdc8e9cfb",
+  "cases": [
+    {
+      "name": "native-no-terms",
+      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuatt7xy5a38el0pu4vpccxa7fdzfge8wagt6",
+      "network": "eip155:11155111",
+      "digest": "0x4007226bd0c86e13fbbba2de104697925a23a19b316a687505a12ac49ba81836",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "verified"
+      },
+      "deposit": "0x2110c5570d9948415361225618185505ce12f311",
+      "extras": {},
+      "provedBy": [
+        {
+          "kind": "payment",
+          "tx": "0x9e91aa517e16d8be36b6342d94af69360cb9f292d8a84f8418d3adbf58cc1a22"
+        },
+        {
+          "kind": "sweep",
+          "tx": "0x0fbed53c3742ce7b0ef090aebcd9a09857be6c528b65362ef0e076d47ee9b712"
+        }
+      ]
+    },
+    {
+      "name": "erc20-amount",
+      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuattmzle5yn0pdcqffhu00scf2emcvqy20l7vhv7pdgmxq2ccdraht4vvtyvjddv2qyq38zylz7zlx",
+      "network": "eip155:11155111",
+      "digest": "0x1d6b0e213346e9b2f52ca3da943dfa3dc5070e8d948cd5b8e840255e3b1ea64e",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "verified"
+      },
+      "deposit": "0x44E7c546391619B825aEC79a4cCC0Cbff813fCB3",
+      "extras": {},
+      "provedBy": [
+        {
+          "kind": "payment",
+          "tx": "0xcb92e6e3ccb945ce96c4cb12278cca4f83c39f820bdbb83eff68016bb5b66e66"
+        },
+        {
+          "kind": "sweep",
+          "tx": "0xc0c2832e40bd1ca0ba1be3bf4e988634d3fc7f704c2c50417e745b295c27a581"
+        }
+      ]
+    },
+    {
+      "name": "every-term",
+      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuattlyeqffjkp7v0u0gx89gudatsjsqy20l7vhv7pdgmxq2ccdraht4vvtyvjddv2qyq38zypsguxmmzqqng3nx4",
+      "network": "eip155:11155111",
+      "digest": "0xcc14bff59aa6fc66f12aca7c685d5ea75d3a85a0e5011b6f63a623e1dd03cca1",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "verified"
+      },
+      "deposit": "0xCb4E0378aE53d6BA8E586D70D525FBa50D30F53E",
+      "extras": {},
+      "provedBy": [
+        {
+          "kind": "payment",
+          "tx": "0x475a64697905185c924786fc477488c46eb78c56adacd6caf1b6fbf3c6a684ac"
+        },
+        {
+          "kind": "sweep",
+          "tx": "0x94ea991e140441e8f023a7f77c32347e8c94159ba140e419d4a75e01b9d0107b"
+        }
+      ]
+    },
+    {
+      "name": "leading-zero-destination",
+      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9qqqqqqqqqqqqqqqqqqqqqqqqqqqqqdattw4tm2e99zn7xu3dldvr6h2c6dwpcpsc",
+      "network": "eip155:11155111",
+      "digest": "0xe42d5f2f528fe872e38540c037a520f013d189e591b24bad6190e4da6e39ecab",
+      "destination": "0x000000000000000000000000000000000000dead",
+      "anchorCheck": {
+        "status": "verified"
+      },
+      "deposit": "0xeDba5B7b3286bE98F3cf870d6469c9F69016301b",
+      "extras": {},
+      "provedBy": [
+        {
+          "kind": "payment",
+          "tx": "0xe367eae2eed1fd59521c9b4911e8163d8315e95bfdf04d51aedd8247b4d1eda7"
+        },
+        {
+          "kind": "sweep",
+          "tx": "0x8dff569bab7c4fc3608d8f61206b88663f4623489e789fbcf2647d42918ae5e2"
+        }
+      ]
+    },
+    {
+      "name": "wrong-anchor-refused",
+      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572w9zz62fgvltjsk0cx0ptqh35eqs5stuattmd75lyctylmy8npwwex5tlqewpsevxka",
+      "network": "eip155:11155111",
+      "digest": "0xbb63311c2a65db47a5a17f095f4ce1ebae3b39db5aa4cec446a9aa4a602a88ec",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "unsupported",
+        "reason": "anchor-mismatch"
+      },
+      "deposit": null
+    }
+  ]
+}

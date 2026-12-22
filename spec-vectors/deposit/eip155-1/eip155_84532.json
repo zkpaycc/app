@@ -1,0 +1,65 @@
+{
+  "fileVersion": 1,
+  "scheme": "eip155/1",
+  "network": "eip155:84532",
+  "anchor": "0x7226662bff074f0e23b1af96d2c9f101921d3ca6",
+  "generatedFrom": "e82667edfee1aa5341a32ba64d528249a69fb837+22bcdc8e9cfb",
+  "cases": [
+    {
+      "name": "native-no-terms",
+      "id": "zkpay1qgqszqcpfg6pgu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuattcsxcyhdwkajdsusmmk7hcdcpm78qn5vm",
+      "network": "eip155:84532",
+      "digest": "0x8f5214fdc4c811e21f4d528c71e87d432821a4dc39de75a764e2444706e6ff3e",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "verified"
+      },
+      "deposit": "0xb1e26FD1d964826CF54f882faB86Ab285C1E4d4f",
+      "extras": {},
+      "provedBy": [
+        {
+          "kind": "payment",
+          "tx": "0x1ec8083de8a3f9297e3516ae2e6f59caaa050085987cbd6d57ed90cd93e2f85c"
+        },
+        {
+          "kind": "sweep",
+          "tx": "0x9b2190c2fce25d1cfdecc493ff124ae0c3b066a47b77de7017f4097d629253a0"
+        }
+      ]
+    },
+    {
+      "name": "erc20-amount",
+      "id": "zkpay1qgqszqcpfg6pgu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuattm33tflvtqkqj2kncplsxcdg558qy2yyqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqyq38zymevjal",
+      "network": "eip155:84532",
+      "digest": "0x02d7f55a9751816164573ac441bee3ab6d51d180a4096147df7e348b1eb0dcf1",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "verified"
+      },
+      "deposit": "0x5F6Fe3183120F3F5Da41F92DC5BC9C6a04ccD07b",
+      "extras": {},
+      "provedBy": [
+        {
+          "kind": "payment",
+          "tx": "0x266792bb7913b69f678f68a5c3700648c4d90bc61aa160f4389cb136a9a95e2e"
+        },
+        {
+          "kind": "sweep",
+          "tx": "0xd223005b6c344f9eee3961f9664bdfd51b076b822325594c21ed6c5c389484a0"
+        }
+      ]
+    },
+    {
+      "name": "wrong-anchor-refused",
+      "id": "zkpay1qgqszqcpfg6pgu3xvc4l7p60pc3mrtuk6tylzqvjr572w9zz62fgvltjsk0cx0ptqh35eqs5stuatt7pl5qfwpllll4s26mxj5zl37gcydwhpk",
+      "network": "eip155:84532",
+      "digest": "0xb7ec6994f2f922278e5d1ea2c9eb64b80c288f51cc0ec5b92765652ff89f33ff",
+      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "anchorCheck": {
+        "status": "unsupported",
+        "reason": "anchor-mismatch"
+      },
+      "deposit": null
+    }
+  ]
+}
