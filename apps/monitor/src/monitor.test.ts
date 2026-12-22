@@ -128,6 +128,8 @@ function encodeWsTextFrame(text: string): Buffer {
 
 function decodeWsClientFrame(buf: Buffer): string | null {
   if (buf.length < 6) return null;
+  const opcode = (buf[0] ?? 0) & 0x0f;
+  if (opcode !== 0x01) return null;
   const secondByte = buf[1] ?? 0;
   const masked = (secondByte & 0x80) !== 0;
   let len = secondByte & 0x7f;
@@ -141,7 +143,7 @@ function decodeWsClientFrame(buf: Buffer): string | null {
     len = Number(buf.readBigUInt64BE(2));
     offset = 10;
   }
-  if (!masked || buf.length < offset + 4 + len) return null;
+  if (!masked || len === 0 || buf.length < offset + 4 + len) return null;
   const mask = buf.subarray(offset, offset + 4);
   const data = Buffer.alloc(len);
   for (let i = 0; i < len; i += 1) {

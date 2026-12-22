@@ -830,13 +830,15 @@ describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', ()
       },
       simulateTransaction: (tx) => {
         const json = JSON.stringify((tx as { getData(): unknown }).getData());
-        if (json.includes(formatSuiAddress(cFundsMoved.destinationBytes))) {
+        const fundsMovedDestB64 = cFundsMoved.destinationBytes.toString('base64');
+        const deniedDestB64 = cDenied.destinationBytes.toString('base64');
+        if (json.includes(fundsMovedDestB64)) {
           return Promise.resolve({
             ok: false,
             error: 'MoveAbort(funds_accumulator, 5): EObjectFundsInsufficient',
           });
         }
-        if (json.includes(formatSuiAddress(cDenied.destinationBytes))) {
+        if (json.includes(deniedDestB64)) {
           return Promise.resolve({
             ok: false,
             error: 'MoveAbort(deny_list, 1): address frozen',
