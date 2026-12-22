@@ -2,6 +2,7 @@ import type { RpcProviderPool } from '@app/chain';
 import { OperatorTxEntity, applyTransition } from '@app/db';
 import type { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
+import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
@@ -234,6 +235,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       readonly assets: readonly Address[];
       readonly assetCaip19s: readonly string[];
       readonly digests: readonly Buffer[];
+      readonly estimatedGas: bigint;
     }> = [];
 
     let skippedCount = 0;
@@ -326,6 +328,12 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
           { methodClass: 'block' },
         );
 
+        const { value: itemGasHex } = await this.pool.jsonRpc<string>(
+          'eth_estimateGas',
+          [{ to: this.factoryAddress, data: singleCalldata }],
+          { methodClass: 'block' },
+        );
+
         readyItems.push({
           candidate: primary,
           destination: destAddr,
@@ -333,6 +341,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
           assets: payableAssets,
           assetCaip19s: payableCaip19s,
           digests: [primary.digest],
+          estimatedGas: BigInt(itemGasHex),
         });
       } catch (err) {
         failedCount += 1;
@@ -371,12 +380,29 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
             ],
           });
 
-    const { value: estGasHex } = await this.pool.jsonRpc<string>(
-      'eth_estimateGas',
-      [{ to: this.factoryAddress, data: calldata }],
-      { methodClass: 'block' },
-    );
-    const gasLimit = (BigInt(estGasHex) * 125n) / 100n + 25_000n;
+    const scheme = evmSchemeConstants();
+    const feeGuard = (BigInt(scheme.feeGas) * 64n) / 63n + BigInt(scheme.feeOverhead);
+
+    let gasLimit: bigint;
+    if (readyItems.length === 1 && readyItems[0] !== undefined) {
+      gasLimit = (readyItems[0].estimatedGas * 125n) / 100n + 25_000n;
+    } else {
+      // `sweepMany` isolates per-item reverts via try/catch, so raw `eth_estimateGas` on `sweepMany`
+      // can under-size gas to a limit where inner items trip `FeeGasTooLow` and emit `SweepFailed`.
+      // Sum each non-reverting per-item `sweep` estimate plus dispatch overhead and fee-leg guard.
+      let sumItemGas = 0n;
+      for (const item of readyItems) {
+        sumItemGas += item.estimatedGas + 35_000n;
+      }
+      const sumBasedLimit = (sumItemGas * 125n) / 100n + feeGuard;
+      const { value: batchEstHex } = await this.pool.jsonRpc<string>(
+        'eth_estimateGas',
+        [{ to: this.factoryAddress, data: calldata }],
+        { methodClass: 'block' },
+      );
+      const batchBasedLimit = (BigInt(batchEstHex) * 125n) / 100n + feeGuard;
+      gasLimit = sumBasedLimit > batchBasedLimit ? sumBasedLimit : batchBasedLimit;
+    }
     const paymentIds = readyItems.map((item) => encodeId(item.candidate.idBytes));
 
     const operatorAddr = await this.signing.getEvmSignerAddress();
@@ -506,7 +532,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       .createQueryBuilder('ot')
       .where('ot.network = :network', { network: this.cfg.network })
       .andWhere(`ot.purpose = 'sweep'`)
-      .andWhere(`ot.status = 'broadcast'`)
+      .andWhere(`ot.status IN ('signed', 'broadcast')`)
       .orderBy('ot.created_at', 'ASC')
       .getMany();
 
@@ -526,14 +552,14 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
         const blkNum = BigInt(receipt.blockNumber).toString(10);
         if (receipt.status === '0x1') {
           await this.ds.query(
-            `UPDATE operator_txs SET status = 'included', included_block = $2::numeric, updated_at = now() WHERE id = $1`,
+            `UPDATE operator_txs SET status = 'included', included_block = $2::numeric, broadcast_at = COALESCE(broadcast_at, now()), updated_at = now() WHERE id = $1`,
             [tx.id, blkNum],
           );
           included += 1;
         } else {
           const depRows: Array<{ deposit_bytes: Buffer }> = await this.ds.transaction(async (mgr) => {
             await mgr.query(
-              `UPDATE operator_txs SET status = 'reverted', included_block = $2::numeric, updated_at = now() WHERE id = $1`,
+              `UPDATE operator_txs SET status = 'reverted', included_block = $2::numeric, broadcast_at = COALESCE(broadcast_at, now()), updated_at = now() WHERE id = $1`,
               [tx.id, blkNum],
             );
             for (const d of tx.digests) {
@@ -557,6 +583,45 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
             }
           }
           reverted += 1;
+        }
+        continue;
+      }
+
+      if (tx.status === 'signed') {
+        const { value: onChainTx } = await this.pool.jsonRpc<unknown>(
+          'eth_getTransactionByHash',
+          [tx.txHash],
+          { methodClass: 'block' },
+        );
+        if (onChainTx !== null) {
+          await this.ds.query(
+            `UPDATE operator_txs SET status = 'broadcast', broadcast_at = COALESCE(broadcast_at, now()), updated_at = now() WHERE id = $1`,
+            [tx.id],
+          );
+          continue;
+        }
+
+        const rawTxHex: Hex = `0x${tx.rawTx.toString('hex')}`;
+        let broadcastOk = false;
+        for (const url of this.cfg.broadcastUrls) {
+          try {
+            await jsonRpcPost<string>(url, 'eth_sendRawTransaction', [rawTxHex]);
+            broadcastOk = true;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (
+              msg.toLowerCase().includes('already known') ||
+              msg.toLowerCase().includes('nonce too low')
+            ) {
+              broadcastOk = true;
+            }
+          }
+        }
+        if (broadcastOk) {
+          await this.ds.query(
+            `UPDATE operator_txs SET status = 'broadcast', broadcast_at = now(), updated_at = now() WHERE id = $1`,
+            [tx.id],
+          );
         }
         continue;
       }
