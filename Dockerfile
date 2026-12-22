@@ -88,9 +88,36 @@ RUN pnpm --dir /workspace/app prune --prod --ignore-scripts \
  && find /stage/srv/app/dist /stage/srv/app/apps /stage/srv/app/libs /stage/srv/ts-sdk/packages -type f \( \
       -name '*.d.ts' -o -name '*.d.ts.map' -o -name '*.js.map' -o -name '*.tsbuildinfo' \
     \) -delete \
- && rm -rf /stage/srv/app/node_modules/.pnpm/swagger-ui-dist@*
+ && rm -rf /stage/srv/app/node_modules/.pnpm/swagger-ui-dist@* \
+ && mkdir -p /stage-monitor/srv/app/apps /stage-monitor/srv/app/libs \
+ && cp /stage/srv/app/package.json /stage/srv/app/pnpm-workspace.yaml /stage-monitor/srv/app/ \
+ && cp -a /stage/srv/app/dist /stage-monitor/srv/app/dist \
+ && cp -a /stage/srv/app/node_modules /stage-monitor/srv/app/node_modules \
+ && cp -a /stage/srv/app/apps/monitor /stage-monitor/srv/app/apps/monitor \
+ && for lib in chain db domain http; do \
+      cp -a "/stage/srv/app/libs/${lib}" "/stage-monitor/srv/app/libs/${lib}"; \
+    done \
+ && rm -rf \
+      /stage-monitor/srv/app/node_modules/@app/signing \
+      /stage-monitor/srv/app/node_modules/@app/api \
+      /stage-monitor/srv/app/node_modules/@app/sweeper \
+      /stage-monitor/srv/app/node_modules/@app/relay \
+      /stage-monitor/srv/app/node_modules/@app/notify \
+      /stage-monitor/srv/app/node_modules/@google-cloud \
+      /stage-monitor/srv/app/node_modules/.pnpm/@google-cloud+kms@*
 
-# 4. Minimal non-root distroless runtime image (no shell, no apt, no npm, no devDependencies)
+# 4a. Self-hosted Apache-2.0 monitor image (`MON-11`: zero signing/KMS/API/sweeper/relay code or secrets)
+FROM gcr.io/distroless/nodejs26-debian13:nonroot AS monitor-selfhost
+ARG APP_IMAGE_TAG=selfhost-local
+WORKDIR /srv/app
+ENV NODE_ENV=production
+ENV IMAGE_DIGEST=${APP_IMAGE_TAG}
+COPY --from=build --chown=65532:65532 /stage-monitor/srv/app /srv/app
+COPY --from=build --chown=65532:65532 /stage/srv/ts-sdk /srv/ts-sdk
+USER nonroot
+ENTRYPOINT ["/nodejs/bin/node", "dist/main.js", "monitor"]
+
+# 4b. Minimal non-root distroless runtime image (no shell, no apt, no npm, no devDependencies)
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS runtime
 ARG APP_IMAGE_TAG=dev-local
 WORKDIR /srv/app

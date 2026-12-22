@@ -73,6 +73,10 @@ const WorkerEnvSchema = BaseEnvSchema.extend({
   PROBE_PORT: z.coerce.number().int().min(0).max(65535).default(9100),
 });
 
+const MonitorEnvSchema = WorkerEnvSchema.extend({
+  WATCH_IDS_PATH: OptionalNonEmptyString,
+});
+
 const SweeperEnvSchema = WorkerEnvSchema.extend({
   SIGNER_BACKEND: z.enum(['kms', 'local-dev']).default('local-dev'),
   LOCAL_EVM_PRIVATE_KEY: z.string().optional(),
@@ -110,7 +114,7 @@ export type ApiConfig = z.infer<typeof ApiEnvSchema> & {
   readonly corsOrigins: readonly string[];
   readonly testnetOnly: boolean;
 };
-export type MonitorConfig = z.infer<typeof WorkerEnvSchema> & {
+export type MonitorConfig = z.infer<typeof MonitorEnvSchema> & {
   readonly enabledNetworks: readonly string[];
   readonly testnetOnly: boolean;
 };
@@ -217,7 +221,7 @@ export function parseApiConfig(
 export function parseMonitorConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): MonitorConfig {
-  const parsed = WorkerEnvSchema.parse(env);
+  const parsed = MonitorEnvSchema.parse(env);
   if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
     throw new Error('Config error: PROBE_PORT must be >= 1 in production');
   }

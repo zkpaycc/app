@@ -46,11 +46,11 @@ jobs:
           path: app
           fetch-depth: 0
 
-      - name: Checkout pinned public @zkpay/* packages (ts-sdk)
+      - name: Checkout @zkpay/* packages (ts-sdk)
         uses: actions/checkout@v7.0.1
         with:
           repository: zkpaycc/ts-sdk
-          ref: bbd6423a19637ce50539b397e7ef4a59176f3bc3
+          ref: main
           path: ts-sdk
 
       - name: Install Foundry v1.11.0 for 4-process Anvil E2E
@@ -78,11 +78,41 @@ jobs:
         working-directory: app
         run: pnpm install --frozen-lockfile
 
-      - name: Verify D-153 tsconfigs and D-168 clean-slate v2
+      - name: Verify D-153 tsconfigs, D-168 clean-slate v2, and SEC-07 / MON-11 hardening
         working-directory: app
         run: |
           pnpm check:tsconfigs
           pnpm check:no-v1
+          pnpm check:sec-07
+
+      - name: Audit production dependencies for high/critical advisories (SEC-07, TEST-01)
+        working-directory: app
+        run: pnpm audit --prod --audit-level=high
+
+      - name: Scan workspace dependencies with Trivy and generate CycloneDX SBOM (SEC-07)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: app
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Export CycloneDX SBOM artifact (SEC-07)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: app
+          format: cyclonedx
+          output: app/sbom.cdx.json
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: zkpay-app-sbom-cyclonedx
+          path: app/sbom.cdx.json
+          retention-days: 14
 
       - name: Build workspace with tsc -b (TypeScript 7.1)
         working-directory: app
@@ -144,3 +174,81 @@ jobs:
           fi
           rm -f apps/api/src/__boundary_probe__.ts
           echo "OK: ESLint blocked @app/signing import inside apps/api"
+
+  evm-fork-suite:
+    name: TEST-02 EVM fork integration suite (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [osaka, amsterdam]
+    services:
+      postgres:
+        image: postgres:18.6
+        env:
+          POSTGRES_USER: zkpay
+          POSTGRES_PASSWORD: zkpay_dev_password
+          POSTGRES_DB: zkpay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U zkpay -d zkpay"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:8.12.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v7.0.1
+        with:
+          path: app
+
+      - name: Checkout @zkpay/* packages (ts-sdk)
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: zkpaycc/ts-sdk
+          ref: main
+          path: ts-sdk
+
+      - name: Install Foundry v1.11.0
+        uses: foundry-rs/foundry-toolchain@v1.9.2
+        with:
+          version: v1.11.0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.30.1
+
+      - name: Setup Node 26
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+
+      - name: Build linked @zkpay/* packages
+        working-directory: ts-sdk
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Install and build app workspace
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Run TEST-02 EVM fork suite (${{ matrix.profile }})
+        working-directory: app
+        env:
+          DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
+          REDIS_URL: redis://127.0.0.1:6379
+          ZKPAY_FORK_PROFILE: ${{ matrix.profile }}
+        run: pnpm test:fork

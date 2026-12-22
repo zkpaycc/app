@@ -1,0 +1,28 @@
+{
+  "networks": {
+    "eip155:11155111": [
+      {
+        "name": "primary-sepolia",
+        "url": "https://rpc.example.invalid/sepolia-primary",
+        "capabilities": {
+          "trace": true,
+          "archive": true,
+          "blockReceipts": true,
+          "maxLogRange": 2000,
+          "maxOrList": 200
+        }
+      },
+      {
+        "name": "secondary-sepolia",
+        "url": "https://rpc.example.invalid/sepolia-secondary",
+        "capabilities": {
+          "trace": false,
+          "archive": false,
+          "blockReceipts": true,
+          "maxLogRange": 2000,
+          "maxOrList": 200
+        }
+      }
+    ]
+  }
+}
