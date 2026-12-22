@@ -42,6 +42,7 @@ const ApiEnvSchema = BaseEnvSchema.extend({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(20).default(1),
   PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default('https://pay.zkpay.cc'),
   CORS_ORIGINS: z.string().default('https://pay.zkpay.cc,https://app.zkpay.cc'),
+  ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
   REQUIRE_PINNED_DESTINATION: z
     .enum(['true', 'false'])
     .default('false')
@@ -82,6 +83,7 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
 
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & {
   readonly enabledNetworks: readonly string[];
+  readonly issuanceClosedNetworks: readonly string[];
   readonly corsOrigins: readonly string[];
 };
 export type MonitorConfig = z.infer<typeof WorkerEnvSchema> & {
@@ -141,6 +143,7 @@ export function parseApiConfig(
   return {
     ...parsed,
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    issuanceClosedNetworks: parseCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
     corsOrigins: parseCsv(parsed.CORS_ORIGINS),
   };
 }

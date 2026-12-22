@@ -117,6 +117,7 @@ function mintTestEvmPaymentId(params: {
   readonly tokenAddress?: string;
   readonly amount?: bigint;
   readonly quoteExpiry?: bigint;
+  readonly anchor?: Uint8Array;
   readonly nonceByte: number;
 }): string {
   const networkRef = hexToBytes(params.chainIdHex);
@@ -136,7 +137,7 @@ function mintTestEvmPaymentId(params: {
     family: FAMILY_CODES.eip155,
     scheme: 1,
     networkRef,
-    anchor: EVM_FACTORY_BYTES,
+    anchor: params.anchor ?? EVM_FACTORY_BYTES,
     destination,
     nonce,
     terms,
@@ -1396,5 +1397,183 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       enabledNetworks: emptyCfg.enabledNetworks,
     });
     expect(closedRegistry.isNetworkEnabled('eip155:8453')).toBe(false);
+  });
+
+  it('D-180 scheme rotation: rejects closed schemes and stale anchors with SDK-upgrade guidance while keeping existing payments readable', async () => {
+    const require = createRequire(import.meta.url);
+    const basePath = require.resolve('@zkpay/registry/snapshot.json');
+    const snap = JSON.parse(readFileSync(basePath, 'utf8')) as {
+      assets: Array<Record<string, unknown>>;
+      networks: Array<Record<string, unknown>>;
+      schemeDeployments: Array<Record<string, unknown>>;
+      specRef: Record<string, unknown>;
+      webhookSigners: unknown[];
+    };
+
+    for (const dep of snap.schemeDeployments) {
+      if (dep['scheme'] !== 'eip155/1') continue;
+      if (dep['caip2'] === 'eip155:8453') {
+        dep['status'] = 'issuance-closed';
+        dep['anchor'] = EVM_FACTORY_ADDRESS;
+      } else if (dep['caip2'] === 'eip155:1') {
+        dep['status'] = 'issuance-closed';
+        dep['anchor'] = EVM_FACTORY_ADDRESS;
+      } else if (dep['caip2'] === 'eip155:56') {
+        dep['status'] = 'recovery-only';
+        dep['anchor'] = EVM_FACTORY_ADDRESS;
+      } else if (dep['caip2'] === 'eip155:84532' || dep['caip2'] === 'eip155:11155111') {
+        dep['status'] = 'active';
+        dep['anchor'] = EVM_FACTORY_ADDRESS;
+      }
+    }
+    snap.schemeDeployments.push({
+      caip2: 'eip155:8453',
+      scheme: 'eip155/2',
+      anchor: '0x2222222222222222222222222222222222222222',
+      treasury: '0x000000000000000000000000000000000000dEaD',
+      status: 'active',
+      deployBlock: 2,
+      deployTx: `0x${'22'.repeat(32)}`,
+    });
+
+    const rotationRegistryPath = join(tempDir, 'rotation-registry.json');
+    writeFileSync(rotationRegistryPath, JSON.stringify(snap), 'utf8');
+
+    const rotationConfig = parseApiConfig({
+      NODE_ENV: 'test',
+      PORT: '0',
+      DATABASE_URL,
+      REDIS_URL,
+      REGISTRY_OVERRIDE_PATH: rotationRegistryPath,
+      JWT_SECRET: 'e2e-test-jwt-secret-key-minimum-32-characters-long',
+      IP_HASH_PEPPER: 'b'.repeat(64),
+      ENABLED_NETWORKS: 'eip155:1,eip155:56,eip155:8453,eip155:84532,eip155:11155111',
+      ISSUANCE_CLOSED_NETWORKS: 'eip155:11155111',
+    });
+    const rotationRegistry = new RegistryProvider({
+      overridePath: rotationRegistryPath,
+      nodeEnv: 'test',
+      enabledNetworks: rotationConfig.enabledNetworks,
+    });
+    const rotationRuntime = new ApiRuntimeService({
+      config: rotationConfig,
+      dataSource,
+      redis,
+      registry: rotationRegistry,
+      readerOverrides: {
+        'eip155:84532': createMockEoaEip155Reader(),
+      },
+    });
+    const rotationApp = await createApiNestApp(rotationRuntime);
+
+    try {
+      const supersededId = mintTestEvmPaymentId({
+        chainIdHex: '0x2105',
+        destination: MERCHANT_A_ALT_DEST,
+        tokenAddress: BASE_MAINNET_USDC_ADDR,
+        amount: 1_000_000n,
+        nonceByte: 0x81,
+      });
+      const supersededRes = await request(rotationApp.getHttpServer())
+        .post('/v2/payments')
+        .send({ id: supersededId })
+        .expect(422);
+      const supersededErr = bodyOf<ErrorBody>(supersededRes).error;
+      expect(supersededErr.code).toBe('scheme_issuance_closed');
+      expect(supersededErr.message).toContain('superseded by "eip155/2"');
+      expect(supersededErr.message).toContain('Update @zkpay/sdk to the latest version.');
+      expect(supersededErr.details).toEqual({
+        scheme: 'eip155/1',
+        network: 'eip155:8453',
+        status: 'issuance-closed',
+        replacement_scheme: 'eip155/2',
+        action: 'upgrade_sdk',
+        package: '@zkpay/sdk',
+      });
+
+      const sunsetId = mintTestEvmPaymentId({
+        chainIdHex: '0x01',
+        destination: MERCHANT_A_ALT_DEST,
+        amount: 1_000_000n,
+        nonceByte: 0x82,
+      });
+      const sunsetRes = await request(rotationApp.getHttpServer())
+        .post('/v2/payments')
+        .send({ id: sunsetId })
+        .expect(422);
+      const sunsetErr = bodyOf<ErrorBody>(sunsetRes).error;
+      expect(sunsetErr.code).toBe('scheme_issuance_closed');
+      expect(sunsetErr.details).toEqual({
+        scheme: 'eip155/1',
+        network: 'eip155:1',
+        status: 'issuance-closed',
+      });
+
+      const recoveryId = mintTestEvmPaymentId({
+        chainIdHex: '0x38',
+        destination: MERCHANT_A_ALT_DEST,
+        amount: 1_000_000n,
+        nonceByte: 0x83,
+      });
+      const recoveryRes = await request(rotationApp.getHttpServer())
+        .post('/v2/payments')
+        .send({ id: recoveryId })
+        .expect(422);
+      const recoveryErr = bodyOf<ErrorBody>(recoveryRes).error;
+      expect(recoveryErr.code).toBe('scheme_issuance_closed');
+      expect(recoveryErr.details).toEqual({
+        scheme: 'eip155/1',
+        network: 'eip155:56',
+        status: 'recovery-only',
+      });
+
+      const staleAnchorId = mintTestEvmPaymentId({
+        chainIdHex: '0x014a34',
+        destination: MERCHANT_A_ALT_DEST,
+        tokenAddress: BASE_SEPOLIA_USDC_ADDR,
+        amount: 1_000_000n,
+        anchor: new Uint8Array(20).fill(0x99),
+        nonceByte: 0x84,
+      });
+      const staleAnchorRes = await request(rotationApp.getHttpServer())
+        .post('/v2/payments')
+        .send({ id: staleAnchorId })
+        .expect(422);
+      const staleAnchorErr = bodyOf<ErrorBody>(staleAnchorRes).error;
+      expect(staleAnchorErr.code).toBe('unsupported_anchor');
+      expect(staleAnchorErr.message).toContain('Update @zkpay/sdk to the latest version.');
+      expect(staleAnchorErr.details).toEqual({
+        scheme: 'eip155/1',
+        network: 'eip155:84532',
+        expected_anchor: EVM_FACTORY_ADDRESS,
+        action: 'upgrade_sdk',
+        package: '@zkpay/sdk',
+      });
+
+      const envClosedNetworkId = mintTestEvmPaymentId({
+        chainIdHex: '0xaa36a7',
+        destination: MERCHANT_A_ALT_DEST,
+        amount: 1_000_000n,
+        nonceByte: 0x85,
+      });
+      const envClosedRes = await request(rotationApp.getHttpServer())
+        .post('/v2/payments')
+        .send({ id: envClosedNetworkId })
+        .expect(422);
+      const envClosedErr = bodyOf<ErrorBody>(envClosedRes).error;
+      expect(envClosedErr.code).toBe('network_not_active');
+      expect(envClosedErr.details).toEqual({
+        network: 'eip155:11155111',
+        reason: 'issuance_closed',
+      });
+
+      const existingRead = await request(rotationApp.getHttpServer())
+        .get(`/v2/payments/${baseMainnetDigest}`)
+        .expect(200);
+      expect(bodyOf<PaymentViewBody>(existingRead).digest).toBe(baseMainnetDigest);
+    } finally {
+      await rotationRuntime.closeQueues();
+      await rotationApp.close();
+    }
   });
 });

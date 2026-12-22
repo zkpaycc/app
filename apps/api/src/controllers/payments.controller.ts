@@ -73,9 +73,39 @@ import {
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 const DIGEST_HEX_RE = /^[0-9a-f]{64}$/;
+const SCHEME_SLUG_RE = /^([a-z0-9-]+)\/([0-9]+)$/;
 const VALID_KINDS = new Set(['single', 'reusable', 'per_customer']);
 const VALID_RESOLUTIONS = new Set(['marked_paid', 'refunded', 'ignored']);
+const CLOSED_SCHEME_STATUSES = new Set(['issuance-closed', 'recovery-only']);
+const SDK_UPGRADE_GUIDANCE = 'Update @zkpay/sdk to the latest version.';
 const POLICY_STALE_MS = 24 * 60 * 60 * 1000;
+
+function findActiveReplacementScheme(
+  deployments: readonly {
+    readonly caip2: string;
+    readonly scheme: string;
+    readonly status: string;
+  }[],
+  caip2: string,
+  family: string,
+  excludeScheme: string,
+): string | undefined {
+  let best: { readonly scheme: string; readonly version: number } | undefined;
+  for (const dep of deployments) {
+    if (dep.caip2 !== caip2 || dep.status !== 'active' || dep.scheme === excludeScheme) {
+      continue;
+    }
+    const match = SCHEME_SLUG_RE.exec(dep.scheme);
+    if (match?.[1] !== family || match[2] === undefined) {
+      continue;
+    }
+    const version = Number.parseInt(match[2], 10);
+    if (best === undefined || version > best.version) {
+      best = { scheme: dep.scheme, version };
+    }
+  }
+  return best?.scheme;
+}
 
 function isPgUniqueViolation(err: unknown): boolean {
   if (typeof err !== 'object' || err === null) return false;
@@ -433,10 +463,60 @@ export class PaymentsController {
         { param: 'id' },
       );
     }
+    if (this.runtime.config.issuanceClosedNetworks.includes(regNetwork.caip2)) {
+      throw new ApiDomainError(
+        422,
+        API_ERROR_CODES.networkNotActive,
+        `Network "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
+        {
+          param: 'id',
+          details: { network: regNetwork.caip2, reason: 'issuance_closed' },
+        },
+      );
+    }
     const deployment = this.runtime.registry.client.getSchemeDeployment(
       regNetwork.caip2,
       schemeName,
     );
+    if (deployment !== undefined && CLOSED_SCHEME_STATUSES.has(deployment.status)) {
+      const replacementScheme = findActiveReplacementScheme(
+        this.runtime.registry.client.getSnapshot().schemeDeployments,
+        regNetwork.caip2,
+        family,
+        schemeName,
+      );
+      if (replacementScheme !== undefined) {
+        throw new ApiDomainError(
+          422,
+          API_ERROR_CODES.schemeIssuanceClosed,
+          `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Existing registered payments remain active and sweepable.`,
+          {
+            param: 'id',
+            details: {
+              scheme: schemeName,
+              network: regNetwork.caip2,
+              status: deployment.status,
+              replacement_scheme: replacementScheme,
+              action: 'upgrade_sdk',
+              package: '@zkpay/sdk',
+            },
+          },
+        );
+      }
+      throw new ApiDomainError(
+        422,
+        API_ERROR_CODES.schemeIssuanceClosed,
+        `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
+        {
+          param: 'id',
+          details: {
+            scheme: schemeName,
+            network: regNetwork.caip2,
+            status: deployment.status,
+          },
+        },
+      );
+    }
     if (deployment === undefined || deployment.status !== 'active') {
       throw new ApiDomainError(
         422,
@@ -468,8 +548,17 @@ export class PaymentsController {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.unsupportedAnchor,
-        'Payment ID anchor does not match the active registry anchor for this network.',
-        { param: 'id' },
+        `Payment ID anchor does not match the active contract for "${schemeName}" on "${regNetwork.caip2}". ${SDK_UPGRADE_GUIDANCE}`,
+        {
+          param: 'id',
+          details: {
+            scheme: schemeName,
+            network: regNetwork.caip2,
+            expected_anchor: deployment.anchor,
+            action: 'upgrade_sdk',
+            package: '@zkpay/sdk',
+          },
+        },
       );
     }
 

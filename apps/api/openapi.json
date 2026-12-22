@@ -36,6 +36,7 @@
               "recover_network_invalid",
               "request_too_large",
               "role_not_allowed",
+              "scheme_issuance_closed",
               "service_unavailable",
               "siwe_chain_unsupported",
               "siwe_invalid",

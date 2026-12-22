@@ -20,6 +20,7 @@ export const API_ERROR_CODES = Object.freeze({
   unsupportedFamily: 'unsupported_family',
   unsupportedScheme: 'unsupported_scheme',
   unsupportedAnchor: 'unsupported_anchor',
+  schemeIssuanceClosed: 'scheme_issuance_closed',
   networkNotActive: 'network_not_active',
   assetNotSupported: 'asset_not_supported',
   quoteExpired: 'quote_expired',
