@@ -106,6 +106,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Fail CD on CRITICAL container vulnerabilities (SEC-07)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ vars.STAGING_AR_REPO }}/zkpay-app:${{ steps.meta.outputs.image_tag }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@v4.2.2
         with:

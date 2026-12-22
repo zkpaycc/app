@@ -1,12 +1,20 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "lockFileMaintenance": {
+    "enabled": true
+  },
   "packageRules": [
     {
       "description": "D-153: adopt new Node LTS, Cloud SQL Postgres majors, and @types/node majors manually",
       "matchPackageNames": ["postgres", "node", "@types/node"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "SEC-07 / D-177: keep GitHub Actions and container images pinned to exact version tags without SHA digests",
+      "matchManagers": ["github-actions", "dockerfile", "docker-compose"],
+      "pinDigests": false
     }
   ]
 }
