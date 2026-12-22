@@ -48,6 +48,18 @@ export interface Eip155SweepTxRequest {
 
 export type UnsignedEip155SweepTxRequest = Omit<Eip155SweepTxRequest, 'signerAddress'>;
 
+export interface Eip155EvacuateTxRequest {
+  readonly network: string;
+  readonly chainId: number;
+  readonly to: Address;
+  readonly value: bigint;
+  readonly nonce: bigint;
+  readonly gas: bigint;
+  readonly maxFeePerGas: bigint;
+  readonly maxPriorityFeePerGas: bigint;
+  readonly maxFeePerGasCapWei: bigint;
+}
+
 export interface SignedEip155Tx {
   readonly rawTxHex: Hex;
   readonly txHash: Hex;
@@ -216,6 +228,10 @@ export const eip155SigningDriver: SigningFamilyDriver<
     localKeyId: 'local-eip155',
   },
 
+  async getAddress(ctx): Promise<Address> {
+    return ctx.backend.getSecp256k1Address(ctx.keyId);
+  },
+
   async signSweep(ctx, request): Promise<SignedEip155Tx> {
     const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
     const { maxGasCostWei } = validateEip155SweepTx(
@@ -252,3 +268,48 @@ export const eip155SigningDriver: SigningFamilyDriver<
     return { rawTxHex, txHash, signerAddress, unsignedHex };
   },
 };
+
+export async function signEip155PlainTransfer(
+  ctx: {
+    readonly backend: Parameters<typeof eip155SigningDriver.signSweep>[0]['backend'];
+    readonly keyId: string;
+    readonly reserveGasCap: (network: string, estimatedFee: bigint) => void;
+  },
+  request: Eip155EvacuateTxRequest,
+): Promise<SignedEip155Tx> {
+  if (request.value <= 0n) {
+    throw new SigningPolicyError('evacuate_zero_value', 'Evacuate transfer value must be positive');
+  }
+  if (request.maxFeePerGas > request.maxFeePerGasCapWei) {
+    throw new SigningPolicyError(
+      'fee_cap_exceeded',
+      `maxFeePerGas ${request.maxFeePerGas.toString(10)} exceeds cap ${request.maxFeePerGasCapWei.toString(10)}`,
+    );
+  }
+  const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
+  ctx.reserveGasCap(request.network, request.gas * request.maxFeePerGas);
+
+  const tx: TransactionSerializableEIP1559 = {
+    type: 'eip1559',
+    chainId: request.chainId,
+    nonce: Number(request.nonce),
+    to: request.to,
+    value: request.value,
+    data: '0x',
+    gas: request.gas,
+    maxFeePerGas: request.maxFeePerGas,
+    maxPriorityFeePerGas: request.maxPriorityFeePerGas,
+  };
+
+  const unsignedHex = serializeTransaction(tx);
+  const signingDigestHex = keccak256(unsignedHex);
+  const signingDigest32 = Uint8Array.from(Buffer.from(signingDigestHex.slice(2), 'hex'));
+  const sig = await ctx.backend.signSecp256k1Digest(ctx.keyId, signingDigest32);
+  const rawTxHex = serializeTransaction(tx, {
+    r: `0x${Buffer.from(sig.r).toString('hex')}`,
+    s: `0x${Buffer.from(sig.s).toString('hex')}`,
+    yParity: sig.recovery,
+  });
+  const txHash = keccak256(rawTxHex);
+  return { rawTxHex, txHash, signerAddress, unsignedHex };
+}

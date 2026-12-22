@@ -8,6 +8,7 @@ import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   deriveSolanaAta,
   deriveSolanaDepositPda,
+  formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/family-solana';
 import type { RegistryClient } from '@zkpay/registry';
@@ -155,6 +156,11 @@ export const solanaSigningDriver: SigningFamilyDriver<
     kmsEnvVar: 'KMS_SOLANA_KEY_NAME',
     localEnvVar: 'LOCAL_SOLANA_KEYPAIR_JSON',
     localKeyId: 'local-solana',
+  },
+
+  async getAddress(ctx): Promise<string> {
+    const pubKey = await ctx.backend.getEd25519PublicKey(ctx.keyId);
+    return formatSolanaAddress(pubKey);
   },
 
   async signSweep(ctx, request): Promise<Ed25519SignatureResult> {

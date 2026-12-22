@@ -13,19 +13,19 @@ export interface FamilySigningKeyEnvSpec {
   readonly localKeyId: string;
 }
 
-export interface FamilySigningContext {
+export interface FamilyKeyContext {
   readonly backend: KeyBackend;
-  readonly registry: RegistryClient;
   readonly keyId: string;
+}
+
+export interface FamilySigningContext extends FamilyKeyContext {
+  readonly registry: RegistryClient;
   readonly reserveGasCap: (network: string, estimatedFee: bigint) => void;
 }
 
-/**
- * Per-family sweep signing allowlist & transaction signing driver (`@app/signing`, `SWP-03`).
- * Strictly isolated from `apps/api` and `apps/monitor` (`D-167`).
- */
 export interface SigningFamilyDriver<TReq = unknown, TRes = unknown> {
   readonly family: string;
   readonly keyEnv: FamilySigningKeyEnvSpec;
+  getAddress?(ctx: FamilyKeyContext): Promise<string>;
   signSweep(ctx: FamilySigningContext, request: TReq): Promise<TRes>;
 }

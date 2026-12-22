@@ -1,3 +1,4 @@
+import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
 import { normalizeSuiAddress } from '@zkpay/family-sui';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Secp256k1SignatureResult } from '../kms.js';
@@ -90,6 +91,11 @@ export const suiSigningDriver: SigningFamilyDriver<
     kmsEnvVar: 'KMS_SUI_KEY_NAME',
     localEnvVar: 'LOCAL_SUI_PRIVATE_KEY',
     localKeyId: 'local-sui',
+  },
+
+  async getAddress(ctx): Promise<string> {
+    const compressed = await ctx.backend.getSecp256k1PublicKey(ctx.keyId);
+    return new Secp256k1PublicKey(compressed).toSuiAddress();
   },
 
   async signSweep(ctx, request): Promise<Secp256k1SignatureResult> {

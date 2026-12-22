@@ -140,9 +140,26 @@ export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 export type ProviderEntry = z.infer<typeof ProviderEntrySchema>;
 export type RpcConfigFile = z.infer<typeof RpcConfigFileSchema>;
 
+export function parseRpcConfigJson(rawJson: string): RpcConfigFile {
+  return RpcConfigFileSchema.parse(JSON.parse(rawJson));
+}
+
 export function parseRpcConfigFile(path: string): RpcConfigFile {
   const raw = readFileSync(path, 'utf8');
-  return RpcConfigFileSchema.parse(JSON.parse(raw));
+  return parseRpcConfigJson(raw);
+}
+
+export function loadRpcConfig(options: {
+  readonly rpcConfigJson?: string;
+  readonly rpcConfigPath?: string;
+}): RpcConfigFile | undefined {
+  if (options.rpcConfigJson !== undefined && options.rpcConfigJson.trim().length > 0) {
+    return parseRpcConfigJson(options.rpcConfigJson);
+  }
+  if (options.rpcConfigPath !== undefined && options.rpcConfigPath.trim().length > 0) {
+    return parseRpcConfigFile(options.rpcConfigPath);
+  }
+  return undefined;
 }
 
 export function validateRpcConfigForEnabledNetworks(

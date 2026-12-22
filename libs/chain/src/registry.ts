@@ -14,6 +14,7 @@ export interface RegistryProviderOptions {
   readonly overridePath?: string;
   readonly nodeEnv?: string;
   readonly enabledNetworks?: readonly string[];
+  readonly testnetOnly?: boolean;
   /** Optional explicit or extended `@zkpay/core` adapters (defaults to all registered `BackendFamilySpec` adapters). */
   readonly adapters?: readonly AnyFamilyAdapter[];
 }
@@ -58,8 +59,14 @@ export class RegistryProvider {
 
     const enabled = new Set<string>();
     for (const caip2 of options.enabledNetworks ?? []) {
-      if (this.client.getNetwork(caip2) === undefined) {
+      const network = this.client.getNetwork(caip2);
+      if (network === undefined) {
         throw new Error(`ENABLED_NETWORKS contains unknown network "${caip2}" not in registry`);
+      }
+      if (options.testnetOnly === true && !network.testnet) {
+        throw new Error(
+          `ENABLED_NETWORKS contains mainnet network "${caip2}" while testnet-only mode (NETWORK_ENV=testnet) is enforced`,
+        );
       }
       enabled.add(caip2);
     }

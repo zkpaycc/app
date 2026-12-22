@@ -1,5 +1,6 @@
 import type { BackendFamily, PerFamily } from '@app/domain';
 import type {
+  FamilyKeyContext,
   FamilySigningContext,
   FamilySigningKeyEnvSpec,
   SigningFamilyDriver,
@@ -7,7 +8,9 @@ import type {
 } from './contract.js';
 import {
   eip155SigningDriver,
+  signEip155PlainTransfer,
   validateEip155SweepTx,
+  type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
   type Eip155SweepTxRequest,
   type SignedEip155Tx,
@@ -31,13 +34,16 @@ import {
 export {
   SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
   eip155SigningDriver,
+  signEip155PlainTransfer,
   solanaSigningDriver,
   suiSigningDriver,
   validateEip155SweepTx,
   validateSolanaSweepInstructions,
   validateSuiSweepCalls,
+  type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
   type Eip155SweepTxRequest,
+  type FamilyKeyContext,
   type FamilySigningContext,
   type FamilySigningKeyEnvSpec,
   type SignedEip155Tx,

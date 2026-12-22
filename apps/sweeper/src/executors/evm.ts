@@ -379,21 +379,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     const gasLimit = (BigInt(estGasHex) * 125n) / 100n + 25_000n;
     const paymentIds = readyItems.map((item) => encodeId(item.candidate.idBytes));
 
-    const probeSigned = await this.signing.signEip155Sweep({
-      network: this.cfg.network,
-      chainId: this.chainId,
-      to: this.factoryAddress,
-      data: calldata,
-      value: 0n,
-      nonce: 0n,
-      gas: gasLimit,
-      maxFeePerGas: fees.maxFeePerGas,
-      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
-      paymentIds,
-      maxFeePerGasCapWei: this.cfg.maxFeePerGasWei,
-    });
-    const operatorAddr = probeSigned.signerAddress;
-
+    const operatorAddr = await this.signing.getEvmSignerAddress();
     const { value: nonceHex } = await this.pool.jsonRpc<string>(
       'eth_getTransactionCount',
       [operatorAddr, 'pending'],
@@ -401,22 +387,19 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     );
     const nonce = BigInt(nonceHex);
 
-    const signed =
-      nonce === 0n
-        ? probeSigned
-        : await this.signing.signEip155Sweep({
-            network: this.cfg.network,
-            chainId: this.chainId,
-            to: this.factoryAddress,
-            data: calldata,
-            value: 0n,
-            nonce,
-            gas: gasLimit,
-            maxFeePerGas: fees.maxFeePerGas,
-            maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
-            paymentIds,
-            maxFeePerGasCapWei: this.cfg.maxFeePerGasWei,
-          });
+    const signed = await this.signing.signEip155Sweep({
+      network: this.cfg.network,
+      chainId: this.chainId,
+      to: this.factoryAddress,
+      data: calldata,
+      value: 0n,
+      nonce,
+      gas: gasLimit,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+      paymentIds,
+      maxFeePerGasCapWei: this.cfg.maxFeePerGasWei,
+    });
 
     const allDigests = readyItems.flatMap((i) => i.digests);
     const feeCapWei = gasLimit * fees.maxFeePerGas;
