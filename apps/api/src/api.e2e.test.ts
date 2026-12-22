@@ -438,7 +438,10 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   // -------------------------------------------------------------------------
   it('serves /livez, /readyz, /v2/registry (SHA-256 verified), /v2/minimums, helmet headers, and 413 cap', async () => {
     const live = await request(app.getHttpServer()).get('/livez').expect(200);
-    expect(live.body).toEqual({ status: 'ok', role: 'api' });
+    const liveBody = bodyOf<{ status: string; role: string; version: string }>(live);
+    expect(liveBody.status).toBe('ok');
+    expect(liveBody.role).toBe('api');
+    expect(liveBody.version.length).toBeGreaterThan(0);
     expect(live.headers['x-request-id']).toMatch(/^req_/);
     expect(live.headers['x-powered-by']).toBeUndefined();
     expect(live.headers['x-content-type-options']).toBe('nosniff');
@@ -446,9 +449,11 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     const readyRes = await request(app.getHttpServer()).get('/readyz').expect(200);
     const ready = bodyOf<{
       status: string;
+      version: string;
       checks: { postgres: { ok: boolean }; redis: { ok: boolean } };
     }>(readyRes);
     expect(ready.status).toBe('ready');
+    expect(ready.version.length).toBeGreaterThan(0);
     expect(ready.checks.postgres.ok).toBe(true);
     expect(ready.checks.redis.ok).toBe(true);
 

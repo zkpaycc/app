@@ -21,8 +21,8 @@ export class HealthController {
   @Get('livez')
   @ApiOperation({ summary: 'Liveness probe' })
   @ApiResponse({ status: 200 })
-  livez(): { readonly status: 'ok'; readonly role: 'api' } {
-    return { status: 'ok', role: 'api' };
+  livez(): { readonly status: 'ok'; readonly role: 'api'; readonly version: string } {
+    return { status: 'ok', role: 'api', version: this.runtime.config.IMAGE_DIGEST };
   }
 
   @Public()
@@ -45,6 +45,7 @@ export class HealthController {
     res.status(ok ? 200 : 503).json({
       status: ok ? 'ready' : 'not_ready',
       role: 'api',
+      version: this.runtime.config.IMAGE_DIGEST,
       checks: {
         postgres: { ok: db.ok, ...(db.reason !== undefined ? { detail: db.reason } : {}) },
         redis: { ok: redisOk, ...(redisDetail !== undefined ? { detail: redisDetail } : {}) },
