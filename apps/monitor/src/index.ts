@@ -3,21 +3,28 @@ import { randomUUID } from 'node:crypto';
 import {
   RegistryProvider,
   RpcProviderPool,
-  parseRpcConfigFile,
+  loadRpcConfig,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
-import { checkDatabaseReadiness, createAppDataSource, writeRedisProcessHeartbeat } from '@app/db';
-import { getFamilySpec, parseMonitorConfig, type MonitorConfig } from '@app/domain';
+import {
+  checkDatabaseReadiness,
+  createAppDataSource,
+  createRedisClient,
+  writeRedisProcessHeartbeat,
+} from '@app/db';
+import { createLogger, getFamilySpec, parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { startProbeServer, type RunningProbeServer } from '@app/http';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
+import { ChainWatchRunner, type ChainWatchTarget } from './chain-watch.js';
 import type { FamilyAdapter } from './families/adapter.js';
 import { createMonitorAdapter } from './families/index.js';
 import { WatchSetManager } from './store.js';
 import { BlockFollowerWorker } from './worker.js';
 
 export * from './bloom.js';
+export * from './chain-watch.js';
 export * from './families/adapter.js';
 export * from './families/evm.js';
 export * from './families/index.js';
@@ -32,6 +39,7 @@ export interface StartMonitorProcessOverrides {
   readonly pollIntervalMs?: number;
   readonly startBlockNumber?: bigint;
   readonly checkpointIntervalBlocks?: number;
+  readonly disableChainWatch?: boolean;
 }
 
 export interface RunningMonitorProcess {
@@ -58,22 +66,30 @@ export async function startMonitorProcess(
 ): Promise<RunningMonitorProcess> {
   const config = parseMonitorConfig(env);
   const instanceId = `monitor-${randomUUID().slice(0, 8)}`;
+  const logger = createLogger('monitor', {
+    minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
+    bindings: { instance_id: instanceId },
+  });
   const registry = new RegistryProvider({
     ...(config.REGISTRY_OVERRIDE_PATH !== undefined
       ? { overridePath: config.REGISTRY_OVERRIDE_PATH }
       : {}),
     nodeEnv: config.NODE_ENV,
     enabledNetworks: config.enabledNetworks,
+    testnetOnly: config.testnetOnly,
   });
 
   const rpcConfig =
     overrides.rpcConfig ??
-    (config.RPC_CONFIG_PATH !== undefined ? parseRpcConfigFile(config.RPC_CONFIG_PATH) : undefined);
+    loadRpcConfig({
+      ...(config.RPC_CONFIG_JSON !== undefined ? { rpcConfigJson: config.RPC_CONFIG_JSON } : {}),
+      ...(config.RPC_CONFIG_PATH !== undefined ? { rpcConfigPath: config.RPC_CONFIG_PATH } : {}),
+    });
 
   if (config.enabledNetworks.length > 0 && overrides.adapterOverrides === undefined) {
     if (rpcConfig === undefined) {
       throw new Error(
-        `Monitor boot error: RPC_CONFIG_PATH is required when ENABLED_NETWORKS is set (${config.enabledNetworks.join(', ')})`,
+        `Monitor boot error: RPC_CONFIG_JSON or RPC_CONFIG_PATH is required when ENABLED_NETWORKS is set (${config.enabledNetworks.join(', ')})`,
       );
     }
     validateRpcConfigForEnabledNetworks(rpcConfig, config.enabledNetworks);
@@ -82,14 +98,13 @@ export async function startMonitorProcess(
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
 
-  const redis = new Redis(config.REDIS_URL, {
-    maxRetriesPerRequest: 1,
-    enableReadyCheck: true,
-    lazyConnect: false,
+  const redis = createRedisClient(config.REDIS_URL, {
+    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
   const watchManagers = new Map<string, WatchSetManager>();
   const workers = new Map<string, BlockFollowerWorker>();
+  const chainWatchTargets: ChainWatchTarget[] = [];
 
   const getOrCreateWatchManager = async (
     family: string,
@@ -123,6 +138,7 @@ export async function startMonitorProcess(
       const providers = rpcConfig.networks[caip2];
       if (providers !== undefined && providers.length > 0) {
         const pool = new RpcProviderPool({ network: caip2, providers });
+        chainWatchTargets.push({ network: caip2, family: net.family, pool });
         adapter = createMonitorAdapter(net.family, {
           network: caip2,
           pool,
@@ -196,15 +212,33 @@ export async function startMonitorProcess(
   }, 5_000);
   heartbeatTimer.unref();
 
+  const chainWatch =
+    overrides.disableChainWatch !== true && chainWatchTargets.length > 0
+      ? new ChainWatchRunner({
+          targets: chainWatchTargets,
+          registry: registry.client,
+          logger: logger.child({ component: 'chain-watch' }),
+        })
+      : undefined;
+  chainWatch?.start();
+
   const probes = await startProbeServer({
     role: 'monitor',
     port: config.PROBE_PORT,
     checkReady,
   });
 
+  logger.info('monitor_started', {
+    probe_port: probes.port,
+    networks: [...workers.keys()],
+    image_digest: config.IMAGE_DIGEST,
+  });
+
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
+    logger.info('monitor_stopping');
+    chainWatch?.stop();
     clearInterval(heartbeatTimer);
     for (const worker of workers.values()) {
       await worker.stop();

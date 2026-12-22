@@ -5,6 +5,7 @@ import {
   ReadOnlyProviderError,
   RegistryProvider,
   RpcProviderPool,
+  loadRpcConfig,
 } from './index.js';
 
 describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
@@ -25,6 +26,58 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
     expect(
       () => new RegistryProvider({ nodeEnv: 'test', enabledNetworks: ['eip155:99999999'] }),
     ).toThrow(/unknown network/);
+  });
+
+  it('OPS-07: refuses any mainnet CAIP-2 in ENABLED_NETWORKS when testnetOnly is true and loads RPC_CONFIG_JSON', () => {
+    expect(
+      () =>
+        new RegistryProvider({
+          nodeEnv: 'production',
+          testnetOnly: true,
+          enabledNetworks: ['eip155:84532', 'eip155:8453'],
+        }),
+    ).toThrow(/mainnet network "eip155:8453"/);
+
+    expect(
+      () =>
+        new RegistryProvider({
+          nodeEnv: 'production',
+          testnetOnly: true,
+          enabledNetworks: ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'],
+        }),
+    ).toThrow(/mainnet network/);
+
+    expect(
+      () =>
+        new RegistryProvider({
+          nodeEnv: 'production',
+          testnetOnly: true,
+          enabledNetworks: ['sui:mainnet'],
+        }),
+    ).toThrow(/mainnet network/);
+
+    const staging = new RegistryProvider({
+      nodeEnv: 'production',
+      testnetOnly: true,
+      enabledNetworks: [
+        'eip155:11155111',
+        'eip155:84532',
+        'eip155:97',
+        'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+        'sui:testnet',
+      ],
+    });
+    expect(staging.isNetworkEnabled('eip155:84532')).toBe(true);
+    expect(staging.isNetworkEnabled('sui:testnet')).toBe(true);
+
+    const parsed = loadRpcConfig({
+      rpcConfigJson: JSON.stringify({
+        networks: {
+          'eip155:84532': [{ name: 'primary', url: 'https://sepolia.base.org' }],
+        },
+      }),
+    });
+    expect(parsed?.networks['eip155:84532']?.[0]?.url).toBe('https://sepolia.base.org');
   });
 
   it('strictly refuses every write/broadcast RPC method on the read-only pool', async () => {

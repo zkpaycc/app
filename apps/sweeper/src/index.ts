@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   RegistryProvider,
   RpcProviderPool,
-  parseRpcConfigFile,
+  loadRpcConfig,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
@@ -11,18 +11,19 @@ import {
   ZKPAY_QUEUES,
   checkDatabaseReadiness,
   createAppDataSource,
+  createRedisClient,
   parseBullMqConnection,
   writeRedisProcessHeartbeat,
   type PrefundJobData,
 } from '@app/db';
-import { parseSweeperConfig, type SweeperConfig } from '@app/domain';
+import { createLogger, parseSweeperConfig, type SweeperConfig } from '@app/domain';
 import { startProbeServer, type RunningProbeServer } from '@app/http';
 import {
   createSweeperSigningServiceFromEnv,
   type SigningService,
 } from '@app/signing';
 import { Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { DualSourcePriceReader } from './economics.js';
 import type { FamilySweepExecutor } from './executors/contract.js';
@@ -64,17 +65,25 @@ export async function startSweeperProcess(
 ): Promise<RunningSweeperProcess> {
   const config = parseSweeperConfig(env);
   const instanceId = `sweeper-${randomUUID().slice(0, 8)}`;
+  const logger = createLogger('sweeper', {
+    minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
+    bindings: { instance_id: instanceId },
+  });
   const registry = new RegistryProvider({
     ...(config.REGISTRY_OVERRIDE_PATH !== undefined
       ? { overridePath: config.REGISTRY_OVERRIDE_PATH }
       : {}),
     nodeEnv: config.NODE_ENV,
     enabledNetworks: config.enabledNetworks,
+    testnetOnly: config.testnetOnly,
   });
 
   const rpcConfig =
     overrides.rpcConfig ??
-    (config.RPC_CONFIG_PATH !== undefined ? parseRpcConfigFile(config.RPC_CONFIG_PATH) : undefined);
+    loadRpcConfig({
+      ...(config.RPC_CONFIG_JSON !== undefined ? { rpcConfigJson: config.RPC_CONFIG_JSON } : {}),
+      ...(config.RPC_CONFIG_PATH !== undefined ? { rpcConfigPath: config.RPC_CONFIG_PATH } : {}),
+    });
 
   if (config.enabledNetworks.length > 0 && rpcConfig !== undefined) {
     validateRpcConfigForEnabledNetworks(rpcConfig, config.enabledNetworks);
@@ -83,10 +92,8 @@ export async function startSweeperProcess(
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
 
-  const redis = new Redis(config.REDIS_URL, {
-    maxRetriesPerRequest: 1,
-    enableReadyCheck: true,
-    lazyConnect: false,
+  const redis = createRedisClient(config.REDIS_URL, {
+    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
   const signingService =
@@ -96,6 +103,8 @@ export async function startSweeperProcess(
       nodeEnv: config.NODE_ENV,
       signerBackend: config.SIGNER_BACKEND,
       registry: registry.client,
+      dailyGasFeeCaps: config.dailyGasFeeCaps,
+      ...(config.signerEvacuateTo !== undefined ? { evacuateTo: config.signerEvacuateTo } : {}),
     });
   const workers = new Map<string, SweeperNetworkWorker>();
   const prefundExecutors = new Map<string, SolanaPrefundExecutor>();
@@ -159,7 +168,9 @@ export async function startSweeperProcess(
         }
       },
       {
-        connection: parseBullMqConnection(config.REDIS_URL),
+        connection: parseBullMqConnection(config.REDIS_URL, {
+          ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
+        }),
         concurrency: 4,
       },
     );
@@ -216,9 +227,17 @@ export async function startSweeperProcess(
     checkReady,
   });
 
+  logger.info('sweeper_started', {
+    probe_port: probes.port,
+    networks: [...workers.keys()],
+    signer_backend: config.SIGNER_BACKEND,
+    image_digest: config.IMAGE_DIGEST,
+  });
+
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
+    logger.info('sweeper_stopping');
     clearInterval(heartbeatTimer);
     if (prefundWorker !== undefined) {
       await prefundWorker.close().catch(() => {});

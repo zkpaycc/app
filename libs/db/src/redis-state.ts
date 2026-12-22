@@ -151,6 +151,66 @@ export async function readRedisProcessHeartbeats(
   return out;
 }
 
+export type WorkerHeartbeatRole = 'monitor' | 'sweeper' | 'relay';
+
+export interface WaitForWorkerHeartbeatsOptions {
+  readonly roles: readonly WorkerHeartbeatRole[];
+  readonly expectedImageTag: string;
+  readonly timeoutMs?: number;
+  readonly pollIntervalMs?: number;
+  readonly maxStaleMs?: number;
+  readonly nowFn?: () => number;
+}
+
+export interface WorkerHeartbeatCheckResult {
+  readonly ok: boolean;
+  readonly readyRoles: readonly WorkerHeartbeatRole[];
+  readonly missingRoles: readonly WorkerHeartbeatRole[];
+  readonly observed: readonly ProcessHeartbeatRecord[];
+}
+
+export async function waitForWorkerHeartbeats(
+  redis: Redis,
+  options: WaitForWorkerHeartbeatsOptions,
+): Promise<WorkerHeartbeatCheckResult> {
+  const timeoutMs = options.timeoutMs ?? 300_000;
+  const pollIntervalMs = options.pollIntervalMs ?? 3_000;
+  const maxStaleMs = options.maxStaleMs ?? 30_000;
+  const nowFn = options.nowFn ?? (() => Date.now());
+  const deadline = nowFn() + timeoutMs;
+
+  for (;;) {
+    const observed = await readRedisProcessHeartbeats(redis);
+    const nowMs = nowFn();
+    const freshReady = new Set<WorkerHeartbeatRole>();
+    for (const hb of observed) {
+      const ts = Date.parse(hb.at);
+      if (
+        hb.ready &&
+        hb.imageDigest === options.expectedImageTag &&
+        Number.isFinite(ts) &&
+        nowMs - ts <= maxStaleMs
+      ) {
+        freshReady.add(hb.role);
+      }
+    }
+
+    const readyRoles = options.roles.filter((r) => freshReady.has(r));
+    const missingRoles = options.roles.filter((r) => !freshReady.has(r));
+    if (missingRoles.length === 0) {
+      return { ok: true, readyRoles, missingRoles, observed };
+    }
+
+    const remaining = deadline - nowFn();
+    if (remaining <= 0) {
+      return { ok: false, readyRoles, missingRoles, observed };
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, Math.min(pollIntervalMs, remaining));
+    });
+  }
+}
+
 // -----------------------------------------------------------------------------
 // 3. Checkout Activity TTL (replaces `payments.last_checkout_activity_at` UPDATEs)
 // -----------------------------------------------------------------------------

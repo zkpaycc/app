@@ -1,17 +1,21 @@
+import { parseDailyGasFeeCapsJson } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Address, Hex } from 'viem';
 import {
   DailyGasCapTracker,
   SigningPolicyError,
   computeValidatedWebhookDigest,
+  validateEvacuateRequest,
   type WebhookSignFields,
 } from './allowlist.js';
 import {
   eip155SigningDriver,
   getSigningFamily,
   listSigningFamilies,
+  signEip155PlainTransfer,
   solanaSigningDriver,
   suiSigningDriver,
+  type Eip155EvacuateTxRequest,
   type SignedEip155Tx,
   type SolanaSweepSignRequest,
   type SuiSweepSignRequest,
@@ -63,13 +67,10 @@ export interface SigningServiceOptions {
   readonly suiKeyId?: string;
   readonly dailyGasFeeCaps?: Readonly<Record<string, bigint>>;
   readonly gasCapTracker?: DailyGasCapTracker;
+  readonly evacuateTo?: string;
   readonly nowSecondsFn?: () => number;
 }
 
-/**
- * Shared in-process signing library (`@app/signing`, `SWP-03`, `D-167`), imported ONLY by
- * `apps/sweeper` and `apps/relay` (enforced by ESLint boundary rules + GCP Cloud KMS IAM).
- */
 export class SigningService {
   private readonly backend: KeyBackend;
   private readonly registry: RegistryClient;
@@ -77,6 +78,7 @@ export class SigningService {
   private readonly familyKeyIds: ReadonlyMap<string, string>;
   private readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
   private readonly gasCapTracker: DailyGasCapTracker;
+  private readonly evacuateTo: string | undefined;
   private readonly nowSecondsFn: () => number;
 
   constructor(options: SigningServiceOptions) {
@@ -93,11 +95,42 @@ export class SigningService {
     this.familyKeyIds = keyMap;
     this.dailyGasFeeCaps = options.dailyGasFeeCaps ?? {};
     this.gasCapTracker = options.gasCapTracker ?? new DailyGasCapTracker();
+    this.evacuateTo = options.evacuateTo;
     this.nowSecondsFn = options.nowSecondsFn ?? (() => Math.floor(Date.now() / 1000));
   }
 
   hasFamilyKey(family: string): boolean {
     return this.familyKeyIds.has(family);
+  }
+
+  async getFamilyAddress(family: string): Promise<string> {
+    const driver = getSigningFamily(family);
+    if (driver === undefined || driver.getAddress === undefined) {
+      throw new SigningPolicyError(
+        'unsupported_signing_family',
+        `No address resolver registered for signing family "${family}"`,
+      );
+    }
+    const keyId = this.familyKeyIds.get(family);
+    if (keyId === undefined) {
+      throw new SigningPolicyError(
+        `no_${family}_key`,
+        `No operator signing key configured for family "${family}"`,
+      );
+    }
+    return driver.getAddress({ backend: this.backend, keyId });
+  }
+
+  async getEvmSignerAddress(): Promise<Address> {
+    return (await this.getFamilyAddress(eip155SigningDriver.family)) as Address;
+  }
+
+  async getSolanaSignerAddress(): Promise<string> {
+    return this.getFamilyAddress(solanaSigningDriver.family);
+  }
+
+  async getSuiSignerAddress(): Promise<string> {
+    return this.getFamilyAddress(suiSigningDriver.family);
   }
 
   /**
@@ -174,24 +207,56 @@ export class SigningService {
     return this.signSweep<Ed25519SignatureResult>(solanaSigningDriver.family, request);
   }
 
-  /** Typed convenience wrapper for `sui/1` PTB sweep signing. */
   async signSuiSweep(request: SuiSweepSignRequest): Promise<Secp256k1SignatureResult> {
     return this.signSweep<Secp256k1SignatureResult>(suiSigningDriver.family, request);
   }
+
+  async signEvacuate(request: Eip155EvacuateTxRequest): Promise<SignedEip155Tx> {
+    validateEvacuateRequest({
+      to: request.to,
+      data: new Uint8Array(),
+      evacuateTo: this.evacuateTo,
+    });
+    const keyId = this.familyKeyIds.get(eip155SigningDriver.family);
+    if (keyId === undefined) {
+      throw new SigningPolicyError(
+        `no_${eip155SigningDriver.family}_key`,
+        `No operator signing key configured for family "${eip155SigningDriver.family}"`,
+      );
+    }
+    return signEip155PlainTransfer(
+      {
+        backend: this.backend,
+        keyId,
+        reserveGasCap: (network, estimatedFee) => {
+          const dailyCap = this.dailyGasFeeCaps[network];
+          if (dailyCap !== undefined) {
+            this.gasCapTracker.checkAndReserve(network, keyId, estimatedFee, dailyCap);
+          }
+        },
+      },
+      request,
+    );
+  }
 }
 
-/**
- * Builds a `SigningService` dynamically from registered `SigningFamilyDriver` env key specs
- * so `apps/sweeper` never hardcodes per-family KMS/local key names.
- */
 export function createSweeperSigningServiceFromEnv(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly nodeEnv: string;
   readonly signerBackend: 'kms' | 'local-dev';
   readonly registry: RegistryClient;
+  readonly dailyGasFeeCaps?: Readonly<Record<string, bigint>>;
+  readonly evacuateTo?: string;
 }): SigningService | undefined {
   const drivers = listSigningFamilies();
   const familyKeyIds: Record<string, string> = {};
+  const dailyGasFeeCaps: Readonly<Record<string, bigint>> = {
+    ...parseDailyGasFeeCapsJson(params.env['SWEEPER_DAILY_GAS_FEE_CAPS_JSON']),
+    ...(params.dailyGasFeeCaps ?? {}),
+  };
+  const rawEvacuate = params.evacuateTo ?? params.env['SIGNER_EVACUATE_TO'];
+  const evacuateTo =
+    rawEvacuate !== undefined && rawEvacuate.trim().length > 0 ? rawEvacuate.trim() : undefined;
 
   if (params.signerBackend === 'kms') {
     for (const driver of drivers) {
@@ -207,6 +272,8 @@ export function createSweeperSigningServiceFromEnv(params: {
       backend: new CloudKmsKeyBackend(),
       registry: params.registry,
       familyKeyIds,
+      dailyGasFeeCaps,
+      ...(evacuateTo !== undefined ? { evacuateTo } : {}),
     });
   }
 
@@ -246,5 +313,7 @@ export function createSweeperSigningServiceFromEnv(params: {
     }),
     registry: params.registry,
     familyKeyIds,
+    dailyGasFeeCaps,
+    ...(evacuateTo !== undefined ? { evacuateTo } : {}),
   });
 }

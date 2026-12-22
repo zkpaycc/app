@@ -44,6 +44,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           path: app
+          fetch-depth: 0
 
       - name: Checkout pinned public @zkpay/* packages (ts-sdk)
         uses: actions/checkout@v7.0.1
@@ -105,6 +106,22 @@ jobs:
       - name: Lint expand-only migrations (API-02)
         working-directory: app
         run: pnpm db:lint-migrations
+
+      - name: Enforce immutability of already-committed migrations on base branch (OPS-06)
+        if: github.event_name == 'pull_request'
+        working-directory: app
+        run: |
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          CHANGED=$(git diff --name-status "origin/${{ github.base_ref }}...HEAD" -- libs/db/src/migrations/)
+          if [ -n "$CHANGED" ]; then
+            echo "$CHANGED"
+            VIOLATIONS=$(printf '%s\n' "$CHANGED" | awk 'NF > 0 && $1 != "A" && !($1 == "M" && $2 == "libs/db/src/migrations/index.ts")')
+            if [ -n "$VIOLATIONS" ]; then
+              echo "ERROR: Existing migrations on ${{ github.base_ref }} must not be modified, renamed, or deleted:"
+              echo "$VIOLATIONS"
+              exit 1
+            fi
+          fi
 
       - name: Run full Vitest suite against Postgres 18.6 + Redis 8.12.2 + Foundry Anvil
         working-directory: app

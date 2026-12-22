@@ -28,6 +28,11 @@ variable "api_origin_address_self_link" {
   type        = string
 }
 
+variable "vpc_id" {
+  description = "VPC network resource ID for relay-to-Cloudflare realtime egress rule."
+  type        = string
+}
+
 variable "cloudflare_ipv4_cidrs" {
   description = "Cloudflare IPv4 CIDR ranges from modules/cloudflare-edge (used in Cloud Armor allowlist)."
   type        = list(string)

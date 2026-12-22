@@ -88,3 +88,15 @@ variable "team_email" {
   description = "Alert notification email for staging ticket-severity alerts."
   type        = string
 }
+
+variable "manage_edge_rate_limits" {
+  description = "Set true only if staging uses its own dedicated Cloudflare zone; leave false when sharing zkpay.cc (production owns the shared http_ratelimit ruleset covering both production and staging)."
+  type        = bool
+  default     = false
+}
+
+variable "kms_webhook_key_names" {
+  description = "Optional ordered list of Cloud KMS CryptoKeyVersion paths for zero-downtime webhook key rotation in staging."
+  type        = list(string)
+  default     = []
+}

@@ -16,6 +16,7 @@ import {
   SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
   SigningPolicyError,
   SigningService,
+  createSweeperSigningServiceFromEnv,
   decodeDerSecp256k1,
   validateEvacuateRequest,
   validateSolanaSweepInstructions,
@@ -412,5 +413,100 @@ describe('@app/signing (SWP-03, WH-03)', () => {
         evacuateTo: ANVIL_0_ADDR,
       }); },
     ).not.toThrow();
+  });
+
+  it('SWP-03: exposes family signer addresses without dummy signing, wires dailyGasFeeCaps from env, and enforces signEvacuate()', async () => {
+    const evmEvacTarget: Address = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const edSeed = Array.from(new Uint8Array(32).fill(7));
+
+    const svcWithoutEvac = createSweeperSigningServiceFromEnv({
+      env: {
+        LOCAL_EVM_PRIVATE_KEY: ANVIL_0_PRIV,
+        LOCAL_SOLANA_KEYPAIR_JSON: JSON.stringify(edSeed),
+        LOCAL_SUI_PRIVATE_KEY: ANVIL_0_PRIV,
+        SWEEPER_DAILY_GAS_FEE_CAPS_JSON: JSON.stringify({ 'eip155:8453': '1000000000000000' }),
+      },
+      nodeEnv: 'test',
+      signerBackend: 'local-dev',
+      registry: makeTestRegistry(),
+    });
+    expect(svcWithoutEvac).toBeDefined();
+
+    // Address getters resolve cleanly without signing any tx or consuming gas cap
+    expect(await svcWithoutEvac?.getEvmSignerAddress()).toBe(ANVIL_0_ADDR);
+    const solAddr = await svcWithoutEvac?.getSolanaSignerAddress();
+    expect(solAddr).toBeTruthy();
+    const suiAddr = await svcWithoutEvac?.getSuiSignerAddress();
+    expect(suiAddr).toMatch(/^0x[0-9a-f]{64}$/);
+
+    // Evacuate refused while SIGNER_EVACUATE_TO is unset
+    await expect(
+      svcWithoutEvac?.signEvacuate({
+        network: 'eip155:8453',
+        chainId: 8453,
+        to: evmEvacTarget,
+        value: 10_000_000_000_000_000n,
+        nonce: 0n,
+        gas: 21_000n,
+        maxFeePerGas: 10_000_000_000n,
+        maxPriorityFeePerGas: 1_000_000_000n,
+        maxFeePerGasCapWei: 50_000_000_000n,
+      }),
+    ).rejects.toMatchObject({ code: 'evacuate_disabled' });
+
+    // With SIGNER_EVACUATE_TO set: mismatched target refused, cap exceeded refused, valid transfer signed
+    const svcWithEvac = createSweeperSigningServiceFromEnv({
+      env: {
+        LOCAL_EVM_PRIVATE_KEY: ANVIL_0_PRIV,
+        SWEEPER_DAILY_GAS_FEE_CAPS_JSON: JSON.stringify({ 'eip155:8453': '500000000000000' }),
+        SIGNER_EVACUATE_TO: evmEvacTarget,
+      },
+      nodeEnv: 'test',
+      signerBackend: 'local-dev',
+      registry: makeTestRegistry(),
+    });
+
+    await expect(
+      svcWithEvac?.signEvacuate({
+        network: 'eip155:8453',
+        chainId: 8453,
+        to: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        value: 1_000_000n,
+        nonce: 0n,
+        gas: 21_000n,
+        maxFeePerGas: 10_000_000_000n,
+        maxPriorityFeePerGas: 1_000_000_000n,
+        maxFeePerGasCapWei: 50_000_000_000n,
+      }),
+    ).rejects.toMatchObject({ code: 'evacuate_target_mismatch' });
+
+    const evacSigned = await svcWithEvac?.signEvacuate({
+      network: 'eip155:8453',
+      chainId: 8453,
+      to: evmEvacTarget,
+      value: 100_000_000_000_000_000n,
+      nonce: 2n,
+      gas: 21_000n,
+      maxFeePerGas: 10_000_000_000n, // 0.00021 ETH <= 0.0005 ETH daily cap
+      maxPriorityFeePerGas: 1_000_000_000n,
+      maxFeePerGasCapWei: 50_000_000_000n,
+    });
+    expect(evacSigned?.signerAddress).toBe(ANVIL_0_ADDR);
+    expect(evacSigned?.rawTxHex.startsWith('0x02')).toBe(true);
+
+    // Second evacuate breaches the wired env daily gas cap
+    await expect(
+      svcWithEvac?.signEvacuate({
+        network: 'eip155:8453',
+        chainId: 8453,
+        to: evmEvacTarget,
+        value: 100_000_000_000_000_000n,
+        nonce: 3n,
+        gas: 21_000n,
+        maxFeePerGas: 20_000_000_000n, // +0.00042 ETH -> 0.00063 ETH > 0.0005 ETH
+        maxPriorityFeePerGas: 1_000_000_000n,
+        maxFeePerGasCapWei: 50_000_000_000n,
+      }),
+    ).rejects.toMatchObject({ code: 'daily_gas_cap_exceeded' });
   });
 });

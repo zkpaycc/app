@@ -43,6 +43,26 @@ output "postgres_connection_name" {
   value       = module.gcp_data.postgres_connection_name
 }
 
+output "evm_operator_key_version_name" {
+  description = "Cloud KMS CryptoKeyVersion path for staging EVM sweeps & webhooks."
+  value       = module.gcp_kms.evm_operator_key_version_name
+}
+
+output "sui_operator_key_version_name" {
+  description = "Cloud KMS CryptoKeyVersion path for staging Sui sweeps."
+  value       = module.gcp_kms.sui_operator_key_version_name
+}
+
+output "solana_operator_key_version_name" {
+  description = "Cloud KMS CryptoKeyVersion path for staging Solana sweeps."
+  value       = module.gcp_kms.solana_operator_key_version_name
+}
+
+output "check_readiness_job_name" {
+  description = "Cloud Run job verifying staging worker heartbeats after rollout."
+  value       = module.gcp_compute.check_readiness_job_name
+}
+
 output "smokescreen_proxy_url" {
   description = "Internal Smokescreen webhook egress proxy URL."
   value       = module.gcp_compute.smokescreen_proxy_url

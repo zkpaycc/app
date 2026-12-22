@@ -142,3 +142,54 @@ resource "google_compute_firewall" "deny_smokescreen_private_egress" {
     protocol = "all"
   }
 }
+
+resource "google_compute_firewall" "allow_relay_to_smokescreen_egress" {
+  project = var.project_id
+  name    = "${local.name_prefix}-allow-relay-egress-smokescreen"
+  network = google_compute_network.vpc.id
+
+  direction          = "EGRESS"
+  priority           = 900
+  target_tags        = ["relay"]
+  destination_ranges = [var.proxy_subnet_cidr]
+
+  allow {
+    protocol = "tcp"
+    ports    = [tostring(var.smokescreen_port)]
+  }
+}
+
+resource "google_compute_firewall" "allow_relay_private_and_google_egress" {
+  project = var.project_id
+  name    = "${local.name_prefix}-allow-relay-egress-internal"
+  network = google_compute_network.vpc.id
+
+  direction   = "EGRESS"
+  priority    = 910
+  target_tags = ["relay"]
+  destination_ranges = [
+    var.cloudrun_subnet_cidr,
+    "${google_compute_global_address.psa_range.address}/${google_compute_global_address.psa_range.prefix_length}",
+    "199.36.153.4/30",
+    "199.36.153.8/30",
+  ]
+
+  allow {
+    protocol = "tcp"
+  }
+}
+
+resource "google_compute_firewall" "deny_relay_direct_internet_egress" {
+  project = var.project_id
+  name    = "${local.name_prefix}-deny-relay-egress-internet"
+  network = google_compute_network.vpc.id
+
+  direction          = "EGRESS"
+  priority           = 1000
+  target_tags        = ["relay"]
+  destination_ranges = ["0.0.0.0/0"]
+
+  deny {
+    protocol = "all"
+  }
+}

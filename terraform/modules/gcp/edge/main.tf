@@ -263,3 +263,19 @@ resource "google_logging_project_sink" "alb_logs" {
   filter                 = "resource.type=\"http_load_balancer\" AND resource.labels.backend_service_name=\"${google_compute_backend_service.api.name}\""
   unique_writer_identity = true
 }
+
+resource "google_compute_firewall" "allow_relay_to_cloudflare_realtime" {
+  project = var.project_id
+  name    = "${local.name_prefix}-allow-relay-egress-cf"
+  network = var.vpc_id
+
+  direction          = "EGRESS"
+  priority           = 920
+  target_tags        = ["relay"]
+  destination_ranges = var.cloudflare_ipv4_cidrs
+
+  allow {
+    protocol = "tcp"
+    ports    = ["443"]
+  }
+}

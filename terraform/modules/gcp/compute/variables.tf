@@ -73,13 +73,35 @@ variable "secret_ids" {
   type        = map(string)
 }
 
-variable "kms_key_ids" {
-  description = "Cloud KMS asymmetric signing key IDs for sweeper and relay."
+variable "kms_key_version_names" {
+  description = "Full Cloud KMS CryptoKeyVersion resource paths (.../cryptoKeyVersions/N) for sweeper and relay."
   type = object({
     evm    = string
     sui    = string
     solana = string
   })
+}
+
+variable "kms_webhook_key_names" {
+  description = "Optional ordered list of Cloud KMS CryptoKeyVersion paths for zero-downtime webhook key rotation (defaults to [kms_key_version_names.evm])."
+  type        = list(string)
+  default     = []
+}
+
+variable "network_env" {
+  description = "Network environment guard passed as NETWORK_ENV ('testnet' refuses mainnet CAIP-2 at boot, OPS-07)."
+  type        = string
+
+  validation {
+    condition     = contains(["testnet", "mainnet"], var.network_env)
+    error_message = "network_env must be either \"testnet\" or \"mainnet\"."
+  }
+}
+
+variable "valkey_server_ca_pem" {
+  description = "PEM CA certificate bundle for Memorystore for Valkey TLS server verification (SERVER_AUTHENTICATION)."
+  type        = string
+  default     = ""
 }
 
 variable "enabled_networks" {

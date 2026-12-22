@@ -1,13 +1,13 @@
 import 'reflect-metadata';
 import { RegistryProvider } from '@app/chain';
-import { createAppDataSource } from '@app/db';
-import { parseApiConfig, type ApiConfig } from '@app/domain';
+import { createAppDataSource, createRedisClient } from '@app/db';
+import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { ApiModule } from './api.module.js';
 import {
@@ -111,6 +111,24 @@ export async function createApiNestApp(
 
   expressApp.use(createRequestContextMiddleware(runtime.config.IP_HASH_PEPPER));
 
+  if (runtime.config.NODE_ENV !== 'test') {
+    const httpLogger = createLogger('api');
+    expressApp.use((req: Request, res: Response, next: NextFunction): void => {
+      const startMs = Date.now();
+      res.on('finish', () => {
+        const zreq = req as ZkpayRequest;
+        httpLogger.info('http_request', {
+          request_id: zreq.requestId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          duration_ms: Date.now() - startMs,
+        });
+      });
+      next();
+    });
+  }
+
   // Enforce 16,384-byte body cap before parsing (`API-05`, `API-10`)
   expressApp.use(
     express.json({
@@ -171,27 +189,27 @@ export async function startApiProcess(
   overrides: StartApiProcessOverrides = {},
 ): Promise<RunningApiApp> {
   const config = parseApiConfig(env);
+  const logger = createLogger('api', {
+    minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
+  });
   const registry = new RegistryProvider({
     ...(config.REGISTRY_OVERRIDE_PATH !== undefined
       ? { overridePath: config.REGISTRY_OVERRIDE_PATH }
       : {}),
     nodeEnv: config.NODE_ENV,
     enabledNetworks: config.enabledNetworks,
+    testnetOnly: config.testnetOnly,
   });
 
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
 
-  const redis = new Redis(config.REDIS_URL, {
-    maxRetriesPerRequest: 1,
-    enableReadyCheck: true,
-    lazyConnect: false,
+  const redis = createRedisClient(config.REDIS_URL, {
+    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
-  const subscriberRedis = new Redis(config.REDIS_URL, {
-    maxRetriesPerRequest: 1,
-    enableReadyCheck: true,
-    lazyConnect: false,
+  const subscriberRedis = createRedisClient(config.REDIS_URL, {
+    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
   const runtime = new ApiRuntimeService({
@@ -218,10 +236,17 @@ export async function startApiProcess(
   const addr = httpServer.address();
   const port = typeof addr === 'object' && addr !== null ? addr.port : config.PORT;
 
+  logger.info('api_started', {
+    port,
+    enabled_networks: config.enabledNetworks,
+    image_digest: config.IMAGE_DIGEST,
+  });
+
   let stopped = false;
   const shutdown = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
+    logger.info('api_stopping');
     await runtime.closeQueues();
     await app.close();
     await Promise.allSettled([subscriberRedis.quit(), redis.quit(), dataSource.destroy()]);

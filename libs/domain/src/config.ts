@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { assertSafeSecret } from './secrets-guard.js';
 
-export type ProcessRole = 'api' | 'monitor' | 'sweeper' | 'relay' | 'migrate';
+export type ProcessRole = 'api' | 'monitor' | 'sweeper' | 'relay' | 'migrate' | 'check-readiness';
 
 export const PROCESS_ROLES: readonly ProcessRole[] = [
   'api',
@@ -9,6 +9,7 @@ export const PROCESS_ROLES: readonly ProcessRole[] = [
   'sweeper',
   'relay',
   'migrate',
+  'check-readiness',
 ] as const;
 
 export function isProcessRole(value: string | undefined): value is ProcessRole {
@@ -17,16 +18,33 @@ export function isProcessRole(value: string | undefined): value is ProcessRole {
     value === 'monitor' ||
     value === 'sweeper' ||
     value === 'relay' ||
-    value === 'migrate'
+    value === 'migrate' ||
+    value === 'check-readiness'
   );
 }
 
+const OptionalNonEmptyString = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return undefined;
+    const trimmed = v.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  });
+
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  NETWORK_ENV: z.enum(['mainnet', 'testnet']).optional(),
+  STAGING_TESTNET_ONLY: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
+  REDIS_TLS_CA_CERT: OptionalNonEmptyString,
   REGISTRY_OVERRIDE_PATH: z.string().min(1).optional(),
   RPC_CONFIG_PATH: z.string().min(1).optional(),
+  RPC_CONFIG_JSON: OptionalNonEmptyString,
   ENABLED_NETWORKS: z.string().default(''),
   IMAGE_DIGEST: z.string().min(1).default('dev-local'),
 });
@@ -63,6 +81,8 @@ const SweeperEnvSchema = WorkerEnvSchema.extend({
   KMS_EVM_KEY_NAME: z.string().optional(),
   KMS_SOLANA_KEY_NAME: z.string().optional(),
   KMS_SUI_KEY_NAME: z.string().optional(),
+  SWEEPER_DAILY_GAS_FEE_CAPS_JSON: OptionalNonEmptyString,
+  SIGNER_EVACUATE_TO: OptionalNonEmptyString,
   SWEEPER_MARGIN: z.coerce.number().min(1.0).max(10.0).default(1.5),
   SWEEPER_POLL_MS: z.coerce.number().int().min(500).max(60000).default(5000),
 });
@@ -70,7 +90,10 @@ const SweeperEnvSchema = WorkerEnvSchema.extend({
 const RelayEnvSchema = WorkerEnvSchema.extend({
   SIGNER_BACKEND: z.enum(['kms', 'local-dev']).default('local-dev'),
   LOCAL_EVM_PRIVATE_KEY: z.string().optional(),
+  LOCAL_EVM_PRIVATE_KEYS: z.string().optional(),
   KMS_WEBHOOK_KEY_NAME: z.string().optional(),
+  KMS_WEBHOOK_KEY_NAMES: z.string().optional(),
+  WEBHOOK_EGRESS_PROXY_URL: z.url().optional(),
   RELAY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
   RELAY_ALLOW_HTTP_LOCALHOST: z
@@ -85,15 +108,23 @@ export type ApiConfig = z.infer<typeof ApiEnvSchema> & {
   readonly enabledNetworks: readonly string[];
   readonly issuanceClosedNetworks: readonly string[];
   readonly corsOrigins: readonly string[];
+  readonly testnetOnly: boolean;
 };
 export type MonitorConfig = z.infer<typeof WorkerEnvSchema> & {
   readonly enabledNetworks: readonly string[];
+  readonly testnetOnly: boolean;
 };
 export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & {
   readonly enabledNetworks: readonly string[];
+  readonly testnetOnly: boolean;
+  readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
+  readonly signerEvacuateTo: string | undefined;
 };
 export type RelayConfig = z.infer<typeof RelayEnvSchema> & {
   readonly enabledNetworks: readonly string[];
+  readonly testnetOnly: boolean;
+  readonly kmsWebhookKeyNames: readonly string[];
+  readonly localEvmPrivateKeys: readonly string[];
 };
 
 function parseCsv(value: string): string[] {
@@ -101,6 +132,40 @@ function parseCsv(value: string): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+}
+
+function uniqueOrdered(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of values) {
+    if (!seen.has(v)) {
+      seen.add(v);
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+export function parseDailyGasFeeCapsJson(
+  rawJson: string | undefined,
+): Readonly<Record<string, bigint>> {
+  if (rawJson === undefined || rawJson.trim().length === 0) {
+    return {};
+  }
+  const parsed: unknown = JSON.parse(rawJson);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Config error: SWEEPER_DAILY_GAS_FEE_CAPS_JSON must be a JSON object');
+  }
+  const out: Record<string, bigint> = {};
+  for (const [network, rawVal] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof rawVal !== 'string' || !/^[0-9]+$/.test(rawVal)) {
+      throw new Error(
+        `Config error: SWEEPER_DAILY_GAS_FEE_CAPS_JSON["${network}"] must be a non-negative integer string`,
+      );
+    }
+    out[network] = BigInt(rawVal);
+  }
+  return out;
 }
 
 function assertProductionGuards(
@@ -145,6 +210,7 @@ export function parseApiConfig(
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
     issuanceClosedNetworks: parseCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
     corsOrigins: parseCsv(parsed.CORS_ORIGINS),
+    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
   };
 }
 
@@ -159,6 +225,7 @@ export function parseMonitorConfig(
   return {
     ...parsed,
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
   };
 }
 
@@ -182,6 +249,9 @@ export function parseSweeperConfig(
   return {
     ...parsed,
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+    dailyGasFeeCaps: parseDailyGasFeeCapsJson(parsed.SWEEPER_DAILY_GAS_FEE_CAPS_JSON),
+    signerEvacuateTo: parsed.SIGNER_EVACUATE_TO,
   };
 }
 
@@ -199,14 +269,33 @@ export function parseRelayConfig(
   if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
     throw new Error('Config error: PROBE_PORT must be >= 1 in production');
   }
+  const localKeys = uniqueOrdered([
+    ...(parsed.LOCAL_EVM_PRIVATE_KEYS !== undefined ? parseCsv(parsed.LOCAL_EVM_PRIVATE_KEYS) : []),
+    ...(parsed.LOCAL_EVM_PRIVATE_KEY !== undefined && parsed.LOCAL_EVM_PRIVATE_KEY.trim().length > 0
+      ? [parsed.LOCAL_EVM_PRIVATE_KEY.trim()]
+      : []),
+  ]);
   assertProductionGuards(
     parsed.NODE_ENV,
     parsed.REGISTRY_OVERRIDE_PATH,
-    [{ name: 'LOCAL_EVM_PRIVATE_KEY', value: parsed.LOCAL_EVM_PRIVATE_KEY, minBytes: 64 }],
+    localKeys.map((value, idx) => ({
+      name: idx === 0 ? 'LOCAL_EVM_PRIVATE_KEY' : `LOCAL_EVM_PRIVATE_KEYS[${String(idx)}]`,
+      value,
+      minBytes: 64,
+    })),
     extraBadHashes,
   );
+  const kmsKeys = uniqueOrdered([
+    ...(parsed.KMS_WEBHOOK_KEY_NAMES !== undefined ? parseCsv(parsed.KMS_WEBHOOK_KEY_NAMES) : []),
+    ...(parsed.KMS_WEBHOOK_KEY_NAME !== undefined && parsed.KMS_WEBHOOK_KEY_NAME.trim().length > 0
+      ? [parsed.KMS_WEBHOOK_KEY_NAME.trim()]
+      : []),
+  ]);
   return {
     ...parsed,
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+    kmsWebhookKeyNames: kmsKeys,
+    localEvmPrivateKeys: localKeys,
   };
 }

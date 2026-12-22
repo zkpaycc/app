@@ -287,6 +287,12 @@ resource "google_project_iam_member" "cd_prod_ar_writer" {
   member  = "serviceAccount:${google_service_account.cd_deploy_production.email}"
 }
 
+resource "google_project_iam_member" "cd_prod_staging_ar_reader" {
+  project = var.staging_project_id
+  role    = "roles/artifactregistry.reader"
+  member  = "serviceAccount:${google_service_account.cd_deploy_production.email}"
+}
+
 resource "google_project_iam_member" "cd_prod_run_developer" {
   project = var.production_project_id
   role    = "roles/run.developer"

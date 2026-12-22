@@ -23,7 +23,7 @@ export interface RunningProbeServer {
  * on an internal probe port (`API-01`, `D-137`).
  */
 export async function startProbeServer(options: ProbeServerOptions): Promise<RunningProbeServer> {
-  const host = options.host ?? '127.0.0.1';
+  const host = options.host ?? (process.env['NODE_ENV'] === 'production' ? '0.0.0.0' : '127.0.0.1');
   const server = createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (req.method === 'GET' && path === '/livez') {

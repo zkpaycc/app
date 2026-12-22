@@ -23,6 +23,15 @@ output "valkey_endpoints" {
   value       = google_memorystore_instance.valkey.endpoints
 }
 
+output "valkey_server_ca_pem" {
+  description = "PEM CA certificate bundle for Memorystore for Valkey TLS server verification."
+  value = join("\n", flatten([
+    for ca in google_memorystore_instance.valkey.managed_server_ca : [
+      for cert_set in ca.ca_certs : cert_set.certificates
+    ]
+  ]))
+}
+
 output "secret_ids" {
   description = "Map of logical secret keys to their Secret Manager secret_id values."
   value       = { for k, v in google_secret_manager_secret.secrets : k => v.secret_id }

@@ -51,7 +51,10 @@ locals {
     tls_1_3                  = "on"
   } : {}
 
-  enable_aop = var.aop_client_cert_pem != null && var.aop_client_key_pem != null
+  enable_aop             = var.aop_client_cert_pem != null && var.aop_client_key_pem != null
+  manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
+  rate_limit_hostnames   = distinct(concat([var.api_hostname], var.additional_rate_limit_hostnames))
+  rate_limit_host_clause = length(local.rate_limit_hostnames) == 1 ? "http.host eq \"${local.rate_limit_hostnames[0]}\"" : "http.host in {${join(" ", [for h in local.rate_limit_hostnames : "\"${h}\""])}}"
 }
 
 # ---------------------------------------------------------------------------
@@ -122,7 +125,7 @@ resource "cloudflare_authenticated_origin_pulls" "api" {
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_ruleset" "edge_rate_limits" {
-  count = var.manage_zone_settings ? 1 : 0
+  count = local.manage_rate_limits ? 1 : 0
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"
@@ -135,7 +138,7 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
       action      = "block"
       description = "Rate-limit unauthenticated POST /v2/payments per IP"
       enabled     = true
-      expression  = "(http.host eq \"${var.api_hostname}\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\")"
+      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\")"
       ratelimit = {
         characteristics     = ["cf.colo.id", "ip.src"]
         period              = 60
@@ -147,7 +150,7 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
       action      = "block"
       description = "Rate-limit unauthenticated POST /v2/orders per IP"
       enabled     = true
-      expression  = "(http.host eq \"${var.api_hostname}\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/orders\")"
+      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/orders\")"
       ratelimit = {
         characteristics     = ["cf.colo.id", "ip.src"]
         period              = 60
@@ -159,7 +162,7 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
       action      = "block"
       description = "Rate-limit POST /v2/auth/challenge per IP"
       enabled     = true
-      expression  = "(http.host eq \"${var.api_hostname}\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/auth/challenge\")"
+      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/auth/challenge\")"
       ratelimit = {
         characteristics     = ["cf.colo.id", "ip.src"]
         period              = 60

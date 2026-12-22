@@ -28,3 +28,21 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+variable "evm_key_version" {
+  description = "Active Cloud KMS CryptoKeyVersion number for the EVM / EIP-712 webhook operator key."
+  type        = string
+  default     = "1"
+}
+
+variable "sui_key_version" {
+  description = "Active Cloud KMS CryptoKeyVersion number for the Sui operator key."
+  type        = string
+  default     = "1"
+}
+
+variable "solana_key_version" {
+  description = "Active Cloud KMS CryptoKeyVersion number for the Solana operator key."
+  type        = string
+  default     = "1"
+}

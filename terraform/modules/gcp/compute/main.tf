@@ -18,6 +18,7 @@ locals {
   app_image   = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}/zkpay-app:${var.bootstrap_app_image_tag}"
 
   smokescreen_proxy_url = "http://${google_compute_address.smokescreen_ilb.address}:${var.smokescreen_port}"
+  webhook_key_names     = length(var.kms_webhook_key_names) > 0 ? var.kms_webhook_key_names : [var.kms_key_version_names.evm]
 }
 
 # ---------------------------------------------------------------------------
@@ -247,6 +248,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = "production"
       }
       env {
+        name  = "NETWORK_ENV"
+        value = var.network_env
+      }
+      env {
         name  = "ZKPAY_ROLE"
         value = "api"
       }
@@ -263,12 +268,16 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.pay_origin
       }
       env {
-        name  = "CORS_ALLOWED_ORIGINS"
+        name  = "CORS_ORIGINS"
         value = var.cors_allowed_origins
       }
       env {
         name  = "TRUST_PROXY_HOPS"
         value = tostring(var.trust_proxy_hops)
+      }
+      env {
+        name  = "REDIS_TLS_CA_CERT"
+        value = var.valkey_server_ca_pem
       }
       env {
         name = "DATABASE_URL"
@@ -420,6 +429,10 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
         value = "production"
       }
       env {
+        name  = "NETWORK_ENV"
+        value = var.network_env
+      }
+      env {
         name  = "ZKPAY_ROLE"
         value = "monitor"
       }
@@ -430,6 +443,10 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
       env {
         name  = "ENABLED_NETWORKS"
         value = var.enabled_networks
+      }
+      env {
+        name  = "REDIS_TLS_CA_CERT"
+        value = var.valkey_server_ca_pem
       }
       env {
         name = "DATABASE_URL"
@@ -457,6 +474,27 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
             version = "latest"
           }
         }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/readyz"
+          port = 8081
+        }
+        initial_delay_seconds = 5
+        period_seconds        = 5
+        timeout_seconds       = 3
+        failure_threshold     = 12
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/livez"
+          port = 8081
+        }
+        period_seconds    = 15
+        timeout_seconds   = 3
+        failure_threshold = 3
       }
     }
   }
@@ -514,6 +552,10 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
         value = "production"
       }
       env {
+        name  = "NETWORK_ENV"
+        value = var.network_env
+      }
+      env {
         name  = "ZKPAY_ROLE"
         value = "sweeper"
       }
@@ -526,16 +568,24 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
         value = var.enabled_networks
       }
       env {
-        name  = "KMS_EVM_KEY_ID"
-        value = var.kms_key_ids.evm
+        name  = "SIGNER_BACKEND"
+        value = "kms"
       }
       env {
-        name  = "KMS_SUI_KEY_ID"
-        value = var.kms_key_ids.sui
+        name  = "KMS_EVM_KEY_NAME"
+        value = var.kms_key_version_names.evm
       }
       env {
-        name  = "KMS_SOLANA_KEY_ID"
-        value = var.kms_key_ids.solana
+        name  = "KMS_SUI_KEY_NAME"
+        value = var.kms_key_version_names.sui
+      }
+      env {
+        name  = "KMS_SOLANA_KEY_NAME"
+        value = var.kms_key_version_names.solana
+      }
+      env {
+        name  = "REDIS_TLS_CA_CERT"
+        value = var.valkey_server_ca_pem
       }
       env {
         name = "DATABASE_URL"
@@ -563,6 +613,27 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
             version = "latest"
           }
         }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/readyz"
+          port = 8081
+        }
+        initial_delay_seconds = 5
+        period_seconds        = 5
+        timeout_seconds       = 3
+        failure_threshold     = 12
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/livez"
+          port = 8081
+        }
+        period_seconds    = 15
+        timeout_seconds   = 3
+        failure_threshold = 3
       }
     }
   }
@@ -620,6 +691,10 @@ resource "google_cloud_run_v2_worker_pool" "relay" {
         value = "production"
       }
       env {
+        name  = "NETWORK_ENV"
+        value = var.network_env
+      }
+      env {
         name  = "ZKPAY_ROLE"
         value = "relay"
       }
@@ -628,22 +703,34 @@ resource "google_cloud_run_v2_worker_pool" "relay" {
         value = "8081"
       }
       env {
-        name  = "KMS_EVM_KEY_ID"
-        value = var.kms_key_ids.evm
+        name  = "SIGNER_BACKEND"
+        value = "kms"
+      }
+      env {
+        name  = "KMS_WEBHOOK_KEY_NAME"
+        value = var.kms_key_version_names.evm
+      }
+      env {
+        name  = "KMS_WEBHOOK_KEY_NAMES"
+        value = join(",", local.webhook_key_names)
       }
       env {
         name  = "WEBHOOK_EGRESS_PROXY_URL"
         value = local.smokescreen_proxy_url
       }
       env {
-        name  = "REALTIME_PUBLISH_BASE_URL"
+        name  = "REALTIME_PUSH_URL"
         value = var.realtime_publish_base_url
       }
       env {
-        name = "REALTIME_PUBLISH_KEY"
+        name  = "REDIS_TLS_CA_CERT"
+        value = var.valkey_server_ca_pem
+      }
+      env {
+        name = "REALTIME_PUSH_SECRET"
         value_source {
           secret_key_ref {
-            secret  = var.secret_ids["realtime-publish-key"]
+            secret  = var.secret_ids["realtime-push-secret"]
             version = "latest"
           }
         }
@@ -674,6 +761,27 @@ resource "google_cloud_run_v2_worker_pool" "relay" {
             version = "latest"
           }
         }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/readyz"
+          port = 8081
+        }
+        initial_delay_seconds = 5
+        period_seconds        = 5
+        timeout_seconds       = 3
+        failure_threshold     = 12
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/livez"
+          port = 8081
+        }
+        period_seconds    = 15
+        timeout_seconds   = 3
+        failure_threshold = 3
       }
     }
   }
@@ -739,6 +847,75 @@ resource "google_cloud_run_v2_job" "migrate" {
           value_source {
             secret_key_ref {
               secret  = var.secret_ids["database-url-migrate"]
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].template[0].containers[0].image,
+      client,
+      client_version,
+    ]
+  }
+}
+
+resource "google_cloud_run_v2_job" "check_readiness" {
+  project             = var.project_id
+  name                = "${local.name_prefix}-check-readiness"
+  location            = var.region
+  deletion_protection = var.environment == "production"
+  labels              = merge(var.labels, { role = "check-readiness" })
+
+  template {
+    task_count = 1
+
+    template {
+      service_account = var.service_account_emails.monitor
+      timeout         = "360s"
+      max_retries     = 0
+
+      vpc_access {
+        egress = "PRIVATE_RANGES_ONLY"
+        network_interfaces {
+          network    = var.vpc_name
+          subnetwork = var.cloudrun_subnet_name
+          tags       = ["monitor"]
+        }
+      }
+
+      containers {
+        image = local.app_image
+        args  = ["check-readiness"]
+
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "512Mi"
+          }
+        }
+
+        env {
+          name  = "NODE_ENV"
+          value = "production"
+        }
+        env {
+          name  = "ZKPAY_ROLE"
+          value = "check-readiness"
+        }
+        env {
+          name  = "REDIS_TLS_CA_CERT"
+          value = var.valkey_server_ca_pem
+        }
+        env {
+          name = "REDIS_URL"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_ids["redis-url"]
               version = "latest"
             }
           }

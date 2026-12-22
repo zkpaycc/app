@@ -2,7 +2,7 @@ import {
   RegistryProvider,
   RpcProviderPool,
   createPoolReaderForFamily,
-  parseRpcConfigFile,
+  loadRpcConfig,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
@@ -84,9 +84,14 @@ export class ApiRuntimeService {
 
     const rpcConfig =
       options.rpcConfig ??
-      (options.config.RPC_CONFIG_PATH !== undefined
-        ? parseRpcConfigFile(options.config.RPC_CONFIG_PATH)
-        : undefined);
+      loadRpcConfig({
+        ...(options.config.RPC_CONFIG_JSON !== undefined
+          ? { rpcConfigJson: options.config.RPC_CONFIG_JSON }
+          : {}),
+        ...(options.config.RPC_CONFIG_PATH !== undefined
+          ? { rpcConfigPath: options.config.RPC_CONFIG_PATH }
+          : {}),
+      });
 
     if (rpcConfig !== undefined) {
       if (options.config.enabledNetworks.length > 0 && options.readerOverrides === undefined) {
@@ -120,21 +125,27 @@ export class ApiRuntimeService {
     return this.pools.get(caip2);
   }
 
-  /** Lazily instantiated BullMQ 6 producer for `zkpay-webhooks` (event resend). */
   getWebhookQueue(): Queue<WebhookJobData> {
     if (this.webhookQueue === undefined) {
       this.webhookQueue = new Queue<WebhookJobData>(ZKPAY_QUEUES.webhooks, {
-        connection: parseBullMqConnection(this.config.REDIS_URL),
+        connection: parseBullMqConnection(this.config.REDIS_URL, {
+          ...(this.config.REDIS_TLS_CA_CERT !== undefined
+            ? { caCertPem: this.config.REDIS_TLS_CA_CERT }
+            : {}),
+        }),
       });
     }
     return this.webhookQueue;
   }
 
-  /** Lazily instantiated BullMQ 6 producer for `zkpay-prefunds` (Solana ATA prefund). */
   getPrefundQueue(): Queue<PrefundJobData> {
     if (this.prefundQueue === undefined) {
       this.prefundQueue = new Queue<PrefundJobData>(ZKPAY_QUEUES.prefunds, {
-        connection: parseBullMqConnection(this.config.REDIS_URL),
+        connection: parseBullMqConnection(this.config.REDIS_URL, {
+          ...(this.config.REDIS_TLS_CA_CERT !== undefined
+            ? { caCertPem: this.config.REDIS_TLS_CA_CERT }
+            : {}),
+        }),
       });
     }
     return this.prefundQueue;

@@ -92,8 +92,10 @@ RUN pnpm --dir /workspace/app prune --prod --ignore-scripts \
 
 # 4. Minimal non-root distroless runtime image (no shell, no apt, no npm, no devDependencies)
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS runtime
+ARG APP_IMAGE_TAG=dev-local
 WORKDIR /srv/app
 ENV NODE_ENV=production
+ENV IMAGE_DIGEST=${APP_IMAGE_TAG}
 COPY --from=build --chown=65532:65532 /stage/srv/app /srv/app
 COPY --from=build --chown=65532:65532 /stage/srv/ts-sdk /srv/ts-sdk
 USER nonroot

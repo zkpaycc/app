@@ -1,8 +1,13 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { RegistryProvider } from '@app/chain';
-import { checkDatabaseReadiness, createAppDataSource, writeRedisProcessHeartbeat } from '@app/db';
-import { parseRelayConfig, type RelayConfig } from '@app/domain';
+import {
+  checkDatabaseReadiness,
+  createAppDataSource,
+  createRedisClient,
+  writeRedisProcessHeartbeat,
+} from '@app/db';
+import { createLogger, parseRelayConfig, type RelayConfig } from '@app/domain';
 import { startProbeServer, type RunningProbeServer } from '@app/http';
 import { LogEmailTransport, type EmailTransport } from '@app/notify';
 import {
@@ -11,7 +16,7 @@ import {
   SigningService,
   type KeyBackend,
 } from '@app/signing';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import type { Hex } from 'viem';
 import { RelayEngine } from './relay-engine.js';
@@ -37,40 +42,43 @@ export interface RunningRelayProcess {
   shutdown(): Promise<void>;
 }
 
-function createRelaySigningService(
+export function createRelaySigningService(
   config: RelayConfig,
   registry: RegistryProvider,
+  kmsBackend?: KeyBackend,
 ): SigningService | undefined {
   if (config.SIGNER_BACKEND === 'kms') {
-    if (config.KMS_WEBHOOK_KEY_NAME === undefined || config.KMS_WEBHOOK_KEY_NAME.length === 0) {
+    if (config.kmsWebhookKeyNames.length === 0) {
       return undefined;
     }
-    const backend: KeyBackend = new CloudKmsKeyBackend();
+    const backend: KeyBackend = kmsBackend ?? new CloudKmsKeyBackend();
     return new SigningService({
       backend,
       registry: registry.client,
-      webhookKeyIds: [config.KMS_WEBHOOK_KEY_NAME],
+      webhookKeyIds: config.kmsWebhookKeyNames,
     });
   }
 
-  if (config.LOCAL_EVM_PRIVATE_KEY === undefined || config.LOCAL_EVM_PRIVATE_KEY.length === 0) {
+  if (config.localEvmPrivateKeys.length === 0) {
     return undefined;
   }
 
-  const keyHex = (
-    config.LOCAL_EVM_PRIVATE_KEY.startsWith('0x')
-      ? config.LOCAL_EVM_PRIVATE_KEY
-      : `0x${config.LOCAL_EVM_PRIVATE_KEY}`
-  ) as Hex;
+  const secp256k1Keys: Record<string, Hex> = {};
+  const webhookKeyIds: string[] = [];
+  config.localEvmPrivateKeys.forEach((rawKey, idx) => {
+    const keyId = idx === 0 ? 'local-webhook' : `local-webhook-${String(idx)}`;
+    secp256k1Keys[keyId] = (rawKey.startsWith('0x') ? rawKey : `0x${rawKey}`) as Hex;
+    webhookKeyIds.push(keyId);
+  });
 
   const backend = new LocalDevKeyBackend({
-    secp256k1Keys: { 'local-webhook': keyHex },
+    secp256k1Keys,
     nodeEnv: config.NODE_ENV,
   });
   return new SigningService({
     backend,
     registry: registry.client,
-    webhookKeyIds: ['local-webhook'],
+    webhookKeyIds,
   });
 }
 
@@ -80,21 +88,24 @@ export async function startRelayProcess(
 ): Promise<RunningRelayProcess> {
   const config = parseRelayConfig(env);
   const instanceId = `relay-${randomUUID().slice(0, 8)}`;
+  const logger = createLogger('relay', {
+    minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
+    bindings: { instance_id: instanceId },
+  });
   const registry = new RegistryProvider({
     ...(config.REGISTRY_OVERRIDE_PATH !== undefined
       ? { overridePath: config.REGISTRY_OVERRIDE_PATH }
       : {}),
     nodeEnv: config.NODE_ENV,
     enabledNetworks: config.enabledNetworks,
+    testnetOnly: config.testnetOnly,
   });
 
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
 
-  const redis = new Redis(config.REDIS_URL, {
-    maxRetriesPerRequest: 1,
-    enableReadyCheck: true,
-    lazyConnect: false,
+  const redis = createRedisClient(config.REDIS_URL, {
+    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
   const signingService = overrides.signingService ?? createRelaySigningService(config, registry);
@@ -104,9 +115,13 @@ export async function startRelayProcess(
       dataSource,
       redis,
       redisUrl: config.REDIS_URL,
+      ...(config.REDIS_TLS_CA_CERT !== undefined ? { redisCaCertPem: config.REDIS_TLS_CA_CERT } : {}),
       ...(config.REALTIME_PUSH_URL !== undefined ? { realtimePushUrl: config.REALTIME_PUSH_URL } : {}),
       ...(config.REALTIME_PUSH_SECRET !== undefined
         ? { realtimePushSecret: config.REALTIME_PUSH_SECRET }
+        : {}),
+      ...(config.WEBHOOK_EGRESS_PROXY_URL !== undefined
+        ? { egressProxyUrl: config.WEBHOOK_EGRESS_PROXY_URL }
         : {}),
       signingService,
       emailTransport: overrides.emailTransport ?? new LogEmailTransport(),
@@ -172,9 +187,17 @@ export async function startRelayProcess(
     checkReady,
   });
 
+  logger.info('relay_started', {
+    probe_port: probes.port,
+    signer_backend: config.SIGNER_BACKEND,
+    egress_proxy_configured: config.WEBHOOK_EGRESS_PROXY_URL !== undefined,
+    image_digest: config.IMAGE_DIGEST,
+  });
+
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
+    logger.info('relay_stopping');
     clearInterval(heartbeatTimer);
     if (engine !== undefined) {
       await engine.shutdown();

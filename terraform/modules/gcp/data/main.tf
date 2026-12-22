@@ -9,7 +9,7 @@ locals {
     "redis-url"            = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper, var.service_account_emails.relay]
     "jwt-secret"           = [var.service_account_emails.api]
     "ip-hash-pepper"       = [var.service_account_emails.api]
-    "realtime-publish-key" = [var.service_account_emails.relay]
+    "realtime-push-secret" = [var.service_account_emails.relay]
     "rpc-config-json"      = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper]
     "notify-mail-api-key"  = [var.service_account_emails.api, var.service_account_emails.relay]
     "scam-intel-api-key"   = [var.service_account_emails.api]
@@ -142,7 +142,7 @@ resource "google_memorystore_instance" "valkey" {
   engine_version              = "VALKEY_8_0"
   mode                        = "CLUSTER_DISABLED"
   transit_encryption_mode     = "SERVER_AUTHENTICATION"
-  authorization_mode          = "IAM_AUTH"
+  authorization_mode          = "TOKEN_AUTH"
   deletion_protection_enabled = var.valkey_deletion_protection
   labels                      = var.labels
 

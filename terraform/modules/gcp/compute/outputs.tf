@@ -28,6 +28,11 @@ output "migrate_job_name" {
   value       = google_cloud_run_v2_job.migrate.name
 }
 
+output "check_readiness_job_name" {
+  description = "Cloud Run v2 job name verifying worker Redis heartbeats after rollout."
+  value       = google_cloud_run_v2_job.check_readiness.name
+}
+
 output "smokescreen_proxy_url" {
   description = "Internal HTTP proxy URL for Smokescreen SSRF egress filtering."
   value       = local.smokescreen_proxy_url

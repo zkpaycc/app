@@ -54,6 +54,7 @@ export interface RelayEngineOptions {
   readonly redis?: Redis;
   /** Redis connection URL for BullMQ 6 `zkpay-webhooks` Queue + Worker. */
   readonly redisUrl?: string;
+  readonly redisCaCertPem?: string;
   /** Optional Cloudflare Workers Durable Object publish base URL (`https://realtime.zkpay.cc`). */
   readonly realtimePushUrl?: string;
   /** Shared bearer secret authenticating `POST /internal/publish/:digest` on the realtime worker. */
@@ -108,6 +109,7 @@ export class RelayEngine {
   private readonly ds: DataSource;
   private readonly redis: Redis | undefined;
   private readonly redisUrl: string | undefined;
+  private readonly redisCaCertPem: string | undefined;
   private readonly realtimePushUrl: string | undefined;
   private readonly realtimePushSecret: string | undefined;
   private readonly signingService: SigningService;
@@ -157,6 +159,7 @@ export class RelayEngine {
     this.ds = options.dataSource;
     this.redis = options.redis;
     this.redisUrl = options.redisUrl;
+    this.redisCaCertPem = options.redisCaCertPem;
     this.realtimePushUrl = options.realtimePushUrl?.replace(/\/+$/, '');
     this.realtimePushSecret = options.realtimePushSecret;
     this.signingService = options.signingService;
@@ -187,7 +190,9 @@ export class RelayEngine {
     this.stopping = false;
 
     if (this.redisUrl !== undefined) {
-      const connection = parseBullMqConnection(this.redisUrl);
+      const connection = parseBullMqConnection(this.redisUrl, {
+        ...(this.redisCaCertPem !== undefined ? { caCertPem: this.redisCaCertPem } : {}),
+      });
       this.queue = new Queue<WebhookJobData>(this.queueName, { connection });
 
       if (this.startBullMqWorker) {

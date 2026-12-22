@@ -2,9 +2,21 @@ import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import type { BackendFamily, PerFamily } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { FamilyAdapter } from './adapter.js';
-import { EvmMonitorAdapter } from './evm.js';
+import {
+  EvmMonitorAdapter,
+  probeEvmChainCapabilities,
+  type ChainWatchProbeReport,
+} from './evm.js';
 import { SolanaMonitorAdapter } from './solana.js';
 import { SuiMonitorAdapter } from './sui.js';
+
+export type { ChainWatchProbeReport };
+
+export interface ChainWatchProbeInput {
+  readonly network: string;
+  readonly pool: RpcProviderPool;
+  readonly registry: RegistryClient;
+}
 
 export interface CreateMonitorAdapterInput {
   readonly network: string;
@@ -16,6 +28,7 @@ export interface CreateMonitorAdapterInput {
 export interface MonitorFamilyFactory {
   readonly family: string;
   createAdapter(input: CreateMonitorAdapterInput): FamilyAdapter;
+  probeCapabilities?(input: ChainWatchProbeInput): Promise<ChainWatchProbeReport>;
 }
 
 /**
@@ -34,6 +47,9 @@ export const BUILTIN_MONITOR_FAMILIES: PerFamily<
         registry,
         enableTraces: providers.some((p) => p.capabilities.trace),
       });
+    },
+    probeCapabilities({ network, pool, registry }) {
+      return probeEvmChainCapabilities(network, pool, registry);
     },
   },
   solana: {
