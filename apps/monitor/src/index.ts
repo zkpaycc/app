@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   RegistryProvider,
   RpcProviderPool,
+  createPoolReaderForFamily,
   loadRpcConfig,
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
@@ -20,6 +21,7 @@ import type { DataSource } from 'typeorm';
 import { ChainWatchRunner, type ChainWatchTarget } from './chain-watch.js';
 import type { FamilyAdapter } from './families/adapter.js';
 import { createMonitorAdapter } from './families/index.js';
+import { seedWatchIdsFromFile } from './selfhost.js';
 import { WatchSetManager } from './store.js';
 import { BlockFollowerWorker } from './worker.js';
 
@@ -30,6 +32,7 @@ export * from './families/evm.js';
 export * from './families/index.js';
 export * from './families/solana.js';
 export * from './families/sui.js';
+export * from './selfhost.js';
 export * from './store.js';
 export * from './worker.js';
 
@@ -102,6 +105,36 @@ export async function startMonitorProcess(
     ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
+  const poolsByNetwork = new Map<string, RpcProviderPool>();
+  const readersByNetwork = new Map<string, unknown>();
+  if (rpcConfig !== undefined) {
+    for (const caip2 of config.enabledNetworks) {
+      const net = registry.client.getNetwork(caip2);
+      const providers = rpcConfig.networks[caip2];
+      if (net === undefined || providers === undefined || providers.length === 0) continue;
+      const pool = new RpcProviderPool({ network: caip2, providers });
+      poolsByNetwork.set(caip2, pool);
+      const reader = createPoolReaderForFamily(net.family, pool);
+      if (reader !== undefined) {
+        readersByNetwork.set(caip2, reader);
+      }
+    }
+  }
+
+  if (config.WATCH_IDS_PATH !== undefined) {
+    const seeded = await seedWatchIdsFromFile({
+      filePath: config.WATCH_IDS_PATH,
+      dataSource,
+      registry,
+      readers: readersByNetwork,
+    });
+    logger.info('monitor_watch_ids_seeded', {
+      loaded: seeded.loaded,
+      inserted: seeded.inserted,
+      skipped: seeded.skipped,
+    });
+  }
+
   const watchManagers = new Map<string, WatchSetManager>();
   const workers = new Map<string, BlockFollowerWorker>();
   const chainWatchTargets: ChainWatchTarget[] = [];
@@ -136,8 +169,8 @@ export async function startMonitorProcess(
 
     if (adapter === undefined && rpcConfig !== undefined) {
       const providers = rpcConfig.networks[caip2];
-      if (providers !== undefined && providers.length > 0) {
-        const pool = new RpcProviderPool({ network: caip2, providers });
+      const pool = poolsByNetwork.get(caip2);
+      if (providers !== undefined && providers.length > 0 && pool !== undefined) {
         chainWatchTargets.push({ network: caip2, family: net.family, pool });
         adapter = createMonitorAdapter(net.family, {
           network: caip2,
