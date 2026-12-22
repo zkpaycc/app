@@ -1,10 +1,20 @@
-import { RegistryProvider, RpcProviderPool, type SuiCheckpointClient, type SuiNormalizedCheckpoint } from '@app/chain';
+import { createHash } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import {
+  RegistryProvider,
+  RpcProviderPool,
+  normalizeSuiCheckpointProto,
+  type SuiCheckpointClient,
+  type SuiNormalizedCheckpoint,
+} from '@app/chain';
 import {
   PaymentEntity,
   TransferEntity,
   createAppDataSource,
   getMonitorRingBlock,
 } from '@app/db';
+import { GrpcTypes } from '@mysten/sui/grpc';
 import {
   CORE_TERM_TAGS,
   FAMILY_CODES,
@@ -14,6 +24,8 @@ import {
   paymentRef,
 } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
+import { formatSolanaAddress, parseSolanaAddress } from '@zkpay/family-solana';
+import { createRegistryClient, getSnapshot, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import { encodeAbiParameters, parseAbiItem, toEventSelector } from 'viem';
 import type { DataSource } from 'typeorm';
@@ -47,6 +59,156 @@ const PREFUND_SENDER = 'eip155:8453:0x9999999999999999999999999999999999999999';
 
 function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex.replace(/^0x/i, ''), 'hex'));
+}
+
+function encodeU64Le(value: bigint): Buffer {
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64LE(value, 0);
+  return buf;
+}
+
+function formatSolanaSweptLog(params: {
+  readonly mintBytes: Uint8Array;
+  readonly digestBytes: Uint8Array;
+  readonly destBytes: Uint8Array;
+  readonly merchantAmount: bigint;
+  readonly fee: bigint;
+  readonly feeTo: 0 | 1;
+}): string {
+  const parts = [
+    Buffer.from('zkpay.swept', 'utf8'),
+    Buffer.from([1]),
+    Buffer.from(params.mintBytes),
+    Buffer.from(params.digestBytes),
+    Buffer.from(params.destBytes),
+    encodeU64Le(params.merchantAmount),
+    encodeU64Le(params.fee),
+    Buffer.from([params.feeTo]),
+  ];
+  return `Program data: ${parts.map((p) => p.toString('base64')).join(' ')}`;
+}
+
+function formatSolanaDeferredLog(params: {
+  readonly mintBytes: Uint8Array;
+  readonly digestBytes: Uint8Array;
+  readonly destBytes: Uint8Array;
+  readonly amountHeld: bigint;
+  readonly reasonCode: 1 | 2 | 3;
+}): string {
+  const parts = [
+    Buffer.from('zkpay.deferred', 'utf8'),
+    Buffer.from([1]),
+    Buffer.from(params.mintBytes),
+    Buffer.from(params.digestBytes),
+    Buffer.from(params.destBytes),
+    encodeU64Le(params.amountHeld),
+    Buffer.from([params.reasonCode]),
+  ];
+  return `Program data: ${parts.map((p) => p.toString('base64')).join(' ')}`;
+}
+
+function encodeWsTextFrame(text: string): Buffer {
+  const payload = Buffer.from(text, 'utf8');
+  if (payload.length < 126) {
+    return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  }
+  if (payload.length < 65536) {
+    const header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(payload.length, 2);
+    return Buffer.concat([header, payload]);
+  }
+  const header = Buffer.alloc(10);
+  header[0] = 0x81;
+  header[1] = 127;
+  header.writeBigUInt64BE(BigInt(payload.length), 2);
+  return Buffer.concat([header, payload]);
+}
+
+function decodeWsClientFrame(buf: Buffer): string | null {
+  if (buf.length < 6) return null;
+  const secondByte = buf[1] ?? 0;
+  const masked = (secondByte & 0x80) !== 0;
+  let len = secondByte & 0x7f;
+  let offset = 2;
+  if (len === 126) {
+    if (buf.length < 8) return null;
+    len = buf.readUInt16BE(2);
+    offset = 4;
+  } else if (len === 127) {
+    if (buf.length < 14) return null;
+    len = Number(buf.readBigUInt64BE(2));
+    offset = 10;
+  }
+  if (!masked || buf.length < offset + 4 + len) return null;
+  const mask = buf.subarray(offset, offset + 4);
+  const data = Buffer.alloc(len);
+  for (let i = 0; i < len; i += 1) {
+    data[i] = (buf[offset + 4 + i] ?? 0) ^ (mask[i % 4] ?? 0);
+  }
+  return data.toString('utf8');
+}
+
+async function startMockWsServer(
+  onMessage: (text: string, send: (msg: string) => void, close: () => void) => void,
+): Promise<{ readonly url: string; readonly close: () => Promise<void> }> {
+  const sockets = new Set<Duplex>();
+  const server: Server = createServer();
+  server.on('upgrade', (req, socket) => {
+    sockets.add(socket);
+    socket.on('close', () => {
+      sockets.delete(socket);
+    });
+    const rawKey = req.headers['sec-websocket-key'];
+    const key = typeof rawKey === 'string' ? rawKey : '';
+    const accept = createHash('sha1')
+      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        '',
+        '',
+      ].join('\r\n'),
+    );
+    socket.on('data', (chunk: Buffer) => {
+      const decoded = decodeWsClientFrame(chunk);
+      if (decoded !== null) {
+        onMessage(
+          decoded,
+          (reply) => {
+            if (!socket.destroyed) socket.write(encodeWsTextFrame(reply));
+          },
+          () => {
+            socket.end();
+          },
+        );
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve();
+    });
+  });
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
+  return {
+    url: `ws://127.0.0.1:${String(port)}`,
+    close: async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    },
+  };
 }
 
 interface FakeBlock {
@@ -1233,6 +1395,419 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       expect(dbQueries).toBe(1);
     } finally {
       (dataSource as unknown as { query: typeof origQuery }).query = origQuery;
+    }
+  });
+
+  it('MON-09 / SWP-05: maps failed Sui sweep_coins / sweep_balance txs to deferred SweepFacts and skips funds_accumulator abort code 5', async () => {
+    const suiPkg = `0x${'aa'.repeat(32)}`;
+    const suiReg = `0x${'bb'.repeat(32)}`;
+    const suiDeposit = `0x${'55'.repeat(32)}`;
+    const suiDigest = Buffer.alloc(32, 0x3a);
+    const suiDigestHex = suiDigest.toString('hex');
+    const usdcType = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+
+    const baseSnap = getSnapshot();
+    const customSnap: Snapshot = {
+      ...baseSnap,
+      schemeDeployments: [
+        ...baseSnap.schemeDeployments.filter(
+          (d) => !(d.caip2 === 'sui:mainnet' && d.scheme === 'sui/1'),
+        ),
+        {
+          caip2: 'sui:mainnet',
+          scheme: 'sui/1',
+          status: 'active',
+          anchor: suiReg,
+          packageId: suiPkg,
+          deployTx: '11111111111111111111111111111111',
+          deployBlock: 1,
+          treasury: `0x${'99'.repeat(32)}`,
+        },
+      ],
+    };
+    const customReg = createRegistryClient(customSnap);
+
+    const bcsPureDigest = new Uint8Array(33);
+    bcsPureDigest[0] = 32;
+    bcsPureDigest.set(suiDigest, 1);
+
+    const protoCheckpoint = GrpcTypes.Checkpoint.create({
+      sequenceNumber: 888n,
+      digest: 'cp-888',
+      summary: { previousDigest: 'cp-887' },
+      transactions: [
+        {
+          digest: 'tx-failed-deny-list',
+          transaction: {
+            sender: `0x${'12'.repeat(32)}`,
+            kind: {
+              data: {
+                oneofKind: 'programmableTransaction',
+                programmableTransaction: {
+                  inputs: [
+                    { pure: bcsPureDigest },
+                  ],
+                  commands: [
+                    {
+                      command: {
+                        oneofKind: 'moveCall',
+                        moveCall: {
+                          package: suiPkg,
+                          module: 'deposit',
+                          function: 'sweep_coins',
+                          typeArguments: [usdcType],
+                          arguments: [{ input: 0 }],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          effects: {
+            status: {
+              success: false,
+              error: {
+                description: 'coin deny list rejected recipient',
+                errorDetails: {
+                  oneofKind: 'abort',
+                  abort: {
+                    abortCode: 1n,
+                    location: { module: 'deny_list' },
+                  },
+                },
+              },
+            },
+          },
+          balanceChanges: [],
+        },
+        {
+          digest: 'tx-failed-funds-moved',
+          transaction: {
+            sender: `0x${'12'.repeat(32)}`,
+            kind: {
+              data: {
+                oneofKind: 'programmableTransaction',
+                programmableTransaction: {
+                  inputs: [{ pure: bcsPureDigest }],
+                  commands: [
+                    {
+                      command: {
+                        oneofKind: 'moveCall',
+                        moveCall: {
+                          package: suiPkg,
+                          module: 'deposit',
+                          function: 'sweep_balance',
+                          typeArguments: ['0x2::sui::SUI'],
+                          arguments: [{ input: 0 }],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          effects: {
+            status: {
+              success: false,
+              error: {
+                description: 'EObjectFundsInsufficient',
+                errorDetails: {
+                  oneofKind: 'abort',
+                  abort: {
+                    abortCode: 5n,
+                    location: { module: 'funds_accumulator' },
+                  },
+                },
+              },
+            },
+          },
+          balanceChanges: [],
+        },
+      ],
+    });
+
+    const normalized = normalizeSuiCheckpointProto(protoCheckpoint);
+    expect(normalized).not.toBeNull();
+    expect(normalized?.transactions).toHaveLength(2);
+    expect(normalized?.transactions[0]?.failedMoveCalls?.[0]?.digestHex).toBe(suiDigestHex);
+
+    const suiWatch = {
+      mayContain: () => true,
+      lookup: () => undefined,
+      resolve: () => Promise.resolve(undefined),
+      resolveByDigest: (hex: string) =>
+        Promise.resolve(
+          hex.toLowerCase() === suiDigestHex
+            ? {
+                digest: suiDigest,
+                family: 'sui',
+                network: 'sui:mainnet',
+                deposit: suiDeposit,
+                depositBytes: Buffer.alloc(32, 0x55),
+                asset: encodeSuiCoinCaip19('sui:mainnet', usdcType),
+                createdAt: new Date(),
+              }
+            : undefined,
+        ),
+      isEmpty: () => false,
+      all: () => [],
+    };
+
+    const dummyPool = new RpcProviderPool({
+      network: 'sui:mainnet',
+      providers: [
+        {
+          name: 'sui',
+          url: 'https://fullnode.mainnet.sui.io:443',
+          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+        },
+      ],
+    });
+    const suiAdapter = new SuiMonitorAdapter({
+      network: 'sui:mainnet',
+      pool: dummyPool,
+      registry: customReg,
+    });
+
+    const scanned = await suiAdapter.parseCheckpoint(normalized as SuiNormalizedCheckpoint, suiWatch);
+    expect(scanned.candidates).toHaveLength(0);
+    expect(scanned.sweepFacts).toHaveLength(1);
+    expect(scanned.sweepFacts[0]?.txHash).toBe('tx-failed-deny-list');
+    expect(scanned.sweepFacts[0]?.kind).toBe('deferred');
+    expect(scanned.sweepFacts[0]?.source).toBe(`failed:${suiDeposit}:${usdcType}`);
+    expect(scanned.sweepFacts[0]?.failureReason).toContain('MoveAbort(deny_list, 1)');
+  });
+
+  it('MON-07: parses Solana processStreamTransaction (swept + pay-and-sweep-in-one-tx, deferred, reverted) and subscribeCheckpoints WS failover on -32601', async () => {
+    const solNet = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+    const depositBytes = new Uint8Array(32).fill(0x21);
+    const depositAddr = formatSolanaAddress(depositBytes);
+    const destBytes = new Uint8Array(32).fill(0x22);
+    const mintBytes = new Uint8Array(32).fill(0x33);
+    const mintAddr = formatSolanaAddress(mintBytes);
+    const digestBytes = Buffer.alloc(32, 0x44);
+    const digestHex = digestBytes.toString('hex');
+    const payerAddr = formatSolanaAddress(new Uint8Array(32).fill(0x55));
+
+    const watchStub = {
+      mayContain: (a: string) => a === depositAddr,
+      lookup: () => undefined,
+      resolve: (a: string) =>
+        Promise.resolve(
+          a === depositAddr
+            ? {
+                digest: digestBytes,
+                family: 'solana',
+                network: solNet,
+                deposit: depositAddr,
+                depositBytes: Buffer.from(depositBytes),
+                asset: `${solNet}/slip44:501`,
+                createdAt: new Date(),
+              }
+            : undefined,
+        ),
+      isEmpty: () => false,
+      all: () => [
+        {
+          digest: digestBytes,
+          family: 'solana',
+          network: solNet,
+          deposit: depositAddr,
+          depositBytes: Buffer.from(depositBytes),
+          asset: `${solNet}/slip44:501`,
+          createdAt: new Date(),
+        },
+      ],
+    };
+
+    const ws1 = await startMockWsServer((msg, send) => {
+      const req = JSON.parse(msg) as { id: number };
+      send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          error: { code: -32601, message: 'Method not found: blockSubscribe' },
+        }),
+      );
+    });
+
+    const ws2 = await startMockWsServer((msg, send) => {
+      const req = JSON.parse(msg) as { id: number };
+      send(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: 42 }));
+      send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'blockNotification',
+          params: {
+            result: {
+              value: {
+                slot: 777,
+                block: {
+                  blockhash: 'WsHash777',
+                  previousBlockhash: 'WsHash776',
+                  blockTime: 1_766_200_777,
+                  transactions: [
+                    {
+                      transaction: {
+                        signatures: ['sigWsNative'],
+                        accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
+                      },
+                      meta: {
+                        err: null,
+                        preBalances: [10_000_000, 0],
+                        postBalances: [8_000_000, 2_000_000],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    try {
+      const pool = new RpcProviderPool({
+        network: solNet,
+        jitterMs: 0,
+        providers: [
+          {
+            name: 'sol-ws-1',
+            url: 'https://sol-1.example.com',
+            wsUrl: ws1.url,
+            capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+          },
+          {
+            name: 'sol-ws-2',
+            url: 'https://sol-2.example.com',
+            wsUrl: ws2.url,
+            capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+          },
+        ],
+      });
+      const adapter = new SolanaMonitorAdapter({
+        network: solNet,
+        pool,
+        registry: registry.client,
+      });
+
+      // 1. Native pay-and-sweep-in-one-tx: payer funds 2,000,000 and sweep drains it in same tx (rawDelta = 0, sweptTotal = 2,000,000)
+      const nativePayAndSweep = await adapter.processStreamTransaction(
+        {
+          slot: 500,
+          blockTime: 1_766_200_500,
+          transaction: {
+            signatures: ['sigPayAndSweepNative'],
+            accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
+          },
+          meta: {
+            err: null,
+            preBalances: [5_000_000, 0],
+            postBalances: [3_000_000, 0],
+            logMessages: [
+              formatSolanaSweptLog({
+                mintBytes: new Uint8Array(32),
+                digestBytes,
+                destBytes,
+                merchantAmount: 1_990_000n,
+                fee: 10_000n,
+                feeTo: 0,
+              }),
+            ],
+          },
+        },
+        'sigPayAndSweepNative',
+        'finalized',
+        watchStub,
+      );
+      expect(nativePayAndSweep.transfers).toHaveLength(1);
+      expect(nativePayAndSweep.transfers[0]?.amount).toBe(2_000_000n);
+      expect(nativePayAndSweep.transfers[0]?.asset).toBe(`${solNet}/slip44:501`);
+      expect(nativePayAndSweep.sweepFacts).toHaveLength(1);
+      expect(nativePayAndSweep.sweepFacts[0]?.kind).toBe('swept');
+      expect(nativePayAndSweep.sweepFacts[0]?.merchantAmount).toBe(1_990_000n);
+      expect(nativePayAndSweep.sweepFacts[0]?.feeAmount).toBe(10_000n);
+
+      // 2. SPL zkpay.deferred log -> emits deferred SweepFact
+      const splDeferred = await adapter.processStreamTransaction(
+        {
+          slot: 501,
+          blockTime: 1_766_200_501,
+          transaction: {
+            signatures: ['sigDeferredSpl'],
+            accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
+          },
+          meta: {
+            err: null,
+            preBalances: [5_000_000, 0],
+            postBalances: [4_995_000, 0],
+            logMessages: [
+              formatSolanaDeferredLog({
+                mintBytes: parseSolanaAddress(mintAddr),
+                digestBytes,
+                destBytes,
+                amountHeld: 50_000_000n,
+                reasonCode: 3,
+              }),
+            ],
+          },
+        },
+        'sigDeferredSpl',
+        'finalized',
+        watchStub,
+      );
+      expect(splDeferred.transfers).toHaveLength(0);
+      expect(splDeferred.sweepFacts).toHaveLength(1);
+      expect(splDeferred.sweepFacts[0]?.kind).toBe('deferred');
+      expect(splDeferred.sweepFacts[0]?.source).toBe(`deferred:${depositAddr}`);
+      expect(splDeferred.sweepFacts[0]?.asset).toBe(`${solNet}/token:${mintAddr}`);
+      expect(splDeferred.sweepFacts[0]?.merchantAmount).toBe(50_000_000n);
+
+      // 3. Reverted tx -> completely ignored
+      const reverted = await adapter.processStreamTransaction(
+        {
+          slot: 502,
+          blockTime: 1_766_200_502,
+          transaction: {
+            signatures: ['sigReverted'],
+            accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
+          },
+          meta: {
+            err: { InstructionError: [0, 'Custom'] },
+            preBalances: [5_000_000, 0],
+            postBalances: [3_000_000, 2_000_000],
+          },
+        },
+        'sigReverted',
+        'finalized',
+        watchStub,
+      );
+      expect(reverted.transfers).toHaveLength(0);
+      expect(reverted.sweepFacts).toHaveLength(0);
+
+      // 4. Live WS subscribeCheckpoints: caches -32601 on sol-ws-1 and fails over to sol-ws-2
+      const ac = new AbortController();
+      const receivedSlots: bigint[] = [];
+      await adapter.subscribeCheckpoints(
+        ac.signal,
+        (frame) => {
+          receivedSlots.push(frame.header.number);
+          expect(frame.candidates).toHaveLength(1);
+          expect(frame.candidates[0]?.amount).toBe(2_000_000n);
+          ac.abort();
+          return Promise.resolve();
+        },
+        watchStub,
+      );
+      expect(pool.isCapabilitySupported('sol-ws-1', 'blockSubscribe')).toBe(false);
+      expect(receivedSlots).toEqual([777n]);
+      expect(digestHex).toHaveLength(64);
+    } finally {
+      await Promise.all([ws1.close(), ws2.close()]);
     }
   });
 });

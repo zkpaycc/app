@@ -9,6 +9,7 @@ import type { RegistryClient } from '@zkpay/registry';
 import {
   buildSuiBalanceSource,
   buildSuiEventSource,
+  buildSuiFailedSweepSource,
   type BlockHeader,
   type BlockRef,
   type CandidateTransfer,
@@ -21,7 +22,16 @@ import {
 const SUI_FRAMEWORK_PKG_NORMALIZED =
   '0x0000000000000000000000000000000000000000000000000000000000000002';
 const SUI_NATIVE_COIN_TYPE = '0x2::sui::SUI';
+const SUI_SWEEP_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
 const DEFAULT_FETCH_CONCURRENCY = 4;
+
+function isSuiFundsMovedError(errorMessage: string | undefined): boolean {
+  if (errorMessage === undefined) return false;
+  return (
+    errorMessage.includes('MoveAbort') &&
+    (errorMessage.includes('funds_accumulator') || errorMessage.includes(', 5)'))
+  );
+}
 
 /**
  * Canonicalizes a Sui Move coin type (`<pkg>::<module>::<struct>[<generics>]`) to match
@@ -135,7 +145,63 @@ export class SuiMonitorAdapter implements FamilyAdapter {
     const pkgLower = this.packageIdLower;
 
     for (const tx of cp.transactions) {
-      if (!tx.succeeded) continue;
+      if (!tx.succeeded) {
+        if (
+          pkgLower !== null &&
+          !isSuiFundsMovedError(tx.errorMessage) &&
+          tx.failedMoveCalls !== undefined
+        ) {
+          const seenFailedKeys = new Set<string>();
+          for (const call of tx.failedMoveCalls) {
+            let normCallPkg: string;
+            try {
+              normCallPkg = normalizeSuiAddress(call.packageId).toLowerCase();
+            } catch {
+              continue;
+            }
+            if (
+              normCallPkg !== pkgLower ||
+              call.module !== 'deposit' ||
+              !SUI_SWEEP_FUNCTIONS.has(call.functionName) ||
+              call.digestHex === undefined
+            ) {
+              continue;
+            }
+            const targetDigestHex = call.digestHex.toLowerCase();
+            const watched =
+              watch.resolveByDigest !== undefined
+                ? await watch.resolveByDigest(targetDigestHex)
+                : watch
+                    .all()
+                    .find((w) => w.digest.toString('hex').toLowerCase() === targetDigestHex);
+            if (watched === undefined) continue;
+
+            const coinType = call.coinType ?? SUI_NATIVE_COIN_TYPE;
+            const normDeposit = normalizeSuiAddress(watched.deposit);
+            const dedupeKey = `${normDeposit}\0${normalizeSuiMoveType(coinType)}`;
+            if (seenFailedKeys.has(dedupeKey)) continue;
+            seenFailedKeys.add(dedupeKey);
+
+            sweepFacts.push({
+              network: this.network,
+              txHash: tx.digest,
+              source: buildSuiFailedSweepSource(normDeposit, coinType),
+              blockNumber: header.number,
+              blockHash: header.hash,
+              blockTime: header.time,
+              deposit: normDeposit,
+              depositBytes: parseSuiAddress(normDeposit),
+              asset: encodeSuiCoinCaip19(this.network, coinType),
+              kind: 'deferred',
+              merchantAmount: 0n,
+              feeAmount: 0n,
+              ...(tx.sender !== undefined ? { sweptBy: normalizeSuiAddress(tx.sender) } : {}),
+              ...(tx.errorMessage !== undefined ? { failureReason: tx.errorMessage } : {}),
+            });
+          }
+        }
+        continue;
+      }
 
       const isSweep =
         pkgLower !== null &&

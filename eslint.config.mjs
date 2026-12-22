@@ -182,6 +182,10 @@ export default defineConfig(
             { name: 'ethers', message: 'ethers is forbidden everywhere (D-93); use viem.' },
             { name: 'siwe', message: 'siwe is retired v1 code (D-168); use viem/siwe.' },
             { name: 'sqlite3', message: 'sqlite3 is retired v1 code (D-105); test on Postgres 18.' },
+            {
+              name: '@mysten/sui/jsonRpc',
+              message: 'Sui JSON-RPC is deprecated/removed; use @mysten/sui/grpc (D-91).',
+            },
           ],
         },
       ],
@@ -190,6 +194,10 @@ export default defineConfig(
         {
           selector: "Literal[value='getTokenAccountsByOwner']",
           message: 'getTokenAccountsByOwner is deprecated in Agave 4.5 (D-89).',
+        },
+        {
+          selector: "Literal[value='getProgramAccounts']",
+          message: 'getProgramAccounts is deprecated in Agave 4.5 (D-89).',
         },
       ],
     },
@@ -215,6 +223,10 @@ export default defineConfig(
             { name: 'ethers', message: 'ethers is forbidden everywhere (D-93); use viem.' },
             { name: 'siwe', message: 'siwe is retired v1 code (D-168); use viem/siwe.' },
             { name: 'sqlite3', message: 'sqlite3 is retired v1 code (D-105); test on Postgres 18.' },
+            {
+              name: '@mysten/sui/jsonRpc',
+              message: 'Sui JSON-RPC is deprecated/removed; use @mysten/sui/grpc (D-91).',
+            },
             {
               name: '@app/signing',
               message:
@@ -261,6 +273,10 @@ export default defineConfig(
         {
           selector: "Literal[value='getTokenAccountsByOwner']",
           message: 'getTokenAccountsByOwner is deprecated in Agave 4.5 (D-89).',
+        },
+        {
+          selector: "Literal[value='getProgramAccounts']",
+          message: 'getProgramAccounts is deprecated in Agave 4.5 (D-89).',
         },
         {
           selector:
