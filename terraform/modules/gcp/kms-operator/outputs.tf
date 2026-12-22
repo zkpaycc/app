@@ -8,14 +8,29 @@ output "evm_operator_key_id" {
   value       = google_kms_crypto_key.evm_operator.id
 }
 
+output "evm_operator_key_version_name" {
+  description = "Full Cloud KMS CryptoKeyVersion resource path for EVM / EIP-712 AsymmetricSign and GetPublicKey."
+  value       = "${google_kms_crypto_key.evm_operator.id}/cryptoKeyVersions/${var.evm_key_version}"
+}
+
 output "sui_operator_key_id" {
   description = "Cloud KMS CryptoKey ID for the Sui secp256k1 HSM key."
   value       = google_kms_crypto_key.sui_operator.id
 }
 
+output "sui_operator_key_version_name" {
+  description = "Full Cloud KMS CryptoKeyVersion resource path for Sui AsymmetricSign and GetPublicKey."
+  value       = "${google_kms_crypto_key.sui_operator.id}/cryptoKeyVersions/${var.sui_key_version}"
+}
+
 output "solana_operator_key_id" {
   description = "Cloud KMS CryptoKey ID for the Solana Ed25519 software key."
   value       = google_kms_crypto_key.solana_operator.id
+}
+
+output "solana_operator_key_version_name" {
+  description = "Full Cloud KMS CryptoKeyVersion resource path for Solana AsymmetricSign and GetPublicKey."
+  value       = "${google_kms_crypto_key.solana_operator.id}/cryptoKeyVersions/${var.solana_key_version}"
 }
 
 output "cloudsql_cmek_key_id" {

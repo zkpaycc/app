@@ -52,6 +52,7 @@ module "cloudflare_edge" {
   realtime_hostname       = local.realtime_hostname
   manage_apex_homepage    = false
   manage_zone_settings    = false # Shared zkpay.cc zone settings are owned by envs/production
+  manage_edge_rate_limits = var.manage_edge_rate_limits
   api_origin_ip           = module.gcp_network.api_origin_ip
   realtime_worker_service = "zkpay-realtime-staging"
   pages_project_prefix    = "zkpay-staging"
@@ -113,11 +114,14 @@ module "gcp_compute" {
   bootstrap_app_image_tag = var.bootstrap_app_image_tag
   service_account_emails  = local.sa_emails
   secret_ids              = module.gcp_data.secret_ids
-  kms_key_ids = {
-    evm    = module.gcp_kms.evm_operator_key_id
-    sui    = module.gcp_kms.sui_operator_key_id
-    solana = module.gcp_kms.solana_operator_key_id
+  kms_key_version_names = {
+    evm    = module.gcp_kms.evm_operator_key_version_name
+    sui    = module.gcp_kms.sui_operator_key_version_name
+    solana = module.gcp_kms.solana_operator_key_version_name
   }
+  kms_webhook_key_names     = var.kms_webhook_key_names
+  network_env               = "testnet"
+  valkey_server_ca_pem      = module.gcp_data.valkey_server_ca_pem
   enabled_networks          = var.enabled_networks
   issuance_closed_networks  = var.issuance_closed_networks
   pay_origin                = "https://${local.pay_hostname}"
@@ -143,6 +147,7 @@ module "gcp_edge" {
   api_hostname                 = local.api_hostname
   api_service_name             = module.gcp_compute.api_service_name
   api_origin_address_self_link = module.gcp_network.api_origin_address_self_link
+  vpc_id                       = module.gcp_network.vpc_id
   cloudflare_ipv4_cidrs        = module.cloudflare_edge.cloudflare_ipv4_cidrs
   cloudflare_ipv6_cidrs        = module.cloudflare_edge.cloudflare_ipv6_cidrs
   aop_ca_cert_pem              = var.aop_ca_cert_pem
@@ -170,6 +175,7 @@ module "gcp_observability" {
   pay_hostname           = local.pay_hostname
   postgres_instance_name = module.gcp_data.postgres_instance_name
   valkey_instance_id     = module.gcp_data.valkey_instance_id
+  valkey_has_replicas    = false
   pager_email            = var.pager_email
   team_email             = var.team_email
 }

@@ -44,22 +44,23 @@ module "gcp_network" {
 module "cloudflare_edge" {
   source = "../../modules/cloudflare-edge"
 
-  environment             = local.environment
-  cloudflare_account_id   = var.cloudflare_account_id
-  cloudflare_zone_id      = var.cloudflare_zone_id
-  root_domain             = var.root_domain
-  api_hostname            = local.api_hostname
-  pay_hostname            = local.pay_hostname
-  dashboard_hostname      = local.dashboard_hostname
-  realtime_hostname       = local.realtime_hostname
-  pos_hostname            = var.pos_hostname
-  manage_apex_homepage    = true
-  manage_zone_settings    = true
-  api_origin_ip           = module.gcp_network.api_origin_ip
-  realtime_worker_service = "zkpay-realtime"
-  pages_project_prefix    = "zkpay-prod"
-  aop_client_cert_pem     = var.aop_client_cert_pem
-  aop_client_key_pem      = var.aop_client_key_pem
+  environment                     = local.environment
+  cloudflare_account_id           = var.cloudflare_account_id
+  cloudflare_zone_id              = var.cloudflare_zone_id
+  root_domain                     = var.root_domain
+  api_hostname                    = local.api_hostname
+  pay_hostname                    = local.pay_hostname
+  dashboard_hostname              = local.dashboard_hostname
+  realtime_hostname               = local.realtime_hostname
+  pos_hostname                    = var.pos_hostname
+  manage_apex_homepage            = true
+  manage_zone_settings            = true
+  additional_rate_limit_hostnames = var.additional_rate_limit_hostnames
+  api_origin_ip                   = module.gcp_network.api_origin_ip
+  realtime_worker_service         = "zkpay-realtime"
+  pages_project_prefix            = "zkpay-prod"
+  aop_client_cert_pem             = var.aop_client_cert_pem
+  aop_client_key_pem              = var.aop_client_key_pem
 }
 
 # 3. Cloud KMS Operator Keys (secp256k1 HSM for EVM+Sui, Ed25519 software for Solana)
@@ -116,11 +117,14 @@ module "gcp_compute" {
   bootstrap_app_image_tag = var.bootstrap_app_image_tag
   service_account_emails  = local.sa_emails
   secret_ids              = module.gcp_data.secret_ids
-  kms_key_ids = {
-    evm    = module.gcp_kms.evm_operator_key_id
-    sui    = module.gcp_kms.sui_operator_key_id
-    solana = module.gcp_kms.solana_operator_key_id
+  kms_key_version_names = {
+    evm    = module.gcp_kms.evm_operator_key_version_name
+    sui    = module.gcp_kms.sui_operator_key_version_name
+    solana = module.gcp_kms.solana_operator_key_version_name
   }
+  kms_webhook_key_names     = var.kms_webhook_key_names
+  network_env               = "mainnet"
+  valkey_server_ca_pem      = module.gcp_data.valkey_server_ca_pem
   enabled_networks          = var.enabled_networks
   issuance_closed_networks  = var.issuance_closed_networks
   pay_origin                = "https://${local.pay_hostname}"
@@ -146,6 +150,7 @@ module "gcp_edge" {
   api_hostname                 = local.api_hostname
   api_service_name             = module.gcp_compute.api_service_name
   api_origin_address_self_link = module.gcp_network.api_origin_address_self_link
+  vpc_id                       = module.gcp_network.vpc_id
   cloudflare_ipv4_cidrs        = module.cloudflare_edge.cloudflare_ipv4_cidrs
   cloudflare_ipv6_cidrs        = module.cloudflare_edge.cloudflare_ipv6_cidrs
   aop_ca_cert_pem              = var.aop_ca_cert_pem
@@ -173,6 +178,7 @@ module "gcp_observability" {
   pay_hostname           = local.pay_hostname
   postgres_instance_name = module.gcp_data.postgres_instance_name
   valkey_instance_id     = module.gcp_data.valkey_instance_id
+  valkey_has_replicas    = true
   pager_email            = var.pager_email
   team_email             = var.team_email
 }

@@ -51,9 +51,21 @@ variable "manage_apex_homepage" {
 }
 
 variable "manage_zone_settings" {
-  description = "Whether this environment owns shared zone-level TLS and rate-limiting rulesets (true in production; false in staging if sharing the zkpay.cc zone)."
+  description = "Whether this environment owns shared zone-level TLS settings (true in production; false in staging if sharing the zkpay.cc zone)."
   type        = bool
   default     = true
+}
+
+variable "manage_edge_rate_limits" {
+  description = "Whether this environment creates the zone-level http_ratelimit ruleset (defaults to manage_zone_settings). When staging shares the production zone, pass staging's api hostname via additional_rate_limit_hostnames on production."
+  type        = bool
+  default     = null
+}
+
+variable "additional_rate_limit_hostnames" {
+  description = "Additional API hostnames in the same Cloudflare zone protected by this http_ratelimit ruleset (e.g. api.staging.zkpay.cc)."
+  type        = list(string)
+  default     = []
 }
 
 variable "api_origin_ip" {

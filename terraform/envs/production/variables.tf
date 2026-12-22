@@ -106,3 +106,15 @@ variable "team_email" {
   description = "Team notification email address for production ticket-severity alerts."
   type        = string
 }
+
+variable "additional_rate_limit_hostnames" {
+  description = "Additional API hostnames in the shared zkpay.cc Cloudflare zone protected by the production edge IP rate-limit ruleset."
+  type        = list(string)
+  default     = ["api.staging.zkpay.cc"]
+}
+
+variable "kms_webhook_key_names" {
+  description = "Optional ordered list of Cloud KMS CryptoKeyVersion paths for zero-downtime webhook key rotation."
+  type        = list(string)
+  default     = []
+}
