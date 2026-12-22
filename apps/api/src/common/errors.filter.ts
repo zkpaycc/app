@@ -7,6 +7,7 @@ import {
 import {
   API_ERROR_CODES,
   ApiDomainError,
+  createLogger,
   generateRequestId,
   hashClientIp,
 } from '@app/domain';
@@ -40,6 +41,10 @@ export function createRequestContextMiddleware(ipHashPepper: string) {
  */
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
+  private readonly logger = createLogger('api', {
+    minLevel: process.env['NODE_ENV'] === 'test' ? 'error' : 'info',
+  });
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const res = ctx.getResponse<Response>();
@@ -117,7 +122,15 @@ export class ApiExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    // Generic 500 — never expose internals (`API-14`)
+    if (process.env['NODE_ENV'] !== 'test') {
+      this.logger.error('unhandled_api_error', {
+        request_id: requestId,
+        method: req.method,
+        path: req.path,
+        error: exception,
+      });
+    }
+
     const fallback = new ApiDomainError(
       500,
       API_ERROR_CODES.internalError,
