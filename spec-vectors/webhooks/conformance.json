@@ -1,0 +1,327 @@
+{
+  "fileVersion": 1,
+  "generator": "@app/signing SigningService.signWebhook (WH-06)",
+  "domain": {
+    "name": "zkpay-webhook",
+    "version": "1"
+  },
+  "domainSeparator": "0xbf227c9881f9d52bc197962a733e1795629da224771d47d03ff76c1dda29bd98",
+  "webhookTypeHash": "0xf1fdc98c6f62a8b986f32c48eb79d1f46456119dbb3c094d15b1114996334d36",
+  "testSigners": {
+    "primary": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "rotation": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+  },
+  "cases": [
+    {
+      "name": "valid-payment-confirmed",
+      "description": "Valid eip712v1 signature over canonical 2,051-byte payment.confirmed body from docs/05-backend/webhooks.md",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b06734fe2b129833e86bf85f2a3034fc46311c2ca23f8146d31c04146a19a4bc3de1c"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": true,
+        "signer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      }
+    },
+    {
+      "name": "valid-two-keys-rotation",
+      "description": "Two active signing keys during rotation; receiver pins only the new rotating signer",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b06734fe2b129833e86bf85f2a3034fc46311c2ca23f8146d31c04146a19a4bc3de1c eip712v1,0x70997970C51812dc3A010C7d01b50e0d17dc79C8,0xe18792b5dde2adc62777f886f0d1346c1832b0e8e8149ccc0d9f65946133b5f0652ee394473187dee1d3411c2119f3f153509675df80b33ef48fe9cffa220d7a1b"
+      },
+      "signers": [
+        "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": true,
+        "signer": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+      }
+    },
+    {
+      "name": "valid-unknown-scheme-before-valid",
+      "description": "Unknown future signature scheme precedes a valid eip712v1 entry and is skipped",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v2,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b06734fe2b129833e86bf85f2a3034fc46311c2ca23f8146d31c04146a19a4bc3de1c"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": true,
+        "signer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      }
+    },
+    {
+      "name": "reject-tampered-body",
+      "description": "Single-byte modification to rawBody invalidates EIP-712 bodyHash",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4412\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b06734fe2b129833e86bf85f2a3034fc46311c2ca23f8146d31c04146a19a4bc3de1c"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "reject-reserialized-pretty-printed",
+      "description": "Pretty-printing the verified JSON changes wire bytes and fails signature verification",
+      "rawBody": "{\n  \"object\": \"event\",\n  \"id\": \"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\n  \"type\": \"payment.confirmed\",\n  \"version\": 2,\n  \"created_at\": \"2025-12-31T10:22:31Z\",\n  \"data\": {\n    \"payment\": {\n      \"id\": \"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\n      \"digest\": \"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\n      \"ref\": \"7W301-Z651K\",\n      \"scheme\": \"eip155/1\",\n      \"network\": \"eip155:8453\",\n      \"anchor\": \"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\n      \"destination\": \"eip155:8453:0x1111111111111111111111111111111111111111\",\n      \"deposit_address\": \"0x3333333333333333333333333333333333333333\",\n      \"asset\": \"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\n      \"amount\": \"100000000\",\n      \"quote_expiry\": \"2026-01-01T00:00:00Z\",\n      \"kind\": \"single\",\n      \"livemode\": true,\n      \"status\": \"paid\",\n      \"amount_status\": \"paid\",\n      \"settlement_status\": \"none\",\n      \"destination_retired_at\": null,\n      \"tolerance_bps\": 100,\n      \"received\": {\n        \"confirmed\": \"100000000\",\n        \"pending\": \"0\"\n      },\n      \"transfers\": [\n        {\n          \"network\": \"eip155:8453\",\n          \"tx_hash\": \"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\n          \"source\": \"log:12\",\n          \"asset\": \"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\n          \"amount\": \"100000000\",\n          \"from\": \"eip155:8453:0x2222222222222222222222222222222222222222\",\n          \"status\": \"confirmed\",\n          \"confirmations\": 12,\n          \"confirmations_required\": 12,\n          \"block_number\": \"40211455\",\n          \"block_time\": \"2025-12-31T10:22:07Z\",\n          \"match\": \"expected\"\n        }\n      ],\n      \"settlements\": [],\n      \"exceptions\": [],\n      \"metadata\": {\n        \"cart\": \"4411\"\n      },\n      \"redirect_url\": \"https://shop.example/thanks/4411\",\n      \"order\": null,\n      \"created_at\": \"2025-12-31T10:00:00Z\",\n      \"sequence\": 3\n    },\n    \"transfer\": {\n      \"network\": \"eip155:8453\",\n      \"tx_hash\": \"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\n      \"source\": \"log:12\",\n      \"asset\": \"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\n      \"amount\": \"100000000\",\n      \"from\": \"eip155:8453:0x2222222222222222222222222222222222222222\",\n      \"status\": \"confirmed\",\n      \"confirmations\": 12,\n      \"confirmations_required\": 12,\n      \"block_number\": \"40211455\",\n      \"block_time\": \"2025-12-31T10:22:07Z\",\n      \"match\": \"expected\"\n    }\n  }\n}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b06734fe2b129833e86bf85f2a3034fc46311c2ca23f8146d31c04146a19a4bc3de1c"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "reject-reserialized-integer-keys",
+      "description": "JSON.parse + JSON.stringify reorders integer-like metadata keys (\"10\",\"2\" -> \"2\",\"10\") and breaks verification",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"2\":\"two\",\"10\":\"ten\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0x16bc59cc18b96babc64ddea4206f680957f90ff419b7bb78a02f87fb5b4fc2de394987d439d3dd5be3cc60d85421a9db5f4d2dbce2a5aaa75599b930a54c2c301b"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "reject-stale-timestamp-past",
+      "description": "Valid signature with timestamp 301 seconds before nowSeconds exceeds 300s tolerance",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176250",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0x60322fa8a77f0cb9b5f0e7620bb54034fce76c67b376c2c54ccd92564cd0a2d20b4e0ad4a2f0de110600c271cd0af4d16e820a647cab6633d96c7aa6c93912471b"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "stale_timestamp"
+      }
+    },
+    {
+      "name": "reject-stale-timestamp-future",
+      "description": "Valid signature with timestamp 301 seconds after nowSeconds exceeds 300s tolerance",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176852",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xbd654fcc43fb7bea171e87a1519feda1ed4efaa387c831ed0005a42b4d081bdd378d47d20189241db0fdf8ae5659122bec159429106efe56ef90870271b016da1c"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "stale_timestamp"
+      }
+    },
+    {
+      "name": "reject-wrong-signer",
+      "description": "Valid signature from an unpinned signer key is rejected",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0x70997970C51812dc3A010C7d01b50e0d17dc79C8,0xe18792b5dde2adc62777f886f0d1346c1832b0e8e8149ccc0d9f65946133b5f0652ee394473187dee1d3411c2119f3f153509675df80b33ef48fe9cffa220d7a1b"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "reject-missing-header",
+      "description": "Missing webhook-signature header fails step 1",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "missing_header"
+      }
+    },
+    {
+      "name": "reject-unknown-scheme-only",
+      "description": "Only an unknown signature scheme present fails verification",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v99,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b06734fe2b129833e86bf85f2a3034fc46311c2ca23f8146d31c04146a19a4bc3de1c"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "reject-webhook-id-mismatch",
+      "description": "Signature matches header webhook-id, but header webhook-id disagrees with JSON body.id",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXE",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xb80f8a537fe9ce62c134f629fc437d058e2341007df99625cecf9083ce5e86c174ac909264a7bd45f7f62fcfe4a2904f1b3391b1e61e975cb77c819ac8790c861b"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "id_mismatch"
+      }
+    },
+    {
+      "name": "reject-high-s-signature",
+      "description": "Malleable high-s ECDSA twin (s' = n - s, v flipped) is strictly rejected",
+      "rawBody": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",\"type\":\"payment.confirmed\",\"version\":2,\"created_at\":\"2025-12-31T10:22:31Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c\",\"digest\":\"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437\",\"ref\":\"7W301-Z651K\",\"scheme\":\"eip155/1\",\"network\":\"eip155:8453\",\"anchor\":\"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1\",\"destination\":\"eip155:8453:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3333333333333333333333333333333333333333\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"quote_expiry\":\"2026-01-01T00:00:00Z\",\"kind\":\"single\",\"livemode\":true,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"none\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"100000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}],\"settlements\":[],\"exceptions\":[],\"metadata\":{\"cart\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks/4411\",\"order\":null,\"created_at\":\"2025-12-31T10:00:00Z\",\"sequence\":3},\"transfer\":{\"network\":\"eip155:8453\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"amount\":\"100000000\",\"from\":\"eip155:8453:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"confirmations\":12,\"confirmations_required\":12,\"block_number\":\"40211455\",\"block_time\":\"2025-12-31T10:22:07Z\",\"match\":\"expected\"}}}",
+      "headers": {
+        "webhook-id": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+        "webhook-timestamp": "1767176551",
+        "webhook-signature": "eip712v1,0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266,0xff084378cc2d07e8546aadadd3a55604809054352a64e35f778be0ecbfe59b068cb01d4ed67cc179407a0d5cfcb03b9ba8ec12c2b7343309ff9117eb35ea7d631b"
+      },
+      "signers": [
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      ],
+      "nowSeconds": 1767176551,
+      "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
+      "pinnedDestinations": {
+        "eip155": [
+          "1111111111111111111111111111111111111111"
+        ]
+      },
+      "expect": {
+        "valid": false,
+        "code": "bad_signature"
+      }
+    }
+  ]
+}
