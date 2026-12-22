@@ -17,6 +17,7 @@ import {
   suiSigningDriver,
   type Eip155EvacuateTxRequest,
   type SignedEip155Tx,
+  type SignedSuiTx,
   type SolanaSweepSignRequest,
   type SuiSweepSignRequest,
   type UnsignedEip155SweepTxRequest,
@@ -207,8 +208,8 @@ export class SigningService {
     return this.signSweep<Ed25519SignatureResult>(solanaSigningDriver.family, request);
   }
 
-  async signSuiSweep(request: SuiSweepSignRequest): Promise<Secp256k1SignatureResult> {
-    return this.signSweep<Secp256k1SignatureResult>(suiSigningDriver.family, request);
+  async signSuiSweep(request: SuiSweepSignRequest): Promise<SignedSuiTx> {
+    return this.signSweep<SignedSuiTx>(suiSigningDriver.family, request);
   }
 
   async signEvacuate(request: Eip155EvacuateTxRequest): Promise<SignedEip155Tx> {

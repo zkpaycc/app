@@ -1,4 +1,7 @@
+import { messageWithIntent, toSerializedSignature } from '@mysten/sui/cryptography';
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
+import { blake2b } from '@noble/hashes/blake2.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { normalizeSuiAddress } from '@zkpay/family-sui';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Secp256k1SignatureResult } from '../kms.js';
@@ -14,17 +17,34 @@ export interface SuiMoveCallSummary {
 export interface SuiSweepSignRequest {
   readonly network: string;
   readonly calls: readonly SuiMoveCallSummary[];
-  readonly intentDigest32: Uint8Array;
+  readonly txBytes?: Uint8Array;
+  readonly intentDigest32?: Uint8Array;
   readonly estimatedGasMist: bigint;
+}
+
+export interface SignedSuiTx extends Secp256k1SignatureResult {
+  readonly serializedSignature: string;
+  readonly suiAddress: string;
 }
 
 const ALLOWED_SUI_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
 
-/**
- * Validates every Move call in a Sui PTB targets the pinned `sui/1` published Move package's
- * sweep functions (`SWP-03`). Uses `deployment.packageId` (distinct from `deployment.anchor`,
- * which per `SPEC.md` `F-sui-2` is the shared Registry object ID).
- */
+export function computeSuiSecp256k1Digest(txBytes: Uint8Array): Uint8Array {
+  const intentMessage = messageWithIntent('TransactionData', txBytes);
+  return sha256(blake2b(intentMessage, { dkLen: 32 }));
+}
+
+export function formatSuiSecp256k1SerializedSignature(sig: Secp256k1SignatureResult): string {
+  const compact = new Uint8Array(64);
+  compact.set(sig.r, 0);
+  compact.set(sig.s, 32);
+  return toSerializedSignature({
+    signatureScheme: 'Secp256k1',
+    signature: compact,
+    publicKey: new Secp256k1PublicKey(sig.compressedPublicKey),
+  });
+}
+
 export function validateSuiSweepCalls(
   network: string,
   calls: readonly SuiMoveCallSummary[],
@@ -81,10 +101,7 @@ export function validateSuiSweepCalls(
   }
 }
 
-export const suiSigningDriver: SigningFamilyDriver<
-  SuiSweepSignRequest,
-  Secp256k1SignatureResult
-> = {
+export const suiSigningDriver: SigningFamilyDriver<SuiSweepSignRequest, SignedSuiTx> = {
   family: 'sui',
   keyEnv: {
     curve: 'secp256k1',
@@ -98,9 +115,41 @@ export const suiSigningDriver: SigningFamilyDriver<
     return new Secp256k1PublicKey(compressed).toSuiAddress();
   },
 
-  async signSweep(ctx, request): Promise<Secp256k1SignatureResult> {
+  async signSweep(ctx, request): Promise<SignedSuiTx> {
     validateSuiSweepCalls(request.network, request.calls, ctx.registry);
+    let digest32: Uint8Array;
+    if (request.txBytes !== undefined) {
+      digest32 = computeSuiSecp256k1Digest(request.txBytes);
+      if (
+        request.intentDigest32 !== undefined &&
+        (request.intentDigest32.length !== 32 ||
+          !request.intentDigest32.every((b, idx) => b === digest32[idx]))
+      ) {
+        throw new SigningPolicyError(
+          'sui_digest_mismatch',
+          'Provided Sui intentDigest32 does not match txBytes intent digest',
+        );
+      }
+    } else if (request.intentDigest32 !== undefined) {
+      if (request.intentDigest32.length !== 32) {
+        throw new SigningPolicyError(
+          'invalid_sui_digest',
+          'Sui intentDigest32 must be exactly 32 bytes',
+        );
+      }
+      digest32 = request.intentDigest32;
+    } else {
+      throw new SigningPolicyError(
+        'missing_sui_payload',
+        'Sui sweep signing requires txBytes or intentDigest32',
+      );
+    }
     ctx.reserveGasCap(request.network, request.estimatedGasMist);
-    return ctx.backend.signSecp256k1Digest(ctx.keyId, request.intentDigest32);
+    const sig = await ctx.backend.signSecp256k1Digest(ctx.keyId, digest32);
+    return {
+      ...sig,
+      serializedSignature: formatSuiSecp256k1SerializedSignature(sig),
+      suiAddress: new Secp256k1PublicKey(sig.compressedPublicKey).toSuiAddress(),
+    };
   },
 };

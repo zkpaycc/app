@@ -70,13 +70,24 @@ export const BUILTIN_SWEEPER_FAMILIES: PerFamily<
         pool: input.pool,
         registry: input.registry,
         signingService: input.signingService,
+        margin: input.margin,
+        ...(input.priceReader !== undefined ? { priceReader: input.priceReader } : {}),
       });
     },
   },
   sui: {
     family: 'sui',
     createExecutor(input) {
-      return new SuiSweepExecutor({ network: input.network });
+      return new SuiSweepExecutor({
+        network: input.network,
+        dataSource: input.dataSource,
+        redis: input.redis,
+        pool: input.pool,
+        registry: input.registry,
+        signingService: input.signingService,
+        margin: input.margin,
+        ...(input.priceReader !== undefined ? { priceReader: input.priceReader } : {}),
+      });
     },
   },
 });

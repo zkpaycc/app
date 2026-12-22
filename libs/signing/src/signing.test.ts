@@ -1,3 +1,4 @@
+import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { encodeId } from '@zkpay/core';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
@@ -508,5 +509,50 @@ describe('@app/signing (SWP-03, WH-03)', () => {
         maxFeePerGasCapWei: 50_000_000_000n,
       }),
     ).rejects.toMatchObject({ code: 'daily_gas_cap_exceeded' });
+  });
+
+  it('SWP-09: signs Sui transaction bytes using sha256(blake2b(intent || txBytes)) verified by Secp256k1PublicKey.verifyTransaction', async () => {
+    const backend = new LocalDevKeyBackend({
+      nodeEnv: 'test',
+      secp256k1Keys: { sui: ANVIL_0_PRIV },
+    });
+    const service = new SigningService({
+      backend,
+      registry: makeTestRegistry(),
+      suiKeyId: 'sui',
+    });
+
+    const txBytes = Uint8Array.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04]);
+    const signed = await service.signSuiSweep({
+      network: 'sui:mainnet',
+      calls: [{ packageId: TEST_SUI_PACKAGE, module: 'deposit', functionName: 'sweep_coins' }],
+      txBytes,
+      estimatedGasMist: 5_000_000n,
+    });
+
+    const pub = new Secp256k1PublicKey(signed.compressedPublicKey);
+    expect(signed.suiAddress).toBe(pub.toSuiAddress());
+    expect(await pub.verifyTransaction(txBytes, signed.serializedSignature)).toBe(true);
+    expect(
+      await pub.verifyTransaction(Uint8Array.from([0x00, 0x01]), signed.serializedSignature),
+    ).toBe(false);
+
+    await expect(
+      service.signSuiSweep({
+        network: 'sui:mainnet',
+        calls: [{ packageId: TEST_SUI_PACKAGE, module: 'deposit', functionName: 'sweep_coins' }],
+        txBytes,
+        intentDigest32: new Uint8Array(32).fill(1),
+        estimatedGasMist: 5_000_000n,
+      }),
+    ).rejects.toMatchObject({ code: 'sui_digest_mismatch' });
+
+    await expect(
+      service.signSuiSweep({
+        network: 'sui:mainnet',
+        calls: [{ packageId: TEST_SUI_PACKAGE, module: 'deposit', functionName: 'sweep_coins' }],
+        estimatedGasMist: 5_000_000n,
+      }),
+    ).rejects.toMatchObject({ code: 'missing_sui_payload' });
   });
 });
