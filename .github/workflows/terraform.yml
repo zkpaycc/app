@@ -10,23 +10,13 @@ on:
     paths:
       - 'terraform/**'
       - '.github/workflows/terraform.yml'
-  workflow_dispatch:
-    inputs:
-      action:
-        description: 'Terraform operation on live stack (main branch only)'
-        type: choice
-        required: true
-        default: plan
-        options:
-          - plan
-          - apply
 
 permissions:
   contents: read
 
 concurrency:
-  group: terraform-${{ github.event.inputs.action || github.ref }}
-  cancel-in-progress: false
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   TERRAFORM_VERSION: '1.14.9'
@@ -58,7 +48,7 @@ jobs:
             terraform -chdir="${stack}" validate
           done
 
-      - name: Enforce architecture guardrails (D-177, D-178, D-182, OPS-11)
+      - name: Enforce architecture guardrails (D-177, D-178, D-182, D-185, OPS-11)
         working-directory: terraform
         run: |
           if grep -rn 'google_' modules/cloudflare-edge/; then
@@ -71,6 +61,11 @@ jobs:
             exit 1
           fi
 
+          if grep -rnE 'roles/run\.|roles/iam\.serviceAccountUser|zkpay-tf-apply|zkpay-tf-plan' bootstrap/ live/identities.tf; then
+            echo "ERROR: CI identities must never hold Cloud Run deploy, runtime SA impersonation, or Terraform apply/plan roles (D-185)"
+            exit 1
+          fi
+
           python3 - <<'PY'
           import pathlib, re, sys
           text = pathlib.Path("modules/gcp/observability/main.tf").read_text()
@@ -80,100 +75,5 @@ jobs:
           if missing:
               print(f"ERROR: Page-severity alerts missing Runbook URL (OPS-11): {missing}")
               sys.exit(1)
-          print(f"OK: verified {len(blocks)} alert policies, cloud-agnostic Cloudflare module, and version-tagged images")
+          print(f"OK: verified {len(blocks)} alert policies, cloud-agnostic Cloudflare module, zero-deploy CI IAM, and version-tagged images")
           PY
-
-  plan:
-    name: Terraform Plan (live)
-    needs: validate
-    if: github.event_name == 'pull_request' && vars.TF_STATE_BUCKET != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      pull-requests: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Authenticate to Google Cloud via WIF (read-only plan SA)
-        uses: google-github-actions/auth@v3.1.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_PLAN_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_TF_PLAN_SA }}
-
-      - name: Setup Terraform ${{ env.TERRAFORM_VERSION }}
-        uses: hashicorp/setup-terraform@v4.0.1
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
-
-      - name: Init & Plan (live)
-        id: plan
-        working-directory: terraform/live
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "CLOUDFLARE_API_TOKEN secret not configured; skipping remote plan." | tee plan.txt
-            exit 0
-          fi
-          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
-          terraform plan -input=false -no-color -out=tfplan | tee plan.txt
-
-      - name: Post Plan Summary on PR
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          BODY="### Terraform Plan (\`live\`)
-          <details><summary>Show Plan</summary>
-
-          \`\`\`terraform
-          $(tail -n 120 terraform/live/plan.txt)
-          \`\`\`
-          </details>"
-          gh pr comment "${{ github.event.pull_request.number }}" --body "$BODY"
-
-  apply:
-    name: Terraform ${{ github.event.inputs.action }} (live)
-    needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Enforce main-branch manual dispatch gate (SEC-07, D-151)
-        run: |
-          if [ "${{ github.ref }}" != "refs/heads/main" ] || [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-            echo "ERROR: Terraform apply is restricted to manual workflow_dispatch on refs/heads/main."
-            exit 1
-          fi
-
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Authenticate to Google Cloud via Deploy WIF Pool
-        uses: google-github-actions/auth@v3.1.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_DEPLOY_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_TF_APPLY_SA }}
-
-      - name: Setup Terraform ${{ env.TERRAFORM_VERSION }}
-        uses: hashicorp/setup-terraform@v4.0.1
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
-
-      - name: Init & Execute Terraform (${{ github.event.inputs.action }})
-        working-directory: terraform/live
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
-          if [ "${{ github.event.inputs.action }}" = "apply" ]; then
-            terraform apply -input=false -auto-approve
-          else
-            terraform plan -input=false -no-color
-          fi

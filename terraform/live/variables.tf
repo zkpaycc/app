@@ -9,11 +9,6 @@ variable "region" {
   default     = "us-central1"
 }
 
-variable "cd_deploy_service_account_email" {
-  description = "CD deploy service account email created by terraform/bootstrap."
-  type        = string
-}
-
 variable "cloudflare_account_id" {
   description = "Cloudflare account ID."
   type        = string

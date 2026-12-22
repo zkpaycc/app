@@ -27,7 +27,11 @@
     "start:api": "node dist/main.js api",
     "start:monitor": "node dist/main.js monitor",
     "start:sweeper": "node dist/main.js sweeper",
-    "start:relay": "node dist/main.js relay"
+    "start:relay": "node dist/main.js relay",
+    "deploy:live": "bash scripts/deploy-live.sh",
+    "rollback:live": "bash scripts/deploy-live.sh --rollback",
+    "tf:plan": "bash scripts/terraform-live.sh plan",
+    "tf:apply": "bash scripts/terraform-live.sh apply"
   },
   "dependencies": {
     "@app/api": "workspace:*",

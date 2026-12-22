@@ -43,14 +43,6 @@ resource "google_service_account" "runtime" {
   depends_on   = [google_project_service.apis]
 }
 
-resource "google_service_account_iam_member" "cd_act_as_runtime" {
-  for_each = toset(["api", "monitor", "sweeper", "relay", "migrate"])
-
-  service_account_id = google_service_account.runtime[each.key].name
-  role               = "roles/iam.serviceAccountUser"
-  member             = "serviceAccount:${var.cd_deploy_service_account_email}"
-}
-
 resource "google_project_iam_member" "runtime_metric_writer" {
   for_each = toset(["api", "monitor", "sweeper", "relay"])
 

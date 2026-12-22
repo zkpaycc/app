@@ -1,36 +1,19 @@
 name: cd
 
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      image_tag:
-        description: Existing immutable version tag to deploy (leave blank to build from HEAD)
-        type: string
-        required: false
-        default: ''
-      rollback_to:
-        description: Previously built immutable version tag to roll back to (skips build and migrations)
-        type: string
-        required: false
-        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: cd-live
+  group: cd-build-live
   cancel-in-progress: false
 
 jobs:
   build-and-push:
     name: Build immutable version-tagged image & attest provenance
-    if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.inputs.rollback_to == '' && github.event.inputs.image_tag == '')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,14 +24,24 @@ jobs:
       image_tag: ${{ steps.meta.outputs.image_tag }}
       commit_sha: ${{ steps.meta.outputs.commit_sha }}
     steps:
+      - name: Verify passing CI on main HEAD before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          SUCCESS_COUNT="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$COMMIT_SHA&status=completed" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
+          if [ "${SUCCESS_COUNT:-0}" -lt 1 ]; then
+            echo "ERROR: CI workflow (ci.yml) has no passing run on commit $COMMIT_SHA" >&2
+            exit 1
+          fi
+          echo "OK: CI workflow passed on $COMMIT_SHA"
+
       - name: Resolve exact tested commit SHA and immutable version tag
         id: meta
         run: |
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            SHA="${{ github.event.workflow_run.head_sha }}"
-          else
-            SHA="${{ github.sha }}"
-          fi
+          SHA="${{ github.sha }}"
           SHORT_SHA="${SHA:0:12}"
           RUN_NUM="${{ github.run_number }}"
           TAG="v2.0.${RUN_NUM}-${SHORT_SHA}"
@@ -68,7 +61,7 @@ jobs:
           ref: ${{ vars.TS_SDK_REF || 'main' }}
           path: ts-sdk
 
-      - name: Authenticate to Google Cloud via Deploy WIF Pool
+      - name: Authenticate to Google Cloud via Artifact-Registry-only WIF Pool
         uses: google-github-actions/auth@v3.1.0
         with:
           workload_identity_provider: ${{ vars.GCP_DEPLOY_WIF_PROVIDER }}
@@ -98,7 +91,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Fail CD on CRITICAL container vulnerabilities (SEC-07)
+      - name: Fail build on CRITICAL container vulnerabilities (SEC-07)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -114,111 +107,20 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: false
 
-  deploy:
-    name: Deploy live (migrate -> api -> worker pools -> readiness -> smoke)
-    needs: [build-and-push]
-    if: >-
-      always() &&
-      (
-        (github.event_name == 'workflow_run' && needs.build-and-push.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped'))
-      )
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Resolve and validate immutable version tag
-        id: target
-        run: |
-          ROLLBACK_TO="${{ github.event.inputs.rollback_to }}"
-          if [ -n "$ROLLBACK_TO" ]; then
-            TAG="$ROLLBACK_TO"
-            IS_ROLLBACK="true"
-          elif [ -n "${{ github.event.inputs.image_tag }}" ]; then
-            TAG="${{ github.event.inputs.image_tag }}"
-            IS_ROLLBACK="false"
-          else
-            TAG="${{ needs.build-and-push.outputs.image_tag }}"
-            IS_ROLLBACK="false"
-          fi
-          if [ -z "$TAG" ] || [ "$TAG" = "latest" ] || printf '%s' "$TAG" | grep -qE '(@sha256:|:latest$)'; then
-            echo "ERROR: Invalid image tag '${TAG}'. Must be an explicit immutable version tag."
-            exit 1
-          fi
-          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "image_ref=${{ vars.LIVE_AR_REPO }}/zkpay-app:${TAG}" >> "$GITHUB_OUTPUT"
-          echo "is_rollback=${IS_ROLLBACK}" >> "$GITHUB_OUTPUT"
-
-      - name: Authenticate to Google Cloud via Deploy WIF Pool
-        uses: google-github-actions/auth@v3.1.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_DEPLOY_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_CD_DEPLOY_SA }}
-
-      - name: Setup Google Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3.0.1
-
-      - name: Record previous deployed images for automatic rollback
-        id: prev
+      - name: Write local Google-2FA promotion instructions
         env:
-          PROJECT: ${{ vars.GCP_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          IMAGE_REF: ${{ vars.LIVE_AR_REPO }}/zkpay-app:${{ steps.meta.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          for role in monitor sweeper relay; do
-            PREV=$(gcloud run worker-pools describe "zkpay-${role}" --project="$PROJECT" --region="$REGION" --format='value(template.containers[0].image)' || true)
-            echo "${role}=${PREV}" >> "$GITHUB_OUTPUT"
-          done
-
-      - name: Run expand-only migrations job first (skipped on rollback)
-        if: steps.target.outputs.is_rollback != 'true'
-        env:
-          PROJECT: ${{ vars.GCP_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.image_ref }}
-        run: |
-          gcloud run jobs update zkpay-migrate --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          gcloud run jobs execute zkpay-migrate --project="$PROJECT" --region="$REGION" --wait
-
-      - name: Deploy api service
-        env:
-          PROJECT: ${{ vars.GCP_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.image_ref }}
-        run: |
-          gcloud run services update zkpay-api --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-
-      - name: Deploy worker pools (monitor, sweeper, relay)
-        env:
-          PROJECT: ${{ vars.GCP_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.image_ref }}
-        run: |
-          for role in monitor sweeper relay; do
-            gcloud run worker-pools update "zkpay-${role}" --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          done
-
-      - name: Verify worker Redis heartbeats via check-readiness job (rollback on failure)
-        env:
-          PROJECT: ${{ vars.GCP_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-          IMAGE: ${{ steps.target.outputs.image_ref }}
-          PREV_MONITOR: ${{ steps.prev.outputs.monitor }}
-          PREV_SWEEPER: ${{ steps.prev.outputs.sweeper }}
-          PREV_RELAY: ${{ steps.prev.outputs.relay }}
-        run: |
-          gcloud run jobs update zkpay-check-readiness --project="$PROJECT" --region="$REGION" --image="$IMAGE"
-          if ! gcloud run jobs execute zkpay-check-readiness --project="$PROJECT" --region="$REGION" --wait; then
-            echo "ERROR: Worker readiness verification failed; rolling back worker pools..."
-            [ -n "$PREV_MONITOR" ] && gcloud run worker-pools update zkpay-monitor --project="$PROJECT" --region="$REGION" --image="$PREV_MONITOR" || true
-            [ -n "$PREV_SWEEPER" ] && gcloud run worker-pools update zkpay-sweeper --project="$PROJECT" --region="$REGION" --image="$PREV_SWEEPER" || true
-            [ -n "$PREV_RELAY" ] && gcloud run worker-pools update zkpay-relay --project="$PROJECT" --region="$REGION" --image="$PREV_RELAY" || true
-            exit 1
-          fi
-
-      - name: Smoke check /readyz and /v2/registry
-        env:
-          API_HOST: ${{ vars.API_HOST || 'api.zkpay.cc' }}
-        run: |
-          curl --fail --silent --show-error --max-time 15 "https://${API_HOST}/readyz"
-          curl --fail --silent --show-error --max-time 15 -I "https://${API_HOST}/v2/registry" | grep -i '^x-zkpay-registry-sha256:'
+          {
+            echo "## Backend Image Built & Attested (Awaiting Local Google-2FA Promotion)"
+            echo ""
+            echo "- **Image**: \`${IMAGE_REF}\`"
+            echo "- **Digest**: \`${IMAGE_DIGEST}\`"
+            echo ""
+            echo "### Promote to live Cloud Run"
+            echo "\`\`\`bash"
+            echo "pnpm deploy:live ${IMAGE_TAG}"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

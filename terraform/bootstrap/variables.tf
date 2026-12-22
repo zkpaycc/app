@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "Google Cloud project ID holding Terraform state, GitHub Actions WIF pools, and the unified zkpay stack (D-182)."
+  description = "Google Cloud project ID holding Terraform state, GitHub Actions WIF pool, and the unified zkpay stack (D-182)."
   type        = string
 }
 
@@ -21,20 +21,14 @@ variable "github_repository_owner" {
   default     = "zkpaycc"
 }
 
-variable "terraform_workflow_ref" {
-  description = "Full GitHub workflow_ref permitted to apply Terraform (SEC-07, D-151)."
-  type        = string
-  default     = "zkpaycc/app/.github/workflows/terraform.yml@refs/heads/main"
-}
-
 variable "cd_workflow_ref" {
-  description = "Full GitHub workflow_ref permitted to deploy backend containers (SEC-07, D-151)."
+  description = "Full GitHub workflow_ref permitted to build and push backend container images (SEC-07, D-185)."
   type        = string
   default     = "zkpaycc/app/.github/workflows/cd.yml@refs/heads/main"
 }
 
 variable "authorized_actor_ids" {
-  description = "Numeric GitHub actor IDs permitted to trigger manual Terraform apply or CD dispatch on main (D-151)."
+  description = "Numeric GitHub actor IDs permitted to dispatch manual image builds on main (D-151, D-185)."
   type        = list(string)
 
   validation {
