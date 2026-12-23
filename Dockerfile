@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Multi-stage production build for zkpay v2 backend (api, monitor, sweeper, relay, migrate).
+# Multi-stage production build for the zkpay v2 backend: one image runs api, monitor, worker (`sweeper relay`) and migrate.
 # Build standalone from `app/`:
 #   docker build -t zkpay-app:local .
 
@@ -18,6 +18,7 @@ COPY libs/db/package.json ./libs/db/
 COPY libs/domain/package.json ./libs/domain/
 COPY libs/http/package.json ./libs/http/
 COPY libs/notify/package.json ./libs/notify/
+COPY libs/process-host/package.json ./libs/process-host/
 COPY libs/signing/package.json ./libs/signing/
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
@@ -54,7 +55,7 @@ RUN pnpm prune --prod --ignore-scripts \
  && cp -a /stage/srv/app/dist /stage-monitor/srv/app/dist \
  && cp -a /stage/srv/app/node_modules /stage-monitor/srv/app/node_modules \
  && cp -a /stage/srv/app/apps/monitor /stage-monitor/srv/app/apps/monitor \
- && for lib in chain db domain http; do \
+ && for lib in chain db domain http process-host; do \
       cp -a "/stage/srv/app/libs/${lib}" "/stage-monitor/srv/app/libs/${lib}"; \
     done \
  && rm -rf \

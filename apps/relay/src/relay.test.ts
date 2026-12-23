@@ -10,15 +10,17 @@ import {
   getCachedPayerProjection,
 } from '@app/db';
 import {
+  createLogger,
   generateEventId,
   MAX_WEBHOOK_BODY_BYTES,
 } from '@app/domain';
 import { MemoryEmailTransport } from '@app/notify';
 import { LocalDevKeyBackend, SigningService, WEBHOOK_DOMAIN, WEBHOOK_TYPES } from '@app/signing';
+import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { keccak256, recoverTypedDataAddress, type Address, type Hex } from 'viem';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   DELIVERY_WINDOW_MS,
   computeNextAttempt,
@@ -112,6 +114,40 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
     if (dataSource.isInitialized) tasks.push(dataSource.destroy());
     await Promise.allSettled(tasks);
   });
+
+  async function savePayment(digest: Buffer, merchantId: string | null): Promise<void> {
+    await dataSource.getRepository(PaymentEntity).save({
+      digest,
+      idBytes: Buffer.concat([Buffer.from('relay-test-'), digest]),
+      format: 2,
+      family: 'eip155',
+      scheme: 1,
+      networkRef: Buffer.from([0x21, 0x05]),
+      network: 'eip155:8453',
+      anchor: Buffer.alloc(20, 0x22),
+      destination: Buffer.alloc(20, 0x33),
+      destinationCaip10: 'eip155:8453:0x3333333333333333333333333333333333333333',
+      nonce: Buffer.alloc(16, 0x44),
+      terms: Buffer.alloc(0),
+      asset: 'eip155:8453/slip44:60',
+      amount: '100000000000000000',
+      quoteExpiry: null,
+      depositBytes: Buffer.alloc(20, 0x11),
+      depositAddress: '0x1111111111111111111111111111111111111111',
+      watchAddress: '0x1111111111111111111111111111111111111111',
+      ref: '23456789AB',
+      kind: 'single',
+      livemode: true,
+      merchantId,
+      registeredVia: 'api_key',
+      registrantIpHash: Buffer.alloc(32, 1),
+      toleranceBps: 0,
+      sweepThreshold: '1000000000000000',
+      metadata: {},
+      merchantReference: null,
+      redirectUrl: null,
+    });
+  }
 
   it('WH-02: backoff follows 30s * 2^(n-1) capped at 6h and exhausts past 72h window', () => {
     const start = new Date('2026-12-20T00:00:00Z');
@@ -221,37 +257,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
       const fakeDigest = Buffer.alloc(32, 0x77);
       const fakeDigestHex = fakeDigest.toString('hex');
       const fakePaymentId = 'zkpay1qrelaytest00000000000000000000000000000000000000000000000000';
-      await dataSource.getRepository(PaymentEntity).save({
-        digest: fakeDigest,
-        idBytes: Buffer.from('relay-test-id-bytes'),
-        format: 2,
-        family: 'eip155',
-        scheme: 1,
-        networkRef: Buffer.from([0x21, 0x05]),
-        network: 'eip155:8453',
-        anchor: Buffer.alloc(20, 0x22),
-        destination: Buffer.alloc(20, 0x33),
-        destinationCaip10: 'eip155:8453:0x3333333333333333333333333333333333333333',
-        nonce: Buffer.alloc(16, 0x44),
-        terms: Buffer.alloc(0),
-        asset: 'eip155:8453/slip44:60',
-        amount: '100000000000000000',
-        quoteExpiry: null,
-        depositBytes: Buffer.alloc(20, 0x11),
-        depositAddress: '0x1111111111111111111111111111111111111111',
-        watchAddress: '0x1111111111111111111111111111111111111111',
-        ref: '23456789AB',
-        kind: 'single',
-        livemode: true,
-        merchantId: merchant.id,
-        registeredVia: 'api_key',
-        registrantIpHash: Buffer.alloc(32, 1),
-        toleranceBps: 0,
-        sweepThreshold: '1000000000000000',
-        metadata: {},
-        merchantReference: null,
-        redirectUrl: null,
-      });
+      await savePayment(fakeDigest, merchant.id);
       const stateEvId = generateEventId();
       await dataSource.query(
         `
@@ -470,6 +476,143 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
       }
     } finally {
       await receiver.close();
+    }
+  });
+
+  it('has started while its first fan-out is still running', async () => {
+    const release = Promise.withResolvers<number>();
+    const transaction = vi.spyOn(dataSource, 'transaction').mockReturnValue(release.promise);
+    const engine = new RelayEngine({ dataSource, redis, signingService });
+    try {
+      await engine.start();
+      expect(transaction).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve(0);
+      await engine.shutdown();
+      transaction.mockRestore();
+    }
+  });
+
+  it('logs a failed projection cache write and still fans the event out', async () => {
+    const lines: string[] = [];
+    const digest = Buffer.alloc(32, 0x5a);
+    const pushed: string[] = [];
+    const eventId = generateEventId();
+    await savePayment(digest, null);
+    await dataSource.query(
+      `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+       VALUES ($1, 'payment.state_changed', $2, NULL, $3::jsonb, $1)`,
+      [eventId, digest, JSON.stringify({ state_version: 1, payment: { id: 'pay_cache_down' } })],
+    );
+    const engine = new RelayEngine({
+      dataSource,
+      redis,
+      signingService,
+      realtimePushUrl: 'https://realtime.zkpay.test',
+      realtimeFetchFn: (url) => {
+        pushed.push(url instanceof Request ? url.url : url.toString());
+        return Promise.resolve(new Response(null, { status: 202 }));
+      },
+      logger: createLogger('relay', { sink: (line) => lines.push(line) }),
+    });
+    const set = vi.spyOn(redis, 'set').mockRejectedValue(new Error('redis down'));
+    try {
+      expect((await engine.fanOutEvents()).eventsCount).toBe(1);
+    } finally {
+      set.mockRestore();
+    }
+
+    expect(lines.join('\n')).toContain('redis down');
+    expect(pushed).toEqual(['https://realtime.zkpay.test/internal/publish/pay_cache_down']);
+  });
+
+  it('logs a background fan-out that fails instead of crashing the process, and fans out again', async () => {
+    const lines: string[] = [];
+    const engine = new RelayEngine({
+      dataSource,
+      redis,
+      signingService,
+      pollIntervalMs: 20,
+      logger: createLogger('relay', { sink: (line) => lines.push(line) }),
+    });
+    await engine.start();
+    const transaction = vi
+      .spyOn(dataSource, 'transaction')
+      .mockRejectedValueOnce(new Error('postgres restarting'));
+    try {
+      await vi.waitFor(() => {
+        expect(transaction.mock.calls.length).toBeGreaterThan(1);
+      });
+      expect(lines.join('\n')).toContain('postgres restarting');
+    } finally {
+      transaction.mockRestore();
+      await engine.shutdown();
+    }
+  });
+
+  it('finishes enqueuing a fan-out pass that is still running when it is told to stop', async () => {
+    const queueName = `zkpay-wh-stop-${String(Date.now())}`;
+    const merchant = await dataSource
+      .getRepository(MerchantEntity)
+      .save({ displayName: 'Stopping Co', status: 'active' });
+    const endpoint = await dataSource.getRepository(WebhookEndpointEntity).save({
+      merchantId: merchant.id,
+      paymentDigest: null,
+      url: 'https://hooks.example.com/stop',
+      envelopeVersion: 2,
+      status: 'active',
+      types: null,
+    });
+    const engine = new RelayEngine({
+      dataSource,
+      redis,
+      redisUrl: REDIS_URL,
+      queueName,
+      signingService,
+      pollIntervalMs: 20,
+      startBullMqWorker: false,
+    });
+    const committed = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    const runTransaction = dataSource.transaction.bind(dataSource) as (
+      work: unknown,
+    ) => Promise<unknown>;
+    const transaction = vi.spyOn(dataSource, 'transaction').mockImplementation((async (
+      work: unknown,
+    ) => {
+      const eventsCount = await runTransaction(work);
+      if (eventsCount !== 0) {
+        committed.resolve(undefined);
+        await resume.promise;
+      }
+      return eventsCount;
+    }));
+    const inspector = new Queue(queueName, { connection: redis });
+    await engine.start();
+    try {
+      const eventId = generateEventId();
+      await dataSource.query(
+        `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+         VALUES ($1, 'destination.changed', NULL, $2, '{}'::jsonb, $1)`,
+        [eventId, merchant.id],
+      );
+      await committed.promise;
+      const stopped = engine.shutdown();
+      setTimeout(() => {
+        resume.resolve(undefined);
+      }, 100);
+      await stopped;
+
+      const jobs = (await inspector.getJobs(['waiting'])) as Array<{
+        data: { eventId: string; endpointId: string };
+      }>;
+      expect(jobs.map((job) => job.data)).toEqual([
+        expect.objectContaining({ eventId, endpointId: endpoint.id }),
+      ]);
+    } finally {
+      transaction.mockRestore();
+      await inspector.obliterate({ force: true });
+      await inspector.close();
     }
   });
 

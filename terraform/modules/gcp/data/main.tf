@@ -2,16 +2,16 @@ locals {
   name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 
   core_secret_access_matrix = {
-    "database-url-app"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper, var.service_account_emails.relay]
+    "database-url-app"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
     "database-url-migrate" = [var.service_account_emails.migrate]
-    "redis-url"            = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper, var.service_account_emails.relay]
+    "redis-url"            = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
     "jwt-secret"           = [var.service_account_emails.api]
     "ip-hash-pepper"       = [var.service_account_emails.api]
   }
 
   optional_secret_catalog = {
-    "rpc-config-json"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.sweeper]
-    "notify-mail-api-key" = [var.service_account_emails.api, var.service_account_emails.relay]
+    "rpc-config-json"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
+    "notify-mail-api-key" = [var.service_account_emails.api, var.service_account_emails.worker]
     "scam-intel-api-key"  = [var.service_account_emails.api]
   }
 
@@ -31,7 +31,7 @@ locals {
 }
 
 # ---------------------------------------------------------------------------
-# Cloud SQL for PostgreSQL 18 (HA, private IP only, CMEK, PITR, OPS-03)
+# Cloud SQL for PostgreSQL 18 (private IP only, CMEK, PITR, OPS-03)
 # ---------------------------------------------------------------------------
 
 resource "terraform_data" "psa_ready" {

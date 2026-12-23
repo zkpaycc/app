@@ -1,4 +1,4 @@
-import type { PayerPaymentProjection } from '@app/domain';
+import type { PayerPaymentProjection, WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 
 // -----------------------------------------------------------------------------
@@ -102,7 +102,7 @@ export async function releaseRedisLease(
 // -----------------------------------------------------------------------------
 
 export interface ProcessHeartbeatRecord {
-  readonly role: 'monitor' | 'sweeper' | 'relay';
+  readonly role: WorkerRole;
   readonly instanceId: string;
   readonly imageDigest: string;
   readonly ready: boolean;
@@ -112,7 +112,7 @@ export interface ProcessHeartbeatRecord {
 export async function writeRedisProcessHeartbeat(
   redis: Redis,
   input: {
-    readonly role: 'monitor' | 'sweeper' | 'relay';
+    readonly role: WorkerRole;
     readonly instanceId: string;
     readonly imageDigest: string;
     readonly ready: boolean;
@@ -133,7 +133,7 @@ export async function writeRedisProcessHeartbeat(
 
 export async function readRedisProcessHeartbeats(
   redis: Redis,
-  role?: 'monitor' | 'sweeper' | 'relay',
+  role?: WorkerRole,
 ): Promise<ProcessHeartbeatRecord[]> {
   const pattern = role !== undefined ? `zkpay:heartbeat:${role}:*` : 'zkpay:heartbeat:*';
   const keys = await redis.keys(pattern);
@@ -151,10 +151,8 @@ export async function readRedisProcessHeartbeats(
   return out;
 }
 
-export type WorkerHeartbeatRole = 'monitor' | 'sweeper' | 'relay';
-
 export interface WaitForWorkerHeartbeatsOptions {
-  readonly roles: readonly WorkerHeartbeatRole[];
+  readonly roles: readonly WorkerRole[];
   readonly expectedImageTag: string;
   readonly timeoutMs?: number;
   readonly pollIntervalMs?: number;
@@ -164,8 +162,8 @@ export interface WaitForWorkerHeartbeatsOptions {
 
 export interface WorkerHeartbeatCheckResult {
   readonly ok: boolean;
-  readonly readyRoles: readonly WorkerHeartbeatRole[];
-  readonly missingRoles: readonly WorkerHeartbeatRole[];
+  readonly readyRoles: readonly WorkerRole[];
+  readonly missingRoles: readonly WorkerRole[];
   readonly observed: readonly ProcessHeartbeatRecord[];
 }
 
@@ -182,7 +180,7 @@ export async function waitForWorkerHeartbeats(
   for (;;) {
     const observed = await readRedisProcessHeartbeats(redis);
     const nowMs = nowFn();
-    const freshReady = new Set<WorkerHeartbeatRole>();
+    const freshReady = new Set<WorkerRole>();
     for (const hb of observed) {
       const ts = Date.parse(hb.at);
       if (
@@ -222,9 +220,7 @@ export async function touchCheckoutActivity(
   digestHex: string,
   ttlSeconds = CHECKOUT_ACTIVITY_TTL_SECONDS,
 ): Promise<void> {
-  await redis
-    .set(`zkpay:checkout:active:${digestHex}`, String(Date.now()), 'EX', ttlSeconds)
-    .catch(() => {});
+  await redis.set(`zkpay:checkout:active:${digestHex}`, String(Date.now()), 'EX', ttlSeconds);
 }
 
 export async function getCheckoutActivityAt(
@@ -273,16 +269,12 @@ export async function setCachedPayerProjection(
   projection: PayerPaymentProjection,
   ttlSeconds = PROJECTION_CACHE_TTL_SECONDS,
 ): Promise<void> {
-  try {
-    await redis.set(
-      `zkpay:proj:${digestHex}`,
-      JSON.stringify({ stateVersion, projection }),
-      'EX',
-      ttlSeconds,
-    );
-  } catch {
-    // Non-fatal cache write
-  }
+  await redis.set(
+    `zkpay:proj:${digestHex}`,
+    JSON.stringify({ stateVersion, projection }),
+    'EX',
+    ttlSeconds,
+  );
 }
 
 export async function invalidateCachedPayerProjection(

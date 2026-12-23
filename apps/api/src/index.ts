@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import { RegistryProvider } from '@app/chain';
-import { createAppDataSource, createRedisClient } from '@app/db';
+import { createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
 import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import type { NestExpressApplication } from '@nestjs/platform-express';
+import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import type { Redis } from 'ioredis';
@@ -52,6 +52,7 @@ export interface RunningApiApp {
  * - `helmet()` security headers
  * - strict CORS origin allowlist from `CORS_ORIGINS`
  * - `trust proxy` from `TRUST_PROXY_HOPS`
+ * - exact path matching, because the Cloudflare rate limits match exact paths
  * - 16,384-byte raw JSON body cap (returns `413 request_too_large` in v2 error envelope)
  * - request context middleware (`req_<ULID>`, HMAC IP hash)
  * - Swagger UI is NEVER mounted in production (`API-14`).
@@ -59,15 +60,22 @@ export interface RunningApiApp {
 export async function createApiNestApp(
   runtime: ApiRuntimeService,
 ): Promise<NestExpressApplication> {
-  const app = await NestFactory.create<NestExpressApplication>(ApiModule.register(runtime), {
-    bodyParser: false,
-    logger: runtime.config.NODE_ENV === 'test' ? false : ['error', 'warn', 'log'],
-  });
+  const expressApp = express();
+  expressApp.enable('case sensitive routing');
+  expressApp.enable('strict routing');
+  expressApp.disable('x-powered-by');
+
+  const app = await NestFactory.create<NestExpressApplication>(
+    ApiModule.register(runtime),
+    new ExpressAdapter(expressApp),
+    {
+      bodyParser: false,
+      logger: runtime.config.NODE_ENV === 'test' ? false : ['error', 'warn', 'log'],
+    },
+  );
 
   app.set('trust proxy', runtime.config.TRUST_PROXY_HOPS);
 
-  const expressApp = app.getHttpAdapter().getInstance();
-  expressApp.disable('x-powered-by');
   expressApp.use(helmet());
 
   const allowedOrigins = new Set(runtime.config.corsOrigins);
@@ -204,11 +212,11 @@ export async function startApiProcess(
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
 
-  const redis = createRedisClient(config.REDIS_URL, {
+  const redis = createIdleRetiringRedisClient(config.REDIS_URL, {
     ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
-  const subscriberRedis = createRedisClient(config.REDIS_URL, {
+  const subscriberRedis = createIdleRetiringRedisClient(config.REDIS_URL, {
     ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 

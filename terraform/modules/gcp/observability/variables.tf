@@ -4,7 +4,7 @@ variable "project_id" {
 }
 
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label (live)."
   type        = string
 }
 
@@ -15,6 +15,16 @@ variable "api_hostname" {
 
 variable "pay_hostname" {
   description = "Public hosted checkout FQDN monitored by external uptime checks."
+  type        = string
+}
+
+variable "monitor_worker_pool_name" {
+  description = "Cloud Run worker pool name for `monitor`."
+  type        = string
+}
+
+variable "worker_pool_name" {
+  description = "Cloud Run worker pool name for `worker` (sweeper + relay)."
   type        = string
 }
 

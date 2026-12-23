@@ -45,7 +45,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Foundry v1.11.0 for 4-process Anvil E2E
+      - name: Install Foundry v1.11.0 for the Anvil E2E tests
         uses: foundry-rs/foundry-toolchain@v1.9.2
         with:
           version: v1.11.0

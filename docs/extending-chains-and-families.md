@@ -20,7 +20,7 @@ flowchart TB
     DB["@app/db + @app/domain\nState Machine, Projections, Transitions"]
   end
 
-  subgraph Contracts["5 Security-Aligned Family Plugin Registries (PerFamily<T>)"]
+  subgraph Contracts["5 Security-Aligned Family Plugin Registries (PerFamily&lt;T&gt;)"]
     DOM["1. @app/domain\nBackendFamilySpec\n(pure rules, zero I/O)"]
     CHN["2. @app/chain\nChainFamilyDriver\n(read-only RPC/gRPC + auth)"]
     MNF["3. @app/monitor\nMonitorFamilyFactory\n(FamilyAdapter -> ScannedBlock)"]
@@ -32,7 +32,7 @@ flowchart TB
     EVM["eip155\nHTTP JSON-RPC batch"]
     SUI["sui\nHTTP/2 gRPC + GraphQL"]
     SOL["solana\nWS push + JSON-RPC backfill"]
-    NEW["<new-family>\n(e.g. tron, tvm, near...)"]
+    NEW["new family\n(e.g. tron, tvm, near...)"]
   end
 
   API --> DOM & CHN
@@ -41,7 +41,7 @@ flowchart TB
   REL --> SGN
   DB --> DOM
 
-  DOM & CHN & MNF & SGN & SWF --> EVM & SUI & SOL & NEW
+  Contracts -- "one entry per family" --> Families
 ```
 
 > **Security boundary (`D-167`)**: `apps/api` and `apps/monitor` can **never** import `@app/signing`
@@ -139,7 +139,7 @@ or a new **Solana cluster** requires **zero code changes in `zkpay/app`**:
    }
    ```
 3. **Enable & restart**:
-   Append the CAIP-2 ID to `ENABLED_NETWORKS` and restart `api`, `monitor`, and `sweeper`.
+   Append the CAIP-2 ID to `ENABLED_NETWORKS` and restart `api`, `monitor`, and `worker`.
 
 Everything else — API registration, destination checks, CAIP-122 auth allowlists, monitor watch sets &
 block/checkpoint workers, sweeper leases & executors, and webhook relay — works automatically.

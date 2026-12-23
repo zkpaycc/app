@@ -29,6 +29,26 @@ const FAMILY_ADAPTER_IGNORES = [
   '**/*.spec.ts',
 ];
 
+const RETIRED_PACKAGES = [
+  { name: 'ethers', message: 'ethers is forbidden everywhere (D-93); use viem.' },
+  { name: 'siwe', message: 'siwe is retired v1 code (D-168); use viem/siwe.' },
+  { name: 'sqlite3', message: 'sqlite3 is retired v1 code (D-105); test on Postgres 18.' },
+  {
+    name: '@mysten/sui/jsonRpc',
+    message: 'Sui JSON-RPC is deprecated/removed; use @mysten/sui/grpc (D-91).',
+  },
+];
+
+function forbidImport(files, name, message) {
+  return {
+    files,
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [...RETIRED_PACKAGES, { name, message }] }],
+    },
+  };
+}
+
 const familiesPlugin = {
   rules: {
     'no-family-sdk-import': {
@@ -183,15 +203,7 @@ export default defineConfig(
       'no-restricted-imports': [
         'error',
         {
-          paths: [
-            { name: 'ethers', message: 'ethers is forbidden everywhere (D-93); use viem.' },
-            { name: 'siwe', message: 'siwe is retired v1 code (D-168); use viem/siwe.' },
-            { name: 'sqlite3', message: 'sqlite3 is retired v1 code (D-105); test on Postgres 18.' },
-            {
-              name: '@mysten/sui/jsonRpc',
-              message: 'Sui JSON-RPC is deprecated/removed; use @mysten/sui/grpc (D-91).',
-            },
-          ],
+          paths: RETIRED_PACKAGES,
         },
       ],
       'no-restricted-syntax': [
@@ -217,6 +229,12 @@ export default defineConfig(
       },
     },
   },
+  // Cloud Run takes the CPU away once a response is sent, so api must await everything it starts
+  {
+    files: ['apps/api/src/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: { '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }] },
+  },
   // Strict D-167 / API-01 boundary: api and monitor NEVER import @app/signing (zero Cloud KMS IAM)
   {
     files: ['apps/api/**/*.ts', 'apps/monitor/**/*.ts'],
@@ -225,13 +243,7 @@ export default defineConfig(
         'error',
         {
           paths: [
-            { name: 'ethers', message: 'ethers is forbidden everywhere (D-93); use viem.' },
-            { name: 'siwe', message: 'siwe is retired v1 code (D-168); use viem/siwe.' },
-            { name: 'sqlite3', message: 'sqlite3 is retired v1 code (D-105); test on Postgres 18.' },
-            {
-              name: '@mysten/sui/jsonRpc',
-              message: 'Sui JSON-RPC is deprecated/removed; use @mysten/sui/grpc (D-91).',
-            },
+            ...RETIRED_PACKAGES,
             {
               name: '@app/signing',
               message:
@@ -249,6 +261,16 @@ export default defineConfig(
       ],
     },
   },
+  forbidImport(
+    ['apps/sweeper/**/*.ts'],
+    '@app/relay',
+    'sweeper and relay can run in one process or two, so neither may import the other.',
+  ),
+  forbidImport(
+    ['apps/relay/**/*.ts'],
+    '@app/sweeper',
+    'sweeper and relay can run in one process or two, so neither may import the other.',
+  ),
   // Family extensibility boundaries: core business logic must stay family-agnostic
   {
     files: ['libs/**/*.ts', 'apps/**/*.ts'],

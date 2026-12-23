@@ -16,6 +16,7 @@ import {
 } from '@app/domain';
 import jwt from 'jsonwebtoken';
 import { generateSiweNonce } from 'viem/siwe';
+import { bestEffort } from '../common/best-effort.js';
 import type { ApiKeyScope, RequestAuth, Role, ZkpayRequest } from '../common/http.types.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import {
@@ -33,6 +34,7 @@ const API_KEY_RE = /^zk_(live|test)_([0-9A-Za-z]{8})_([0-9A-Za-z]{32})$/;
 const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const NONCE_TTL_SECONDS = 300;
 const ACTION_NONCE_TTL_SECONDS = 300;
+const LAST_USED_REFRESH_MS = 60_000;
 const DEFAULT_AUTH_FAMILY = BACKEND_FAMILIES[0];
 
 interface SessionJwtPayload {
@@ -461,16 +463,7 @@ export class AuthService {
       throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Merchant account is not active.');
     }
 
-    // Throttled async `last_used_at` update (at most once per minute per key across all api instances)
-    void this.runtime.dataSource
-      .query(
-        `UPDATE api_keys SET last_used_at = now()
-         WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`,
-        [keyRow.id],
-      )
-      .catch(() => {
-        // Non-fatal
-      });
+    await this.recordKeyUse(keyRow);
 
     return {
       kind: 'api_key',
@@ -480,6 +473,18 @@ export class AuthService {
       scopes: keyRow.scopes as ApiKeyScope[],
       testMode: keyRow.testMode,
     };
+  }
+
+  private async recordKeyUse(key: ApiKeyEntity): Promise<void> {
+    const usedAt = key.lastUsedAt?.getTime() ?? 0;
+    if (Date.now() - usedAt < LAST_USED_REFRESH_MS) return;
+    await bestEffort('record_api_key_use', () =>
+      this.runtime.dataSource.query(
+        `UPDATE api_keys SET last_used_at = now()
+         WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`,
+        [key.id],
+      ),
+    );
   }
 
   private async verifySessionJwt(

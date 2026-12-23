@@ -1,3 +1,6 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { startApiProcess } from '@app/api';
 import { RegistryProvider } from '@app/chain';
 import {
@@ -7,19 +10,20 @@ import {
   readRedisProcessHeartbeats,
   waitForWorkerHeartbeats,
 } from '@app/db';
-import { parseRelayConfig } from '@app/domain';
-import { startMonitorProcess } from '@app/monitor';
-import { createRelaySigningService, startRelayProcess } from '@app/relay';
+import { parseRelayConfig, parseWorkerConfig } from '@app/domain';
+import { MonitorModule } from '@app/monitor';
+import { startWorkerProcess } from '@app/process-host';
+import { createRelaySigningService, RelayModule } from '@app/relay';
 import { SigningService } from '@app/signing';
-import { startSweeperProcess } from '@app/sweeper';
+import { SweeperModule } from '@app/sweeper';
 import { SNAPSHOT_SHA256 } from '@zkpay/registry';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
 const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
-describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
+describe('process probes & Redis heartbeats (API-01)', () => {
   beforeAll(async () => {
     const ds = createAppDataSource(DATABASE_URL);
     await ds.initialize();
@@ -30,11 +34,7 @@ describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
     }
   });
 
-  afterAll(async () => {
-    // Cleanup handled per test
-  });
-
-  it('starts api, monitor, sweeper, relay with /livez, /readyz, /v2/registry, and Redis worker heartbeats', async () => {
+  it('starts api, monitor and worker with /livez, /readyz, /v2/registry, and Redis worker heartbeats', async () => {
     const imageDigest = 'sha256:test-digest-api01';
     const baseEnv = {
       NODE_ENV: 'test',
@@ -50,15 +50,17 @@ describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
       JWT_SECRET: 'x'.repeat(48),
       IP_HASH_PEPPER: 'f'.repeat(64),
     });
-    const monitor = await startMonitorProcess(
-      { ...baseEnv, PROBE_PORT: '0' },
-      { adapterOverrides: {} },
-    );
-    const sweeper = await startSweeperProcess({ ...baseEnv, PROBE_PORT: '0' });
-    const relay = await startRelayProcess({ ...baseEnv, PROBE_PORT: '0' });
+    const workerEnv = { ...baseEnv, PROBE_PORT: '0' };
+    const monitor = await startWorkerProcess(parseWorkerConfig(workerEnv), [
+      new MonitorModule(workerEnv, { adapterOverrides: {} }),
+    ]);
+    const worker = await startWorkerProcess(parseWorkerConfig(workerEnv), [
+      new SweeperModule(workerEnv),
+      new RelayModule(workerEnv),
+    ]);
 
     try {
-      for (const port of [api.port, monitor.probes.port, sweeper.probes.port, relay.probes.port]) {
+      for (const port of [api.port, monitor.probes.port, worker.probes.port]) {
         const live = await fetch(`http://127.0.0.1:${String(port)}/livez`);
         expect(live.status).toBe(200);
         const ready = await fetch(`http://127.0.0.1:${String(port)}/readyz`);
@@ -100,8 +102,7 @@ describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
       await Promise.all([
         api.shutdown(),
         monitor.shutdown(),
-        sweeper.shutdown(),
-        relay.shutdown(),
+        worker.shutdown(),
       ]);
     }
   });
@@ -135,7 +136,7 @@ describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
       DATABASE_URL,
       REDIS_URL,
       SIGNER_BACKEND: 'local-dev',
-      LOCAL_EVM_PRIVATE_KEYS: `${key1},${key2}`,
+      LOCAL_WEBHOOK_PRIVATE_KEYS: `${key1},${key2}`,
     });
     const reg = new RegistryProvider({ nodeEnv: 'test' });
     const svc = createRelaySigningService(relayCfg, reg);
@@ -151,5 +152,66 @@ describe('4-process runtime probes & Redis heartbeats (API-01)', () => {
     expect(sigs?.[1]?.signer).toBe('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
     const header = SigningService.formatWebhookSignatureHeader(sigs ?? []);
     expect(header.split(' ')).toHaveLength(2);
+  });
+});
+
+describe('node dist/main.js', () => {
+  const entryPoint = fileURLToPath(new URL('../dist/main.js', import.meta.url));
+  const probePort = 19_102;
+  const children: ChildProcess[] = [];
+
+  afterEach(() => {
+    for (const child of children.splice(0)) child.kill('SIGKILL');
+  });
+
+  function run(...args: string[]): ChildProcess {
+    const child = spawn(process.execPath, [entryPoint, ...args], {
+      env: {
+        PATH: process.env['PATH'],
+        NODE_ENV: 'test',
+        DATABASE_URL,
+        REDIS_URL,
+        IMAGE_DIGEST: 'main-entry-point-test',
+        PROBE_PORT: String(probePort),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    return child;
+  }
+
+  async function exitCodeOf(running: ChildProcess): Promise<number | null> {
+    const [code] = (await once(running, 'exit')) as [number | null];
+    return code;
+  }
+
+  it('runs sweeper and relay together and exits 0 within 10 s of SIGTERM', async () => {
+    const worker = run('sweeper', 'relay');
+    await vi.waitFor(
+      async () => {
+        const ready = await fetch(`http://127.0.0.1:${String(probePort)}/readyz`);
+        expect(ready.status).toBe(200);
+      },
+      { timeout: 10_000, interval: 100 },
+    );
+    const readinessCheck = run('check-readiness', '--roles=sweeper,relay', '--timeout-ms=2000');
+    expect(await exitCodeOf(readinessCheck)).toBe(0);
+
+    const signalledAt = Date.now();
+    worker.kill('SIGTERM');
+    expect(await exitCodeOf(worker)).toBe(0);
+    expect(Date.now() - signalledAt).toBeLessThan(10_000);
+  });
+
+  it('exits non-zero and says why when the roles must not share a process', async () => {
+    const refused = run('monitor', 'relay');
+    let output = '';
+    for (const stream of [refused.stdout, refused.stderr]) {
+      stream?.on('data', (chunk: Buffer) => {
+        output += chunk.toString();
+      });
+    }
+    expect(await exitCodeOf(refused)).toBe(1);
+    expect(output).toContain('cannot share a process');
   });
 });

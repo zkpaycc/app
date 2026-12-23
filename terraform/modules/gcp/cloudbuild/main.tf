@@ -182,13 +182,7 @@ resource "google_project_iam_member" "cloudbuild_run_developer" {
 }
 
 resource "google_service_account_iam_member" "cloudbuild_act_as_runtime" {
-  for_each = toset([
-    var.runtime_service_account_emails.api,
-    var.runtime_service_account_emails.monitor,
-    var.runtime_service_account_emails.sweeper,
-    var.runtime_service_account_emails.relay,
-    var.runtime_service_account_emails.migrate,
-  ])
+  for_each = toset(values(var.runtime_service_account_emails))
 
   service_account_id = "projects/${var.project_id}/serviceAccounts/${each.value}"
   role               = "roles/iam.serviceAccountUser"
@@ -283,8 +277,7 @@ resource "google_cloudbuild_trigger" "deploy_live" {
         "API_HOST=${var.api_hostname}",
         "API_SERVICE=${var.api_service_name}",
         "MONITOR_POOL=${var.monitor_worker_pool_name}",
-        "SWEEPER_POOL=${var.sweeper_worker_pool_name}",
-        "RELAY_POOL=${var.relay_worker_pool_name}",
+        "WORKER_POOL=${var.worker_pool_name}",
         "MIGRATE_JOB=${var.migrate_job_name}",
         "CHECK_READINESS_JOB=${var.check_readiness_job_name}",
       ]

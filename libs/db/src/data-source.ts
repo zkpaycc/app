@@ -1,6 +1,8 @@
 import 'reflect-metadata';
+import pg from 'pg';
 import { DataSource, type DataSourceOptions } from 'typeorm';
 import { ALL_V2_ENTITIES } from './entities/index.js';
+import { IdleCheckedPool } from './idle-checked-pool.js';
 import { ALL_V2_MIGRATIONS, LATEST_MIGRATION_NAME } from './migrations/index.js';
 
 export interface CreateDataSourceOptions {
@@ -21,6 +23,7 @@ export function createAppDataSource(
 ): DataSource {
   const dsOptions: DataSourceOptions = {
     type: 'postgres',
+    driver: { ...pg, Pool: IdleCheckedPool },
     url: databaseUrl,
     entities: [...ALL_V2_ENTITIES],
     migrations: [...ALL_V2_MIGRATIONS],

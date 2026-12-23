@@ -188,7 +188,7 @@ export function runSec07Audit(rootDir: string): Sec07AuditResult {
     if (/zkpay\.cc/i.test(content)) {
       errors.push(`${selfhostRel}: self-host monitor config must not contain zkpay.cc hostnames (MON-11)`);
     }
-    if (/(?:JWT_SECRET|IP_HASH_PEPPER|KMS_|LOCAL_EVM_PRIVATE_KEY|SIGNER_BACKEND|@app\/signing)/.test(content)) {
+    if (/(?:JWT_SECRET|IP_HASH_PEPPER|KMS_|LOCAL_(?:EVM|WEBHOOK)_PRIVATE_KEY|SIGNER_BACKEND|@app\/signing)/.test(content)) {
       errors.push(`${selfhostRel}: self-host monitor config must not reference zkpay secrets or signing (MON-11)`);
     }
   }

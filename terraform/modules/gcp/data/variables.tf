@@ -9,7 +9,7 @@ variable "region" {
 }
 
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label (live)."
   type        = string
 }
 
@@ -34,12 +34,12 @@ variable "cloudsql_cmek_key_id" {
 }
 
 variable "postgres_tier" {
-  description = "Cloud SQL machine tier (e.g. db-custom-2-7680 in staging, db-custom-4-15360 in production)."
+  description = "Cloud SQL machine tier (e.g. db-custom-1-3840)."
   type        = string
 }
 
 variable "postgres_availability_type" {
-  description = "Cloud SQL availability type: REGIONAL (HA) in production, ZONAL or REGIONAL in staging."
+  description = "Cloud SQL availability type: REGIONAL (HA) or ZONAL."
   type        = string
   default     = "REGIONAL"
 }
@@ -69,12 +69,11 @@ variable "valkey_deletion_protection" {
 }
 
 variable "service_account_emails" {
-  description = "Map of runtime role names (api, monitor, sweeper, relay, migrate) to service account emails for per-role Secret Manager IAM."
+  description = "Map of runtime role names (api, monitor, worker, migrate) to service account emails for per-role Secret Manager IAM."
   type = object({
     api     = string
     monitor = string
-    sweeper = string
-    relay   = string
+    worker  = string
     migrate = string
   })
 }

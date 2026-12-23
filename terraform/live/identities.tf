@@ -20,12 +20,10 @@ locals {
   ])
 
   runtime_roles = {
-    api         = "zkpay API runtime SA (zero KMS permissions)"
-    monitor     = "zkpay monitor runtime SA (zero KMS permissions)"
-    sweeper     = "zkpay sweeper runtime SA (KMS sweep keys)"
-    relay       = "zkpay relay runtime SA (KMS EVM webhook key only)"
-    migrate     = "zkpay DB migration job SA"
-    smokescreen = "zkpay Smokescreen webhook proxy SA"
+    api     = "zkpay API runtime SA (zero KMS permissions)"
+    monitor = "zkpay monitor runtime SA (zero KMS permissions)"
+    worker  = "zkpay worker runtime SA (KMS operator keys)"
+    migrate = "zkpay DB migration job SA"
   }
 }
 
@@ -47,7 +45,7 @@ resource "google_service_account" "runtime" {
 }
 
 resource "google_project_iam_member" "runtime_metric_writer" {
-  for_each = toset(["api", "monitor", "sweeper", "relay"])
+  for_each = toset(["api", "monitor", "worker"])
 
   project = var.project_id
   role    = "roles/monitoring.metricWriter"
@@ -55,7 +53,7 @@ resource "google_project_iam_member" "runtime_metric_writer" {
 }
 
 resource "google_project_iam_member" "runtime_log_writer" {
-  for_each = toset(["api", "monitor", "sweeper", "relay", "migrate"])
+  for_each = toset(["api", "monitor", "worker", "migrate"])
 
   project = var.project_id
   role    = "roles/logging.logWriter"

@@ -33,7 +33,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
 # One canonical zkpay1... payment ID per line
 ```
 
-5. Start Postgres 18.6, Redis 8.12.2, run expand-only migrations, and start the monitor:
+5. Start Postgres 18.6, Valkey 9.1.5, run expand-only migrations, and start the monitor:
 
 ```bash
 docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d --build
@@ -44,7 +44,7 @@ docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d --b
 The monitor exposes local HTTP probes on `PROBE_PORT` (default `9101`):
 
 - `GET http://127.0.0.1:9101/livez` — process liveness
-- `GET http://127.0.0.1:9101/readyz` — checks PostgreSQL 18.6 and Redis 8.12.2 connectivity
+- `GET http://127.0.0.1:9101/readyz` — checks PostgreSQL 18.6 and Valkey 9.1.5 connectivity
 
 ## Adding Payment IDs to Watch
 

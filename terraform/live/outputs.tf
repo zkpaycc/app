@@ -63,11 +63,6 @@ output "check_readiness_job_name" {
   value       = module.gcp_compute.check_readiness_job_name
 }
 
-output "smokescreen_proxy_url" {
-  description = "Internal Smokescreen webhook egress proxy URL."
-  value       = module.gcp_compute.smokescreen_proxy_url
-}
-
 output "cloudbuild_service_account_email" {
   description = "Dedicated least-privilege Cloud Build deploy service account email (when enabled)."
   value       = length(module.gcp_cloudbuild) > 0 ? module.gcp_cloudbuild[0].service_account_email : null

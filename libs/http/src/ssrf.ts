@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { Agent, ProxyAgent, request as undiciRequest } from 'undici';
+import { Agent, request as undiciRequest } from 'undici';
 
 export const MAX_URL_LENGTH = 2048;
 export const MAX_RESPONSE_BODY_BYTES = 65536;
@@ -156,17 +156,14 @@ export function isPublicUnicast(address: string): boolean {
   }
 
   // Exclude special-purpose allocations inside 2000::/3:
-  // - 2001::/32 (Teredo)
-  if (g0 === 0x2001 && g1 === 0x0000) return false;
-  // - 2001:2::/48 (Benchmarking)
-  if (g0 === 0x2001 && g1 === 0x0002 && g2 === 0x0000) return false;
-  // - 2001:10::/28 (ORCHID) and 2001:20::/28 (ORCHIDv2)
-  if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0010) return false;
-  if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0020) return false;
+  // - 2001::/23 (IETF Protocol Assignments: Teredo, benchmarking, ORCHID, anycast services)
+  if (g0 === 0x2001 && g1 < 0x0200) return false;
   // - 2001:db8::/32 (Documentation)
   if (g0 === 0x2001 && g1 === 0x0db8) return false;
   // - 2002::/16 (6to4)
   if (g0 === 0x2002) return false;
+  // - 3fff::/20 (Documentation)
+  if (g0 === 0x3fff && g1 < 0x1000) return false;
 
   return true;
 }
@@ -226,7 +223,7 @@ export function validateWebhookUrlSyntax(
     throw new SsrfHttpError('url_not_allowed', 'Webhook URL must use port 443');
   }
 
-  const bareHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const bareHost = host.replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (isIP(bareHost) !== 0) {
     throw new SsrfHttpError('url_not_allowed', 'Webhook URL hostname must not be an IP literal');
   }
@@ -278,7 +275,8 @@ export interface CheckedResolution {
 
 /**
  * Steps 1 + 2 of `WH-04` SSRF guard: validates URL syntax, resolves A/AAAA once with a 2 s
- * timeout, and requires EVERY returned IP to be public unicast.
+ * timeout, and requires EVERY returned IP to be public unicast. Pins an IPv4 address when there is
+ * one, because not every egress path has IPv6.
  */
 export async function validateAndResolveWebhookUrl(
   rawUrl: string,
@@ -314,7 +312,7 @@ export async function validateAndResolveWebhookUrl(
       );
     }
   }
-  const primary = records[0];
+  const primary = records.find((record) => record.family === 4) ?? records[0];
   if (primary === undefined) {
     throw new SsrfHttpError('dns_failed', `No A/AAAA records found for ${host}`);
   }
@@ -332,7 +330,6 @@ export interface SsrfPostRequest {
   readonly resolver?: DnsResolver;
   readonly allowHttpLocalhost?: boolean;
   readonly nodeEnv?: string;
-  readonly egressProxyUrl?: string;
 }
 
 export interface SsrfPostResponse {
@@ -376,21 +373,15 @@ export async function ssrfSafePost(req: SsrfPostRequest): Promise<SsrfPostRespon
     req.signal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
-  const dispatcher =
-    req.egressProxyUrl !== undefined && req.egressProxyUrl.length > 0
-      ? new ProxyAgent({
-          uri: req.egressProxyUrl,
-          requestTls: { servername: checked.url.hostname },
-        })
-      : new Agent({
-          connectTimeout: connectTimeoutMs,
-          connect: {
-            servername: checked.url.hostname,
-            lookup: (_hostname, _opts, cb) => {
-              cb(null, [{ address: checked.record.address, family: checked.record.family }]);
-            },
-          },
-        });
+  const dispatcher = new Agent({
+    connectTimeout: connectTimeoutMs,
+    connect: {
+      servername: checked.url.hostname,
+      lookup: (_hostname, _opts, cb) => {
+        cb(null, [{ address: checked.record.address, family: checked.record.family }]);
+      },
+    },
+  });
 
   try {
     const response = await undiciRequest(checked.url, {

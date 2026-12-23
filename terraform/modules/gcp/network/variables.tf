@@ -4,12 +4,12 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Google Cloud region for subnets and Cloud NAT."
+  description = "Google Cloud region for the VPC subnet."
   type        = string
 }
 
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label (live)."
   type        = string
 }
 
@@ -19,20 +19,8 @@ variable "cloudrun_subnet_cidr" {
   default     = "10.10.0.0/20"
 }
 
-variable "proxy_subnet_cidr" {
-  description = "CIDR block for the Smokescreen webhook egress proxy subnet (WH-04)."
-  type        = string
-  default     = "10.10.16.0/24"
-}
-
 variable "psa_prefix_length" {
-  description = "Prefix length for Private Services Access (Cloud SQL + Managed Valkey)."
+  description = "Prefix length for Private Services Access (Cloud SQL)."
   type        = number
   default     = 20
-}
-
-variable "smokescreen_port" {
-  description = "TCP port on which the internal Smokescreen webhook proxy listens."
-  type        = number
-  default     = 4750
 }

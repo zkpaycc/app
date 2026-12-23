@@ -53,7 +53,8 @@ locals {
 
   enable_aop             = var.aop_client_cert_pem != null && var.aop_client_key_pem != null
   manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
-  rate_limit_hostnames   = distinct(concat([var.api_hostname], var.additional_rate_limit_hostnames))
+  rate_limit_hostnames   = [var.api_hostname]
+  auth_nonce_clause      = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
   rate_limit_host_clause = length(local.rate_limit_hostnames) == 1 ? "http.host eq \"${local.rate_limit_hostnames[0]}\"" : "http.host in {${join(" ", [for h in local.rate_limit_hostnames : "\"${h}\""])}}"
 }
 
@@ -84,7 +85,7 @@ resource "cloudflare_dns_record" "pages" {
 }
 
 # ---------------------------------------------------------------------------
-# Zone-level TLS Security Baseline (owned by production stack)
+# Zone-level TLS Security Baseline
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_zone_setting" "tls" {
@@ -129,16 +130,16 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"
-  description = "Coarse per-IP edge throttling on unauthenticated write routes before traffic hits origin/Valkey (D-167)."
+  description = "Coarse per-IP edge throttling on unauthenticated routes that write to Valkey, before traffic hits origin/Valkey (D-167)."
   kind        = "zone"
   phase       = "http_ratelimit"
 
   rules = var.cloudflare_plan == "free" ? [
     {
       action      = "block"
-      description = "Rate-limit unauthenticated POST write routes per IP (Free plan 10 s window)"
+      description = "Rate-limit unauthenticated Valkey-writing routes per IP (Free plan 10 s window)"
       enabled     = true
-      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\" \"/v2/auth/challenge\"})"
+      expression  = "(${local.rate_limit_host_clause} and ((http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\"}) or (${local.auth_nonce_clause})))"
       ratelimit = {
         characteristics     = ["cf.colo.id", "ip.src"]
         period              = 10
@@ -173,13 +174,13 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
     },
     {
       action      = "block"
-      description = "Rate-limit POST /v2/auth/challenge per IP"
+      description = "Rate-limit GET /v2/auth/nonce per IP"
       enabled     = true
-      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/auth/challenge\")"
+      expression  = "(${local.rate_limit_host_clause} and ${local.auth_nonce_clause})"
       ratelimit = {
         characteristics     = ["cf.colo.id", "ip.src"]
         period              = 60
-        requests_per_period = var.rate_limit_auth_challenge_per_minute
+        requests_per_period = var.rate_limit_auth_nonce_per_minute
         mitigation_timeout  = 60
       }
     },

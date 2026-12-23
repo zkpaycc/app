@@ -8,7 +8,6 @@ import {
 } from '@app/chain';
 import {
   ZKPAY_QUEUES,
-  parseBullMqConnection,
   type PrefundJobData,
   type WebhookJobData,
 } from '@app/db';
@@ -21,6 +20,7 @@ import type { VerifiedAnchor } from '@zkpay/core';
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
+import { bestEffort } from '../common/best-effort.js';
 
 export interface OwnerEmailNotification {
   readonly merchantId: string;
@@ -128,26 +128,14 @@ export class ApiRuntimeService {
 
   getWebhookQueue(): Queue<WebhookJobData> {
     if (this.webhookQueue === undefined) {
-      this.webhookQueue = new Queue<WebhookJobData>(ZKPAY_QUEUES.webhooks, {
-        connection: parseBullMqConnection(this.config.REDIS_URL, {
-          ...(this.config.REDIS_TLS_CA_CERT !== undefined
-            ? { caCertPem: this.config.REDIS_TLS_CA_CERT }
-            : {}),
-        }),
-      });
+      this.webhookQueue = new Queue<WebhookJobData>(ZKPAY_QUEUES.webhooks, { connection: this.redis });
     }
     return this.webhookQueue;
   }
 
   getPrefundQueue(): Queue<PrefundJobData> {
     if (this.prefundQueue === undefined) {
-      this.prefundQueue = new Queue<PrefundJobData>(ZKPAY_QUEUES.prefunds, {
-        connection: parseBullMqConnection(this.config.REDIS_URL, {
-          ...(this.config.REDIS_TLS_CA_CERT !== undefined
-            ? { caCertPem: this.config.REDIS_TLS_CA_CERT }
-            : {}),
-        }),
-      });
+      this.prefundQueue = new Queue<PrefundJobData>(ZKPAY_QUEUES.prefunds, { connection: this.redis });
     }
     return this.prefundQueue;
   }
@@ -163,11 +151,7 @@ export class ApiRuntimeService {
   }
 
   async sendOwnerEmailBestEffort(notice: OwnerEmailNotification): Promise<void> {
-    try {
-      await this.notifyFn(notice);
-    } catch {
-      // Never roll back or fail a state change on alert email failure (`webhooks.md`)
-    }
+    await bestEffort(`owner_email_${notice.template}`, () => this.notifyFn(notice));
   }
 
   /**

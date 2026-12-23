@@ -49,13 +49,8 @@ variable "monitor_worker_pool_name" {
   type        = string
 }
 
-variable "sweeper_worker_pool_name" {
-  description = "Cloud Run v2 worker pool name for sweeper."
-  type        = string
-}
-
-variable "relay_worker_pool_name" {
-  description = "Cloud Run v2 worker pool name for relay."
+variable "worker_pool_name" {
+  description = "Cloud Run v2 worker pool name for worker (sweeper + relay)."
   type        = string
 }
 
@@ -74,8 +69,7 @@ variable "runtime_service_account_emails" {
   type = object({
     api     = string
     monitor = string
-    sweeper = string
-    relay   = string
+    worker  = string
     migrate = string
   })
 }

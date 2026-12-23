@@ -34,20 +34,32 @@ import {
 import { SsrfHttpError, validateAndResolveWebhookUrl } from '@app/http';
 import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
 import type { Response } from 'express';
+import type { Redis } from 'ioredis';
 import { AuthService } from '../auth/auth.service.js';
 import { Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
+import { bestEffort } from '../common/best-effort.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { CreateWebhookEndpointRequestDto } from '../openapi/dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 const KNOWN_EVENT_SET = new Set<string>(KNOWN_EVENT_TYPES);
 const PING_WAIT_TIMEOUT_MS = 5_000;
+const PING_POLL_LIMIT_MS = 500;
+const PING_POLL_INTERVAL_MS = 50;
 const RESEND_LIMIT_PER_HOUR = 60;
 
 interface PingOutcomeMessage {
   readonly ok: boolean;
   readonly status_code?: number;
   readonly error?: string;
+}
+
+function parsePingOutcome(payload: string): PingOutcomeMessage | null {
+  try {
+    return JSON.parse(payload) as PingOutcomeMessage;
+  } catch {
+    return null;
+  }
 }
 
 function parsePaymentIdFilter(input: string): Buffer {
@@ -134,75 +146,60 @@ export class WebhooksController {
     waitMs = PING_WAIT_TIMEOUT_MS,
   ): Promise<PingOutcomeMessage | null> {
     const channel = `webhook:ping:${eventId}`;
-    // Check if relay already stored a fast result key before we subscribed
-    try {
-      const existing = await this.runtime.redis.get(channel);
-      if (existing !== null) {
-        return JSON.parse(existing) as PingOutcomeMessage;
-      }
-    } catch {
-      return null;
-    }
+    const subscriber = this.runtime.subscriberRedis;
+    return subscriber === undefined
+      ? this.pollPingOutcome(channel, Math.min(waitMs, PING_POLL_LIMIT_MS))
+      : this.subscribeToPingOutcome(subscriber, channel, waitMs);
+  }
 
-    const sub = this.runtime.subscriberRedis;
-    if (sub === undefined) {
-      // Poll DB/Redis key briefly when no dedicated pub/sub client is wired
-      const deadline = Date.now() + Math.min(waitMs, 500);
-      while (Date.now() < deadline) {
-        try {
-          const val = await this.runtime.redis.get(channel);
-          if (val !== null) return JSON.parse(val) as PingOutcomeMessage;
-        } catch {
-          return null;
-        }
-        await new Promise<void>((r) => {
-          setTimeout(r, 50);
-        });
-      }
-      return null;
-    }
+  private async pollPingOutcome(
+    channel: string,
+    waitMs: number,
+  ): Promise<PingOutcomeMessage | null> {
+    const deadline = Date.now() + waitMs;
+    do {
+      const outcome = await this.readPingOutcome(channel);
+      if (outcome !== null) return outcome;
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, PING_POLL_INTERVAL_MS);
+      });
+    } while (Date.now() < deadline);
+    return null;
+  }
 
-    return new Promise<PingOutcomeMessage | null>((resolve) => {
-      let settled = false;
-      const done = (result: PingOutcomeMessage | null): void => {
-        if (settled) return;
-        settled = true;
+  /** Reads the stored outcome after subscribing, so one published before that is not missed. */
+  private async subscribeToPingOutcome(
+    subscriber: Redis,
+    channel: string,
+    waitMs: number,
+  ): Promise<PingOutcomeMessage | null> {
+    const listening = new AbortController();
+    const published = new Promise<PingOutcomeMessage | null>((resolve) => {
+      const onMessage = (receivedChannel: string, payload: string): void => {
+        if (receivedChannel === channel) resolve(parsePingOutcome(payload));
+      };
+      const timer = setTimeout(resolve, waitMs, null);
+      subscriber.on('message', onMessage);
+      listening.signal.addEventListener('abort', () => {
         clearTimeout(timer);
-        sub.off('message', onMessage);
-        void sub.unsubscribe(channel).catch(() => {});
-        resolve(result);
-      };
-
-      const onMessage = (ch: string, payload: string): void => {
-        if (ch !== channel) return;
-        try {
-          done(JSON.parse(payload) as PingOutcomeMessage);
-        } catch {
-          done(null);
-        }
-      };
-
-      const timer = setTimeout(() => {
-        done(null);
-      }, waitMs);
-
-      sub.on('message', onMessage);
-      sub
-        .subscribe(channel)
-        .then(async () => {
-          const lateCheck = await this.runtime.redis.get(channel).catch(() => null);
-          if (lateCheck !== null) {
-            try {
-              done(JSON.parse(lateCheck) as PingOutcomeMessage);
-            } catch {
-              // ignore
-            }
-          }
-        })
-        .catch(() => {
-          done(null);
-        });
+        subscriber.off('message', onMessage);
+      });
     });
+    const stored = subscriber.subscribe(channel).then(
+      async () => (await this.readPingOutcome(channel)) ?? published,
+      () => null,
+    );
+    try {
+      return await Promise.race([stored, published]);
+    } finally {
+      listening.abort();
+      await bestEffort('unsubscribe_ping_channel', () => subscriber.unsubscribe(channel));
+    }
+  }
+
+  private async readPingOutcome(channel: string): Promise<PingOutcomeMessage | null> {
+    const stored = await this.runtime.redis.get(channel).catch(() => null);
+    return stored === null ? null : parsePingOutcome(stored);
   }
 
   private formatEndpoint(e: WebhookEndpointEntity) {
@@ -302,7 +299,7 @@ export class WebhooksController {
     const refreshed =
       (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
 
-    void this.runtime.sendOwnerEmailBestEffort({
+    await this.runtime.sendOwnerEmailBestEffort({
       merchantId: scope.merchantId,
       template: 'endpoint_created',
       vars: { endpoint_id: refreshed.id, url: refreshed.url },
@@ -418,7 +415,7 @@ export class WebhooksController {
       }
       const refreshed =
         (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
-      void this.runtime.sendOwnerEmailBestEffort({
+      await this.runtime.sendOwnerEmailBestEffort({
         merchantId: scope.merchantId,
         template: 'endpoint_changed',
         vars: { endpoint_id: refreshed.id },
@@ -427,7 +424,7 @@ export class WebhooksController {
       return this.formatEndpoint(refreshed);
     }
 
-    void this.runtime.sendOwnerEmailBestEffort({
+    await this.runtime.sendOwnerEmailBestEffort({
       merchantId: scope.merchantId,
       template: 'endpoint_changed',
       vars: { endpoint_id: endpoint.id },
@@ -524,7 +521,7 @@ export class WebhooksController {
       await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
     });
 
-    void this.runtime.sendOwnerEmailBestEffort({
+    await this.runtime.sendOwnerEmailBestEffort({
       merchantId: scope.merchantId,
       template: 'endpoint_deleted',
       vars: { endpoint_id: endpoint.id },

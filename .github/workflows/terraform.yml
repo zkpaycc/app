@@ -48,6 +48,10 @@ jobs:
             terraform -chdir="${stack}" validate
           done
 
+      - name: Test the live stack against mocked providers
+        working-directory: terraform
+        run: terraform -chdir=live test
+
       - name: Enforce architecture guardrails (D-177, D-178, D-182, D-185, OPS-11)
         working-directory: terraform
         run: |

@@ -18,14 +18,9 @@ output "monitor_worker_pool_name" {
   value       = google_cloud_run_v2_worker_pool.monitor.name
 }
 
-output "sweeper_worker_pool_name" {
-  description = "Cloud Run v2 worker pool name for `sweeper`."
-  value       = google_cloud_run_v2_worker_pool.sweeper.name
-}
-
-output "relay_worker_pool_name" {
-  description = "Cloud Run v2 worker pool name for `relay`."
-  value       = google_cloud_run_v2_worker_pool.relay.name
+output "worker_pool_name" {
+  description = "Cloud Run v2 worker pool name for `worker` (sweeper + relay)."
+  value       = google_cloud_run_v2_worker_pool.worker.name
 }
 
 output "migrate_job_name" {
@@ -36,9 +31,4 @@ output "migrate_job_name" {
 output "check_readiness_job_name" {
   description = "Cloud Run v2 job name verifying worker Redis heartbeats after rollout."
   value       = google_cloud_run_v2_job.check_readiness.name
-}
-
-output "smokescreen_proxy_url" {
-  description = "Internal HTTP proxy URL for Smokescreen SSRF egress filtering."
-  value       = local.smokescreen_proxy_url
 }

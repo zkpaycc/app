@@ -1,5 +1,5 @@
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label used in resource names and comments (e.g. live)."
   type        = string
 }
 
@@ -14,12 +14,12 @@ variable "cloudflare_zone_id" {
 }
 
 variable "root_domain" {
-  description = "Base domain for this environment (e.g. zkpay.cc in prod, staging.zkpay.cc in staging)."
+  description = "Base domain (e.g. zkpay.cc)."
   type        = string
 }
 
 variable "api_hostname" {
-  description = "FQDN for the backend API (e.g. api.zkpay.cc or api.staging.zkpay.cc)."
+  description = "FQDN for the backend API (e.g. api.zkpay.cc)."
   type        = string
 }
 
@@ -45,27 +45,21 @@ variable "pos_hostname" {
 }
 
 variable "manage_apex_homepage" {
-  description = "Whether this environment manages the apex domain homepage Pages project (true in production only)."
+  description = "Whether to manage the apex domain homepage Pages project."
   type        = bool
   default     = false
 }
 
 variable "manage_zone_settings" {
-  description = "Whether this environment owns shared zone-level TLS settings (true in production; false in staging if sharing the zkpay.cc zone)."
+  description = "Whether to manage the zone-level TLS settings."
   type        = bool
   default     = true
 }
 
 variable "manage_edge_rate_limits" {
-  description = "Whether this environment creates the zone-level http_ratelimit ruleset (defaults to manage_zone_settings). When staging shares the production zone, pass staging's api hostname via additional_rate_limit_hostnames on production."
+  description = "Whether to create the zone-level http_ratelimit ruleset (defaults to manage_zone_settings)."
   type        = bool
   default     = null
-}
-
-variable "additional_rate_limit_hostnames" {
-  description = "Additional API hostnames in the same Cloudflare zone protected by this http_ratelimit ruleset (e.g. api.staging.zkpay.cc)."
-  type        = list(string)
-  default     = []
 }
 
 variable "api_origin_ip" {
@@ -80,7 +74,7 @@ variable "realtime_worker_service" {
 }
 
 variable "pages_project_prefix" {
-  description = "Prefix for Cloudflare Pages projects (e.g. zkpay-prod or zkpay-staging)."
+  description = "Prefix for Cloudflare Pages projects (e.g. zkpay)."
   type        = string
 }
 
@@ -109,7 +103,7 @@ variable "cloudflare_plan" {
 }
 
 variable "rate_limit_free_plan_per_10s" {
-  description = "Combined edge IP rate limit per 10 s on unauthenticated POST write routes when cloudflare_plan == \"free\"."
+  description = "Combined edge IP rate limit per 10 s on POST /v2/payments, POST /v2/orders and GET /v2/auth/nonce when cloudflare_plan == \"free\"."
   type        = number
   default     = 10
 }
@@ -126,8 +120,8 @@ variable "rate_limit_orders_per_minute" {
   default     = 15
 }
 
-variable "rate_limit_auth_challenge_per_minute" {
-  description = "Edge IP rate limit per minute on POST /v2/auth/challenge (D-167)."
+variable "rate_limit_auth_nonce_per_minute" {
+  description = "Edge IP rate limit per minute on GET /v2/auth/nonce (D-167)."
   type        = number
   default     = 20
 }

@@ -35,4 +35,6 @@ output "valkey_server_ca_pem" {
 output "secret_ids" {
   description = "Map of logical secret keys to their Secret Manager secret_id values."
   value       = { for k, v in google_secret_manager_secret.secrets : k => v.secret_id }
+
+  depends_on = [google_secret_manager_secret_iam_member.accessors]
 }

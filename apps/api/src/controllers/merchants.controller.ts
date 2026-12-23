@@ -1087,7 +1087,7 @@ export class MerchantsController {
       return { destRow, changeRow };
     });
 
-    void this.runtime.sendOwnerEmailBestEffort({
+    await this.runtime.sendOwnerEmailBestEffort({
       merchantId: scope.merchantId,
       template: 'destination_changed',
       vars: { family, new_destination: saved.destRow.caip10 },
@@ -1185,7 +1185,7 @@ export class MerchantsController {
       affectedDigests.map((d) => invalidateCachedPayerProjection(this.runtime.redis, d.toString('hex'))),
     );
 
-    void this.runtime.sendOwnerEmailBestEffort({
+    await this.runtime.sendOwnerEmailBestEffort({
       merchantId: scope.merchantId,
       template: 'destination_changed',
       vars: { family: existing.family, action: 'retire', old_destination: existing.caip10 },

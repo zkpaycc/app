@@ -2,10 +2,8 @@
 # Operator Signing Keys & CMEK in Cloud KMS (D-137, D-167, SWP-03)
 #
 # Strict least-privilege IAM:
-# - `sweeper` SA: roles/cloudkms.signer + roles/cloudkms.publicKeyViewer on EVM,
-#   Sui, and Solana operator keys.
-# - `relay` SA: roles/cloudkms.signer + roles/cloudkms.publicKeyViewer on EVM
-#   operator key ONLY (for EIP-712 webhook signatures, D-60).
+# - `worker` SA: roles/cloudkms.signer + roles/cloudkms.publicKeyViewer on the
+#   EVM (sweeps and EIP-712 webhook signatures), Sui, and Solana operator keys.
 # - `api` and `monitor` SAs: ZERO Cloud KMS permissions.
 # - No human holds roles/cloudkms.signer on operator keys.
 # =============================================================================
@@ -85,41 +83,29 @@ resource "google_kms_crypto_key" "cloudsql_cmek" {
 }
 
 # ---------------------------------------------------------------------------
-# Strict IAM bindings: sweeper SA on all 3 operator keys; relay SA on EVM only
+# Strict IAM bindings: only the worker SA, on the three operator keys
 # ---------------------------------------------------------------------------
 
 locals {
-  sweeper_keys = {
+  operator_keys = {
     evm    = google_kms_crypto_key.evm_operator.id
     sui    = google_kms_crypto_key.sui_operator.id
     solana = google_kms_crypto_key.solana_operator.id
   }
 }
 
-resource "google_kms_crypto_key_iam_member" "sweeper_signer" {
-  for_each = local.sweeper_keys
+resource "google_kms_crypto_key_iam_member" "worker_signer" {
+  for_each = local.operator_keys
 
   crypto_key_id = each.value
   role          = "roles/cloudkms.signer"
-  member        = "serviceAccount:${var.sweeper_service_account_email}"
+  member        = "serviceAccount:${var.worker_service_account_email}"
 }
 
-resource "google_kms_crypto_key_iam_member" "sweeper_pubkey_viewer" {
-  for_each = local.sweeper_keys
+resource "google_kms_crypto_key_iam_member" "worker_pubkey_viewer" {
+  for_each = local.operator_keys
 
   crypto_key_id = each.value
   role          = "roles/cloudkms.publicKeyViewer"
-  member        = "serviceAccount:${var.sweeper_service_account_email}"
-}
-
-resource "google_kms_crypto_key_iam_member" "relay_evm_signer" {
-  crypto_key_id = google_kms_crypto_key.evm_operator.id
-  role          = "roles/cloudkms.signer"
-  member        = "serviceAccount:${var.relay_service_account_email}"
-}
-
-resource "google_kms_crypto_key_iam_member" "relay_evm_pubkey_viewer" {
-  crypto_key_id = google_kms_crypto_key.evm_operator.id
-  role          = "roles/cloudkms.publicKeyViewer"
-  member        = "serviceAccount:${var.relay_service_account_email}"
+  member        = "serviceAccount:${var.worker_service_account_email}"
 }
