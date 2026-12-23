@@ -877,9 +877,8 @@ export class PaymentsController {
     };
     try {
       txOutcome = await this.runtime.dataSource.transaction(async (mgr) => {
-        const existing = await mgr
-          .getRepository(PaymentEntity)
-          .findOneBy({ digest: digestBytes });
+        const payments = mgr.getRepository(PaymentEntity);
+        const existing = await payments.findOneBy({ digest: digestBytes });
 
         if (existing !== null) {
           if (ownerScope === null) {
@@ -895,7 +894,8 @@ export class PaymentsController {
           );
         }
 
-        const inserted = await mgr.getRepository(PaymentEntity).save({
+        // Not save(): it would update a row another request inserted after the lookup above.
+        await payments.insert({
           digest: digestBytes,
           idBytes: Buffer.from(decoded.payload),
           format: 2,
@@ -928,6 +928,7 @@ export class PaymentsController {
           merchantReference: ownerScope !== null ? merchantReference : null,
           redirectUrl,
         });
+        const inserted = await payments.findOneByOrFail({ digest: digestBytes });
 
         if (inlineWebhookUrl !== null) {
           await mgr.query(

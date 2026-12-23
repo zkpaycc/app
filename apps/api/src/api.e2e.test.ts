@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { RegistryProvider } from '@app/chain';
 import {
   EventEntity,
+  PaymentEntity,
   TransferEntity,
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
@@ -31,7 +32,7 @@ import { formatSolanaAddress } from '@zkpay/family-solana';
 import { NETWORKS, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import request from 'supertest';
-import type { DataSource } from 'typeorm';
+import { Repository, type DataSource, type ObjectLiteral } from 'typeorm';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -1489,6 +1490,46 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       enabledNetworks: emptyCfg.enabledNetworks,
     });
     expect(closedRegistry.isNetworkEnabled('eip155:8453')).toBe(false);
+  });
+
+  it('never claims a payment that someone else registers between the lookup and the insert', async () => {
+    const id = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_ALT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 3_000_000n,
+      nonceByte: 0x74,
+    });
+    const register = async (headers: Record<string, string>): Promise<request.Response> =>
+      request(app.getHttpServer()).post('/v2/payments').set(headers).send({ id });
+
+    const findOneBy = Reflect.get(Repository.prototype, 'findOneBy') as (
+      this: Repository<ObjectLiteral>,
+      where: unknown,
+    ) => Promise<ObjectLiteral | null>;
+    let winner: request.Response | undefined;
+    const lookup = vi
+      .spyOn(Repository.prototype, 'findOneBy')
+      .mockImplementation(async function (this: Repository<ObjectLiteral>, where) {
+        const found = await findOneBy.call(this, where);
+        if (this.metadata.target === PaymentEntity && found === null && winner === undefined) {
+          lookup.mockRestore();
+          winner = await register({});
+        }
+        return found;
+      });
+
+    const loser = await register({ Authorization: `Bearer ${liveKeyA}` }).finally(() => {
+      lookup.mockRestore();
+    });
+
+    expect(winner?.status).toBe(201);
+    expect(loser.status).toBe(409);
+    expect(bodyOf<ErrorBody>(loser).error.code).toBe('payment_already_registered');
+    const stored = await dataSource
+      .getRepository(PaymentEntity)
+      .findOneByOrFail({ amount: '3000000' });
+    expect(stored).toMatchObject({ merchantId: null, registeredVia: 'anonymous' });
   });
 
   it('D-180 scheme rotation: rejects closed schemes and stale anchors with SDK-upgrade guidance while keeping existing payments readable', async () => {
