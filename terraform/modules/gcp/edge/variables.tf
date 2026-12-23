@@ -39,9 +39,8 @@ variable "cloudflare_ipv6_cidrs" {
 }
 
 variable "aop_ca_cert_pem" {
-  description = "Optional PEM-encoded CA certificate for ALB mTLS verification of Cloudflare Authenticated Origin Pulls. Leave null until AOP cert is provisioned."
+  description = "PEM CA certificate that signs the client certificate Cloudflare presents to the load balancer."
   type        = string
-  default     = null
 }
 
 variable "log_retention_days" {

@@ -1185,13 +1185,25 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .expect(200);
     expect(bodyOf<{ flagged: boolean }>(riskRes).flagged).toBe(false);
 
+    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     await request(app.getHttpServer())
       .post('/v2/incidents/address-mismatch')
       .send({ family: 'eip155', network: 'eip155:8453', source: 'factory' })
       .expect(204);
+    const logged = stdout.mock.calls.map(([line]) => String(line)).join('');
+    stdout.mockRestore();
+    expect(logged).toContain('address_mismatch_reported');
     await request(app.getHttpServer())
       .post('/v2/incidents/address-mismatch')
       .send({ family: 'eip155', network: 'eip155:8453', source: 'factory', secret_id: 'nope' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/v2/incidents/address-mismatch')
+      .send({ family: 'eip155', network: 'eip155:made-up', source: 'factory' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/v2/incidents/address-mismatch')
+      .send({ family: 'solana', network: 'eip155:8453', source: 'factory' })
       .expect(400);
 
     const prefundRes = await request(app.getHttpServer())
@@ -1814,5 +1826,61 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       await rotationRuntime.closeQueues();
       await rotationApp.close();
     }
+  });
+
+  describe('client identity behind Cloudflare', () => {
+    const unregisteredId = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_PAYOUT_DEST,
+      tokenAddress: BASE_MAINNET_USDC_ADDR,
+      amount: 1n,
+      nonceByte: 0x77,
+    });
+    const requestPrefund = (headers: Record<string, string>): request.Test =>
+      request(app.getHttpServer()).post(`/v2/payments/${unregisteredId}/prefund`).set(headers);
+
+    const exhaustPrefundLimit = async (headers: Record<string, string>): Promise<void> => {
+      for (let i = 0; i < 5; i += 1) await requestPrefund(headers).expect(404);
+      await requestPrefund(headers).expect(429);
+    };
+
+    it('limits each visitor by CF-Connecting-IP and ignores a forged X-Forwarded-For', async () => {
+      await exhaustPrefundLimit({ 'CF-Connecting-IP': '198.51.100.7' });
+
+      await requestPrefund({
+        'CF-Connecting-IP': '198.51.100.7',
+        'X-Forwarded-For': '203.0.113.9',
+      }).expect(429);
+      await requestPrefund({ 'CF-Connecting-IP': '198.51.100.8' }).expect(404);
+    });
+
+    it('saves anonymous Idempotency-Key responses only on the routes Cloudflare limits', async () => {
+      const post = (path: string): request.Test =>
+        request(app.getHttpServer()).post(path).set('Idempotency-Key', `anon-${path}`).send({});
+
+      for (const path of ['/v2/payments', '/v2/orders']) {
+        await post(path).expect(400);
+        const replay = await post(path).expect(400);
+        expect(replay.headers['idempotent-replayed']).toBe('true');
+      }
+      for (const path of ['/v2/auth/session', '/v2/destinations/validate']) {
+        await post(path);
+        const repeat = await post(path);
+        expect(repeat.headers['idempotent-replayed']).toBeUndefined();
+      }
+    });
+
+    it('counts every address of one IPv6 /64 as the same visitor', async () => {
+      await exhaustPrefundLimit({ 'CF-Connecting-IP': '2001:db8:1:2::1' });
+
+      await requestPrefund({ 'CF-Connecting-IP': '2001:db8:1:2:ffff::9' }).expect(429);
+      await requestPrefund({ 'CF-Connecting-IP': '2001:db8:1:3::1' }).expect(404);
+    });
+
+    it('falls back to the connection address when the header is not an IP', async () => {
+      for (let i = 0; i < 5; i += 1) await requestPrefund({ 'CF-Connecting-IP': 'not-an-ip' });
+
+      await requestPrefund({}).expect(429);
+    });
   });
 });

@@ -21,6 +21,15 @@ const PRINTABLE_ASCII_RE = /^[\x20-\x7E]{1,255}$/;
 const LEASE_MS = 5 * 60 * 1000; // 5-minute crash recovery lease (`D-173`)
 const RETENTION_SECONDS = 24 * 60 * 60; // 24-hour idempotency replay window
 
+// Saved responses live in Valkey for a day, so anonymous callers get them only where the Cloudflare
+// rule limits each IP.
+const ANONYMOUS_IDEMPOTENT_PATHS = new Set(['/v2/payments', '/v2/orders']);
+
+function supportsIdempotency(req: ZkpayRequest): boolean {
+  if (req.method.toUpperCase() !== 'POST') return false;
+  return req.auth.kind !== 'anonymous' || ANONYMOUS_IDEMPOTENT_PATHS.has(req.path);
+}
+
 function computeScope(req: ZkpayRequest): string {
   if (req.auth.kind === 'api_key') {
     return `merchant:${req.auth.merchantId}`;
@@ -46,7 +55,7 @@ function computeRequestHashHex(req: ZkpayRequest): string {
 }
 
 /**
- * Global `Idempotency-Key` interceptor for POST endpoints backed by atomic Redis Lua (`API-07`, `D-173`):
+ * Global `Idempotency-Key` interceptor for POST endpoints (anonymous callers: creates only) backed by atomic Redis Lua (`API-07`, `D-173`):
  * - 5-minute crash-recovery in-flight lock (`PX`)
  * - 24-hour response replay cache (`EX`)
  * - Zero Postgres writes/locks on every POST request.
@@ -60,7 +69,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const req = http.getRequest<ZkpayRequest>();
     const res = http.getResponse<Response>();
 
-    if (req.method.toUpperCase() !== 'POST') {
+    if (!supportsIdempotency(req)) {
       return next.handle();
     }
 

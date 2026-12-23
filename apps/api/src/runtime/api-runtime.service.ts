@@ -50,7 +50,6 @@ export class ApiRuntimeService {
   readonly pools = new Map<string, RpcProviderPool>();
   readonly readers = new Map<string, unknown>();
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
-  readonly mismatchCounters = new Map<string, number>();
   private webhookQueue: Queue<WebhookJobData> | undefined;
   private prefundQueue: Queue<PrefundJobData> | undefined;
   shuttingDown = false;

@@ -121,12 +121,6 @@ variable "realtime_publish_base_url" {
   type        = string
 }
 
-variable "trust_proxy_hops" {
-  description = "Number of trusted edge proxy hops (Cloudflare + GCP ALB) for Express/Nest trust proxy."
-  type        = number
-  default     = 2
-}
-
 variable "api_min_instances" {
   description = "Minimum warm instances for the stateless Cloud Run `api` service."
   type        = number

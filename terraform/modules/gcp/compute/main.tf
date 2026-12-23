@@ -28,7 +28,6 @@ locals {
       JWT_ISSUER               = var.jwt_issuer
       REALTIME_WS_URL          = replace(var.realtime_publish_base_url, "https://", "wss://")
       CORS_ORIGINS             = var.cors_allowed_origins
-      TRUST_PROXY_HOPS         = tostring(var.trust_proxy_hops)
       REDIS_TLS_CA_CERT        = var.valkey_server_ca_pem
     }
     monitor = {

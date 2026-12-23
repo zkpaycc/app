@@ -1922,7 +1922,7 @@
             "description": ""
           }
         },
-        "summary": "Report checkout address cross-check mismatch metric (writes nothing to DB)",
+        "summary": "Report a checkout address cross-check mismatch (logged, not stored)",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]

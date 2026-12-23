@@ -26,6 +26,7 @@ import {
 import {
   API_ERROR_CODES,
   ApiDomainError,
+  createLogger,
   formatUtcSeconds,
   validateDestination,
 } from '@app/domain';
@@ -40,6 +41,8 @@ import {
   ValidateDestinationRequestDto,
 } from '../openapi/dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
+
+const logger = createLogger('api');
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const HANDLE_RE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
@@ -477,17 +480,8 @@ export class OrdersAndPublicController {
   @Public()
   @Post('v2/incidents/address-mismatch')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Report checkout address cross-check mismatch metric (writes nothing to DB)' })
-  async reportAddressMismatch(
-    @Req() req: ZkpayRequest,
-    @Body() body: Record<string, unknown>,
-  ): Promise<void> {
-    await this.runtime.enforceRateLimit({
-      key: `rl:incident:ip:${req.clientIpHash.toString('hex')}`,
-      limit: 10,
-      windowSeconds: 3_600,
-    });
-
+  @ApiOperation({ summary: 'Report a checkout address cross-check mismatch (logged, not stored)' })
+  reportAddressMismatch(@Body() body: Record<string, unknown>): void {
     const allowedKeys = new Set(['family', 'network', 'source']);
     for (const k of Object.keys(body)) {
       if (!allowedKeys.has(k)) {
@@ -502,19 +496,20 @@ export class OrdersAndPublicController {
     const family = body['family'];
     const network = body['network'];
     const source = body['source'];
+    const knownNetwork =
+      typeof network === 'string' ? this.runtime.registry.client.getNetwork(network) : undefined;
     if (
-      typeof family !== 'string' ||
-      typeof network !== 'string' ||
+      knownNetwork === undefined ||
+      knownNetwork.family !== family ||
       (source !== 'factory' && source !== 'api')
     ) {
       throw new ApiDomainError(
         400,
         API_ERROR_CODES.invalidRequest,
-        'Fields family, network, and source ("factory" | "api") are required.',
+        'Fields family, network (one the registry lists) and source ("factory" | "api") are required.',
       );
     }
-    const key = `${family}:${network}:${source}`;
-    this.runtime.mismatchCounters.set(key, (this.runtime.mismatchCounters.get(key) ?? 0) + 1);
+    logger.warn('address_mismatch_reported', { family, network, source });
   }
 
   @Public()

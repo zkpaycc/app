@@ -51,11 +51,12 @@ locals {
     tls_1_3                  = "on"
   } : {}
 
-  enable_aop             = var.aop_client_cert_pem != null && var.aop_client_key_pem != null
+  aop_validity_hours     = 87600
   manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
   rate_limit_hostnames   = [var.api_hostname]
-  auth_nonce_clause      = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
   rate_limit_host_clause = length(local.rate_limit_hostnames) == 1 ? "http.host eq \"${local.rate_limit_hostnames[0]}\"" : "http.host in {${join(" ", [for h in local.rate_limit_hostnames : "\"${h}\""])}}"
+  rate_limited_posts     = "http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\" \"/v2/incidents/address-mismatch\"}"
+  rate_limited_nonce     = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
 }
 
 # ---------------------------------------------------------------------------
@@ -98,23 +99,59 @@ resource "cloudflare_zone_setting" "tls" {
 
 # ---------------------------------------------------------------------------
 # Per-Hostname Authenticated Origin Pulls (mTLS to origin ALB)
+#
+# Cloudflare requires a leaf certificate signed by a CA, and the load balancer trusts that CA.
+# Both last 10 years.
 # ---------------------------------------------------------------------------
 
-resource "cloudflare_authenticated_origin_pulls_hostname_certificate" "api" {
-  count = local.enable_aop ? 1 : 0
+resource "tls_private_key" "aop_ca" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
 
+resource "tls_self_signed_cert" "aop_ca" {
+  private_key_pem       = tls_private_key.aop_ca.private_key_pem
+  is_ca_certificate     = true
+  validity_period_hours = local.aop_validity_hours
+  allowed_uses          = ["cert_signing"]
+
+  subject {
+    common_name = "zkpay ${var.environment} origin pull CA"
+  }
+}
+
+resource "tls_private_key" "aop_client" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_cert_request" "aop_client" {
+  private_key_pem = tls_private_key.aop_client.private_key_pem
+
+  subject {
+    common_name = "cloudflare.${var.api_hostname}"
+  }
+}
+
+resource "tls_locally_signed_cert" "aop_client" {
+  cert_request_pem      = tls_cert_request.aop_client.cert_request_pem
+  ca_private_key_pem    = tls_private_key.aop_ca.private_key_pem
+  ca_cert_pem           = tls_self_signed_cert.aop_ca.cert_pem
+  validity_period_hours = local.aop_validity_hours
+  allowed_uses          = ["digital_signature", "client_auth"]
+}
+
+resource "cloudflare_authenticated_origin_pulls_hostname_certificate" "api" {
   zone_id     = var.cloudflare_zone_id
-  certificate = var.aop_client_cert_pem
-  private_key = var.aop_client_key_pem
+  certificate = tls_locally_signed_cert.aop_client.cert_pem
+  private_key = tls_private_key.aop_client.private_key_pem
 }
 
 resource "cloudflare_authenticated_origin_pulls" "api" {
-  count = local.enable_aop ? 1 : 0
-
   zone_id = var.cloudflare_zone_id
   config = [
     {
-      cert_id  = cloudflare_authenticated_origin_pulls_hostname_certificate.api[0].id
+      cert_id  = cloudflare_authenticated_origin_pulls_hostname_certificate.api.id
       enabled  = true
       hostname = var.api_hostname
     }
@@ -122,7 +159,10 @@ resource "cloudflare_authenticated_origin_pulls" "api" {
 }
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Edge IP Rate Limiting (protects noeviction Redis from unauth OOM, D-167)
+#
+# One rule with a 10 s window, because that is all the Free plan allows.
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_ruleset" "edge_rate_limits" {
@@ -130,60 +170,23 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"
-  description = "Coarse per-IP edge throttling on unauthenticated routes that write to Valkey, before traffic hits origin/Valkey (D-167)."
+  description = "Per-IP throttling on unauthenticated api routes before traffic reaches the origin (D-167)."
   kind        = "zone"
   phase       = "http_ratelimit"
 
-  rules = var.cloudflare_plan == "free" ? [
+  rules = [
     {
       action      = "block"
-      description = "Rate-limit unauthenticated Valkey-writing routes per IP (Free plan 10 s window)"
+      description = "Rate-limit unauthenticated routes per IP"
       enabled     = true
-      expression  = "(${local.rate_limit_host_clause} and ((http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\"}) or (${local.auth_nonce_clause})))"
+      expression  = "(${local.rate_limit_host_clause} and ((${local.rate_limited_posts}) or (${local.rate_limited_nonce})))"
       ratelimit = {
         characteristics     = ["cf.colo.id", "ip.src"]
         period              = 10
-        requests_per_period = var.rate_limit_free_plan_per_10s
+        requests_per_period = var.rate_limit_per_10s
         mitigation_timeout  = 10
       }
     }
-    ] : [
-    {
-      action      = "block"
-      description = "Rate-limit unauthenticated POST /v2/payments per IP"
-      enabled     = true
-      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\")"
-      ratelimit = {
-        characteristics     = ["cf.colo.id", "ip.src"]
-        period              = 60
-        requests_per_period = var.rate_limit_payments_per_minute
-        mitigation_timeout  = 60
-      }
-    },
-    {
-      action      = "block"
-      description = "Rate-limit unauthenticated POST /v2/orders per IP"
-      enabled     = true
-      expression  = "(${local.rate_limit_host_clause} and http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/orders\")"
-      ratelimit = {
-        characteristics     = ["cf.colo.id", "ip.src"]
-        period              = 60
-        requests_per_period = var.rate_limit_orders_per_minute
-        mitigation_timeout  = 60
-      }
-    },
-    {
-      action      = "block"
-      description = "Rate-limit GET /v2/auth/nonce per IP"
-      enabled     = true
-      expression  = "(${local.rate_limit_host_clause} and ${local.auth_nonce_clause})"
-      ratelimit = {
-        characteristics     = ["cf.colo.id", "ip.src"]
-        period              = 60
-        requests_per_period = var.rate_limit_auth_nonce_per_minute
-        mitigation_timeout  = 60
-      }
-    },
   ]
 }
 

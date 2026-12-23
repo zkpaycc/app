@@ -33,7 +33,6 @@ export class AuthController {
       ...(originHeader !== undefined ? { originHeader } : {}),
       ...(originQuery !== undefined ? { originQuery } : {}),
       ...(address !== undefined ? { address } : {}),
-      clientIpHash: req.clientIpHash,
     });
   }
 

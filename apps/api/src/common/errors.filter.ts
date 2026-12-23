@@ -12,9 +12,19 @@ import {
   hashClientIp,
 } from '@app/domain';
 import type { NextFunction, Request, Response } from 'express';
+import { isIP } from 'node:net';
 import type { ZkpayRequest } from './http.types.js';
 
 export const MAX_RAW_BODY_BYTES = 16_384;
+
+/**
+ * Cloudflare overwrites `CF-Connecting-IP` on every request, and the load balancer only accepts
+ * connections that present Cloudflare's client certificate, so a caller cannot forge it.
+ */
+function resolveClientIp(req: Request): string {
+  const forwarded = req.header('cf-connecting-ip') ?? '';
+  return isIP(forwarded) !== 0 ? forwarded : (req.socket.remoteAddress ?? '0.0.0.0');
+}
 
 /**
  * Attaches `requestId` (`req_<ULID>`), `clientIp`, and HMAC-SHA256 `clientIpHash` to every request,
@@ -25,7 +35,7 @@ export function createRequestContextMiddleware(ipHashPepper: string) {
     const zreq = req as ZkpayRequest;
     const reqId = generateRequestId();
     zreq.requestId = reqId;
-    zreq.clientIp = req.ip ?? req.socket.remoteAddress ?? '0.0.0.0';
+    zreq.clientIp = resolveClientIp(req);
     zreq.clientIpHash = hashClientIp(ipHashPepper, zreq.clientIp);
     zreq.auth = { kind: 'anonymous' };
     res.setHeader('X-Request-Id', reqId);

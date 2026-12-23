@@ -22,3 +22,9 @@ output "pages_domains" {
   description = "Map of Pages application keys to their bound custom hostnames."
   value       = { for k, v in cloudflare_pages_domain.apps : k => v.name }
 }
+
+output "aop_ca_cert_pem" {
+  description = "CA certificate the origin must trust. Known only once Cloudflare presents the matching client certificate."
+  value       = tls_self_signed_cert.aop_ca.cert_pem
+  depends_on  = [cloudflare_authenticated_origin_pulls.api]
+}

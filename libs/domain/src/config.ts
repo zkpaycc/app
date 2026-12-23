@@ -35,7 +35,6 @@ const ApiEnvSchema = BaseEnvSchema.extend({
   IP_HASH_PEPPER: z
     .string()
     .regex(/^[0-9a-fA-F]{64,}$/, 'IP_HASH_PEPPER must be at least 32 random bytes in hex'),
-  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(20).default(1),
   PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default('https://pay.zkpay.cc'),
   CORS_ORIGINS: z.string().default('https://pay.zkpay.cc,https://app.zkpay.cc'),
   ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
