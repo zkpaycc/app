@@ -818,15 +818,6 @@ export class AuthService {
       return { wallet_id: asText(raw['wallet_id']) };
     }
 
-    if (action === 'merchant.alert_email') {
-      return {
-        alert_email:
-          typeof raw['alert_email'] === 'string' && raw['alert_email'].trim().length > 0
-            ? raw['alert_email'].trim()
-            : null,
-      };
-    }
-
     if (action === 'webhook_endpoint.create') {
       const out: Record<string, unknown> = { url: asText(raw['url']) };
       if (Array.isArray(raw['types'])) {

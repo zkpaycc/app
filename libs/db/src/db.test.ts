@@ -302,7 +302,6 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
   it('runs applyTransition atomically, handles concurrency, replays idempotently, and preserves jsonb UTF-8 metadata order', async () => {
     const merchant = await ds.getRepository(MerchantEntity).save({
       displayName: 'Transition Test Merchant',
-      alertEmail: 'ops@example.com',
       status: 'active',
     });
 

@@ -39,7 +39,6 @@
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
     "@app/monitor": "workspace:*",
-    "@app/notify": "workspace:*",
     "@app/process-host": "workspace:*",
     "@app/relay": "workspace:*",
     "@app/signing": "workspace:*",

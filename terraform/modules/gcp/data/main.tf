@@ -10,9 +10,8 @@ locals {
   }
 
   optional_secret_catalog = {
-    "rpc-config-json"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
-    "notify-mail-api-key" = [var.service_account_emails.api, var.service_account_emails.worker]
-    "scam-intel-api-key"  = [var.service_account_emails.api]
+    "rpc-config-json"    = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
+    "scam-intel-api-key" = [var.service_account_emails.api]
   }
 
   secret_access_matrix = merge(

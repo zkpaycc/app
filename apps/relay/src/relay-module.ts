@@ -1,5 +1,4 @@
 import { parseRelayConfig, type RelayConfig } from '@app/domain';
-import { LogEmailTransport, type EmailTransport } from '@app/notify';
 import type { ModuleContext, ProcessModule } from '@app/process-host';
 import type { SigningService } from '@app/signing';
 import { createGcpMetadataOidcProvider, type RealtimeAuthTokenProvider } from './oidc-token.js';
@@ -8,7 +7,6 @@ import { createRelaySigningService } from './signing-service.js';
 
 export interface RelayModuleOverrides {
   readonly signingService?: SigningService;
-  readonly emailTransport?: EmailTransport;
 }
 
 export class RelayModule implements ProcessModule {
@@ -57,7 +55,6 @@ export class RelayModule implements ProcessModule {
       ...(config.REALTIME_PUSH_URL !== undefined ? { realtimePushUrl: config.REALTIME_PUSH_URL } : {}),
       ...(realtimeAuthTokenProvider !== undefined ? { realtimeAuthTokenProvider } : {}),
       signingService,
-      emailTransport: this.overrides.emailTransport ?? new LogEmailTransport(),
       maxConcurrency: config.RELAY_MAX_CONCURRENCY,
       pollIntervalMs: config.RELAY_POLL_MS,
       allowHttpLocalhost: config.RELAY_ALLOW_HTTP_LOCALHOST,

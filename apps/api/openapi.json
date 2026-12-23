@@ -135,12 +135,6 @@
       },
       "CreateMerchantRequestDto": {
         "properties": {
-          "alert_email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "display_name": {
             "type": "string"
           }
@@ -153,7 +147,17 @@
       "CreateOrderRequestDto": {
         "properties": {
           "customer": {
-            "additionalProperties": true,
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
             "type": "object"
           },
           "due_date": {
@@ -1987,19 +1991,6 @@
           }
         },
         "summary": "Read current merchant profile and operational wallet role",
-        "tags": [
-          "Merchants & Auth Admin"
-        ]
-      },
-      "patch": {
-        "operationId": "MerchantsController_patchMe",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Update optional alert email (owner action signature required)",
         "tags": [
           "Merchants & Auth Admin"
         ]

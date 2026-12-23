@@ -100,7 +100,6 @@ export const KNOWN_ACTIONS = new Set([
   'wallet.link',
   'wallet.remove',
   'api_key.create',
-  'merchant.alert_email',
   'webhook_endpoint.create',
   'webhook_endpoint.update',
   'webhook_endpoint.enable',
@@ -161,12 +160,6 @@ export function buildActionSigningText(input: {
         `Scopes: ${scopes}`,
         `Mode: ${p['test_mode'] === true ? 'test' : 'live'}`,
       );
-      break;
-    }
-    case 'merchant.alert_email': {
-      title = 'change the alert email';
-      const email = p['alert_email'];
-      actionLines.push(`New alert email: ${typeof email === 'string' && email.length > 0 ? email : 'none'}`);
       break;
     }
     case 'webhook_endpoint.create': {

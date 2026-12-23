@@ -28,7 +28,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       CREATE TABLE merchants (
         id                  uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
         display_name        text,
-        alert_email         text,
         status              text        NOT NULL DEFAULT 'active',
         tolerance_bps       integer     NOT NULL DEFAULT 0 CHECK (tolerance_bps BETWEEN 0 AND 1000),
         fiat_currency       char(3)     NOT NULL DEFAULT 'USD',

@@ -44,6 +44,7 @@ import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtim
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const HANDLE_RE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'paid_late', 'overpaid']);
+const MAX_CUSTOMER_NAME_LENGTH = 200;
 const USD_PEGGED_SYMBOLS = new Set(['USDC', 'USDT']);
 
 function generateOrderHandle(): string {
@@ -66,6 +67,25 @@ function parsePaymentIdToDigest(input: string, param = 'payments'): Buffer {
       { param },
     );
   }
+}
+
+function parseOrderCustomer(raw: unknown): { name: string } | null {
+  if (raw === undefined || raw === null) return null;
+  const { name, ...unknownKeys } = raw as Record<string, unknown>;
+  const trimmedName = typeof name === 'string' ? name.trim() : '';
+  if (
+    trimmedName.length === 0 ||
+    trimmedName.length > MAX_CUSTOMER_NAME_LENGTH ||
+    Object.keys(unknownKeys).length > 0
+  ) {
+    throw new ApiDomainError(
+      400,
+      API_ERROR_CODES.invalidRequest,
+      `customer may hold only name, a string of 1 to ${String(MAX_CUSTOMER_NAME_LENGTH)} characters.`,
+      { param: 'customer' },
+    );
+  }
+  return { name: trimmedName };
 }
 
 @ApiTags('Orders, Validation & Public Utilities')
@@ -189,6 +209,7 @@ export class OrdersAndPublicController {
         { param: 'customer' },
       );
     }
+    const customer = parseOrderCustomer(body['customer']);
 
     const label =
       typeof body['label'] === 'string' && body['label'].length > 0 ? body['label'] : null;
@@ -223,10 +244,6 @@ export class OrdersAndPublicController {
     }
 
     const lineItems = Array.isArray(body['line_items']) ? (body['line_items'] as unknown[]) : [];
-    const customer =
-      ownerScope !== null && typeof body['customer'] === 'object' && body['customer'] !== null
-        ? (body['customer'] as Record<string, unknown>)
-        : null;
     const dueDate =
       typeof body['due_date'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body['due_date'])
         ? body['due_date']
