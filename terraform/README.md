@@ -120,13 +120,21 @@ flowchart TB
       S4["4. tf:apply: zkpay-worker created, NAT and proxy removed<br/>api billed per request, monitor may blip"]
       S5["5. check-readiness passes, test webhook arrives"]
     end
-    S6["6. pnpm deploy:realtime in web"]
+    S6["6. pnpm deploy:all in web"]
   end
   S7["7. Remove the moved block and this section"]
   S1 --> S2 --> P1
   S3 --> S4 --> S5
   P2 --> S6
   P1 --> S7
+```
+
+Before you start, check your access and read the plan while everything still runs. `pnpm tf:plan` needs the Google login for `~/.config/gcloud-zkpay` and `CLOUDFLARE_API_TOKEN` in the environment, and stops with a message if either is missing. Set `bootstrap_app_image_tag` in `live/live.tfvars` to the tag that runs now, run `pnpm tf:plan`, and compare it with the list in step 4. Do not apply it.
+
+Step 6 runs from a clean, up-to-date `main` of the `web` repo whose CI has passed. It needs the `zkpay` Wrangler profile, a `gh` login and a git signing key, because it pushes a signed tag. Check them now, since live checkout pushes stay paused until step 6 is done:
+
+```bash
+npx wrangler@4.176.2 auth token --profile zkpay > /dev/null && gh auth status && git config user.signingkey
 ```
 
 The order matters for three reasons. The new image has to be in Artifact Registry before Terraform creates the pool. The `api` code that awaits all its work has to be live before Terraform turns on request-based billing. The old sweeper has to be stopped before the new one starts.
@@ -159,8 +167,8 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
    - Replace: `google_cloud_run_v2_worker_pool.worker`, moved from `sweeper`. Terraform destroys the old pool first and creates the new one after its secret access, KMS access and firewall rules exist.
    - Destroy: the relay pool, the Smokescreen VM group, template, health check, load balancer, address and subnet, Cloud NAT and its router, the old firewall rules, and the `zkpay-sweeper`, `zkpay-relay` and `zkpay-smokescreen` service accounts with their IAM bindings.
-   - Create: the `zkpay-worker` service account with its IAM bindings, three `worker` firewall rules, and nine resources for the origin certificate: five `tls_*`, two `cloudflare_authenticated_origin_pulls*`, the trust config and the server TLS policy.
-   - Update in place: `api`, `monitor`, both jobs, the Cloud Build trigger, the HTTPS proxy and the Cloudflare rate-limit ruleset.
+   - Create: the `zkpay-worker` service account with its IAM bindings, three `worker` firewall rules, the "worker pool not running" alert policy, the Cloudflare URL normalization setting, and nine resources for the origin certificate: five `tls_*`, two `cloudflare_authenticated_origin_pulls*`, the trust config and the server TLS policy.
+   - Update in place: `api`, `monitor`, both jobs, the Cloud Build trigger, the HTTPS proxy, the Cloudflare rate-limit ruleset and seven alert policies, where only the runbook text changes.
 
    Stop if it touches a KMS key (`prevent_destroy` would also fail the plan), Cloud SQL, Valkey, the VPC, the `zkpay-cloudrun` subnet, the Private Services Access range or the Memorystore PSC policy. The new design still uses all of them.
 
@@ -188,10 +196,10 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
    Send a test webhook from the dashboard and check that it arrives.
 
-6. Move the realtime Worker to the new caller. It accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, check that the value in `apps/realtime/wrangler.toml` is `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step: the Worker would start refusing the old `zkpay-relay` account while it is still the one pushing.
+6. Deploy the web apps: the realtime Worker, the pay page and the dashboard. The Worker accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, check that the value in `apps/realtime/wrangler.toml` is `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy. The dashboard from before this release still asks for email addresses, and the new `api` refuses an invoice whose customer has one, so do not leave it running. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step: the Worker would start refusing the old `zkpay-relay` account while it is still the one pushing.
 
    ```bash
-   pnpm deploy:realtime
+   pnpm deploy:all
    ```
 
    Open a testnet checkout, pay it, and check in the browser's network panel that status frames arrive on the `rt.zkpay.cc` WebSocket.
@@ -202,7 +210,7 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
 - After step 2 or 3, before the apply: if you stopped the pools, set each one back with `--scaling=1` first. Then, from the previous commit, run `pnpm rollback:live <old-tag>`.
 - After the apply, with a bad release: `pnpm rollback:live <tag>` works for any release that supports the combined command line. There is none before the first cutover, so use the next option.
-- After the apply, back to the old topology: set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in `web` and run `pnpm deploy:realtime` if step 6 is done. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. Run the `--clear-server-tls-policy` command from step 4, because Google refuses to delete a policy the proxy still uses. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
+- After the apply, back to the old topology: if step 6 is done, set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in a `web` pull request, merge it, wait for CI on `main`, and run `pnpm deploy:realtime`, which refuses anything that is not on `main`. The new pay page and dashboard can stay, because the old `api` accepts what they send. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. Run the `--clear-server-tls-policy` command from step 4, because Google refuses to delete a policy the proxy still uses. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
 
 ## Resetting the Testnet Database
 

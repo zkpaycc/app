@@ -43,7 +43,6 @@ const ApiEnvSchema = BaseEnvSchema.extend({
     .default('false')
     .transform((v) => v === 'true'),
   RISK_API_URL: z.url().optional(),
-  REALTIME_WS_URL: z.url().optional(),
 });
 
 const WorkerEnvSchema = BaseEnvSchema.extend({

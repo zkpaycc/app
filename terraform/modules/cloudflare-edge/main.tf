@@ -159,14 +159,24 @@ resource "cloudflare_authenticated_origin_pulls" "api" {
 }
 
 # ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
 # Edge IP Rate Limiting (protects noeviction Redis from unauth OOM, D-167)
 #
 # One rule with a 10 s window, because that is all the Free plan allows.
 # ---------------------------------------------------------------------------
 
+# The rule compares exact paths, so doubled slashes and backslashes have to be merged first.
+resource "cloudflare_url_normalization_settings" "edge" {
+  count = local.manage_rate_limits ? 1 : 0
+
+  zone_id = var.cloudflare_zone_id
+  type    = "cloudflare"
+  scope   = "incoming"
+}
+
 resource "cloudflare_ruleset" "edge_rate_limits" {
   count = local.manage_rate_limits ? 1 : 0
+
+  depends_on = [cloudflare_url_normalization_settings.edge]
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"

@@ -26,7 +26,6 @@ locals {
       ISSUANCE_CLOSED_NETWORKS = var.issuance_closed_networks
       PAY_ORIGIN               = var.pay_origin
       JWT_ISSUER               = var.jwt_issuer
-      REALTIME_WS_URL          = replace(var.realtime_publish_base_url, "https://", "wss://")
       CORS_ORIGINS             = var.cors_allowed_origins
       REDIS_TLS_CA_CERT        = var.valkey_server_ca_pem
     }
@@ -86,8 +85,7 @@ locals {
 
   optional_secret_env = {
     api = {
-      RPC_CONFIG_JSON    = "rpc-config-json"
-      SCAM_INTEL_API_KEY = "scam-intel-api-key"
+      RPC_CONFIG_JSON = "rpc-config-json"
     }
     monitor = {
       RPC_CONFIG_JSON = "rpc-config-json"

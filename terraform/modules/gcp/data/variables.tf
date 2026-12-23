@@ -79,15 +79,15 @@ variable "service_account_emails" {
 }
 
 variable "optional_secrets" {
-  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json, scam-intel-api-key)."
+  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json)."
   type        = list(string)
   default     = []
 
   validation {
     condition = alltrue([
-      for s in var.optional_secrets : contains(["rpc-config-json", "scam-intel-api-key"], s)
+      for s in var.optional_secrets : contains(["rpc-config-json"], s)
     ])
-    error_message = "optional_secrets entries must be in [rpc-config-json, scam-intel-api-key]."
+    error_message = "optional_secrets entries must be in [rpc-config-json]."
   }
 }
 
