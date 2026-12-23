@@ -15,6 +15,16 @@ import {
   type SweeperLease,
 } from './selector.js';
 
+const MAX_CANDIDATES_PER_PASS = 50;
+
+export interface SweepPassResult {
+  readonly swept: number;
+  readonly included: number;
+  readonly bumped: number;
+}
+
+const EMPTY_PASS: SweepPassResult = { swept: 0, included: 0, bumped: 0 };
+
 export interface SweeperWorkerOptions {
   readonly network: string;
   readonly dataSource: DataSource;
@@ -52,7 +62,7 @@ export class SweeperNetworkWorker {
   private stopped = false;
   private loopTimer: ReturnType<typeof setInterval> | undefined;
   private leaseTimer: ReturnType<typeof setInterval> | undefined;
-  private runningPass = false;
+  private currentPass: Promise<SweepPassResult> | undefined;
 
   constructor(options: SweeperWorkerOptions) {
     this.network = options.network;
@@ -87,6 +97,7 @@ export class SweeperNetworkWorker {
     }
   }
 
+  /** Does not wait for the first pass, which can take longer than the process may take to boot. */
   async start(): Promise<void> {
     this.stopped = false;
     await this.executor?.start?.();
@@ -101,73 +112,60 @@ export class SweeperNetworkWorker {
     this.leaseTimer.unref();
 
     this.loopTimer = setInterval(() => {
-      void this.runPassOnce().catch((err: unknown) => {
-        this.logger.warn('sweeper_pass_error', {
-          network: this.network,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
+      this.triggerPass();
     }, this.pollIntervalMs);
     this.loopTimer.unref();
+    this.triggerPass();
+  }
 
+  private triggerPass(): void {
+    void this.runPassOnce().catch((error: unknown) => {
+      this.logger.warn('sweeper_pass_error', { network: this.network, error });
+    });
+  }
+
+  async runPassOnce(): Promise<SweepPassResult> {
+    if (this.stopped || this.currentPass !== undefined) return EMPTY_PASS;
+    this.currentPass = this.runPass();
     try {
-      await this.runPassOnce();
-    } catch (err) {
-      this.logger.warn('sweeper_initial_pass_error', {
+      return await this.currentPass;
+    } finally {
+      this.currentPass = undefined;
+    }
+  }
+
+  private async runPass(): Promise<SweepPassResult> {
+    this.lease = await acquireOrRenewSweeperLease(this.redis, this.network, this.holderId);
+    if (this.lease === null || this.executor === undefined) return EMPTY_PASS;
+
+    const { included, bumped } = await this.executor.trackBroadcastTransactions();
+    const candidates = await selectSweepCandidates(
+      this.ds,
+      this.redis,
+      this.registry,
+      this.network,
+      MAX_CANDIDATES_PER_PASS,
+    );
+    if (this.isStopped()) return { swept: 0, included, bumped };
+
+    const { sweptCount: swept } = await this.executor.executeCandidates(candidates);
+    if (swept > 0 || included > 0 || bumped > 0) {
+      this.logger.info('sweeper_pass_done', {
         network: this.network,
-        error: err instanceof Error ? err.message : String(err),
+        candidates: candidates.length,
+        swept,
+        included,
+        bumped,
       });
     }
+    return { swept, included, bumped };
   }
 
-  async runPassOnce(): Promise<{
-    readonly swept: number;
-    readonly included: number;
-    readonly bumped: number;
-  }> {
-    if (this.stopped || this.runningPass) {
-      return { swept: 0, included: 0, bumped: 0 };
-    }
-    this.runningPass = true;
-    try {
-      const lease = await acquireOrRenewSweeperLease(this.redis, this.network, this.holderId);
-      this.lease = lease;
-      if (lease === null) {
-        return { swept: 0, included: 0, bumped: 0 };
-      }
-
-      if (this.executor !== undefined) {
-        const tracked = await this.executor.trackBroadcastTransactions();
-        const candidates = await selectSweepCandidates(
-          this.ds,
-          this.redis,
-          this.registry,
-          this.network,
-          50,
-        );
-        const executed = await this.executor.executeCandidates(candidates);
-        if (executed.sweptCount > 0 || tracked.included > 0 || tracked.bumped > 0) {
-          this.logger.info('sweeper_pass_done', {
-            network: this.network,
-            candidates: candidates.length,
-            swept: executed.sweptCount,
-            included: tracked.included,
-            bumped: tracked.bumped,
-          });
-        }
-        return {
-          swept: executed.sweptCount,
-          included: tracked.included,
-          bumped: tracked.bumped,
-        };
-      }
-
-      return { swept: 0, included: 0, bumped: 0 };
-    } finally {
-      this.runningPass = false;
-    }
+  private isStopped(): boolean {
+    return this.stopped;
   }
 
+  /** Releases the lease only after the running pass ends, so no other instance signs alongside it. */
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.loopTimer !== undefined) {
@@ -178,6 +176,7 @@ export class SweeperNetworkWorker {
       clearInterval(this.leaseTimer);
       this.leaseTimer = undefined;
     }
+    await this.currentPass?.catch(() => {});
     await this.executor?.stop?.();
     if (this.lease !== null) {
       await releaseSweeperLease(this.redis, this.lease);

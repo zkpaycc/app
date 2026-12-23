@@ -127,7 +127,7 @@ function encodeMinimalUint(v: bigint): Uint8Array {
   return hexToBytes(h.length % 2 === 0 ? h : `0${h}`);
 }
 
-describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SWP-01..05, D-40, D-126, D-139)', () => {
+describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, D-40, D-126, D-139)', () => {
   let dataSource: DataSource;
   let redis: Redis;
 
@@ -296,7 +296,7 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
   const requireAnvil = process.env['ZKPAY_REQUIRE_ANVIL'] === '1';
   const describeAnvil = anvilBin !== null || requireAnvil ? describe : describe.skip;
 
-  describeAnvil('FULL 4-PROCESS E2E ON REAL FOUNDRY ANVIL (api + monitor + sweeper + relay + Postgres + Redis)', () => {
+  describeAnvil('FULL E2E ON REAL FOUNDRY ANVIL (api + monitor + sweeper + relay + Postgres + Redis)', () => {
     let anvilProc: ChildProcess | undefined;
     let anvilUrl = '';
     let tempDir = '';
@@ -428,7 +428,7 @@ describe('apps/sweeper economics, selection rules & full 4-process Anvil E2E (SW
         PORT: '0',
         DATABASE_URL,
         REDIS_URL,
-        JWT_SECRET: 'four-proc-e2e-jwt-secret-minimum-32-characters',
+        JWT_SECRET: 'sweeper-e2e-jwt-secret-minimum-32-characters',
         IP_HASH_PEPPER: 'd'.repeat(64),
         ENABLED_NETWORKS: 'eip155:8453',
         REGISTRY_OVERRIDE_PATH: registryPath,

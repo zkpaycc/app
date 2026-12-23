@@ -82,34 +82,17 @@ services:
       redis:
         condition: service_healthy
 
-  sweeper:
+  worker:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ['sweeper']
+    command: ['sweeper', 'relay']
     environment:
       NODE_ENV: development
       PROBE_PORT: '9102'
       DATABASE_URL: postgresql://zkpay:zkpay_dev_password@postgres:5432/zkpay
       REDIS_URL: redis://redis:6379
       ENABLED_NETWORKS: ''
-      IMAGE_DIGEST: dev-local
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      redis:
-        condition: service_healthy
-
-  relay:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: ['relay']
-    environment:
-      NODE_ENV: development
-      PROBE_PORT: '9103'
-      DATABASE_URL: postgresql://zkpay:zkpay_dev_password@postgres:5432/zkpay
-      REDIS_URL: redis://redis:6379
       IMAGE_DIGEST: dev-local
     depends_on:
       migrate:

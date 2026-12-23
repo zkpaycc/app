@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { RegistryProvider } from '@app/chain';
-import { createAppDataSource, createRedisClient } from '@app/db';
+import { createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
 import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -204,11 +204,11 @@ export async function startApiProcess(
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
 
-  const redis = createRedisClient(config.REDIS_URL, {
+  const redis = createIdleRetiringRedisClient(config.REDIS_URL, {
     ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 
-  const subscriberRedis = createRedisClient(config.REDIS_URL, {
+  const subscriberRedis = createIdleRetiringRedisClient(config.REDIS_URL, {
     ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
   });
 

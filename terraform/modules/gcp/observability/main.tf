@@ -129,7 +129,7 @@ resource "google_monitoring_alert_policy" "postgres_high_cpu" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/postgres-restore.md\n\nCloud SQL PostgreSQL 18 CPU utilization exceeded 85% for 5 minutes."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#1-cloud-sql-postgresql-failure--point-in-time-restore\n\nCloud SQL PostgreSQL 18 CPU utilization exceeded 85% for 5 minutes."
   }
 }
 
@@ -155,7 +155,7 @@ resource "google_monitoring_alert_policy" "postgres_high_disk" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/postgres-restore.md\n\nCloud SQL PostgreSQL 18 disk utilization exceeded 85%."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#1-cloud-sql-postgresql-failure--point-in-time-restore\n\nCloud SQL PostgreSQL 18 disk utilization exceeded 85%."
   }
 }
 
@@ -181,7 +181,7 @@ resource "google_monitoring_alert_policy" "valkey_high_memory" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/redis-loss.md\n\nValkey runs with `maxmemory-policy noeviction` (D-167). Memory > 70% requires checking edge IP rate limits and BullMQ backlog immediately."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nValkey runs with `maxmemory-policy noeviction` (D-167). Memory > 70% requires checking edge IP rate limits and BullMQ backlog immediately."
   }
 }
 
@@ -207,7 +207,7 @@ resource "google_monitoring_alert_policy" "kms_throttling" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/stuck-sweeps.md\n\nCloud KMS signing errors stall both sweeps and EIP-712 webhooks (50 HSM req/s planning ceiling)."
+    content   = "Runbook: ${var.runbook_base_url}/sweeper-and-signing.md#1-stuck-sweeps\n\nCloud KMS signing errors stall both sweeps and EIP-712 webhooks (50 HSM req/s planning ceiling)."
   }
 }
 
@@ -233,7 +233,7 @@ resource "google_monitoring_alert_policy" "postgres_high_connections" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/postgres-restore.md\n\nCloud SQL PostgreSQL 18 active backend connections exceeded ${var.postgres_max_connections_alert_threshold}."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#1-cloud-sql-postgresql-failure--point-in-time-restore\n\nCloud SQL PostgreSQL 18 active backend connections exceeded ${var.postgres_max_connections_alert_threshold}."
   }
 }
 
@@ -259,7 +259,7 @@ resource "google_monitoring_alert_policy" "postgres_deadlocks" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/postgres-restore.md\n\nCloud SQL PostgreSQL 18 recorded transaction deadlocks (`log_lock_waits = on`)."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#1-cloud-sql-postgresql-failure--point-in-time-restore\n\nCloud SQL PostgreSQL 18 recorded transaction deadlocks (`log_lock_waits = on`)."
   }
 }
 
@@ -285,7 +285,7 @@ resource "google_monitoring_alert_policy" "valkey_evictions" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/redis-loss.md\n\nManaged Valkey evicted keys despite `maxmemory-policy noeviction`; BullMQ 6 jobs can be dropped silently."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nManaged Valkey evicted keys despite `maxmemory-policy noeviction`; BullMQ 6 jobs can be dropped silently."
   }
 }
 
@@ -313,6 +313,6 @@ resource "google_monitoring_alert_policy" "valkey_replication_lag" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/redis-loss.md\n\nManaged Valkey replica offset lag exceeded 64 MiB for 5 minutes, risking full resyncs and failover data loss."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nManaged Valkey replica offset lag exceeded 64 MiB for 5 minutes, risking full resyncs and failover data loss."
   }
 }

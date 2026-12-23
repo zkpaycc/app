@@ -6,6 +6,7 @@ import {
   parseDailyGasFeeCapsJson,
   parseRelayConfig,
   parseSweeperConfig,
+  parseWorkerConfig,
   redactLogString,
   redactLogValue,
 } from './index.js';
@@ -144,19 +145,47 @@ describe('@app/domain pre-staging config parsing (OPS-02, OPS-07, SWP-03, WH-03)
     expect(() => parseDailyGasFeeCapsJson('{"eip155:1":"-10"}')).toThrow(/non-negative integer/);
   });
 
-  it('parses multi-key KMS_WEBHOOK_KEY_NAMES and WEBHOOK_EGRESS_PROXY_URL cleanly', () => {
+  it('parses multi-key KMS_WEBHOOK_KEY_NAMES without repeating the primary key', () => {
     const relay = parseRelayConfig({
       ...base,
       SIGNER_BACKEND: 'kms',
       KMS_WEBHOOK_KEY_NAME: 'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2',
       KMS_WEBHOOK_KEY_NAMES:
         'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2,projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1',
-      WEBHOOK_EGRESS_PROXY_URL: 'http://10.10.16.10:4750',
     });
     expect(relay.kmsWebhookKeyNames).toEqual([
       'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2',
       'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1',
     ]);
-    expect(relay.WEBHOOK_EGRESS_PROXY_URL).toBe('http://10.10.16.10:4750');
+  });
+
+  it('keeps the sweeper operator key out of webhook signing when both modules read one environment', () => {
+    const operatorKey = `0x${'1'.repeat(64)}`;
+    const webhookKey = `0x${'2'.repeat(64)}`;
+    const shared = {
+      ...base,
+      SIGNER_BACKEND: 'local-dev',
+      PROBE_PORT: '9102',
+      LOCAL_EVM_PRIVATE_KEY: operatorKey,
+      LOCAL_WEBHOOK_PRIVATE_KEYS: webhookKey,
+    };
+
+    expect(parseSweeperConfig(shared).LOCAL_EVM_PRIVATE_KEY).toBe(operatorKey);
+    expect(parseRelayConfig(shared).localWebhookPrivateKeys).toEqual([webhookKey]);
+  });
+
+  it('parses the same worker settings from one environment for every module', () => {
+    const shared = { ...base, PROBE_PORT: '9102', ENABLED_NETWORKS: 'eip155:1,eip155:8453' };
+    const worker = parseWorkerConfig(shared);
+
+    expect(worker).toMatchObject({ PROBE_PORT: 9102, enabledNetworks: ['eip155:1', 'eip155:8453'] });
+    expect(parseSweeperConfig(shared)).toMatchObject(worker);
+    expect(parseRelayConfig(shared)).toMatchObject(worker);
+  });
+
+  it('refuses an ephemeral probe port in production', () => {
+    expect(() =>
+      parseWorkerConfig({ ...base, NODE_ENV: 'production', PROBE_PORT: '0' }),
+    ).toThrow(/PROBE_PORT/);
   });
 });

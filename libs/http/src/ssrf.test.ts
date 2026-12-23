@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import tls, { type ConnectionOptions } from 'node:tls';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   SsrfHttpError,
   isPublicUnicast,
@@ -45,6 +46,20 @@ describe('@app/http SSRF guard (WH-04)', () => {
     }
   });
 
+  it.each([
+    ['2001::/23 IETF protocol assignments, first address', '2001::'],
+    ['2001::/23 IETF protocol assignments, anycast services', '2001:1::1'],
+    ['2001::/23 IETF protocol assignments, last address', '2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff'],
+    ['3fff::/20 documentation, first address', '3fff::'],
+    ['3fff::/20 documentation, last address', '3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff'],
+  ])('refuses %s', (_range, address) => {
+    expect(isPublicUnicast(address)).toBe(false);
+  });
+
+  it.each(['2001:200::1', '3fff:1000::1'])('accepts %s, just past a refused range', (address) => {
+    expect(isPublicUnicast(address)).toBe(true);
+  });
+
   it('rejects non-HTTPS, non-443 ports, userinfo, IP literals, and internal host suffixes', () => {
     const badUrls = [
       'http://hooks.example.com/zkpay',
@@ -55,6 +70,11 @@ describe('@app/http SSRF guard (WH-04)', () => {
       'https://localhost/zkpay',
       'https://service.local/zkpay',
       'https://metadata.google.internal/computeMetadata/v1/',
+      'https://metadata.google.internal./computeMetadata/v1/',
+      'https://service.local./zkpay',
+      'https://localhost./zkpay',
+      'https://2130706433/zkpay',
+      'https://0x7f.1/zkpay',
       'https://printer.home.arpa/hook',
       'https://singlelabel/hook',
       `https://hooks.example.com/${'a'.repeat(2050)}`,
@@ -89,6 +109,68 @@ describe('@app/http SSRF guard (WH-04)', () => {
         ]),
     });
     expect(ok.record.address).toBe('8.8.8.8');
+  });
+
+  it('pins an IPv4 address when the host also has IPv6, so egress without IPv6 still works', async () => {
+    const { record } = await validateAndResolveWebhookUrl('https://dual.example.com/hook', {
+      resolver: () =>
+        Promise.resolve([
+          { address: '2606:4700:4700::1111', family: 6 },
+          { address: '8.8.8.8', family: 4 },
+        ]),
+    });
+    expect(record).toEqual({ address: '8.8.8.8', family: 4 });
+  });
+
+  it('never opens a connection when the host resolves to a private address', async () => {
+    const connect = vi.spyOn(tls, 'connect');
+    try {
+      await expect(
+        ssrfSafePost({
+          url: 'https://rebind.example.com/hook',
+          headers: {},
+          body: new Uint8Array(),
+          resolver: () => Promise.resolve([{ address: '10.20.0.3', family: 4 }]),
+        }),
+      ).rejects.toMatchObject({ code: 'ip_not_allowed' });
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      connect.mockRestore();
+    }
+  });
+
+  it('resolves once and connects to the checked address on 443 under the original TLS name', async () => {
+    const attempts: ConnectionOptions[] = [];
+    const connect = vi.spyOn(tls, 'connect').mockImplementation(((options: ConnectionOptions) => {
+      attempts.push(options);
+      throw new Error('connection captured');
+    }) as typeof tls.connect);
+    const answers = [
+      [{ address: '8.8.8.8', family: 4 as const }],
+      [{ address: '10.0.0.5', family: 4 as const }],
+    ];
+    const resolver = vi.fn(() => Promise.resolve(answers.shift() ?? []));
+
+    try {
+      await expect(
+        ssrfSafePost({
+          url: 'https://hooks.example.com/zkpay',
+          headers: {},
+          body: new Uint8Array(),
+          resolver,
+        }),
+      ).rejects.toMatchObject({ code: 'network_error' });
+    } finally {
+      connect.mockRestore();
+    }
+
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toMatchObject({ servername: 'hooks.example.com' });
+    expect(Number(attempts[0]?.port)).toBe(443);
+    const pinned = vi.fn();
+    attempts[0]?.lookup?.('hooks.example.com', { all: true }, pinned);
+    expect(pinned).toHaveBeenCalledWith(null, [{ address: '8.8.8.8', family: 4 }]);
   });
 
   describe('live local receiver behavior', () => {

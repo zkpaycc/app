@@ -44,7 +44,7 @@ export interface DestinationValidationIssue {
 /**
  * Pure protocol & policy descriptor for one blockchain family (`@app/domain`).
  * Holds ZERO network I/O, ZERO database access, and ZERO signing keys — safe to import from
- * every process (`api`, `monitor`, `sweeper`, `relay`).
+ * every process and worker module.
  *
  * To add a new family: implement `BackendFamilySpec` in `libs/domain/src/families/<family>.ts`
  * and register it in `FAMILY_SPECS` (or dynamically via `registerFamilySpec` for tests/plugins).

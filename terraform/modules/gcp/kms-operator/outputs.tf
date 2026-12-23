@@ -11,6 +11,11 @@ output "evm_operator_key_id" {
 output "evm_operator_key_version_name" {
   description = "Full Cloud KMS CryptoKeyVersion resource path for EVM / EIP-712 AsymmetricSign and GetPublicKey."
   value       = "${google_kms_crypto_key.evm_operator.id}/cryptoKeyVersions/${var.evm_key_version}"
+
+  depends_on = [
+    google_kms_crypto_key_iam_member.worker_signer,
+    google_kms_crypto_key_iam_member.worker_pubkey_viewer,
+  ]
 }
 
 output "sui_operator_key_id" {
@@ -21,6 +26,11 @@ output "sui_operator_key_id" {
 output "sui_operator_key_version_name" {
   description = "Full Cloud KMS CryptoKeyVersion resource path for Sui AsymmetricSign and GetPublicKey."
   value       = "${google_kms_crypto_key.sui_operator.id}/cryptoKeyVersions/${var.sui_key_version}"
+
+  depends_on = [
+    google_kms_crypto_key_iam_member.worker_signer,
+    google_kms_crypto_key_iam_member.worker_pubkey_viewer,
+  ]
 }
 
 output "solana_operator_key_id" {
@@ -31,6 +41,11 @@ output "solana_operator_key_id" {
 output "solana_operator_key_version_name" {
   description = "Full Cloud KMS CryptoKeyVersion resource path for Solana AsymmetricSign and GetPublicKey."
   value       = "${google_kms_crypto_key.solana_operator.id}/cryptoKeyVersions/${var.solana_key_version}"
+
+  depends_on = [
+    google_kms_crypto_key_iam_member.worker_signer,
+    google_kms_crypto_key_iam_member.worker_pubkey_viewer,
+  ]
 }
 
 output "cloudsql_cmek_key_id" {

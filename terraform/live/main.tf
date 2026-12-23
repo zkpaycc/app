@@ -19,17 +19,10 @@ locals {
   dashboard_hostname = "app.${var.root_domain}"
   realtime_hostname  = "rt.${var.root_domain}"
 
-  sa_emails = {
-    api         = google_service_account.runtime["api"].email
-    monitor     = google_service_account.runtime["monitor"].email
-    sweeper     = google_service_account.runtime["sweeper"].email
-    relay       = google_service_account.runtime["relay"].email
-    migrate     = google_service_account.runtime["migrate"].email
-    smokescreen = google_service_account.runtime["smokescreen"].email
-  }
+  sa_emails = { for role, account in google_service_account.runtime : role => account.email }
 }
 
-# 1. GCP VPC, Subnets, Cloud NAT, PSA, Valkey PSC Policy & Global Static API IP
+# 1. GCP VPC, Subnet, PSA, Valkey PSC Policy, Worker Egress Firewall & Global Static API IP
 module "gcp_network" {
   source = "../modules/gcp/network"
 
@@ -68,12 +61,11 @@ module "cloudflare_edge" {
 module "gcp_kms" {
   source = "../modules/gcp/kms-operator"
 
-  project_id                    = var.project_id
-  region                        = var.region
-  environment                   = local.environment
-  sweeper_service_account_email = local.sa_emails.sweeper
-  relay_service_account_email   = local.sa_emails.relay
-  labels                        = local.labels
+  project_id                   = var.project_id
+  region                       = var.region
+  environment                  = local.environment
+  worker_service_account_email = local.sa_emails.worker
+  labels                       = local.labels
 
   depends_on = [google_project_service.apis]
 }
@@ -95,18 +87,12 @@ module "gcp_data" {
   valkey_node_type             = var.valkey_node_type
   valkey_replica_count         = var.valkey_replica_count
   valkey_deletion_protection   = var.deletion_protection
-  service_account_emails = {
-    api     = local.sa_emails.api
-    monitor = local.sa_emails.monitor
-    sweeper = local.sa_emails.sweeper
-    relay   = local.sa_emails.relay
-    migrate = local.sa_emails.migrate
-  }
-  optional_secrets = var.optional_secrets
-  labels           = local.labels
+  service_account_emails       = local.sa_emails
+  optional_secrets             = var.optional_secrets
+  labels                       = local.labels
 }
 
-# 5. Backend Compute: Artifact Registry + 4 Cloud Run Roles + Jobs + Smokescreen
+# 5. Backend Compute: Artifact Registry + Cloud Run api, monitor, worker + Jobs
 module "gcp_compute" {
   source = "../modules/gcp/compute"
 
@@ -115,8 +101,7 @@ module "gcp_compute" {
   environment             = local.environment
   vpc_name                = module.gcp_network.vpc_name
   cloudrun_subnet_name    = module.gcp_network.cloudrun_subnet_name
-  smokescreen_subnet_id   = module.gcp_network.smokescreen_subnet_id
-  smokescreen_target_size = var.smokescreen_target_size
+  worker_network_tag      = module.gcp_network.worker_network_tag
   deletion_protection     = var.deletion_protection
   bootstrap_app_image_tag = var.bootstrap_app_image_tag
   service_account_emails  = local.sa_emails
@@ -137,12 +122,7 @@ module "gcp_compute" {
   realtime_publish_base_url = "https://${local.realtime_hostname}"
   api_min_instances         = var.api_min_instances
   api_max_instances         = var.api_max_instances
-  worker_instance_counts = {
-    monitor = 1
-    sweeper = 1
-    relay   = 1
-  }
-  labels = local.labels
+  labels                    = local.labels
 
   depends_on = [google_project_service.apis]
 }
@@ -157,7 +137,6 @@ module "gcp_edge" {
   api_hostname                 = local.api_hostname
   api_service_name             = module.gcp_compute.api_service_name
   api_origin_address_self_link = module.gcp_network.api_origin_address_self_link
-  vpc_id                       = module.gcp_network.vpc_id
   cloudflare_ipv4_cidrs        = module.cloudflare_edge.cloudflare_ipv4_cidrs
   cloudflare_ipv6_cidrs        = module.cloudflare_edge.cloudflare_ipv6_cidrs
   aop_ca_cert_pem              = var.aop_ca_cert_pem
@@ -205,19 +184,12 @@ module "gcp_cloudbuild" {
   api_hostname                    = local.api_hostname
   api_service_name                = module.gcp_compute.api_service_name
   monitor_worker_pool_name        = module.gcp_compute.monitor_worker_pool_name
-  sweeper_worker_pool_name        = module.gcp_compute.sweeper_worker_pool_name
-  relay_worker_pool_name          = module.gcp_compute.relay_worker_pool_name
+  worker_pool_name                = module.gcp_compute.worker_pool_name
   migrate_job_name                = module.gcp_compute.migrate_job_name
   check_readiness_job_name        = module.gcp_compute.check_readiness_job_name
   approval_notification_emails    = coalesce(var.cloudbuild_approval_emails, [var.team_email])
   labels                          = local.labels
-  runtime_service_account_emails = {
-    api     = local.sa_emails.api
-    monitor = local.sa_emails.monitor
-    sweeper = local.sa_emails.sweeper
-    relay   = local.sa_emails.relay
-    migrate = local.sa_emails.migrate
-  }
+  runtime_service_account_emails  = local.sa_emails
 
   depends_on = [google_project_service.apis]
 }

@@ -44,9 +44,8 @@ variable "manage_apex_homepage" {
 }
 
 variable "bootstrap_app_image_tag" {
-  description = "Initial immutable version-tagged backend image (CD owns subsequent tags)."
+  description = "Immutable backend image tag used only when Terraform creates or replaces a workload (CD owns the tag afterwards). Set it to a release that is in Artifact Registry and supports every deployed role."
   type        = string
-  default     = "v2.0.7-bootstrap"
 }
 
 variable "network_env" {
@@ -100,12 +99,6 @@ variable "deletion_protection" {
   description = "Enable deletion protection across Cloud SQL, Valkey, and Cloud Run (set true before Phase-2 mainnet launch)."
   type        = bool
   default     = false
-}
-
-variable "smokescreen_target_size" {
-  description = "Number of Smokescreen SSRF proxy instances (1 in Phase 1; 2 HA in Phase 2)."
-  type        = number
-  default     = 1
 }
 
 variable "api_min_instances" {

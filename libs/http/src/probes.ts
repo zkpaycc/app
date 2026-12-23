@@ -19,8 +19,8 @@ export interface RunningProbeServer {
 }
 
 /**
- * Lightweight `/livez` and `/readyz` HTTP probe server shared by worker roles (`monitor`, `sweeper`, `relay`)
- * on an internal probe port (`API-01`, `D-137`).
+ * Lightweight `/livez` and `/readyz` HTTP probe server for worker processes, on an internal probe
+ * port (`API-01`, `D-137`).
  */
 export async function startProbeServer(options: ProbeServerOptions): Promise<RunningProbeServer> {
   const host = options.host ?? (process.env['NODE_ENV'] === 'production' ? '0.0.0.0' : '127.0.0.1');

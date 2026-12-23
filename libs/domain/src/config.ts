@@ -1,28 +1,6 @@
 import { z } from 'zod';
 import { assertSafeSecret } from './secrets-guard.js';
 
-export type ProcessRole = 'api' | 'monitor' | 'sweeper' | 'relay' | 'migrate' | 'check-readiness';
-
-export const PROCESS_ROLES: readonly ProcessRole[] = [
-  'api',
-  'monitor',
-  'sweeper',
-  'relay',
-  'migrate',
-  'check-readiness',
-] as const;
-
-export function isProcessRole(value: string | undefined): value is ProcessRole {
-  return (
-    value === 'api' ||
-    value === 'monitor' ||
-    value === 'sweeper' ||
-    value === 'relay' ||
-    value === 'migrate' ||
-    value === 'check-readiness'
-  );
-}
-
 const OptionalNonEmptyString = z
   .string()
   .optional()
@@ -93,11 +71,9 @@ const SweeperEnvSchema = WorkerEnvSchema.extend({
 
 const RelayEnvSchema = WorkerEnvSchema.extend({
   SIGNER_BACKEND: z.enum(['kms', 'local-dev']).default('local-dev'),
-  LOCAL_EVM_PRIVATE_KEY: z.string().optional(),
-  LOCAL_EVM_PRIVATE_KEYS: z.string().optional(),
+  LOCAL_WEBHOOK_PRIVATE_KEYS: z.string().default(''),
   KMS_WEBHOOK_KEY_NAME: z.string().optional(),
   KMS_WEBHOOK_KEY_NAMES: z.string().optional(),
-  WEBHOOK_EGRESS_PROXY_URL: z.url().optional(),
   RELAY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
   RELAY_ALLOW_HTTP_LOCALHOST: z
@@ -109,27 +85,24 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   REALTIME_PUSH_AUDIENCE: z.url().optional(),
 });
 
-export type ApiConfig = z.infer<typeof ApiEnvSchema> & {
+interface NetworkScope {
   readonly enabledNetworks: readonly string[];
+  readonly testnetOnly: boolean;
+}
+
+export type ApiConfig = z.infer<typeof ApiEnvSchema> & NetworkScope & {
   readonly issuanceClosedNetworks: readonly string[];
   readonly corsOrigins: readonly string[];
-  readonly testnetOnly: boolean;
 };
-export type MonitorConfig = z.infer<typeof MonitorEnvSchema> & {
-  readonly enabledNetworks: readonly string[];
-  readonly testnetOnly: boolean;
-};
-export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & {
-  readonly enabledNetworks: readonly string[];
-  readonly testnetOnly: boolean;
+export type WorkerConfig = z.infer<typeof WorkerEnvSchema> & NetworkScope;
+export type MonitorConfig = z.infer<typeof MonitorEnvSchema> & NetworkScope;
+export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & NetworkScope & {
   readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
   readonly signerEvacuateTo: string | undefined;
 };
-export type RelayConfig = z.infer<typeof RelayEnvSchema> & {
-  readonly enabledNetworks: readonly string[];
-  readonly testnetOnly: boolean;
+export type RelayConfig = z.infer<typeof RelayEnvSchema> & NetworkScope & {
   readonly kmsWebhookKeyNames: readonly string[];
-  readonly localEvmPrivateKeys: readonly string[];
+  readonly localWebhookPrivateKeys: readonly string[];
 };
 
 function parseCsv(value: string): string[] {
@@ -193,6 +166,28 @@ function assertProductionGuards(
   }
 }
 
+function parseNetworkScope(parsed: z.infer<typeof BaseEnvSchema>): NetworkScope {
+  return {
+    enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+  };
+}
+
+function assertFixedProbePortInProduction(parsed: z.infer<typeof WorkerEnvSchema>): void {
+  if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
+    throw new Error('Config error: PROBE_PORT must be >= 1 in production');
+  }
+}
+
+function assertKmsSignerInProduction(parsed: {
+  readonly NODE_ENV: string;
+  readonly SIGNER_BACKEND: 'kms' | 'local-dev';
+}): void {
+  if (parsed.NODE_ENV === 'production' && parsed.SIGNER_BACKEND !== 'kms') {
+    throw new Error('Config error: SIGNER_BACKEND must be "kms" in production');
+  }
+}
+
 export function parseApiConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   extraBadHashes?: ReadonlySet<string>,
@@ -212,25 +207,30 @@ export function parseApiConfig(
   );
   return {
     ...parsed,
-    enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    ...parseNetworkScope(parsed),
     issuanceClosedNetworks: parseCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
     corsOrigins: parseCsv(parsed.CORS_ORIGINS),
-    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
   };
+}
+
+export function parseWorkerConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): WorkerConfig {
+  const parsed = WorkerEnvSchema.parse(env);
+  assertFixedProbePortInProduction(parsed);
+  assertProductionGuards(parsed.NODE_ENV, parsed.REGISTRY_OVERRIDE_PATH, []);
+  return { ...parsed, ...parseNetworkScope(parsed) };
 }
 
 export function parseMonitorConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): MonitorConfig {
   const parsed = MonitorEnvSchema.parse(env);
-  if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
-    throw new Error('Config error: PROBE_PORT must be >= 1 in production');
-  }
+  assertFixedProbePortInProduction(parsed);
   assertProductionGuards(parsed.NODE_ENV, parsed.REGISTRY_OVERRIDE_PATH, []);
   return {
     ...parsed,
-    enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
-    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+    ...parseNetworkScope(parsed),
   };
 }
 
@@ -239,12 +239,8 @@ export function parseSweeperConfig(
   extraBadHashes?: ReadonlySet<string>,
 ): SweeperConfig {
   const parsed = SweeperEnvSchema.parse(env);
-  if (parsed.NODE_ENV === 'production' && parsed.SIGNER_BACKEND !== 'kms') {
-    throw new Error('Config error: SIGNER_BACKEND must be "kms" in production');
-  }
-  if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
-    throw new Error('Config error: PROBE_PORT must be >= 1 in production');
-  }
+  assertKmsSignerInProduction(parsed);
+  assertFixedProbePortInProduction(parsed);
   assertProductionGuards(
     parsed.NODE_ENV,
     parsed.REGISTRY_OVERRIDE_PATH,
@@ -253,8 +249,7 @@ export function parseSweeperConfig(
   );
   return {
     ...parsed,
-    enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
-    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+    ...parseNetworkScope(parsed),
     dailyGasFeeCaps: parseDailyGasFeeCapsJson(parsed.SWEEPER_DAILY_GAS_FEE_CAPS_JSON),
     signerEvacuateTo: parsed.SIGNER_EVACUATE_TO,
   };
@@ -265,26 +260,17 @@ export function parseRelayConfig(
   extraBadHashes?: ReadonlySet<string>,
 ): RelayConfig {
   const parsed = RelayEnvSchema.parse(env);
-  if (parsed.NODE_ENV === 'production' && parsed.SIGNER_BACKEND !== 'kms') {
-    throw new Error('Config error: SIGNER_BACKEND must be "kms" in production');
-  }
+  assertKmsSignerInProduction(parsed);
   if (parsed.NODE_ENV === 'production' && parsed.RELAY_ALLOW_HTTP_LOCALHOST) {
     throw new Error('Config error: RELAY_ALLOW_HTTP_LOCALHOST is forbidden in production');
   }
-  if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
-    throw new Error('Config error: PROBE_PORT must be >= 1 in production');
-  }
-  const localKeys = uniqueOrdered([
-    ...(parsed.LOCAL_EVM_PRIVATE_KEYS !== undefined ? parseCsv(parsed.LOCAL_EVM_PRIVATE_KEYS) : []),
-    ...(parsed.LOCAL_EVM_PRIVATE_KEY !== undefined && parsed.LOCAL_EVM_PRIVATE_KEY.trim().length > 0
-      ? [parsed.LOCAL_EVM_PRIVATE_KEY.trim()]
-      : []),
-  ]);
+  assertFixedProbePortInProduction(parsed);
+  const localKeys = uniqueOrdered(parseCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS));
   assertProductionGuards(
     parsed.NODE_ENV,
     parsed.REGISTRY_OVERRIDE_PATH,
     localKeys.map((value, idx) => ({
-      name: idx === 0 ? 'LOCAL_EVM_PRIVATE_KEY' : `LOCAL_EVM_PRIVATE_KEYS[${String(idx)}]`,
+      name: `LOCAL_WEBHOOK_PRIVATE_KEYS[${String(idx)}]`,
       value,
       minBytes: 64,
     })),
@@ -298,9 +284,8 @@ export function parseRelayConfig(
   ]);
   return {
     ...parsed,
-    enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
-    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+    ...parseNetworkScope(parsed),
     kmsWebhookKeyNames: kmsKeys,
-    localEvmPrivateKeys: localKeys,
+    localWebhookPrivateKeys: localKeys,
   };
 }

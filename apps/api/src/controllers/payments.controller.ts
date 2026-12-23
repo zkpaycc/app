@@ -63,6 +63,7 @@ import {
 } from '@zkpay/core';
 import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
+import { bestEffort } from '../common/best-effort.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import {
   ForwardListResponseDto,
@@ -150,6 +151,22 @@ type PaymentWithOptionalOwner = PayerPaymentProjection & {
 @Controller('v2')
 export class PaymentsController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
+
+  private async touchCheckout(digestHex: string): Promise<void> {
+    await bestEffort('touch_checkout_activity', () =>
+      touchCheckoutActivity(this.runtime.redis, digestHex),
+    );
+  }
+
+  private async cachePayerProjection(
+    digestHex: string,
+    stateVersion: number,
+    projection: PayerPaymentProjection,
+  ): Promise<void> {
+    await bestEffort('cache_payer_projection', () =>
+      setCachedPayerProjection(this.runtime.redis, digestHex, stateVersion, projection),
+    );
+  }
 
   /**
    * Batched projection hydrator (zero N+1): loads all unified `transfers` (incoming + confirmed
@@ -958,12 +975,7 @@ export class PaymentsController {
     if (txOutcome.created) {
       const publicProj: PayerPaymentProjection = { ...payload };
       delete (publicProj as { owner?: unknown }).owner;
-      void setCachedPayerProjection(
-        this.runtime.redis,
-        digestHex,
-        txOutcome.payment.stateVersion,
-        publicProj,
-      );
+      await this.cachePayerProjection(digestHex, txOutcome.payment.stateVersion, publicProj);
       res.status(201);
       return {
         ...payload,
@@ -1068,7 +1080,7 @@ export class PaymentsController {
     if (ownerScope === null) {
       const cached = await getCachedPayerProjection(this.runtime.redis, digestHex);
       if (cached !== null) {
-        void touchCheckoutActivity(this.runtime.redis, digestHex);
+        await this.touchCheckout(digestHex);
         const etag = `W/"${String(cached.stateVersion)}"`;
         res.setHeader('etag', etag);
         res.setHeader('cache-control', 'public, max-age=0, s-maxage=2');
@@ -1098,20 +1110,16 @@ export class PaymentsController {
     }
 
     // Touch checkout activity in Redis TTL (30m) — zero Postgres UPDATEs! (`D-40`)
-    void touchCheckoutActivity(this.runtime.redis, digestHex);
-
-    const [hydrated] = await this.hydratePayments([payment], includeOwner);
+    const [[hydrated]] = await Promise.all([
+      this.hydratePayments([payment], includeOwner),
+      this.touchCheckout(digestHex),
+    ]);
     if (hydrated === undefined) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
     }
 
     if (!includeOwner) {
-      void setCachedPayerProjection(
-        this.runtime.redis,
-        digestHex,
-        payment.stateVersion,
-        hydrated,
-      );
+      await this.cachePayerProjection(digestHex, payment.stateVersion, hydrated);
       const etag = `W/"${String(payment.stateVersion)}"`;
       res.setHeader('etag', etag);
       res.setHeader('cache-control', 'public, max-age=0, s-maxage=2');
@@ -1215,7 +1223,7 @@ export class PaymentsController {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
     }
 
-    void touchCheckoutActivity(this.runtime.redis, digestHex);
+    await this.touchCheckout(digestHex);
 
     if (payment.merchantId === null) {
       res.status(200);

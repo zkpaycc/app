@@ -4,7 +4,7 @@ variable "project_id" {
 }
 
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label (live)."
   type        = string
 }
 

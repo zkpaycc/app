@@ -18,6 +18,7 @@
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
     "@app/notify": "workspace:*",
+    "@app/process-host": "workspace:*",
     "@app/signing": "workspace:*",
     "bullmq": "6.9.0",
     "ioredis": "6.2.0",

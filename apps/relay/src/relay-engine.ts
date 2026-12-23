@@ -9,9 +9,11 @@ import {
 } from '@app/db';
 import {
   WebhookBodyTooLargeError,
+  createLogger,
   renderEvent,
   type EventRowLike,
   type PayerPaymentProjection,
+  type StructuredLogger,
 } from '@app/domain';
 import { SsrfHttpError, ssrfSafePost, type SsrfPostRequest } from '@app/http';
 import {
@@ -67,8 +69,8 @@ export interface RelayEngineOptions {
   readonly shutdownGraceMs?: number;
   readonly allowHttpLocalhost?: boolean;
   readonly nodeEnv?: string;
-  readonly egressProxyUrl?: string;
   readonly databaseUrlForListen?: string;
+  readonly logger?: StructuredLogger;
   /** Injectable HTTP post function for deterministic webhook tests. */
   readonly postFn?: (req: SsrfPostRequest) => Promise<{
     readonly statusCode: number;
@@ -120,8 +122,8 @@ export class RelayEngine {
   private readonly shutdownGraceMs: number;
   private readonly allowHttpLocalhost: boolean;
   private readonly nodeEnv: string;
-  private readonly egressProxyUrl: string | undefined;
   private readonly databaseUrlForListen: string | undefined;
+  private readonly logger: StructuredLogger;
   private readonly postFn: (req: SsrfPostRequest) => Promise<{
     readonly statusCode: number;
     readonly durationMs: number;
@@ -154,6 +156,7 @@ export class RelayEngine {
   private listenClient: PgClient | undefined;
   private readonly inflightControllers = new Set<AbortController>();
   private readonly inflightByEndpoint = new Map<string, number>();
+  private readonly fanOutPasses = new Set<Promise<void>>();
 
   constructor(options: RelayEngineOptions) {
     this.ds = options.dataSource;
@@ -174,8 +177,8 @@ export class RelayEngine {
     this.shutdownGraceMs = options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
     this.allowHttpLocalhost = options.allowHttpLocalhost === true;
     this.nodeEnv = options.nodeEnv ?? 'development';
-    this.egressProxyUrl = options.egressProxyUrl;
     this.databaseUrlForListen = options.databaseUrlForListen;
+    this.logger = options.logger ?? createLogger('relay');
     this.postFn = options.postFn ?? ssrfSafePost;
     this.realtimeFetchFn = options.realtimeFetchFn ?? fetch;
     this.nowFn = options.nowFn ?? (() => new Date());
@@ -239,11 +242,26 @@ export class RelayEngine {
     }
 
     this.pollTimer = setInterval(() => {
-      void this.fanOutEvents();
+      this.triggerFanOut();
     }, this.pollIntervalMs);
     this.pollTimer.unref();
+    this.triggerFanOut();
+  }
 
-    await this.fanOutEvents();
+  isRunning(): boolean {
+    return this.running && (this.worker?.isRunning() ?? true);
+  }
+
+  private triggerFanOut(): void {
+    if (this.stopping) return;
+    const pass = this.fanOutEvents().then(
+      () => {},
+      (error: unknown) => {
+        this.logger.warn('relay_fan_out_failed', { error });
+      },
+    );
+    this.fanOutPasses.add(pass);
+    void pass.then(() => this.fanOutPasses.delete(pass));
   }
 
   private async startPgListener(connectionString: string): Promise<void> {
@@ -251,9 +269,7 @@ export class RelayEngine {
       const client = new PgClient({ connectionString });
       await client.connect();
       client.on('notification', () => {
-        if (!this.stopping) {
-          void this.fanOutEvents();
-        }
+        this.triggerFanOut();
       });
       client.on('error', () => {
         // Polling fallback continues seamlessly
@@ -433,10 +449,14 @@ export class RelayEngine {
     // Post-commit 1: update Redis payer projection cache + push non-blocking realtime DO frame
     for (const item of realtimeItems) {
       if (this.redis !== undefined && item.payment !== null && item.stateVersion !== null) {
-        await setCachedPayerProjection(this.redis, item.digestHex, item.stateVersion, item.payment);
-        this.metrics.projectionCacheUpdated += 1;
+        await this.cachePayerProjection(
+          this.redis,
+          item.digestHex,
+          item.stateVersion,
+          item.payment,
+        );
       }
-      if (this.realtimePushUrl !== undefined) {
+      if (this.realtimePushUrl !== undefined && !this.stopping) {
         await this.pushRealtimeFrame(item).catch(() => {
           // Best-effort realtime push: checkout clients reconcile via GET /v2/payments/:key
         });
@@ -464,6 +484,21 @@ export class RelayEngine {
       eventsCount,
       queuedJobs: jobsToEnqueue.map((j) => j.data),
     };
+  }
+
+  /** Never throws: the events are already marked as fanned out, so their webhooks must follow. */
+  private async cachePayerProjection(
+    redis: Redis,
+    digestHex: string,
+    stateVersion: number,
+    payment: PayerPaymentProjection,
+  ): Promise<void> {
+    try {
+      await setCachedPayerProjection(redis, digestHex, stateVersion, payment);
+      this.metrics.projectionCacheUpdated += 1;
+    } catch (error) {
+      this.logger.warn('relay_projection_cache_failed', { digest: digestHex, error });
+    }
   }
 
   private async pushRealtimeFrame(item: {
@@ -653,7 +688,6 @@ export class RelayEngine {
         ...(signal !== undefined ? { signal } : {}),
         allowHttpLocalhost: this.allowHttpLocalhost,
         nodeEnv: this.nodeEnv,
-        ...(this.egressProxyUrl !== undefined ? { egressProxyUrl: this.egressProxyUrl } : {}),
       });
 
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
@@ -916,7 +950,8 @@ export class RelayEngine {
   /**
    * Graceful SIGTERM shutdown inside Cloud Run's 10s window (`WH-02`, `D-173`):
    * stops polling/claiming new work, aborts stragglers after `shutdownGraceMs` (default 7.5s),
-   * closes the BullMQ 6 worker & queue cleanly, and closes the PG listener.
+   * closes the BullMQ 6 worker & queue cleanly, and closes the PG listener. A fan-out pass already
+   * marked its events as fanned out, so the queue stays open until that pass has enqueued them.
    */
   async shutdown(): Promise<void> {
     if (this.stopping) return;
@@ -947,6 +982,7 @@ export class RelayEngine {
         await this.worker.close();
         this.worker = undefined;
       }
+      await Promise.all(this.fanOutPasses);
       if (this.queue !== undefined) {
         await this.queue.close();
         this.queue = undefined;

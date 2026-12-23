@@ -53,7 +53,7 @@ locals {
 
   enable_aop             = var.aop_client_cert_pem != null && var.aop_client_key_pem != null
   manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
-  rate_limit_hostnames   = distinct(concat([var.api_hostname], var.additional_rate_limit_hostnames))
+  rate_limit_hostnames   = [var.api_hostname]
   rate_limit_host_clause = length(local.rate_limit_hostnames) == 1 ? "http.host eq \"${local.rate_limit_hostnames[0]}\"" : "http.host in {${join(" ", [for h in local.rate_limit_hostnames : "\"${h}\""])}}"
 }
 
@@ -84,7 +84,7 @@ resource "cloudflare_dns_record" "pages" {
 }
 
 # ---------------------------------------------------------------------------
-# Zone-level TLS Security Baseline (owned by production stack)
+# Zone-level TLS Security Baseline
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_zone_setting" "tls" {

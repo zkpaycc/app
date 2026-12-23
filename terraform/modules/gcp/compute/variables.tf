@@ -4,12 +4,12 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Google Cloud region for Cloud Run services, worker pools, jobs, and Smokescreen proxy."
+  description = "Google Cloud region for Cloud Run services, worker pools, and jobs."
   type        = string
 }
 
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label (live)."
   type        = string
 }
 
@@ -23,21 +23,9 @@ variable "cloudrun_subnet_name" {
   type        = string
 }
 
-variable "smokescreen_subnet_id" {
-  description = "Internal subnetwork ID for the Smokescreen webhook egress proxy (WH-04)."
+variable "worker_network_tag" {
+  description = "Network tag that puts the `worker` pool behind the private-destination egress firewall."
   type        = string
-}
-
-variable "smokescreen_port" {
-  description = "TCP port on which the internal Smokescreen webhook egress proxy listens."
-  type        = number
-  default     = 4750
-}
-
-variable "smokescreen_target_size" {
-  description = "Number of Smokescreen SSRF proxy instances in the managed instance group."
-  type        = number
-  default     = 1
 }
 
 variable "deletion_protection" {
@@ -46,21 +34,9 @@ variable "deletion_protection" {
   default     = false
 }
 
-variable "smokescreen_image" {
-  description = "Explicitly version-tagged Smokescreen container image (no :latest and no @sha256)."
-  type        = string
-  default     = "ghcr.io/stripe/smokescreen:v1.0.1"
-
-  validation {
-    condition     = !endswith(var.smokescreen_image, ":latest") && !can(regex("@sha256:", var.smokescreen_image))
-    error_message = "Container images must use an explicit version tag (never :latest or @sha256 digest, D-177)."
-  }
-}
-
 variable "bootstrap_app_image_tag" {
-  description = "Initial version-tagged backend image used on first Terraform create; CD owns subsequent image tags via lifecycle ignore_changes (D-177)."
+  description = "Image tag used only when Terraform creates or replaces a workload; CD owns the tag afterwards. Must support every role this module runs."
   type        = string
-  default     = "v2.0.7-bootstrap"
 
   validation {
     condition     = var.bootstrap_app_image_tag != "latest" && !can(regex("@sha256:", var.bootstrap_app_image_tag))
@@ -71,12 +47,10 @@ variable "bootstrap_app_image_tag" {
 variable "service_account_emails" {
   description = "Dedicated least-privilege runtime service account emails per role."
   type = object({
-    api         = string
-    monitor     = string
-    sweeper     = string
-    relay       = string
-    migrate     = string
-    smokescreen = string
+    api     = string
+    monitor = string
+    worker  = string
+    migrate = string
   })
 }
 
@@ -86,7 +60,7 @@ variable "secret_ids" {
 }
 
 variable "kms_key_version_names" {
-  description = "Full Cloud KMS CryptoKeyVersion resource paths (.../cryptoKeyVersions/N) for sweeper and relay."
+  description = "Full Cloud KMS CryptoKeyVersion resource paths (.../cryptoKeyVersions/N) for the `worker` pool."
   type = object({
     evm    = string
     sui    = string
@@ -117,7 +91,7 @@ variable "valkey_server_ca_pem" {
 }
 
 variable "enabled_networks" {
-  description = "Comma-separated CAIP-2 network IDs enabled in this environment (testnets only in staging; 5 EVM + Solana + Sui in prod, D-178)."
+  description = "Comma-separated CAIP-2 network IDs enabled in this environment (3 EVM chains + Solana + Sui, D-178)."
   type        = string
 }
 
@@ -133,7 +107,7 @@ variable "pay_origin" {
 }
 
 variable "jwt_issuer" {
-  description = "Public API origin URL used as JWT_ISSUER (e.g. https://api.staging.zkpay.cc)."
+  description = "Public API origin URL used as JWT_ISSUER (e.g. https://api.zkpay.cc)."
   type        = string
 }
 
@@ -143,7 +117,7 @@ variable "cors_allowed_origins" {
 }
 
 variable "realtime_publish_base_url" {
-  description = "Base URL of the Cloudflare Workers DO realtime hub for relay pushes (e.g. https://rt.zkpay.cc)."
+  description = "Base URL of the Cloudflare Workers DO realtime hub for payment status pushes (e.g. https://rt.zkpay.cc)."
   type        = string
 }
 
@@ -163,20 +137,6 @@ variable "api_max_instances" {
   description = "Maximum autoscaled instances for the stateless Cloud Run `api` service."
   type        = number
   default     = 10
-}
-
-variable "worker_instance_counts" {
-  description = "Manual instance counts for the three Cloud Run worker pools (monitor, sweeper, relay)."
-  type = object({
-    monitor = number
-    sweeper = number
-    relay   = number
-  })
-  default = {
-    monitor = 1
-    sweeper = 1
-    relay   = 1
-  }
 }
 
 variable "labels" {

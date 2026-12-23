@@ -20,11 +20,12 @@ flowchart LR
   subgraph GCP["Google Cloud (modules/gcp/*)"]
     IP["Global Static IP (network)"]
     ALB["External ALB + Cloud Armor + mTLS (edge)"]
-    API["Cloud Run Service: api (60s HTTP)"]
-    WORKERS["Worker Pools: monitor, sweeper, relay"]
+    API["Cloud Run Service: api (60s HTTP, request-based billing)"]
+    MONITOR["Worker Pool: monitor"]
+    WORKER["Worker Pool: worker (sweeper + relay, 1 instance)"]
     MIG["Cloud Run Jobs: migrate, check-readiness"]
     CB["Cloud Build Inline Trigger (approval_required=true)"]
-    PROXY["Internal Smokescreen Proxy (WH-04)"]
+    FW["Egress firewall on tag worker: Postgres 5432 + Valkey 6379 only"]
     DB["Cloud SQL PostgreSQL 18 + Valkey 9.1 noeviction (data)"]
     KMS["Cloud KMS: EVM/Sui HSM + Solana Ed25519 (kms-operator)"]
   end
@@ -32,13 +33,15 @@ flowchart LR
   IP -- "api_origin_ip" --> DNS
   CFIPS -- "ipv4/ipv6 cidrs" --> ALB
   DNS --> WAF --> AOP --> ALB --> API --> DB
-  WORKERS --> DB
-  WORKERS -- "sweeper/relay only" --> KMS
-  WORKERS -- "relay webhooks" --> PROXY
-  WORKERS -- "relay OIDC push" --> DO
+  MONITOR --> DB
+  WORKER --> FW --> DB
+  WORKER --> KMS
+  WORKER -- "OIDC push" --> DO
+  WORKER -- "webhooks over HTTPS" --> MERCHANTS["Merchant endpoints"]
   CB -- "Google-2FA approved rollout" --> MIG
   CB -- "Google-2FA approved rollout" --> API
-  CB -- "Google-2FA approved rollout" --> WORKERS
+  CB -- "Google-2FA approved rollout" --> MONITOR
+  CB -- "Google-2FA approved rollout" --> WORKER
 ```
 
 ## Directory Layout
@@ -46,15 +49,23 @@ flowchart LR
 | Path | Purpose |
 | --- | --- |
 | `bootstrap/` | Applied once locally: CMEK-encrypted, versioned GCS state bucket (`zkpay-tfstate-518416`). Zero GitHub WIF pools or CI service accounts (`D-185`). |
-| `modules/gcp/network/` | VPC, Direct VPC egress subnet, Smokescreen subnet, Private Services Access, Memorystore PSC policy, Cloud NAT, firewalls, and Global Static API IP. |
-| `modules/gcp/kms-operator/` | Cloud KMS keyring, secp256k1 HSM keys (EVM + Sui), Ed25519 software key (Solana), Cloud SQL CMEK key, and strict least-privilege `roles/cloudkms.signer` IAM (`sweeper` + `relay` only; zero KMS on `api`/`monitor`). |
+| `modules/gcp/network/` | VPC, Direct VPC egress subnet, Private Services Access, Memorystore PSC policy, the `worker` egress firewall, and Global Static API IP. |
+| `modules/gcp/kms-operator/` | Cloud KMS keyring, secp256k1 HSM keys (EVM + Sui), Ed25519 software key (Solana), Cloud SQL CMEK key, and strict least-privilege `roles/cloudkms.signer` IAM (`worker` only; zero KMS on `api`/`monitor`). |
 | `modules/gcp/data/` | Cloud SQL `POSTGRES_18` (private IP, CMEK, PITR, 14-day backups, Query Insights), Memorystore for Valkey `VALKEY_9_1` (`noeviction`, TLS, `TOKEN_AUTH`), and minimal 5-secret Secret Manager matrix (`D-183`). |
-| `modules/gcp/compute/` | Artifact Registry (`immutable_tags = true`), `api` Cloud Run service, `monitor`/`sweeper`/`relay` worker pools, `migrate` & `check-readiness` jobs, and internal Smokescreen proxy MIG + ILB. Enforces explicit version-tagged images (`D-177`). |
+| `modules/gcp/compute/` | Artifact Registry (`immutable_tags = true`), `api` Cloud Run service, `monitor` and `worker` worker pools, and `migrate` & `check-readiness` jobs. Enforces explicit version-tagged images (`D-177`). |
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
-| `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP→HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), optional ALB mTLS, and 90-day ALB access logs. |
+| `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), optional ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
 | `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `/v2/orders`, `/v2/auth/challenge`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
 | `live/` | Single unified stack (`zkpay-518416`, `us-central1`) running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
+
+## Processes and Network Egress
+
+`api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no code change. `worker` stays at exactly one instance because two sweepers running at once are not safe yet.
+
+All three use Direct VPC egress with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. A provider or merchant that needs a fixed source IP needs `ALL_TRAFFIC` plus Cloud NAT with a static address.
+
+`ssrfSafePost` in `libs/http` is the webhook SSRF guard. The VPC firewall is the second layer: traffic tagged `worker` reaches TCP 5432 in the Private Services Access range (Cloud SQL) and TCP 6379 in the Cloud Run subnet (the Valkey PSC endpoints), and nothing else. The deny rule covers `0.0.0.0/0`, so switching the pool to `ALL_TRAFFIC` by mistake cuts its internet access instead of opening the VPC. The metadata server (`169.254.169.254`, also DNS) is [always reachable](https://docs.cloud.google.com/firewall/docs/firewalls#alwaysallowed) and a firewall rule cannot block it, so the SSRF guard is its only protection.
 
 ## Terraform vs CD / Wrangler Ownership Boundary
 
@@ -75,7 +86,81 @@ for dir in bootstrap live; do
   terraform -chdir="$dir" init -backend=false
   terraform -chdir="$dir" validate
 done
+
+terraform -chdir=live test
 ```
+
+`terraform test` plans the modules against mocked providers. It needs no credentials and no state.
+
+## Creating or Replacing a Workload
+
+`bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. Set it in `live/live.tfvars` to a release that is in Artifact Registry and supports every role in the config. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
+
+## Cutover From the Sweeper and Relay Pools
+
+Run this once to move the live stack from the `zkpay-sweeper` and `zkpay-relay` pools to `zkpay-worker`. Sweeps and webhooks pause from step 3 until step 5 passes, and live checkout pushes from step 3 until step 6 is deployed. Webhook deliveries wait in Postgres and go out afterwards.
+
+The order matters for three reasons. The new image has to be in Artifact Registry before Terraform creates the pool. The `api` code that awaits all its work has to be live before Terraform turns on request-based billing. The old sweeper has to be stopped before the new one starts.
+
+1. Write down the image tag that runs now. It is the rollback target. Reject every pending Cloud Build approval except the one for the commit you are releasing.
+
+   ```bash
+   gcloud run worker-pools describe zkpay-sweeper --project=zkpay-518416 --region=us-central1 --format='value(spec.template.spec.containers[0].image)'
+   ```
+
+2. Approve the build for that commit. It was queued by the old trigger, so it rolls the new image out to the old pools, which still work with one role each. Note the new tag. The new relay no longer uses the proxy and the old firewall blocks direct webhooks, so most deliveries fail and retry until the cutover is done. Continue right away.
+
+3. Stop both old pools, then check that each one logged `process_signal_received` for this stop. Cloud Run kills an instance 10 seconds after that signal.
+
+   ```bash
+   for pool in zkpay-sweeper zkpay-relay; do
+     gcloud beta run worker-pools update "$pool" --project=zkpay-518416 --region=us-central1 --scaling=0
+   done
+   gcloud logging read 'resource.type="cloud_run_worker_pool" AND jsonPayload.message="process_signal_received"' --project=zkpay-518416 --freshness=10m --format='value(timestamp,resource.labels.worker_pool_name)'
+   ```
+
+4. Set `bootstrap_app_image_tag` in `live/live.tfvars` to the new tag, then plan and apply.
+
+   ```bash
+   pnpm tf:plan
+   pnpm tf:apply
+   ```
+
+   The plan must show:
+
+   - Replace: `google_cloud_run_v2_worker_pool.worker`, moved from `sweeper`. Terraform destroys the old pool first and creates the new one after its secret access, KMS access and firewall rules exist.
+   - Destroy: the relay pool, the Smokescreen VM group, template, health check, load balancer, address and subnet, Cloud NAT and its router, the old firewall rules, and the `zkpay-sweeper`, `zkpay-relay` and `zkpay-smokescreen` service accounts with their IAM bindings.
+   - Create: the `zkpay-worker` service account with its IAM bindings, and three `worker` firewall rules.
+   - Update in place: `api`, `monitor`, both jobs and the Cloud Build trigger.
+
+   Stop if it touches a KMS key (`prevent_destroy` would also fail the plan), Cloud SQL, Valkey, the VPC, the `zkpay-cloudrun` subnet, the Private Services Access range or the Memorystore PSC policy. The new design still uses all of them.
+
+   `monitor` can lose its RPC connections for a moment while Cloud NAT goes away and its new revision starts. It resumes from its saved cursor. If creating `zkpay-worker` fails with a permission error on a secret, the new IAM binding has not propagated yet: wait two minutes and apply again. The old sweeper is already gone, so the retry is safe.
+
+5. Verify. The job passes only when `monitor`, `sweeper` and `relay` all report a heartbeat on the new tag.
+
+   ```bash
+   gcloud run jobs execute zkpay-check-readiness --project=zkpay-518416 --region=us-central1 --wait
+   curl -fsS https://api.zkpay.cc/readyz
+   ```
+
+   Send a test webhook from the dashboard and check that it arrives.
+
+6. Move the realtime Worker to the new caller. It accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, set the value in `apps/realtime/wrangler.toml` to `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy:
+
+   ```bash
+   pnpm deploy:realtime
+   ```
+
+   Open a testnet checkout, pay it, and check in the browser's network panel that status frames arrive on the `rt.zkpay.cc` WebSocket.
+
+7. Remove the `moved` block in `modules/gcp/compute/main.tf` and this section. A build queued before step 4 still names the old pools: reject it and run the trigger again.
+
+### Rollback
+
+- After step 2 or 3, before the apply: if you stopped the pools, set each one back with `--scaling=1` first. Then, from the previous commit, run `pnpm rollback:live <old-tag>`.
+- After the apply, with a bad release: `pnpm rollback:live <tag>` works for any release that supports the combined command line. There is none before the first cutover, so use the next option.
+- After the apply, back to the old topology: set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in `web` and run `pnpm deploy:realtime` if step 6 is done. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
 
 ## Switching Backend Cloud Provider
 

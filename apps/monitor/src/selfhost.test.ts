@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PaymentEntity, createAppDataSource } from '@app/db';
+import { parseWorkerConfig } from '@app/domain';
+import { startWorkerProcess } from '@app/process-host';
 import {
   CORE_TERM_TAGS,
   FAMILY_CODES,
@@ -15,7 +17,7 @@ import {
 import { eip155Adapter, schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseWatchIdsText, seedWatchIdsFromFile, startMonitorProcess } from './index.js';
+import { MonitorModule, parseWatchIdsText, seedWatchIdsFromFile } from './index.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -183,25 +185,24 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
     );
 
     const probePort = await allocateFreePort();
-    const monitor = await startMonitorProcess(
-      {
-        NODE_ENV: 'production',
-        PROBE_PORT: String(probePort),
-        DATABASE_URL,
-        REDIS_URL,
-        ENABLED_NETWORKS: 'eip155:11155111',
-        NETWORK_ENV: 'testnet',
-        RPC_CONFIG_PATH: rpcConfigPath,
-        WATCH_IDS_PATH: watchIdsPath,
-        IMAGE_DIGEST: 'selfhost-test',
-      },
-      { disableChainWatch: true, pollIntervalMs: 60_000 },
-    );
+    const env = {
+      NODE_ENV: 'production',
+      PROBE_PORT: String(probePort),
+      DATABASE_URL,
+      REDIS_URL,
+      ENABLED_NETWORKS: 'eip155:11155111',
+      NETWORK_ENV: 'testnet',
+      RPC_CONFIG_PATH: rpcConfigPath,
+      WATCH_IDS_PATH: watchIdsPath,
+      IMAGE_DIGEST: 'selfhost-test',
+    };
+    const monitor = new MonitorModule(env, { disableChainWatch: true, pollIntervalMs: 60_000 });
+    const host = await startWorkerProcess(parseWorkerConfig(env), [monitor]);
 
     try {
-      const liveRes = await fetch(`http://127.0.0.1:${String(monitor.probes.port)}/livez`);
+      const liveRes = await fetch(`http://127.0.0.1:${String(host.probes.port)}/livez`);
       expect(liveRes.status).toBe(200);
-      const readyRes = await fetch(`http://127.0.0.1:${String(monitor.probes.port)}/readyz`);
+      const readyRes = await fetch(`http://127.0.0.1:${String(host.probes.port)}/readyz`);
       expect(readyRes.status).toBe(200);
 
       expect(monitor.workers.has('eip155:11155111')).toBe(true);
@@ -212,7 +213,7 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
       expect(resolved?.deposit.toLowerCase()).toBe(derived.address.toLowerCase());
 
       const digestBuf = Buffer.from(computeDigest(decoded.payload));
-      const stored = await monitor.dataSource
+      const stored = await host.dataSource
         .getRepository(PaymentEntity)
         .findOneByOrFail({ digest: digestBuf });
       expect(stored.registeredVia).toBe('selfhost');
@@ -221,12 +222,12 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
 
       const secondSeed = await seedWatchIdsFromFile({
         filePath: watchIdsPath,
-        dataSource: monitor.dataSource,
-        registry: monitor.registry,
+        dataSource: host.dataSource,
+        registry: host.registry,
       });
       expect(secondSeed).toEqual({ loaded: 1, inserted: 0, skipped: 1 });
     } finally {
-      await monitor.shutdown();
+      await host.shutdown();
     }
   });
 
@@ -240,7 +241,7 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
 
     for (const content of [envExample, rpcExample, compose]) {
       expect(content).not.toMatch(/zkpay\.cc/i);
-      expect(content).not.toMatch(/JWT_SECRET|IP_HASH_PEPPER|KMS_|LOCAL_EVM_PRIVATE_KEY|SIGNER_BACKEND/);
+      expect(content).not.toMatch(/JWT_SECRET|IP_HASH_PEPPER|KMS_|LOCAL_(?:EVM|WEBHOOK)_PRIVATE_KEY|SIGNER_BACKEND/);
       expect(content).not.toMatch(/@sha256:|:latest\b/);
     }
 

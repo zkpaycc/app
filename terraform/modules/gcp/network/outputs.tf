@@ -28,9 +28,15 @@ output "cloudrun_subnet_name" {
   value       = google_compute_subnetwork.cloudrun.name
 }
 
-output "smokescreen_subnet_id" {
-  description = "Internal subnet ID hosting the Smokescreen webhook egress proxy."
-  value       = google_compute_subnetwork.smokescreen.id
+output "worker_network_tag" {
+  description = "Network tag that limits a workload's VPC egress to Postgres and Valkey."
+  value       = local.worker_network_tag
+
+  depends_on = [
+    google_compute_firewall.allow_worker_postgres,
+    google_compute_firewall.allow_worker_valkey,
+    google_compute_firewall.deny_worker_egress,
+  ]
 }
 
 output "psa_connection_id" {

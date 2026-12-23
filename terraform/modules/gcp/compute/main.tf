@@ -1,28 +1,117 @@
 # =============================================================================
-# Backend Compute: Artifact Registry, 4-Process Cloud Run + Migrate Job +
-# Internal Smokescreen SSRF Egress Proxy (D-137, D-167, D-177, OPS-05, WH-04)
+# Backend Compute: Artifact Registry, Cloud Run service, worker pools and jobs
 #
-# Processes run from ONE immutable version-tagged distroless image:
-#   - `api`     : Cloud Run Service (100% stateless short-lived HTTP, 60 s timeout)
-#   - `monitor` : Cloud Run Worker Pool (chain block/checkpoint followers)
-#   - `sweeper` : Cloud Run Worker Pool (BullMQ 6 sweep + prefund workers + KMS)
-#   - `relay`   : Cloud Run Worker Pool (BullMQ 6 webhook + Cloudflare DO push)
-#   - `migrate` : Cloud Run Job (`dist/main.js migrate`, run first by CD)
+# Everything runs from one immutable version-tagged distroless image:
+#   - `api`             : service, stateless HTTP, request-based billing
+#   - `monitor`         : worker pool, chain block/checkpoint followers
+#   - `worker`          : worker pool, sweeper and relay in one process
+#   - `migrate`         : job, expand-only migrations, run first by CD
+#   - `check-readiness` : job, waits for worker heartbeats after a rollout
 #
-# CD owns running image tags via `lifecycle { ignore_changes }` so `terraform apply`
-# never reverts a deployed release.
+# Only private destinations enter the VPC; public traffic leaves from Cloud Run
+# directly. CD owns running image tags via `lifecycle { ignore_changes }` so
+# `terraform apply` never reverts a deployed release.
 # =============================================================================
 
 locals {
-  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
-  app_image   = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}/zkpay-app:${var.bootstrap_app_image_tag}"
+  name_prefix       = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  app_image         = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}/zkpay-app:${var.bootstrap_app_image_tag}"
+  webhook_key_names = length(var.kms_webhook_key_names) > 0 ? var.kms_webhook_key_names : [var.kms_key_version_names.evm]
 
-  smokescreen_proxy_url = "http://${google_compute_address.smokescreen_ilb.address}:${var.smokescreen_port}"
-  webhook_key_names     = length(var.kms_webhook_key_names) > 0 ? var.kms_webhook_key_names : [var.kms_key_version_names.evm]
+  plain_env = {
+    api = {
+      NODE_ENV                 = "production"
+      NETWORK_ENV              = var.network_env
+      ENABLED_NETWORKS         = var.enabled_networks
+      ISSUANCE_CLOSED_NETWORKS = var.issuance_closed_networks
+      PAY_ORIGIN               = var.pay_origin
+      JWT_ISSUER               = var.jwt_issuer
+      REALTIME_WS_URL          = replace(var.realtime_publish_base_url, "https://", "wss://")
+      CORS_ORIGINS             = var.cors_allowed_origins
+      TRUST_PROXY_HOPS         = tostring(var.trust_proxy_hops)
+      REDIS_TLS_CA_CERT        = var.valkey_server_ca_pem
+    }
+    monitor = {
+      NODE_ENV          = "production"
+      NETWORK_ENV       = var.network_env
+      PROBE_PORT        = "8081"
+      ENABLED_NETWORKS  = var.enabled_networks
+      REDIS_TLS_CA_CERT = var.valkey_server_ca_pem
+    }
+    worker = {
+      NODE_ENV                = "production"
+      NETWORK_ENV             = var.network_env
+      PROBE_PORT              = "8081"
+      ENABLED_NETWORKS        = var.enabled_networks
+      SIGNER_BACKEND          = "kms"
+      KMS_EVM_KEY_NAME        = var.kms_key_version_names.evm
+      KMS_SUI_KEY_NAME        = var.kms_key_version_names.sui
+      KMS_SOLANA_KEY_NAME     = var.kms_key_version_names.solana
+      KMS_WEBHOOK_KEY_NAME    = var.kms_key_version_names.evm
+      KMS_WEBHOOK_KEY_NAMES   = join(",", local.webhook_key_names)
+      REALTIME_PUSH_URL       = var.realtime_publish_base_url
+      REALTIME_PUSH_AUTH_MODE = "gcp_oidc"
+      REDIS_TLS_CA_CERT       = var.valkey_server_ca_pem
+    }
+    migrate = {
+      NODE_ENV = "production"
+    }
+    check_readiness = {
+      NODE_ENV          = "production"
+      REDIS_TLS_CA_CERT = var.valkey_server_ca_pem
+    }
+  }
+
+  required_secret_env = {
+    api = {
+      DATABASE_URL   = "database-url-app"
+      REDIS_URL      = "redis-url"
+      JWT_SECRET     = "jwt-secret"
+      IP_HASH_PEPPER = "ip-hash-pepper"
+    }
+    monitor = {
+      DATABASE_URL = "database-url-app"
+      REDIS_URL    = "redis-url"
+    }
+    worker = {
+      DATABASE_URL = "database-url-app"
+      REDIS_URL    = "redis-url"
+    }
+    migrate = {
+      DATABASE_URL = "database-url-migrate"
+    }
+    check_readiness = {
+      REDIS_URL = "redis-url"
+    }
+  }
+
+  optional_secret_env = {
+    api = {
+      RPC_CONFIG_JSON     = "rpc-config-json"
+      NOTIFY_MAIL_API_KEY = "notify-mail-api-key"
+      SCAM_INTEL_API_KEY  = "scam-intel-api-key"
+    }
+    monitor = {
+      RPC_CONFIG_JSON = "rpc-config-json"
+    }
+    worker = {
+      RPC_CONFIG_JSON     = "rpc-config-json"
+      NOTIFY_MAIL_API_KEY = "notify-mail-api-key"
+    }
+    migrate         = {}
+    check_readiness = {}
+  }
+
+  secret_env = {
+    for workload, required in local.required_secret_env : workload => merge(
+      { for name, key in required : name => var.secret_ids[key] },
+      { for name, key in local.optional_secret_env[workload] : name => var.secret_ids[key] if contains(keys(var.secret_ids), key) },
+    )
+  }
 }
 
 # ---------------------------------------------------------------------------
-# Artifact Registry (immutable version tags; vulnerability scanning enabled)
+# Artifact Registry (immutable version tags)
 # ---------------------------------------------------------------------------
 
 resource "google_artifact_registry_repository" "backend" {
@@ -48,13 +137,7 @@ resource "google_artifact_registry_repository" "backend" {
 
 # Allow all runtime service accounts to pull from Artifact Registry
 resource "google_artifact_registry_repository_iam_member" "runtime_readers" {
-  for_each = toset([
-    var.service_account_emails.api,
-    var.service_account_emails.monitor,
-    var.service_account_emails.sweeper,
-    var.service_account_emails.relay,
-    var.service_account_emails.migrate,
-  ])
+  for_each = toset(values(var.service_account_emails))
 
   project    = var.project_id
   location   = google_artifact_registry_repository.backend.location
@@ -64,145 +147,7 @@ resource "google_artifact_registry_repository_iam_member" "runtime_readers" {
 }
 
 # ---------------------------------------------------------------------------
-# Internal Smokescreen Webhook Egress Proxy (WH-04 SSRF defense-in-depth)
-# Runs on a small hardened COS VM behind an internal TCP load balancer so
-# Cloud Run `relay` worker pools route all merchant webhook HTTPS requests
-# through an independent RFC1918/link-local/metadata-blocking proxy.
-# ---------------------------------------------------------------------------
-
-resource "google_compute_address" "smokescreen_ilb" {
-  project      = var.project_id
-  name         = "${local.name_prefix}-smokescreen-ilb-ip"
-  region       = var.region
-  subnetwork   = var.smokescreen_subnet_id
-  address_type = "INTERNAL"
-  purpose      = "GCE_ENDPOINT"
-}
-
-resource "google_compute_region_health_check" "smokescreen" {
-  project = var.project_id
-  name    = "${local.name_prefix}-smokescreen-hc"
-  region  = var.region
-
-  tcp_health_check {
-    port = var.smokescreen_port
-  }
-}
-
-resource "google_compute_instance_template" "smokescreen" {
-  project      = var.project_id
-  name_prefix  = "${local.name_prefix}-smokescreen-"
-  machine_type = "e2-micro"
-  region       = var.region
-  tags         = ["smokescreen"]
-  labels       = var.labels
-
-  disk {
-    source_image = "projects/cos-cloud/global/images/family/cos-stable"
-    auto_delete  = true
-    boot         = true
-    disk_type    = "pd-balanced"
-    disk_size_gb = 10
-  }
-
-  network_interface {
-    subnetwork = var.smokescreen_subnet_id
-    # No external IP: outbound merchant webhook TLS traffic exits via Cloud NAT.
-  }
-
-  service_account {
-    email  = var.service_account_emails.smokescreen
-    scopes = ["https://www.googleapis.com/auth/logging.write", "https://www.googleapis.com/auth/monitoring.write"]
-  }
-
-  metadata = {
-    enable-oslogin = "TRUE"
-    user-data      = <<-EOT
-      #cloud-config
-      write_files:
-        - path: /etc/systemd/system/smokescreen.service
-          permissions: 0644
-          owner: root
-          content: |
-            [Unit]
-            Description=Stripe Smokescreen SSRF egress proxy
-            Requires=docker.service
-            After=docker.service network-online.target
-            Wants=network-online.target
-
-            [Service]
-            Restart=always
-            RestartSec=5s
-            ExecStartPre=-/usr/bin/docker rm -f smokescreen
-            ExecStartPre=/usr/bin/docker pull ${var.smokescreen_image}
-            ExecStart=/usr/bin/docker run --rm --name=smokescreen --read-only --cap-drop=ALL --security-opt=no-new-privileges --network=host ${var.smokescreen_image} --listen-ip=0.0.0.0 --listen-port=${var.smokescreen_port} --deny-range=10.0.0.0/8 --deny-range=172.16.0.0/12 --deny-range=192.168.0.0/16 --deny-range=169.254.0.0/16 --deny-range=100.64.0.0/10
-            ExecStop=/usr/bin/docker stop -t 10 smokescreen
-
-            [Install]
-            WantedBy=multi-user.target
-      runcmd:
-        - iptables -w -A INPUT -p tcp --dport ${var.smokescreen_port} -j ACCEPT
-        - systemctl daemon-reload
-        - systemctl enable --now smokescreen.service
-    EOT
-  }
-
-  shielded_instance_config {
-    enable_secure_boot          = true
-    enable_vtpm                 = true
-    enable_integrity_monitoring = true
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "google_compute_region_instance_group_manager" "smokescreen" {
-  project            = var.project_id
-  name               = "${local.name_prefix}-smokescreen-mig"
-  region             = var.region
-  base_instance_name = "${local.name_prefix}-smokescreen"
-  target_size        = var.smokescreen_target_size
-
-  version {
-    instance_template = google_compute_instance_template.smokescreen.id
-  }
-
-  auto_healing_policies {
-    health_check      = google_compute_region_health_check.smokescreen.id
-    initial_delay_sec = 60
-  }
-}
-
-resource "google_compute_region_backend_service" "smokescreen" {
-  project               = var.project_id
-  name                  = "${local.name_prefix}-smokescreen-bs"
-  region                = var.region
-  protocol              = "TCP"
-  load_balancing_scheme = "INTERNAL"
-  health_checks         = [google_compute_region_health_check.smokescreen.id]
-
-  backend {
-    group          = google_compute_region_instance_group_manager.smokescreen.instance_group
-    balancing_mode = "CONNECTION"
-  }
-}
-
-resource "google_compute_forwarding_rule" "smokescreen" {
-  project               = var.project_id
-  name                  = "${local.name_prefix}-smokescreen-ilb"
-  region                = var.region
-  load_balancing_scheme = "INTERNAL"
-  ip_protocol           = "TCP"
-  ip_address            = google_compute_address.smokescreen_ilb.address
-  ports                 = [tostring(var.smokescreen_port)]
-  subnetwork            = var.smokescreen_subnet_id
-  backend_service       = google_compute_region_backend_service.smokescreen.id
-}
-
-# ---------------------------------------------------------------------------
-# 1. `api` — Cloud Run Service (stateless short-lived HTTP, 60 s timeout)
+# `api` service
 # ---------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_service" "api" {
@@ -212,6 +157,10 @@ resource "google_cloud_run_v2_service" "api" {
   ingress             = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   deletion_protection = var.deletion_protection
   labels              = merge(var.labels, { role = "api" })
+
+  scaling {
+    max_instance_count = var.api_max_instances
+  }
 
   template {
     service_account = var.service_account_emails.api
@@ -244,121 +193,24 @@ resource "google_cloud_run_v2_service" "api" {
           cpu    = "1"
           memory = "512Mi"
         }
-        cpu_idle          = false
+        cpu_idle          = true
         startup_cpu_boost = true
       }
 
-      env {
-        name  = "NODE_ENV"
-        value = "production"
-      }
-      env {
-        name  = "NETWORK_ENV"
-        value = var.network_env
-      }
-      env {
-        name  = "ZKPAY_ROLE"
-        value = "api"
-      }
-      env {
-        name  = "ENABLED_NETWORKS"
-        value = var.enabled_networks
-      }
-      env {
-        name  = "ISSUANCE_CLOSED_NETWORKS"
-        value = var.issuance_closed_networks
-      }
-      env {
-        name  = "PAY_ORIGIN"
-        value = var.pay_origin
-      }
-      env {
-        name  = "JWT_ISSUER"
-        value = var.jwt_issuer
-      }
-      env {
-        name  = "REALTIME_WS_URL"
-        value = replace(var.realtime_publish_base_url, "https://", "wss://")
-      }
-      env {
-        name  = "CORS_ORIGINS"
-        value = var.cors_allowed_origins
-      }
-      env {
-        name  = "TRUST_PROXY_HOPS"
-        value = tostring(var.trust_proxy_hops)
-      }
-      env {
-        name  = "REDIS_TLS_CA_CERT"
-        value = var.valkey_server_ca_pem
-      }
-      env {
-        name = "DATABASE_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["database-url-app"]
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "REDIS_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["redis-url"]
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "JWT_SECRET"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["jwt-secret"]
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "IP_HASH_PEPPER"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["ip-hash-pepper"]
-            version = "latest"
-          }
+      dynamic "env" {
+        for_each = local.plain_env.api
+        content {
+          name  = env.key
+          value = env.value
         }
       }
       dynamic "env" {
-        for_each = contains(keys(var.secret_ids), "rpc-config-json") ? [1] : []
+        for_each = local.secret_env.api
         content {
-          name = "RPC_CONFIG_JSON"
+          name = env.key
           value_source {
             secret_key_ref {
-              secret  = var.secret_ids["rpc-config-json"]
-              version = "latest"
-            }
-          }
-        }
-      }
-      dynamic "env" {
-        for_each = contains(keys(var.secret_ids), "notify-mail-api-key") ? [1] : []
-        content {
-          name = "NOTIFY_MAIL_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = var.secret_ids["notify-mail-api-key"]
-              version = "latest"
-            }
-          }
-        }
-      }
-      dynamic "env" {
-        for_each = contains(keys(var.secret_ids), "scam-intel-api-key") ? [1] : []
-        content {
-          name = "SCAM_INTEL_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = var.secret_ids["scam-intel-api-key"]
+              secret  = env.value
               version = "latest"
             }
           }
@@ -408,7 +260,7 @@ resource "google_cloud_run_v2_service_iam_member" "api_public_invoker" {
 }
 
 # ---------------------------------------------------------------------------
-# 2. `monitor` — Cloud Run Worker Pool (block/checkpoint followers)
+# `monitor` worker pool
 # ---------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_worker_pool" "monitor" {
@@ -420,14 +272,14 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
 
   scaling {
     scaling_mode          = "MANUAL"
-    manual_instance_count = var.worker_instance_counts.monitor
+    manual_instance_count = 1
   }
 
   template {
     service_account = var.service_account_emails.monitor
 
     vpc_access {
-      egress = "ALL_TRAFFIC"
+      egress = "PRIVATE_RANGES_ONLY"
       network_interfaces {
         network    = var.vpc_name
         subnetwork = var.cloudrun_subnet_name
@@ -446,55 +298,20 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
         }
       }
 
-      env {
-        name  = "NODE_ENV"
-        value = "production"
-      }
-      env {
-        name  = "NETWORK_ENV"
-        value = var.network_env
-      }
-      env {
-        name  = "ZKPAY_ROLE"
-        value = "monitor"
-      }
-      env {
-        name  = "PROBE_PORT"
-        value = "8081"
-      }
-      env {
-        name  = "ENABLED_NETWORKS"
-        value = var.enabled_networks
-      }
-      env {
-        name  = "REDIS_TLS_CA_CERT"
-        value = var.valkey_server_ca_pem
-      }
-      env {
-        name = "DATABASE_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["database-url-app"]
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "REDIS_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["redis-url"]
-            version = "latest"
-          }
+      dynamic "env" {
+        for_each = local.plain_env.monitor
+        content {
+          name  = env.key
+          value = env.value
         }
       }
       dynamic "env" {
-        for_each = contains(keys(var.secret_ids), "rpc-config-json") ? [1] : []
+        for_each = local.secret_env.monitor
         content {
-          name = "RPC_CONFIG_JSON"
+          name = env.key
           value_source {
             secret_key_ref {
-              secret  = var.secret_ids["rpc-config-json"]
+              secret  = env.value
               version = "latest"
             }
           }
@@ -534,36 +351,44 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
 }
 
 # ---------------------------------------------------------------------------
-# 3. `sweeper` — Cloud Run Worker Pool (BullMQ 6 sweeps + prefund + KMS)
+# `worker` worker pool (sweeper + relay)
 # ---------------------------------------------------------------------------
 
-resource "google_cloud_run_v2_worker_pool" "sweeper" {
+# Replaces the old sweeper pool in place, so Terraform destroys it before it creates
+# this one and the two never run together. Remove once every state has applied it.
+moved {
+  from = google_cloud_run_v2_worker_pool.sweeper
+  to   = google_cloud_run_v2_worker_pool.worker
+}
+
+resource "google_cloud_run_v2_worker_pool" "worker" {
   project             = var.project_id
-  name                = "${local.name_prefix}-sweeper"
+  name                = "${local.name_prefix}-worker"
   location            = var.region
   deletion_protection = var.deletion_protection
-  labels              = merge(var.labels, { role = "sweeper" })
+  labels              = merge(var.labels, { role = "worker" })
 
   scaling {
-    scaling_mode          = "MANUAL"
-    manual_instance_count = var.worker_instance_counts.sweeper
+    scaling_mode = "MANUAL"
+    # Never raise this: two sweepers running at once are not safe yet.
+    manual_instance_count = 1
   }
 
   template {
-    service_account = var.service_account_emails.sweeper
+    service_account = var.service_account_emails.worker
 
     vpc_access {
-      egress = "ALL_TRAFFIC"
+      egress = "PRIVATE_RANGES_ONLY"
       network_interfaces {
         network    = var.vpc_name
         subnetwork = var.cloudrun_subnet_name
-        tags       = ["sweeper"]
+        tags       = [var.worker_network_tag]
       }
     }
 
     containers {
       image = local.app_image
-      args  = ["sweeper"]
+      args  = ["sweeper", "relay"]
 
       resources {
         limits = {
@@ -572,71 +397,20 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
         }
       }
 
-      env {
-        name  = "NODE_ENV"
-        value = "production"
-      }
-      env {
-        name  = "NETWORK_ENV"
-        value = var.network_env
-      }
-      env {
-        name  = "ZKPAY_ROLE"
-        value = "sweeper"
-      }
-      env {
-        name  = "PROBE_PORT"
-        value = "8081"
-      }
-      env {
-        name  = "ENABLED_NETWORKS"
-        value = var.enabled_networks
-      }
-      env {
-        name  = "SIGNER_BACKEND"
-        value = "kms"
-      }
-      env {
-        name  = "KMS_EVM_KEY_NAME"
-        value = var.kms_key_version_names.evm
-      }
-      env {
-        name  = "KMS_SUI_KEY_NAME"
-        value = var.kms_key_version_names.sui
-      }
-      env {
-        name  = "KMS_SOLANA_KEY_NAME"
-        value = var.kms_key_version_names.solana
-      }
-      env {
-        name  = "REDIS_TLS_CA_CERT"
-        value = var.valkey_server_ca_pem
-      }
-      env {
-        name = "DATABASE_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["database-url-app"]
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "REDIS_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["redis-url"]
-            version = "latest"
-          }
+      dynamic "env" {
+        for_each = local.plain_env.worker
+        content {
+          name  = env.key
+          value = env.value
         }
       }
       dynamic "env" {
-        for_each = contains(keys(var.secret_ids), "rpc-config-json") ? [1] : []
+        for_each = local.secret_env.worker
         content {
-          name = "RPC_CONFIG_JSON"
+          name = env.key
           value_source {
             secret_key_ref {
-              secret  = var.secret_ids["rpc-config-json"]
+              secret  = env.value
               version = "latest"
             }
           }
@@ -676,153 +450,7 @@ resource "google_cloud_run_v2_worker_pool" "sweeper" {
 }
 
 # ---------------------------------------------------------------------------
-# 4. `relay` — Cloud Run Worker Pool (webhooks via Smokescreen + Cloudflare DO)
-# ---------------------------------------------------------------------------
-
-resource "google_cloud_run_v2_worker_pool" "relay" {
-  project             = var.project_id
-  name                = "${local.name_prefix}-relay"
-  location            = var.region
-  deletion_protection = var.deletion_protection
-  labels              = merge(var.labels, { role = "relay" })
-
-  scaling {
-    scaling_mode          = "MANUAL"
-    manual_instance_count = var.worker_instance_counts.relay
-  }
-
-  template {
-    service_account = var.service_account_emails.relay
-
-    vpc_access {
-      egress = "ALL_TRAFFIC"
-      network_interfaces {
-        network    = var.vpc_name
-        subnetwork = var.cloudrun_subnet_name
-        tags       = ["relay"]
-      }
-    }
-
-    containers {
-      image = local.app_image
-      args  = ["relay"]
-
-      resources {
-        limits = {
-          cpu    = "1"
-          memory = "512Mi"
-        }
-      }
-
-      env {
-        name  = "NODE_ENV"
-        value = "production"
-      }
-      env {
-        name  = "NETWORK_ENV"
-        value = var.network_env
-      }
-      env {
-        name  = "ZKPAY_ROLE"
-        value = "relay"
-      }
-      env {
-        name  = "PROBE_PORT"
-        value = "8081"
-      }
-      env {
-        name  = "SIGNER_BACKEND"
-        value = "kms"
-      }
-      env {
-        name  = "KMS_WEBHOOK_KEY_NAME"
-        value = var.kms_key_version_names.evm
-      }
-      env {
-        name  = "KMS_WEBHOOK_KEY_NAMES"
-        value = join(",", local.webhook_key_names)
-      }
-      env {
-        name  = "WEBHOOK_EGRESS_PROXY_URL"
-        value = local.smokescreen_proxy_url
-      }
-      env {
-        name  = "REALTIME_PUSH_URL"
-        value = var.realtime_publish_base_url
-      }
-      env {
-        name  = "REALTIME_PUSH_AUTH_MODE"
-        value = "gcp_oidc"
-      }
-      env {
-        name  = "REDIS_TLS_CA_CERT"
-        value = var.valkey_server_ca_pem
-      }
-      env {
-        name = "DATABASE_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["database-url-app"]
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "REDIS_URL"
-        value_source {
-          secret_key_ref {
-            secret  = var.secret_ids["redis-url"]
-            version = "latest"
-          }
-        }
-      }
-      dynamic "env" {
-        for_each = contains(keys(var.secret_ids), "notify-mail-api-key") ? [1] : []
-        content {
-          name = "NOTIFY_MAIL_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = var.secret_ids["notify-mail-api-key"]
-              version = "latest"
-            }
-          }
-        }
-      }
-
-      startup_probe {
-        http_get {
-          path = "/readyz"
-          port = 8081
-        }
-        initial_delay_seconds = 5
-        period_seconds        = 5
-        timeout_seconds       = 3
-        failure_threshold     = 12
-      }
-
-      liveness_probe {
-        http_get {
-          path = "/livez"
-          port = 8081
-        }
-        period_seconds    = 15
-        timeout_seconds   = 3
-        failure_threshold = 3
-      }
-    }
-  }
-
-  lifecycle {
-    ignore_changes = [
-      template[0].containers[0].image,
-      client,
-      client_version,
-    ]
-  }
-}
-
-# ---------------------------------------------------------------------------
-# 5. `migrate` — Cloud Run Job (expand-only migrations run first by CD)
+# Jobs run by CD
 # ---------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_job" "migrate" {
@@ -860,20 +488,22 @@ resource "google_cloud_run_v2_job" "migrate" {
           }
         }
 
-        env {
-          name  = "NODE_ENV"
-          value = "production"
+        dynamic "env" {
+          for_each = local.plain_env.migrate
+          content {
+            name  = env.key
+            value = env.value
+          }
         }
-        env {
-          name  = "ZKPAY_ROLE"
-          value = "migrate"
-        }
-        env {
-          name = "DATABASE_URL"
-          value_source {
-            secret_key_ref {
-              secret  = var.secret_ids["database-url-migrate"]
-              version = "latest"
+        dynamic "env" {
+          for_each = local.secret_env.migrate
+          content {
+            name = env.key
+            value_source {
+              secret_key_ref {
+                secret  = env.value
+                version = "latest"
+              }
             }
           }
         }
@@ -925,24 +555,22 @@ resource "google_cloud_run_v2_job" "check_readiness" {
           }
         }
 
-        env {
-          name  = "NODE_ENV"
-          value = "production"
+        dynamic "env" {
+          for_each = local.plain_env.check_readiness
+          content {
+            name  = env.key
+            value = env.value
+          }
         }
-        env {
-          name  = "ZKPAY_ROLE"
-          value = "check-readiness"
-        }
-        env {
-          name  = "REDIS_TLS_CA_CERT"
-          value = var.valkey_server_ca_pem
-        }
-        env {
-          name = "REDIS_URL"
-          value_source {
-            secret_key_ref {
-              secret  = var.secret_ids["redis-url"]
-              version = "latest"
+        dynamic "env" {
+          for_each = local.secret_env.check_readiness
+          content {
+            name = env.key
+            value_source {
+              secret_key_ref {
+                secret  = env.value
+                version = "latest"
+              }
             }
           }
         }

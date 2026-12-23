@@ -9,7 +9,7 @@ variable "region" {
 }
 
 variable "environment" {
-  description = "Deployment environment label (staging or production)."
+  description = "Deployment environment label (live)."
   type        = string
 }
 
@@ -25,11 +25,6 @@ variable "api_service_name" {
 
 variable "api_origin_address_self_link" {
   description = "Self link of the global static IPv4 address reserved in modules/gcp/network."
-  type        = string
-}
-
-variable "vpc_id" {
-  description = "VPC network resource ID for relay-to-Cloudflare realtime egress rule."
   type        = string
 }
 

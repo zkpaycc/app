@@ -139,7 +139,7 @@ or a new **Solana cluster** requires **zero code changes in `zkpay/app`**:
    }
    ```
 3. **Enable & restart**:
-   Append the CAIP-2 ID to `ENABLED_NETWORKS` and restart `api`, `monitor`, and `sweeper`.
+   Append the CAIP-2 ID to `ENABLED_NETWORKS` and restart `api`, `monitor`, and `worker`.
 
 Everything else — API registration, destination checks, CAIP-122 auth allowlists, monitor watch sets &
 block/checkpoint workers, sweeper leases & executors, and webhook relay — works automatically.

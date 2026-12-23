@@ -52,12 +52,12 @@ export interface BlockFollowerWorkerOptions {
   /**
    * Minimum interval between `tag`-based `finalHead()` RPC calls (ms).
    * `depth` and `checkpoint` chains compute finality locally with 0 RPC calls regardless.
-   * Defaults to `0` (always fresh in tests; `startMonitorProcess` sets `15_000` in production).
+   * Defaults to `0` (always fresh in tests; `MonitorModule` sets `15_000` in production).
    */
   readonly finalHeadPollIntervalMs?: number;
   /**
    * How often (in blocks) to checkpoint empty blocks into Postgres `monitor_cursors` (default `1`
-   * for deterministic tests; `startMonitorProcess` sets `25` in production to cut idle WAL by 96%).
+   * for deterministic tests; `MonitorModule` sets `25` in production to cut idle WAL by 96%).
    * Blocks containing any transfer/sweep/reorg/failure ALWAYS checkpoint immediately.
    */
   readonly checkpointIntervalBlocks?: number;
@@ -171,7 +171,9 @@ export class BlockFollowerWorker {
   async start(): Promise<void> {
     this.stopped = false;
     this.leaseTimer = setInterval(() => {
-      void this.renewLease();
+      void this.renewLease().catch((err: unknown) => {
+        this.logger.warn('monitor_lease_renewal_failed', { network: this.network, error: err });
+      });
     }, 10_000);
     this.leaseTimer.unref();
 

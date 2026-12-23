@@ -11,6 +11,7 @@ import {
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
   createAppDataSource,
+  getCachedPayerProjection,
   getCheckoutActivityAt,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
@@ -33,14 +34,14 @@ import request from 'supertest';
 import type { DataSource } from 'typeorm';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AUTH_ACCESS_META_KEY, type RouteAccessMeta } from './auth/decorators.js';
 import { buildSolanaSignInText, type SolanaSignInInput } from './auth/verifiers.js';
 import { createApiNestApp } from './index.js';
 import { checkOpenApiCompat } from './openapi/compat.js';
 import { buildOpenApiDocument } from './openapi/generate.js';
 import { WebhooksDocsController } from './openapi/webhooks.controller.js';
-import { ApiRuntimeService } from './runtime/api-runtime.service.js';
+import { ApiRuntimeService, type OwnerEmailNotification } from './runtime/api-runtime.service.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -266,6 +267,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   let baseSepoliaPaymentId = '';
   let baseSepoliaDigest = '';
   let firstDestIdA = '';
+  const sentEmails: OwnerEmailNotification[] = [];
 
   beforeAll(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'zkpay-api-e2e-'));
@@ -321,6 +323,10 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
         'eip155:84532': mockReader,
       },
       allowHttpWebhookLocalhost: true,
+      notifyOwnerEmail: async (notice) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        sentEmails.push(notice);
+      },
     });
 
     app = await createApiNestApp(runtime);
@@ -1129,6 +1135,27 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     expect(bodyOf<{ status: string }>(prefundRes).status).toBe('not_needed');
   });
 
+  it('finishes its Redis writes before it answers a payment read, whether or not it was cached', async () => {
+    const setNow = redis.set.bind(redis) as (...args: unknown[]) => Promise<unknown>;
+    const slowSet = vi.spyOn(redis, 'set').mockImplementation((async (...args: unknown[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return setNow(...args);
+    }) as typeof redis.set);
+    const forgetActivity = () => redis.del(`zkpay:checkout:active:${baseMainnetDigest}`);
+    try {
+      await Promise.all([forgetActivity(), redis.del(`zkpay:proj:${baseMainnetDigest}`)]);
+      await request(app.getHttpServer()).get(`/v2/payments/${baseMainnetPaymentId}`).expect(200);
+      expect(await getCachedPayerProjection(redis, baseMainnetDigest)).not.toBeNull();
+      expect(await getCheckoutActivityAt(redis, baseMainnetDigest)).not.toBeNull();
+
+      await forgetActivity();
+      await request(app.getHttpServer()).get(`/v2/payments/${baseMainnetPaymentId}`).expect(200);
+      expect(await getCheckoutActivityAt(redis, baseMainnetDigest)).not.toBeNull();
+    } finally {
+      slowSet.mockRestore();
+    }
+  });
+
   // -------------------------------------------------------------------------
   // 8. Webhook Endpoints Relay-Ping Flow (`WH-05`, `D-167`), Events & Resend
   // -------------------------------------------------------------------------
@@ -1174,6 +1201,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       relayResponder,
     ]);
 
+    expect(sentEmails.at(-1)?.template).toBe('endpoint_created');
     const epBody = bodyOf<{ id: string; status: string; types: string[] }>(epCreateRes);
     const endpointId = epBody.id;
     expect(epBody.status).toBe('active');
@@ -1278,6 +1306,60 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('X-Zkpay-Action-Nonce', delSig.action_nonce)
       .set('X-Zkpay-Action-Signature', delSig.action_signature)
       .expect(204);
+    expect(sentEmails.at(-1)?.template).toBe('endpoint_deleted');
+  });
+
+  describe('API key last_used_at', () => {
+    const readLastUsedAt = async (): Promise<Date | null> => {
+      const rows: Array<{ last_used_at: Date | null }> = await dataSource.query(
+        `SELECT last_used_at FROM api_keys WHERE prefix = $1`,
+        [liveKeyA.split('_')[2]],
+      );
+      return must(rows[0], 'api key row').last_used_at;
+    };
+    const setLastUsedAt = (value: Date | null): Promise<unknown> =>
+      dataSource.query(`UPDATE api_keys SET last_used_at = $2 WHERE prefix = $1`, [
+        liveKeyA.split('_')[2],
+        value,
+      ]);
+    const callWithKey = (): request.Test =>
+      request(app.getHttpServer()).get('/v2/payments').set('Authorization', `Bearer ${liveKeyA}`);
+
+    it('is written before the response when the stored value is over a minute old', async () => {
+      const stale = new Date(Date.now() - 120_000);
+      await setLastUsedAt(stale);
+      await callWithKey().expect(200);
+      expect((await readLastUsedAt())?.getTime()).toBeGreaterThan(stale.getTime() + 60_000);
+    });
+
+    it('costs no extra query when the key was used within the last minute', async () => {
+      await setLastUsedAt(new Date(Date.now() - 5_000));
+      const query = vi.spyOn(dataSource, 'query');
+      try {
+        await callWithKey().expect(200);
+        const statements = query.mock.calls.map(([sql]) => sql);
+        expect(statements.filter((sql) => sql.includes('last_used_at'))).toEqual([]);
+      } finally {
+        query.mockRestore();
+      }
+    });
+
+    it('does not fail or hold up the request when the row is locked', async () => {
+      await setLastUsedAt(null);
+      const lock = dataSource.createQueryRunner();
+      await lock.startTransaction();
+      try {
+        await lock.query(`SELECT 1 FROM api_keys WHERE prefix = $1 FOR UPDATE`, [
+          liveKeyA.split('_')[2],
+        ]);
+        const startedAt = Date.now();
+        await callWithKey().expect(200);
+        expect(Date.now() - startedAt).toBeLessThan(4_000);
+      } finally {
+        await lock.rollbackTransaction();
+        await lock.release();
+      }
+    });
   });
 
   // -------------------------------------------------------------------------
