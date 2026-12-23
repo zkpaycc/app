@@ -6,23 +6,11 @@ variable "project_id" {
 variable "region" {
   description = "Google Cloud region."
   type        = string
-  default     = "us-central1"
-}
-
-variable "cloudflare_account_id" {
-  description = "Cloudflare account ID."
-  type        = string
-}
-
-variable "cloudflare_zone_id" {
-  description = "Cloudflare zone ID for zkpay.cc."
-  type        = string
 }
 
 variable "root_domain" {
-  description = "Canonical root domain (zkpay.cc)."
+  description = "Canonical root domain. The Cloudflare zone and account are looked up from it."
   type        = string
-  default     = "zkpay.cc"
 }
 
 variable "pos_hostname" {

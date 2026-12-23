@@ -56,7 +56,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 
 | Path | Purpose |
 | --- | --- |
-| `bootstrap/` | Applied once locally: CMEK-encrypted, versioned GCS state bucket (`zkpay-tfstate-518416`). Zero GitHub WIF pools or CI service accounts (`D-185`). |
+| `bootstrap/` | Applied once locally: CMEK-encrypted, versioned GCS state bucket (`zkpay-tfstate-*`, one per project). Zero GitHub WIF pools or CI service accounts (`D-185`). |
 | `modules/gcp/network/` | VPC, Direct VPC egress subnet, Private Services Access, Memorystore PSC policy, the `worker` egress firewall, and Global Static API IP. |
 | `modules/gcp/kms-operator/` | Cloud KMS keyring, secp256k1 HSM keys (EVM + Sui), Ed25519 software key (Solana), Cloud SQL CMEK key, and strict least-privilege `roles/cloudkms.signer` IAM (`worker` only; zero KMS on `api`/`monitor`). |
 | `modules/gcp/data/` | Cloud SQL `POSTGRES_18` (private IP, CMEK, PITR, 14-day backups, Query Insights), Memorystore for Valkey `VALKEY_9_1` (`noeviction`, TLS, `TOKEN_AUTH`), and minimal 5-secret Secret Manager matrix (`D-183`). |
@@ -65,7 +65,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
 | `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `POST /v2/orders`, `POST /v2/incidents/address-mismatch`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
-| `live/` | Single unified stack (`zkpay-518416`, `us-central1`) running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
+| `live/` | Single unified stack running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
 
 ## Processes and Network Egress
 
@@ -102,9 +102,23 @@ terraform -chdir=live test
 
 `terraform test` plans the modules against mocked providers. It needs no credentials and no state.
 
+## Pointing at Another Project or Domain
+
+Nothing in the scripts names a project, region, zone or account:
+
+| Value | Where it comes from |
+| --- | --- |
+| Google Cloud project | `gcloud config get-value project` in `~/.config/gcloud-zkpay` |
+| Region and state bucket | The one `zkpay-tfstate-*` bucket that `bootstrap/` created in that project |
+| Cloudflare account and zone | Looked up from `root_domain` with the `cf` login |
+| API host for `rollback:live` | `JWT_ISSUER` on the running `zkpay-api` |
+| Account allowed to push to the realtime Worker | `zkpay-worker` in that project |
+
+`live/live.tfvars` holds only choices: `root_domain`, the alert emails and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
+
 ## Creating or Replacing a Workload
 
-`bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. Set it in `live/live.tfvars` to a release that is in Artifact Registry and supports every role in the config. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
+`bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
 
 ## Cutover From the Sweeper and Relay Pools
 
@@ -129,7 +143,22 @@ flowchart TB
   P1 --> S7
 ```
 
-Before you start, check your access and read the plan while everything still runs. `pnpm tf:plan` needs the Google login for `~/.config/gcloud-zkpay` and `CLOUDFLARE_API_TOKEN` in the environment, and stops with a message if either is missing. Set `bootstrap_app_image_tag` in `live/live.tfvars` to the tag that runs now, run `pnpm tf:plan`, and compare it with the list in step 4. Do not apply it.
+Before you start, check your access and read the plan while everything still runs. `pnpm tf:plan` needs the Google login for `~/.config/gcloud-zkpay` and a `cf` login named `zkpay`. Run the plan and compare it with the list in step 4. Do not apply it. Keep `project_id`, `cloudflare_account_id` and `cloudflare_zone_id` in `live/live.tfvars` until you no longer need to roll back, because the previous commit cannot plan without them.
+
+Log in to Cloudflare in the browser, with 2FA:
+
+```bash
+unset CLOUDFLARE_API_TOKEN
+CLOUDFLARE_AUTH_USE_KEYRING=false npx cf@1.3.0 auth create zkpay --scopes account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write
+```
+
+The script takes the token from that login and refuses to start when a scope is missing or the token has less than 20 minutes left. Tokens last one hour, so log in again right before step 3, while everything still runs. `cf` can renew the login without the browser until you delete it, so run `npx cf@1.3.0 auth delete zkpay` once you no longer need to roll back. The Wrangler login cannot replace it, because it has no access to DNS, zone settings, rate limits or origin certificates.
+
+The commands below use the project and region of the same Google login. Set them in the shell you will use, from the `app` repo, and check the line it prints:
+
+```bash
+source scripts/gcp-login.sh
+```
 
 Step 6 runs from a clean, up-to-date `main` of the `web` repo whose CI has passed. It needs the `zkpay` Wrangler profile, a `gh` login and a git signing key, because it pushes a signed tag. Check them now, since live checkout pushes stay paused until step 6 is done:
 
@@ -142,7 +171,7 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 1. Write down the image tag that runs now. It is the rollback target. Reject every pending Cloud Build approval except the one for the commit you are releasing.
 
    ```bash
-   gcloud run worker-pools describe zkpay-sweeper --project=zkpay-518416 --region=us-central1 --format='value(spec.template.spec.containers[0].image)'
+   gcloud run worker-pools describe zkpay-sweeper --project="$PROJECT_ID" --region="$REGION" --format='value(spec.template.spec.containers[0].image)'
    ```
 
 2. Approve the build for that commit. It was queued by the old trigger, so it rolls the new image out to the old pools, which still work with one role each. Note the new tag. The new relay no longer uses the proxy and the old firewall blocks direct webhooks, so most deliveries fail and retry until the cutover is done. Continue right away.
@@ -151,12 +180,12 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
    ```bash
    for pool in zkpay-sweeper zkpay-relay; do
-     gcloud beta run worker-pools update "$pool" --project=zkpay-518416 --region=us-central1 --scaling=0
+     gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=0
    done
-   gcloud logging read 'resource.type="cloud_run_worker_pool" AND jsonPayload.message="process_signal_received"' --project=zkpay-518416 --freshness=10m --format='value(timestamp,resource.labels.worker_pool_name)'
+   gcloud logging read 'resource.type="cloud_run_worker_pool" AND jsonPayload.message="process_signal_received"' --project="$PROJECT_ID" --freshness=10m --format='value(timestamp,resource.labels.worker_pool_name)'
    ```
 
-4. Set `bootstrap_app_image_tag` in `live/live.tfvars` to the new tag, then plan and apply.
+4. Plan and apply. The first lines must name the new tag from step 2.
 
    ```bash
    pnpm tf:plan
@@ -177,26 +206,26 @@ The order matters for three reasons. The new image has to be in Artifact Registr
    Terraform also turns on mutual TLS between Cloudflare and the load balancer in this apply. Cloudflare confirms the certificate before every edge location uses it, so requests can fail for a few minutes. If `https://api.zkpay.cc/readyz` still fails after 10 minutes, turn the check off while you look into it. The next apply turns it back on.
 
    ```bash
-   gcloud compute target-https-proxies update zkpay-api-https-proxy --project=zkpay-518416 --global --clear-server-tls-policy
+   gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
    ```
 
 5. Verify. The job passes only when `monitor`, `sweeper` and `relay` all report a heartbeat on the new tag.
 
    ```bash
-   gcloud run jobs execute zkpay-check-readiness --project=zkpay-518416 --region=us-central1 --wait
+   gcloud run jobs execute zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --wait
    curl -fsS https://api.zkpay.cc/readyz
    ```
 
    Check that the load balancer refuses anyone who is not Cloudflare. The second command must fail with a TLS or connection error and no HTTP status. A `403` means only the IP allow-list stopped it and mutual TLS is off.
 
    ```bash
-   LB_IP=$(gcloud compute forwarding-rules describe zkpay-api-https-fr --project=zkpay-518416 --global --format='value(IPAddress)')
+   LB_IP=$(gcloud compute forwarding-rules describe zkpay-api-https-fr --project="$PROJECT_ID" --global --format='value(IPAddress)')
    curl -sS --resolve "api.zkpay.cc:443:${LB_IP}" https://api.zkpay.cc/readyz
    ```
 
    Send a test webhook from the dashboard and check that it arrives.
 
-6. Deploy the web apps: the realtime Worker, the pay page and the dashboard. The Worker accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, check that the value in `apps/realtime/wrangler.toml` is `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy. The dashboard from before this release still asks for email addresses, and the new `api` refuses an invoice whose customer has one, so do not leave it running. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step: the Worker would start refusing the old `zkpay-relay` account while it is still the one pushing.
+6. Deploy the web apps: the realtime Worker, the pay page and the dashboard. The Worker accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. The deploy script sets it to the `zkpay-worker` account of the project you are logged in to, and stops if that account does not exist. The dashboard from before this release still asks for email addresses, and the new `api` refuses an invoice whose customer has one, so do not leave it running. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step. Until step 4 creates that account they stop by themselves.
 
    ```bash
    pnpm deploy:all
@@ -210,9 +239,15 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
 - After step 2 or 3, before the apply: if you stopped the pools, set each one back with `--scaling=1` first. Then, from the previous commit, run `pnpm rollback:live <old-tag>`.
 - After the apply, with a bad release: `pnpm rollback:live <tag>` works for any release that supports the combined command line. There is none before the first cutover, so use the next option.
-- After the apply, back to the old topology: if step 6 is done, set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in a `web` pull request, merge it, wait for CI on `main`, and run `pnpm deploy:realtime`, which refuses anything that is not on `main`. The new pay page and dashboard can stay, because the old `api` accepts what they send. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. Run the `--clear-server-tls-policy` command from step 4, because Google refuses to delete a policy the proxy still uses. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
+- After the apply, back to the old topology: if step 6 is done, run `REALTIME_OIDC_ALLOWED_EMAIL="zkpay-relay@${PROJECT_ID}.iam.gserviceaccount.com" pnpm deploy:realtime` in the `web` repo. The new pay page and dashboard can stay, because the old `api` accepts what they send. Check that `live/live.tfvars` in the checkout of the previous commit has the three IDs from "Before you start". The scripts of the previous commit do not know the `cf` login, so log in as above and load its token before you stop anything: `export CLOUDFLARE_API_TOKEN="$(jq -r .oauth_token "$HOME/Library/Preferences/cloudflare/config/zkpay.json")"`. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project="$PROJECT_ID" --region="$REGION" --scaling=0` and wait for its `process_signal_received` log line. Run the `--clear-server-tls-policy` command from step 4, because Google refuses to delete a policy the proxy still uses. From the previous commit, run `TF_VAR_bootstrap_app_image_tag=<old-tag> pnpm tf:apply`, then `unset CLOUDFLARE_API_TOKEN` and `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
 
 ## Resetting the Testnet Database
+
+Set the project and region first, from the `app` repo, and check the line it prints, because step 2 deletes a database:
+
+```bash
+source scripts/gcp-login.sh
+```
 
 Run this once, after a release that edits `CoreV2Schema` in place is live. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. The release itself runs on both.
 
@@ -221,33 +256,33 @@ This permanently deletes every merchant, API key, webhook endpoint, order and pa
 1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
 
    ```bash
-   gcloud run services update zkpay-api --project=zkpay-518416 --region=us-central1 --scaling=0
+   gcloud run services update zkpay-api --project="$PROJECT_ID" --region="$REGION" --scaling=0
    for pool in zkpay-monitor zkpay-worker; do
-     gcloud beta run worker-pools update "$pool" --project=zkpay-518416 --region=us-central1 --scaling=0
+     gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=0
    done
    ```
 
 2. Drop the database and create it again, empty.
 
    ```bash
-   gcloud sql databases delete zkpay --instance=zkpay-pg18 --project=zkpay-518416
-   gcloud sql databases create zkpay --instance=zkpay-pg18 --project=zkpay-518416
+   gcloud sql databases delete zkpay --instance=zkpay-pg18 --project="$PROJECT_ID"
+   gcloud sql databases create zkpay --instance=zkpay-pg18 --project="$PROJECT_ID"
    ```
 
 3. Build the schema.
 
    ```bash
-   gcloud run jobs execute zkpay-migrate --project=zkpay-518416 --region=us-central1 --wait
+   gcloud run jobs execute zkpay-migrate --project="$PROJECT_ID" --region="$REGION" --wait
    ```
 
 4. Start everything again and check it.
 
    ```bash
-   gcloud run services update zkpay-api --project=zkpay-518416 --region=us-central1 --scaling=auto
+   gcloud run services update zkpay-api --project="$PROJECT_ID" --region="$REGION" --scaling=auto
    for pool in zkpay-monitor zkpay-worker; do
-     gcloud beta run worker-pools update "$pool" --project=zkpay-518416 --region=us-central1 --scaling=1
+     gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=1
    done
-   gcloud run jobs execute zkpay-check-readiness --project=zkpay-518416 --region=us-central1 --wait
+   gcloud run jobs execute zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --wait
    curl -fsS https://api.zkpay.cc/readyz
    ```
 

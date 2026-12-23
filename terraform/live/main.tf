@@ -22,6 +22,12 @@ locals {
   sa_emails = { for role, account in google_service_account.runtime : role => account.email }
 }
 
+data "cloudflare_zone" "root" {
+  filter = {
+    name = var.root_domain
+  }
+}
+
 # 1. GCP VPC, Subnet, PSA, Valkey PSC Policy, Worker Egress Firewall & Global Static API IP
 module "gcp_network" {
   source = "../modules/gcp/network"
@@ -38,8 +44,8 @@ module "cloudflare_edge" {
   source = "../modules/cloudflare-edge"
 
   environment             = local.environment
-  cloudflare_account_id   = var.cloudflare_account_id
-  cloudflare_zone_id      = var.cloudflare_zone_id
+  cloudflare_account_id   = data.cloudflare_zone.root.account.id
+  cloudflare_zone_id      = data.cloudflare_zone.root.zone_id
   root_domain             = var.root_domain
   api_hostname            = local.api_hostname
   pay_hostname            = local.pay_hostname
@@ -142,7 +148,7 @@ module "gcp_edge" {
 
 # Automated cross-cloud Certificate Manager DNS validation CNAME in Cloudflare
 resource "cloudflare_dns_record" "gcp_cert_dns_auth" {
-  zone_id = var.cloudflare_zone_id
+  zone_id = data.cloudflare_zone.root.zone_id
   name    = trimsuffix(module.gcp_edge.certificate_dns_auth_record[0].name, ".")
   type    = module.gcp_edge.certificate_dns_auth_record[0].type
   content = trimsuffix(module.gcp_edge.certificate_dns_auth_record[0].data, ".")

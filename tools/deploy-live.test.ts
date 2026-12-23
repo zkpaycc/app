@@ -18,6 +18,9 @@ echo "$*" >>"$CALL_LOG"
 if [ -n "\${FAIL_ON:-}" ] && grep -qE "$FAIL_ON" <<<"$*"; then exit 1; fi
 case "$*" in
   "auth list"*) echo "operator@zkpay.test" ;;
+  "config get-value project"*) echo "acme-pay" ;;
+  "storage buckets list --project=acme-pay --filter=name~^zkpay-tfstate- --format=value(name,location)") printf 'zkpay-tfstate-acme\\tEUROPE-WEST1\\n' ;;
+  "run services describe zkpay-api --project=acme-pay --region=europe-west1 --format=json") echo "$API_SERVICE_JSON" ;;
   "run worker-pools describe "*"value(spec.template.spec.containers[0].image)"*)
     [ "$4" = "\${POOL_WITHOUT_IMAGE:-}" ] || echo "$4-previous" ;;
 esac
@@ -25,7 +28,7 @@ esac
 
 const FAKE_CURL = `#!/usr/bin/env bash
 case "$*" in
-  *"/readyz"*) echo '{"version":"${TAG}"}' ;;
+  *" https://api.acme.test/readyz") echo '{"version":"${TAG}"}' ;;
   *) echo 'x-zkpay-registry-sha256: abc' ;;
 esac
 `;
@@ -60,6 +63,7 @@ describe('scripts/deploy-live.sh', () => {
         PATH: `${dir}:${process.env['PATH'] ?? ''}`,
         CLOUDSDK_CONFIG: dir,
         LIVE_AR_REPO: 'registry.test',
+        API_SERVICE_JSON: apiService('https://api.acme.test'),
         CALL_LOG: callLog,
         ...env,
       },
@@ -124,10 +128,27 @@ describe('scripts/deploy-live.sh', () => {
     },
   );
 
+  it('changes nothing when the public API host is unknown', () => {
+    expect(deploy([TAG], { API_SERVICE_JSON: '{}' })).toMatchObject({ status: 1, changes: [] });
+  });
+
+  it('reads the image from the registry of the logged-in project and region', () => {
+    deploy([TAG], { LIVE_AR_REPO: '' });
+
+    expect(readFileSync(callLog, 'utf8')).toContain(
+      `images describe europe-west1-docker.pkg.dev/acme-pay/zkpay-backend/zkpay-app:${TAG} --project=acme-pay`,
+    );
+  });
+
   it.each(['', 'latest', 'zkpay-app@sha256:abc'])('refuses the mutable or empty tag "%s"', (tag) => {
     expect(deploy([tag])).toMatchObject({ status: 2, changes: [] });
   });
 });
+
+function apiService(issuer: string): string {
+  const env = [{ name: 'JWT_ISSUER', value: issuer }];
+  return JSON.stringify({ spec: { template: { spec: { containers: [{ env }] } } } });
+}
 
 function isChange(call: string): boolean {
   return /^run \S+ (update|execute) /.test(call);
