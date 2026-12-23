@@ -84,7 +84,7 @@ flowchart LR
   ```ts
   pool.read<T>(methodLabel, { methodClass, requireTransport?, requireArchive?, requireCapability? }, (provider, signal) => Promise<T>)
   ```
-- Every provider entry in `rpc-config.json` optionally declares `transport: 'json-rpc' | 'grpc' | 'graphql' | 'rest' | 'ws'` and `wsUrl`.
+- Every provider entry in `rpc-config.json` optionally declares `transport: 'json-rpc' | 'grpc' | 'graphql' | 'rest' | 'ws'` and `wsUrl`. A provider that needs a key names an environment variable in `auth` (`<CHAIN>_RPC_AUTH` or `<CHAIN>_GRPC_AUTH`, with `_2` and up for further providers). The variable holds one header, `<header>: <key>`, and only the providers that name it get it.
 - **EVM** uses `pool.jsonRpc` / `pool.jsonRpcBatch` (thin HTTP JSON-RPC helpers built *on top of* `pool.read`).
 - **Sui** wraps the exact same pool in `SuiGrpcPoolClient` (`libs/chain/src/families/sui-grpc.ts`), passing `requireTransport: 'grpc'` and opening persistent multiplexed Node 26 `node:http2` `application/grpc` streams inside the `pool.read` callback — inheriting identical circuit breakers, archive failover, GCRA rate limiting, and timeouts with zero JSON-RPC assumptions. Meanwhile `createPoolSuiReader` routes seamlessly across `grpc` and `graphql` endpoints from the same `rpc-config.json`.
 - **Solana** uses `pool.jsonRpc` for HTTP gap backfill (`getBlocks`/`getBlock(accounts)`) and `pool.getProvidersForTransport()` + `pool.markCapabilityUnsupported()` for native WebSocket `blockSubscribe`.
@@ -108,8 +108,8 @@ or a new **Solana cluster** requires **zero code changes in `zkpay/app`**:
    Add the network entry, active scheme deployment (`eip155/1`, `sui/1`, `solana/1`), and official
    assets (`native`, `USDC`, `USDT`) in `spec/registry` and bump `@zkpay/registry` (or point
    `REGISTRY_OVERRIDE_PATH` at a custom snapshot JSON in dev/test).
-2. **Runtime RPC config (`RPC_CONFIG_PATH`)**:
-   Add the provider list under `networks["<caip2>"]`:
+2. **Runtime RPC config (`terraform/live/rpc-config.json`, or the file at `RPC_CONFIG_PATH`)**:
+   Add the provider list under `networks["<caip2>"]`. Terraform creates a secret for every variable named in `auth`:
    ```json
    {
      "networks": {
@@ -119,6 +119,12 @@ or a new **Solana cluster** requires **zero code changes in `zkpay/app`**:
            "url": "https://worldchain-mainnet.g.alchemy.com/public",
            "transport": "json-rpc",
            "capabilities": { "rateLimitRps": 14, "maxBatchSize": 20 }
+         },
+         {
+           "name": "worldchain-paid",
+           "url": "https://worldchain.paid-provider.example",
+           "transport": "json-rpc",
+           "auth": "WORLDCHAIN_RPC_AUTH"
          }
        ],
        "sui:mainnet": [

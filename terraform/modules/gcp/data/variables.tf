@@ -78,16 +78,17 @@ variable "service_account_emails" {
   })
 }
 
-variable "optional_secrets" {
-  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json)."
-  type        = list(string)
-  default     = []
+variable "rpc_config_json" {
+  description = "RPC providers per network. Each auth variable a provider names gets a Secret Manager secret."
+  type        = string
 
   validation {
-    condition = alltrue([
-      for s in var.optional_secrets : contains(["rpc-config-json"], s)
-    ])
-    error_message = "optional_secrets entries must be in [rpc-config-json]."
+    condition = alltrue(flatten([
+      for providers in values(jsondecode(var.rpc_config_json).networks) : [
+        for provider in providers : can(regex("^[A-Z][A-Z0-9_]*_G?RPC_AUTH(_[0-9]+)?$", provider.auth)) if can(provider.auth)
+      ]
+    ]))
+    error_message = "A provider's auth must be a variable such as SOLANA_RPC_AUTH, SOLANA_GRPC_AUTH or SOLANA_GRPC_AUTH_2."
   }
 }
 

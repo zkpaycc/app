@@ -40,7 +40,7 @@ export class SweeperModule implements ProcessModule {
     private readonly overrides: SweeperModuleOverrides = {},
   ) {
     this.config = parseSweeperConfig(env);
-    this.rpcConfig = overrides.rpcConfig ?? loadRpcConfig(this.config);
+    this.rpcConfig = overrides.rpcConfig ?? resolveRpcConfigForNetworks(this.config);
     if (this.config.enabledNetworks.length > 0 && this.rpcConfig !== undefined) {
       validateRpcConfigForEnabledNetworks(this.rpcConfig, this.config.enabledNetworks);
     }
@@ -159,12 +159,4 @@ export class SweeperModule implements ProcessModule {
     );
     await this.prefundWorker.waitUntilReady();
   }
-}
-
-function loadRpcConfig(config: SweeperConfig): RpcConfigFile | undefined {
-  return resolveRpcConfigForNetworks({
-    ...(config.RPC_CONFIG_JSON !== undefined ? { rpcConfigJson: config.RPC_CONFIG_JSON } : {}),
-    ...(config.RPC_CONFIG_PATH !== undefined ? { rpcConfigPath: config.RPC_CONFIG_PATH } : {}),
-    enabledNetworks: config.enabledNetworks,
-  });
 }

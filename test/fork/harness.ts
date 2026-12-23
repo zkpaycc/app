@@ -883,7 +883,7 @@ export class EvmForkHarness {
         priorityFeeFloorWei: 1_000_000n,
         priorityFeeCapWei: 50_000_000_000n,
         bumpAfterMs: 30_000,
-        broadcastUrls: [this.ethProxy.url],
+        broadcastProviders: effectivePool.providers.filter(({ url }) => url === this.ethProxy.url),
       },
     });
   }

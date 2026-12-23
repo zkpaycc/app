@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseProviderAuth, type AuthHeaders } from './provider-auth.js';
 import { assertSafeSecret } from './secrets-guard.js';
 
 const OptionalNonEmptyString = z
@@ -85,6 +86,8 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
 
 interface NetworkScope {
   readonly enabledNetworks: readonly string[];
+  /** Request headers per provider auth variable, for example `SOLANA_RPC_AUTH`. */
+  readonly providerAuth: Readonly<Record<string, AuthHeaders>>;
   readonly testnetOnly: boolean;
 }
 
@@ -164,8 +167,12 @@ function assertProductionGuards(
   }
 }
 
-function parseNetworkScope(parsed: z.infer<typeof BaseEnvSchema>): NetworkScope {
+function parseNetworkScope(
+  parsed: z.infer<typeof BaseEnvSchema>,
+  env: Readonly<Record<string, string | undefined>>,
+): NetworkScope {
   return {
+    providerAuth: parseProviderAuth(env),
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
     testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
   };
@@ -205,7 +212,7 @@ export function parseApiConfig(
   );
   return {
     ...parsed,
-    ...parseNetworkScope(parsed),
+    ...parseNetworkScope(parsed, env),
     issuanceClosedNetworks: parseCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
     corsOrigins: parseCsv(parsed.CORS_ORIGINS),
   };
@@ -217,7 +224,7 @@ export function parseWorkerConfig(
   const parsed = WorkerEnvSchema.parse(env);
   assertFixedProbePortInProduction(parsed);
   assertProductionGuards(parsed.NODE_ENV, parsed.REGISTRY_OVERRIDE_PATH, []);
-  return { ...parsed, ...parseNetworkScope(parsed) };
+  return { ...parsed, ...parseNetworkScope(parsed, env) };
 }
 
 export function parseMonitorConfig(
@@ -228,7 +235,7 @@ export function parseMonitorConfig(
   assertProductionGuards(parsed.NODE_ENV, parsed.REGISTRY_OVERRIDE_PATH, []);
   return {
     ...parsed,
-    ...parseNetworkScope(parsed),
+    ...parseNetworkScope(parsed, env),
   };
 }
 
@@ -247,7 +254,7 @@ export function parseSweeperConfig(
   );
   return {
     ...parsed,
-    ...parseNetworkScope(parsed),
+    ...parseNetworkScope(parsed, env),
     dailyGasFeeCaps: parseDailyGasFeeCapsJson(parsed.SWEEPER_DAILY_GAS_FEE_CAPS_JSON),
     signerEvacuateTo: parsed.SIGNER_EVACUATE_TO,
   };
@@ -282,7 +289,7 @@ export function parseRelayConfig(
   ]);
   return {
     ...parsed,
-    ...parseNetworkScope(parsed),
+    ...parseNetworkScope(parsed, env),
     kmsWebhookKeyNames: kmsKeys,
     localWebhookPrivateKeys: localKeys,
   };

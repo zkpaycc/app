@@ -81,6 +81,9 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
     expect(parsed?.networks['eip155:84532']?.[0]?.url).toBe('https://sepolia.base.org');
 
     const fallback = resolveRpcConfigForNetworks({
+      RPC_CONFIG_JSON: undefined,
+      RPC_CONFIG_PATH: undefined,
+      providerAuth: {},
       enabledNetworks: [
         'eip155:11155111',
         'eip155:84532',

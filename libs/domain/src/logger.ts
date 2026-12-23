@@ -16,6 +16,7 @@ const SENSITIVE_KEY_EXACT = new Set([
   'cookie',
   'setcookie',
   'xapikey',
+  'xtoken',
   'apikey',
   'webhookurl',
   'webhookbody',

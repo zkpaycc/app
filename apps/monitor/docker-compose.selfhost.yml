@@ -42,6 +42,7 @@ services:
       context: ../..
       dockerfile: Dockerfile
       target: monitor-selfhost
+    env_file: .env.selfhost
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PROBE_PORT: ${PROBE_PORT:-9101}

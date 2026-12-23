@@ -63,17 +63,7 @@ export class ApiRuntimeService {
     this.allowHttpWebhookLocalhost =
       options.allowHttpWebhookLocalhost === true && options.config.NODE_ENV !== 'production';
 
-    const rpcConfig =
-      options.rpcConfig ??
-      resolveRpcConfigForNetworks({
-        ...(options.config.RPC_CONFIG_JSON !== undefined
-          ? { rpcConfigJson: options.config.RPC_CONFIG_JSON }
-          : {}),
-        ...(options.config.RPC_CONFIG_PATH !== undefined
-          ? { rpcConfigPath: options.config.RPC_CONFIG_PATH }
-          : {}),
-        enabledNetworks: options.config.enabledNetworks,
-      });
+    const rpcConfig = options.rpcConfig ?? resolveRpcConfigForNetworks(options.config);
 
     if (rpcConfig !== undefined) {
       if (options.config.enabledNetworks.length > 0 && options.readerOverrides === undefined) {

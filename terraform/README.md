@@ -168,6 +168,21 @@ gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PRO
 
 To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations. Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
 
+## RPC Providers and Their Keys
+
+`live/rpc-config.json` lists the providers per network that `api`, `monitor` and `worker` use. It is committed, so it never holds a key. A provider that needs one names a variable: `"auth": "SOLANA_GRPC_AUTH"`. Terraform then creates the secret `zkpay-solana-grpc-auth`, lets those three accounts read it, and sets the variable on their workloads. Every enabled network needs a provider in the file, or the plan fails.
+
+A workload cannot start on a secret without a value, so a new key takes three steps: create the secret, store its value, apply the rest. The value is one header line, `<header>: <key>`. Paste it when `gcloud` waits for input, then press Ctrl-D.
+
+```bash
+source scripts/gcp-login.sh
+pnpm tf:apply -target=module.gcp_data
+gcloud secrets versions add zkpay-solana-grpc-auth --project="$PROJECT_ID" --data-file=-
+pnpm tf:apply
+```
+
+To replace a provider that has a key, add the new one first and remove the old one in a later apply. The first step above would delete the old secret while the workloads still use it. A new version of an existing secret takes effect when the workloads restart.
+
 ## Resetting the Testnet Database
 
 Set the project and region first, from the `app` repo, and check the line it prints, because step 3 deletes a database:

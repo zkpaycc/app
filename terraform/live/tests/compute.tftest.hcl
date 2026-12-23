@@ -31,8 +31,13 @@ variables {
     redis-url            = "secret-redis"
     jwt-secret           = "secret-jwt"
     ip-hash-pepper       = "secret-pepper"
-    rpc-config-json      = "secret-rpc"
   }
+
+  provider_auth_secret_ids = {
+    SOLANA_GRPC_AUTH = "secret-solana-grpc"
+  }
+
+  rpc_config_json = "{\"networks\":{\"eip155:97\":[{\"name\":\"a\",\"url\":\"https://a.example.test\"}]}}"
 
   kms_key_version_names = {
     evm    = "evm/cryptoKeyVersions/1"
@@ -99,6 +104,7 @@ run "worker_gets_the_settings_of_both_roles" {
       NETWORK_ENV             = "testnet"
       PROBE_PORT              = "8081"
       ENABLED_NETWORKS        = "eip155:97"
+      RPC_CONFIG_JSON         = "{\"networks\":{\"eip155:97\":[{\"name\":\"a\",\"url\":\"https://a.example.test\"}]}}"
       SIGNER_BACKEND          = "kms"
       KMS_EVM_KEY_NAME        = "evm/cryptoKeyVersions/1"
       KMS_SUI_KEY_NAME        = "sui/cryptoKeyVersions/1"
@@ -113,7 +119,7 @@ run "worker_gets_the_settings_of_both_roles" {
   }
 }
 
-run "workloads_mount_only_provisioned_secrets" {
+run "worker_mounts_its_secrets_and_the_provider_keys" {
   command = plan
   module {
     source = "../modules/gcp/compute"
@@ -123,12 +129,69 @@ run "workloads_mount_only_provisioned_secrets" {
     condition = {
       for env in google_cloud_run_v2_worker_pool.worker.template[0].containers[0].env : env.name => env.value_source[0].secret_key_ref[0].secret if length(env.value_source) > 0
       } == {
-      DATABASE_URL    = "secret-db-app"
-      REDIS_URL       = "secret-redis"
-      RPC_CONFIG_JSON = "secret-rpc"
+      DATABASE_URL     = "secret-db-app"
+      REDIS_URL        = "secret-redis"
+      SOLANA_GRPC_AUTH = "secret-solana-grpc"
     }
-    error_message = "The worker must mount its required secrets and only those optional ones that exist."
+    error_message = "The worker must mount its required secrets and every provider key."
   }
+}
+
+run "every_workload_that_calls_providers_gets_the_list_and_the_keys" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+
+  assert {
+    condition = alltrue([
+      for template in [
+        google_cloud_run_v2_service.api.template[0],
+        google_cloud_run_v2_worker_pool.monitor.template[0],
+        google_cloud_run_v2_worker_pool.worker.template[0],
+      ] : length(setsubtract(["RPC_CONFIG_JSON", "SOLANA_GRPC_AUTH"], template.containers[0].env[*].name)) == 0
+    ])
+    error_message = "The api, monitor and worker need the provider list and every key it names."
+  }
+}
+
+run "jobs_get_no_provider_keys" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+
+  assert {
+    condition = alltrue([
+      for job in [google_cloud_run_v2_job.migrate, google_cloud_run_v2_job.check_readiness] :
+      !contains(job.template[0].template[0].containers[0].env[*].name, "SOLANA_GRPC_AUTH")
+    ])
+    error_message = "Only workloads that call RPC providers may read provider keys."
+  }
+}
+
+run "an_enabled_network_missing_from_the_list_fails_the_plan" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+  variables {
+    enabled_networks = "eip155:97,sui:testnet"
+  }
+
+  expect_failures = [var.rpc_config_json]
+}
+
+run "an_enabled_network_without_providers_fails_the_plan" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+  variables {
+    rpc_config_json = "{\"networks\":{\"eip155:97\":[]}}"
+  }
+
+  expect_failures = [var.rpc_config_json]
 }
 
 run "only_private_destinations_enter_the_vpc" {

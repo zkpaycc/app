@@ -27,6 +27,7 @@ locals {
       PAY_ORIGIN               = var.pay_origin
       JWT_ISSUER               = var.jwt_issuer
       CORS_ORIGINS             = var.cors_allowed_origins
+      RPC_CONFIG_JSON          = var.rpc_config_json
       REDIS_TLS_CA_CERT        = var.valkey_server_ca_pem
     }
     monitor = {
@@ -34,6 +35,7 @@ locals {
       NETWORK_ENV       = var.network_env
       PROBE_PORT        = "8081"
       ENABLED_NETWORKS  = var.enabled_networks
+      RPC_CONFIG_JSON   = var.rpc_config_json
       REDIS_TLS_CA_CERT = var.valkey_server_ca_pem
     }
     worker = {
@@ -49,6 +51,7 @@ locals {
       KMS_WEBHOOK_KEY_NAMES   = join(",", local.webhook_key_names)
       REALTIME_PUSH_URL       = var.realtime_publish_base_url
       REALTIME_PUSH_AUTH_MODE = "gcp_oidc"
+      RPC_CONFIG_JSON         = var.rpc_config_json
       REDIS_TLS_CA_CERT       = var.valkey_server_ca_pem
     }
     migrate = {
@@ -83,24 +86,10 @@ locals {
     }
   }
 
-  optional_secret_env = {
-    api = {
-      RPC_CONFIG_JSON = "rpc-config-json"
-    }
-    monitor = {
-      RPC_CONFIG_JSON = "rpc-config-json"
-    }
-    worker = {
-      RPC_CONFIG_JSON = "rpc-config-json"
-    }
-    migrate         = {}
-    check_readiness = {}
-  }
-
   secret_env = {
     for workload, required in local.required_secret_env : workload => merge(
       { for name, key in required : name => var.secret_ids[key] },
-      { for name, key in local.optional_secret_env[workload] : name => var.secret_ids[key] if contains(keys(var.secret_ids), key) },
+      contains(["api", "monitor", "worker"], workload) ? var.provider_auth_secret_ids : {},
     )
   }
 }

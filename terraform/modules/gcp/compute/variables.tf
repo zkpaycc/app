@@ -59,6 +59,24 @@ variable "secret_ids" {
   type        = map(string)
 }
 
+variable "provider_auth_secret_ids" {
+  description = "Map of provider auth variables (SOLANA_GRPC_AUTH) to Secret Manager secret IDs, mounted in every workload that calls RPC providers."
+  type        = map(string)
+}
+
+variable "rpc_config_json" {
+  description = "RPC providers per network, without keys (RPC_CONFIG_JSON)."
+  type        = string
+
+  validation {
+    condition = alltrue([
+      for network in split(",", var.enabled_networks) :
+      length(try(jsondecode(var.rpc_config_json).networks[trimspace(network)], [])) > 0
+    ])
+    error_message = "Every enabled network needs at least one provider in rpc_config_json."
+  }
+}
+
 variable "kms_key_version_names" {
   description = "Full Cloud KMS CryptoKeyVersion resource paths (.../cryptoKeyVersions/N) for the `worker` pool."
   type = object({

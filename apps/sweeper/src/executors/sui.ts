@@ -1,4 +1,4 @@
-import type { RpcProviderPool } from '@app/chain';
+import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import { OperatorTxEntity, applyTransition } from '@app/db';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { SigningService, SuiMoveCallSummary } from '@app/signing';
@@ -71,11 +71,12 @@ function resolveSuiGrpcNetwork(caip2: string): 'mainnet' | 'testnet' | 'devnet' 
 }
 
 export function createDefaultSuiSweepGrpcClient(
-  baseUrl: string,
+  { url, headers }: ProviderEntry,
   network: string,
 ): SuiSweepGrpcClient {
   const client = new SuiGrpcClient({
-    baseUrl,
+    baseUrl: url,
+    ...(headers !== undefined ? { meta: headers } : {}),
     network: resolveSuiGrpcNetwork(network),
   });
 
@@ -354,7 +355,7 @@ export class SuiSweepExecutor implements FamilySweepExecutor {
     if (grpcProvider === undefined) {
       throw new Error(`No Sui gRPC provider configured for ${this.network}`);
     }
-    this.grpcClientInstance = createDefaultSuiSweepGrpcClient(grpcProvider.url, this.network);
+    this.grpcClientInstance = createDefaultSuiSweepGrpcClient(grpcProvider, this.network);
     return this.grpcClientInstance;
   }
 

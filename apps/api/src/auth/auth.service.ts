@@ -278,7 +278,7 @@ export class AuthService {
       nodeEnv: this.runtime.config.NODE_ENV,
       enabledNetworks: this.runtime.config.enabledNetworks,
       registry: this.runtime.registry.client,
-      getRpcUrl: (caip2) => this.runtime.getPool(caip2)?.providers[0]?.url,
+      getProvider: (caip2) => this.runtime.getPool(caip2)?.providers[0],
     });
 
     const nowSec = Math.floor(Date.now() / 1000);
@@ -724,15 +724,14 @@ export class AuthService {
     }
 
     const parts = splitCaip10(req.auth.account);
-    const rpcUrl =
-      parts !== null ? this.runtime.getPool(parts.chain)?.providers[0]?.url : undefined;
+    const provider = parts !== null ? this.runtime.getPool(parts.chain)?.providers[0] : undefined;
 
     const ok = await verifyFamilyTextSignature({
       family: stored.family,
       address: stored.address,
       text: stored.text,
       signature: actionSignature,
-      ...(rpcUrl !== undefined ? { rpcUrl } : {}),
+      provider,
     });
 
     if (!ok) {

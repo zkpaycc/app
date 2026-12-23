@@ -10,7 +10,7 @@ import {
   formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/family-solana';
-import type { RpcProviderPool } from '../provider-pool.js';
+import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
 import {
   resolvePrimaryFamilyNetwork,
   type ChainFamilyDriver,
@@ -122,6 +122,16 @@ export function verifySolanaSignIn(params: {
   };
 }
 
+function readerFor(provider: ProviderEntry): SolanaReader {
+  return createSolanaRpcReader(provider.url, {
+    fetch: (url, init) =>
+      fetch(url, {
+        ...init,
+        headers: { 'content-type': 'application/json', ...provider.headers },
+      }),
+  });
+}
+
 /**
  * Builds a `@zkpay/core` `SolanaReader` backed by a read-only `RpcProviderPool`.
  */
@@ -132,7 +142,7 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
         'getGenesisHash',
         { methodClass: 'head' },
         async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
+          const reader = readerFor(provider);
           return reader.getGenesisHash();
         },
       );
@@ -143,7 +153,7 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
         'getAccountInfo',
         { methodClass: 'block' },
         async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
+          const reader = readerFor(provider);
           return reader.getAccountInfo(address);
         },
       );
@@ -154,7 +164,7 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
         'getBalance',
         { methodClass: 'block' },
         async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
+          const reader = readerFor(provider);
           return reader.getBalance(address);
         },
       );
@@ -165,7 +175,7 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
         'getTokenAccountBalance',
         { methodClass: 'block' },
         async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
+          const reader = readerFor(provider);
           return reader.getTokenAccountBalance(ata);
         },
       );
@@ -179,7 +189,7 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
         'getSignaturesForAddress',
         { methodClass: 'block' },
         async (provider) => {
-          const reader = createSolanaRpcReader([provider.url]);
+          const reader = readerFor(provider);
           return reader.getSignaturesForAddress(address, opts);
         },
       );

@@ -9,13 +9,21 @@ locals {
     "ip-hash-pepper"       = [var.service_account_emails.api]
   }
 
-  optional_secret_catalog = {
-    "rpc-config-json" = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
+  # SOLANA_GRPC_AUTH => solana-grpc-auth, for every provider that names an auth variable
+  provider_auth_secrets = {
+    for variable in distinct(flatten([
+      for providers in values(jsondecode(var.rpc_config_json).networks) : [
+        for provider in providers : provider.auth if can(provider.auth)
+      ]
+    ])) : variable => replace(lower(variable), "_", "-")
   }
 
   secret_access_matrix = merge(
     local.core_secret_access_matrix,
-    { for k in var.optional_secrets : k => local.optional_secret_catalog[k] },
+    {
+      for secret in values(local.provider_auth_secrets) :
+      secret => [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]
+    },
   )
 
   secret_iam_bindings = merge([
@@ -197,6 +205,11 @@ resource "google_secret_manager_secret" "secrets" {
       }
     }
   }
+
+  # A dropped provider key goes only after the workloads that mount it are updated
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "google_secret_manager_secret_iam_member" "accessors" {
@@ -206,4 +219,8 @@ resource "google_secret_manager_secret_iam_member" "accessors" {
   secret_id = google_secret_manager_secret.secrets[each.value.secret_name].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${each.value.email}"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

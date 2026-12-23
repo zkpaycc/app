@@ -1,3 +1,4 @@
+import type { WorkerConfig } from '@app/domain';
 import { getChainFamily } from './families/index.js';
 import { loadRpcConfig, type RpcConfigFile } from './provider-pool.js';
 
@@ -6,13 +7,17 @@ export * from './families/sui-grpc.js';
 export * from './provider-pool.js';
 export * from './registry.js';
 
-export function resolveRpcConfigForNetworks(options: {
-  readonly rpcConfigJson?: string;
-  readonly rpcConfigPath?: string;
-  readonly enabledNetworks?: readonly string[];
-}): RpcConfigFile | undefined {
+export function resolveRpcConfigForNetworks(
+  config: Pick<
+    WorkerConfig,
+    'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH' | 'enabledNetworks' | 'providerAuth'
+  >,
+): RpcConfigFile | undefined {
   return loadRpcConfig({
-    ...options,
+    rpcConfigJson: config.RPC_CONFIG_JSON,
+    rpcConfigPath: config.RPC_CONFIG_PATH,
+    enabledNetworks: config.enabledNetworks,
+    providerAuth: config.providerAuth,
     resolveTransport: (caip2, url) => {
       const family = caip2.split(':')[0] ?? '';
       return getChainFamily(family)?.inferPublicRpcTransport?.(url);

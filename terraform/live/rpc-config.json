@@ -1,0 +1,64 @@
+{
+  "networks": {
+    "eip155:11155111": [
+      {
+        "name": "publicnode",
+        "url": "https://ethereum-sepolia-rpc.publicnode.com",
+        "transport": "json-rpc"
+      },
+      {
+        "name": "1rpc",
+        "url": "https://1rpc.io/sepolia",
+        "transport": "json-rpc"
+      }
+    ],
+    "eip155:84532": [
+      {
+        "name": "base",
+        "url": "https://sepolia.base.org",
+        "transport": "json-rpc"
+      },
+      {
+        "name": "publicnode",
+        "url": "https://base-sepolia-rpc.publicnode.com",
+        "transport": "json-rpc"
+      }
+    ],
+    "eip155:97": [
+      {
+        "name": "publicnode",
+        "url": "https://bsc-testnet-rpc.publicnode.com",
+        "transport": "json-rpc"
+      },
+      {
+        "name": "bnbchain",
+        "url": "https://data-seed-prebsc-1-s1.bnbchain.org:8545",
+        "transport": "json-rpc"
+      }
+    ],
+    "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1": [
+      {
+        "name": "solana-foundation",
+        "url": "https://api.devnet.solana.com",
+        "transport": "json-rpc"
+      },
+      {
+        "name": "onfinality",
+        "url": "https://solana-devnet.api.onfinality.io/public",
+        "transport": "json-rpc"
+      }
+    ],
+    "sui:testnet": [
+      {
+        "name": "mysten-graphql",
+        "url": "https://graphql.testnet.sui.io/graphql",
+        "transport": "graphql"
+      },
+      {
+        "name": "mysten",
+        "url": "https://fullnode.testnet.sui.io:443",
+        "transport": "grpc"
+      }
+    ]
+  }
+}

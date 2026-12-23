@@ -26,6 +26,7 @@ describe('@app/domain structured redacted logger (OPS-08, API-14)', () => {
         authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.secret-jwt',
         cookie: 'session=secret-cookie-value',
         'x-api-key': 'zk_live_supersecretkey1234567890',
+        'x-token': 'provider-key',
         'user-agent': 'zkpay-sdk/2.0',
       },
       webhook_url: 'https://merchant.example.com/internal/hook?token=abc',
@@ -78,6 +79,7 @@ describe('@app/domain structured redacted logger (OPS-08, API-14)', () => {
     expect(parsed.headers['authorization']).toBe(REDACTED_VALUE);
     expect(parsed.headers['cookie']).toBe(REDACTED_VALUE);
     expect(parsed.headers['x-api-key']).toBe(REDACTED_VALUE);
+    expect(parsed.headers['x-token']).toBe(REDACTED_VALUE);
     expect(parsed.headers['user-agent']).toBe('zkpay-sdk/2.0');
     expect(parsed.webhook_url).toBe(REDACTED_VALUE);
     expect(parsed.webhook_body).toBe(REDACTED_VALUE);

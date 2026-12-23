@@ -1,5 +1,5 @@
 import type { RegistryClient } from '@zkpay/registry';
-import type { ProviderTransport, RpcProviderPool } from '../provider-pool.js';
+import type { ProviderEntry, ProviderTransport, RpcProviderPool } from '../provider-pool.js';
 
 export interface SolanaSignInInput {
   readonly domain: string;
@@ -48,7 +48,7 @@ export interface VerifySignInContext {
   readonly nodeEnv: string;
   readonly enabledNetworks: readonly string[];
   readonly registry: RegistryClient;
-  readonly getRpcUrl: (caip2: string) => string | undefined;
+  readonly getProvider: (caip2: string) => ProviderEntry | undefined;
   readonly now?: Date;
 }
 
@@ -65,7 +65,7 @@ export interface VerifyTextSignatureContext {
   readonly address: string;
   readonly text: string;
   readonly signature: string;
-  readonly rpcUrl?: string;
+  readonly provider?: ProviderEntry | undefined;
 }
 
 export interface FamilyAuthDriver {

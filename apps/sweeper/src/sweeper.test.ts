@@ -551,7 +551,7 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
             priorityFeeFloorWei: 1_000_000n,
             priorityFeeCapWei: 50_000_000_000n,
             bumpAfterMs: 30_000,
-            broadcastUrls: [anvilUrl],
+            broadcastProviders: pool.providers,
           },
         });
 

@@ -25,7 +25,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
    - Set `ENABLED_NETWORKS` to a comma-separated list of CAIP-2 IDs from the bundled registry (for example `eip155:8453,eip155:1` or `eip155:11155111`).
    - Optionally point `WATCH_IDS_PATH` at a newline-separated file of `zkpay1...` IDs to seed on boot (blank lines and `#` comments are ignored).
 
-3. Edit `rpc.selfhost.json` with your own RPC endpoints for every network listed in `ENABLED_NETWORKS`. For EVM internal native transfers below EIP-7708 activation, provide at least one trace-capable RPC (`"trace": true`).
+3. Edit `rpc.selfhost.json` with your own RPC endpoints for every network listed in `ENABLED_NETWORKS`. For EVM internal native transfers below EIP-7708 activation, provide at least one trace-capable RPC (`"trace": true`). If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor stops at boot if a named variable is empty.
 
 4. Create `watch-ids.txt` (or leave empty if your own application inserts rows directly into `payments`):
 

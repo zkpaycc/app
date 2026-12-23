@@ -111,12 +111,6 @@ variable "kms_webhook_key_names" {
   default     = []
 }
 
-variable "optional_secrets" {
-  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json)."
-  type        = list(string)
-  default     = []
-}
-
 variable "cloudbuild_github_connection_name" {
   description = "Cloud Build 2nd-gen GitHub connection name in var.region (set once the one-time GitHub App OAuth connection exists, D-185)."
   type        = string

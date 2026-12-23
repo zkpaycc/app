@@ -38,3 +38,10 @@ output "secret_ids" {
 
   depends_on = [google_secret_manager_secret_iam_member.accessors]
 }
+
+output "provider_auth_secret_ids" {
+  description = "Map of provider auth variables (SOLANA_GRPC_AUTH) to their Secret Manager secret_id values."
+  value       = { for variable, key in local.provider_auth_secrets : variable => google_secret_manager_secret.secrets[key].secret_id }
+
+  depends_on = [google_secret_manager_secret_iam_member.accessors]
+}

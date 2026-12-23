@@ -8,5 +8,6 @@ export * from './ip-hash.js';
 export * from './logger.js';
 export * from './process-command.js';
 export * from './projection/index.js';
+export * from './provider-auth.js';
 export * from './secrets-guard.js';
 export * from './state/index.js';

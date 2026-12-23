@@ -1,4 +1,4 @@
-import type { RpcProviderPool } from '@app/chain';
+import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import { OperatorTxEntity, applyTransition } from '@app/db';
 import type { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
@@ -38,7 +38,7 @@ export interface EvmSweeperNetworkConfig {
   readonly bumpAfterMs: number;
   readonly margin?: number;
   readonly maxBatchItems?: number;
-  readonly broadcastUrls: readonly string[];
+  readonly broadcastProviders: readonly ProviderEntry[];
 }
 
 interface EvmReceipt {
@@ -67,10 +67,14 @@ function parseChainIdFromCaip2(caip2: string): number {
   return id;
 }
 
-async function jsonRpcPost<T>(url: string, method: string, params: readonly unknown[]): Promise<T> {
+export async function jsonRpcPost<T>(
+  { url, headers }: ProviderEntry,
+  method: string,
+  params: readonly unknown[],
+): Promise<T> {
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
   if (!resp.ok) {
@@ -465,9 +469,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
     // Broadcast raw signed transaction to configured RPC URLs (`SWP-04`)
     let broadcastOk = false;
     let lastBroadcastErr = 'no_broadcast_urls';
-    for (const url of this.cfg.broadcastUrls) {
+    for (const provider of this.cfg.broadcastProviders) {
       try {
-        await jsonRpcPost<string>(url, 'eth_sendRawTransaction', [signed.rawTxHex]);
+        await jsonRpcPost<string>(provider, 'eth_sendRawTransaction', [signed.rawTxHex]);
         broadcastOk = true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -603,9 +607,9 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
 
         const rawTxHex: Hex = `0x${tx.rawTx.toString('hex')}`;
         let broadcastOk = false;
-        for (const url of this.cfg.broadcastUrls) {
+        for (const provider of this.cfg.broadcastProviders) {
           try {
-            await jsonRpcPost<string>(url, 'eth_sendRawTransaction', [rawTxHex]);
+            await jsonRpcPost<string>(provider, 'eth_sendRawTransaction', [rawTxHex]);
             broadcastOk = true;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
@@ -708,8 +712,8 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
           );
         });
 
-        for (const url of this.cfg.broadcastUrls) {
-          await jsonRpcPost<string>(url, 'eth_sendRawTransaction', [replacement.rawTxHex]).catch(
+        for (const provider of this.cfg.broadcastProviders) {
+          await jsonRpcPost<string>(provider, 'eth_sendRawTransaction', [replacement.rawTxHex]).catch(
             () => {},
           );
         }

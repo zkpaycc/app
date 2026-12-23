@@ -39,7 +39,7 @@ export class MonitorModule implements ProcessModule {
     private readonly overrides: MonitorModuleOverrides = {},
   ) {
     this.config = parseMonitorConfig(env);
-    const rpcConfig = overrides.rpcConfig ?? loadRpcConfig(this.config);
+    const rpcConfig = overrides.rpcConfig ?? resolveRpcConfigForNetworks(this.config);
     if (this.config.enabledNetworks.length > 0 && overrides.adapterOverrides === undefined) {
       assertRpcConfigured(rpcConfig, this.config.enabledNetworks);
     }
@@ -172,14 +172,6 @@ export class MonitorModule implements ProcessModule {
     });
     this.chainWatch.start();
   }
-}
-
-function loadRpcConfig(config: MonitorConfig): RpcConfigFile | undefined {
-  return resolveRpcConfigForNetworks({
-    ...(config.RPC_CONFIG_JSON !== undefined ? { rpcConfigJson: config.RPC_CONFIG_JSON } : {}),
-    ...(config.RPC_CONFIG_PATH !== undefined ? { rpcConfigPath: config.RPC_CONFIG_PATH } : {}),
-    enabledNetworks: config.enabledNetworks,
-  });
 }
 
 function assertRpcConfigured(

@@ -14,6 +14,8 @@ locals {
     managed_by  = "terraform"
   }
 
+  rpc_config_json = jsonencode(jsondecode(file("${path.module}/rpc-config.json")))
+
   api_hostname       = "api.${var.root_domain}"
   pay_hostname       = "pay.${var.root_domain}"
   dashboard_hostname = "app.${var.root_domain}"
@@ -91,7 +93,7 @@ module "gcp_data" {
   valkey_replica_count         = var.valkey_replica_count
   valkey_deletion_protection   = var.deletion_protection
   service_account_emails       = local.sa_emails
-  optional_secrets             = var.optional_secrets
+  rpc_config_json              = local.rpc_config_json
   labels                       = local.labels
 }
 
@@ -99,16 +101,18 @@ module "gcp_data" {
 module "gcp_compute" {
   source = "../modules/gcp/compute"
 
-  project_id              = var.project_id
-  region                  = var.region
-  environment             = local.environment
-  vpc_name                = module.gcp_network.vpc_name
-  cloudrun_subnet_name    = module.gcp_network.cloudrun_subnet_name
-  worker_network_tag      = module.gcp_network.worker_network_tag
-  deletion_protection     = var.deletion_protection
-  bootstrap_app_image_tag = var.bootstrap_app_image_tag
-  service_account_emails  = local.sa_emails
-  secret_ids              = module.gcp_data.secret_ids
+  project_id               = var.project_id
+  region                   = var.region
+  environment              = local.environment
+  vpc_name                 = module.gcp_network.vpc_name
+  cloudrun_subnet_name     = module.gcp_network.cloudrun_subnet_name
+  worker_network_tag       = module.gcp_network.worker_network_tag
+  deletion_protection      = var.deletion_protection
+  bootstrap_app_image_tag  = var.bootstrap_app_image_tag
+  service_account_emails   = local.sa_emails
+  secret_ids               = module.gcp_data.secret_ids
+  provider_auth_secret_ids = module.gcp_data.provider_auth_secret_ids
+  rpc_config_json          = local.rpc_config_json
   kms_key_version_names = {
     evm    = module.gcp_kms.evm_operator_key_version_name
     sui    = module.gcp_kms.sui_operator_key_version_name

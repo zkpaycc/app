@@ -46,7 +46,7 @@ export const BUILTIN_SWEEPER_FAMILIES: PerFamily<
           priorityFeeCapWei: 50_000_000_000n,
           bumpAfterMs: 30_000,
           margin: input.margin,
-          broadcastUrls: input.providers.map((p) => p.url),
+          broadcastProviders: input.providers,
         };
       return new EvmSweepExecutor({
         dataSource: input.dataSource,

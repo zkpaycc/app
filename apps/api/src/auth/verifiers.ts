@@ -10,6 +10,7 @@ import {
   type SolanaSignInInput,
   type StoredSignInNonce,
   type VerifiedSignInResult,
+  type ProviderEntry,
 } from '@app/chain';
 import {
   API_ERROR_CODES,
@@ -79,7 +80,7 @@ export async function verifyFamilyTextSignature(params: {
   readonly address: string;
   readonly text: string;
   readonly signature: string;
-  readonly rpcUrl?: string;
+  readonly provider?: ProviderEntry | undefined;
 }): Promise<boolean> {
   if (params.text.length === 0 || params.address.length === 0 || params.signature.length === 0) {
     return false;
@@ -92,7 +93,7 @@ export async function verifyFamilyTextSignature(params: {
     address: params.address,
     text: params.text,
     signature: params.signature,
-    ...(params.rpcUrl !== undefined ? { rpcUrl: params.rpcUrl } : {}),
+    provider: params.provider,
   });
 }
 

@@ -213,21 +213,22 @@ function summarizeInstructionsForSigning(
   }));
 }
 
-async function broadcastSolanaWireTx(
-  urls: readonly string[],
+export async function broadcastSolanaWireTx(
+  pool: RpcProviderPool,
   wireBase64: string,
 ): Promise<string> {
-  if (urls.length === 0) {
+  const providers = pool.getProvidersForTransport('json-rpc');
+  if (providers.length === 0) {
     throw new Error('No Solana RPC provider configured for broadcast');
   }
   let acceptedSignature: string | null = null;
   let lastError = 'solana_broadcast_failed';
 
-  for (const url of urls) {
+  for (const { url, headers } of providers) {
     try {
       const resp = await fetch(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,
@@ -314,7 +315,7 @@ export class SolanaPrefundExecutor {
     this.budget = options.budget;
     this.broadcastFn =
       options.broadcastFn ??
-      ((b64) => broadcastSolanaWireTx(this.pool.providers.map((p) => p.url), b64));
+      ((b64) => broadcastSolanaWireTx(this.pool, b64));
   }
 
   async start(redisUrl = this.redisUrl): Promise<void> {
@@ -577,7 +578,7 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
     this.priceReader = options.priceReader;
     this.broadcastFn =
       options.broadcastFn ??
-      ((b64) => broadcastSolanaWireTx(this.pool.providers.map((p) => p.url), b64));
+      ((b64) => broadcastSolanaWireTx(this.pool, b64));
     this.logger = options.logger ?? createLogger('sweeper', { minLevel: 'warn' });
     this.nowFn = options.nowFn ?? (() => new Date());
 

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { PROVIDER_AUTH_VARIABLE, type AuthHeaders } from '@app/domain';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
 
@@ -125,6 +126,8 @@ const ProviderEntrySchema = z.object({
   /** Optional explicit WebSocket URL for families using WS push streams alongside HTTP backfill. */
   wsUrl: z.url().optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  /** Environment variable with the key as `<header>: <key>`, so the key stays out of this file. */
+  auth: z.string().regex(PROVIDER_AUTH_VARIABLE).optional(),
   capabilities: ProviderCapabilitiesSchema.default({
     trace: false,
     archive: false,
@@ -150,17 +153,42 @@ export function parseRpcConfigFile(path: string): RpcConfigFile {
   return parseRpcConfigJson(raw);
 }
 
+function withAuthHeaders(
+  config: RpcConfigFile,
+  providerAuth: Readonly<Record<string, AuthHeaders>>,
+): RpcConfigFile {
+  const authorize = (network: string, provider: ProviderEntry): ProviderEntry => {
+    if (provider.auth === undefined) return provider;
+    const authHeaders = providerAuth[provider.auth];
+    if (authHeaders === undefined) {
+      throw new Error(
+        `Config error: provider "${provider.name}" on ${network} needs ${provider.auth}, which is not set`,
+      );
+    }
+    return { ...provider, headers: { ...provider.headers, ...authHeaders } };
+  };
+  return {
+    networks: Object.fromEntries(
+      Object.entries(config.networks).map(([network, providers]) => [
+        network,
+        providers.map((provider) => authorize(network, provider)),
+      ]),
+    ),
+  };
+}
+
 export function loadRpcConfig(options: {
-  readonly rpcConfigJson?: string;
-  readonly rpcConfigPath?: string;
+  readonly rpcConfigJson?: string | undefined;
+  readonly rpcConfigPath?: string | undefined;
+  readonly providerAuth?: Readonly<Record<string, AuthHeaders>>;
   readonly enabledNetworks?: readonly string[];
   readonly resolveTransport?: (caip2: string, url: string) => ProviderTransport | undefined;
 }): RpcConfigFile | undefined {
   if (options.rpcConfigJson !== undefined && options.rpcConfigJson.trim().length > 0) {
-    return parseRpcConfigJson(options.rpcConfigJson);
+    return withAuthHeaders(parseRpcConfigJson(options.rpcConfigJson), options.providerAuth ?? {});
   }
   if (options.rpcConfigPath !== undefined && options.rpcConfigPath.trim().length > 0) {
-    return parseRpcConfigFile(options.rpcConfigPath);
+    return withAuthHeaders(parseRpcConfigFile(options.rpcConfigPath), options.providerAuth ?? {});
   }
   if (options.enabledNetworks !== undefined && options.enabledNetworks.length > 0) {
     const networks: Record<string, ProviderEntry[]> = {};

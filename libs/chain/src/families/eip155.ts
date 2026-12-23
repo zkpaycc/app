@@ -10,9 +10,10 @@ import {
   recoverMessageAddress,
   type Address,
   type Hex,
+  type PublicClient,
 } from 'viem';
 import { parseSiweMessage, validateSiweMessage } from 'viem/siwe';
-import type { RpcProviderPool } from '../provider-pool.js';
+import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
 import type {
   ChainFamilyDriver,
   StoredSignInNonce,
@@ -86,6 +87,10 @@ export function createPoolEip155Reader(pool: RpcProviderPool): Eip155Reader {
   };
 }
 
+function publicClientFor({ url, headers }: ProviderEntry): PublicClient {
+  return createPublicClient({ transport: http(url, { fetchOptions: { headers: headers ?? {} } }) });
+}
+
 /**
  * Verifies an EIP-4361 SIWE sign-in strictly per `AUTH-01` & `AUTH-04`:
  * - Rejects empty expected values before calling viem.
@@ -98,7 +103,7 @@ export async function verifyEip155SignIn(params: {
   readonly message: string;
   readonly signature: string;
   readonly allowedChainIds: ReadonlySet<number>;
-  readonly rpcUrlByChainId: ReadonlyMap<number, string>;
+  readonly providerByChainId: ReadonlyMap<number, ProviderEntry>;
   readonly now?: Date;
 }): Promise<VerifiedSignInResult> {
   if (
@@ -238,15 +243,15 @@ export async function verifyEip155SignIn(params: {
   }
 
   if (walletKind === null) {
-    const rpcUrl = params.rpcUrlByChainId.get(parsed.chainId);
-    if (rpcUrl === undefined) {
+    const provider = params.providerByChainId.get(parsed.chainId);
+    if (provider === undefined) {
       throw new ApiDomainError(
         401,
         API_ERROR_CODES.siweInvalid,
         'Sign-in failed. Request a new sign-in message.',
       );
     }
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const client = publicClientFor(provider);
     const ok = await client
       .verifySiweMessage({
         message: params.message,
@@ -418,7 +423,7 @@ export const eip155ChainFamily: ChainFamilyDriver = {
 
     async verifySignIn(ctx) {
       const chainIds = new Set<number>();
-      const rpcUrlByChainId = new Map<number, string>();
+      const providerByChainId = new Map<number, ProviderEntry>();
       const networks =
         ctx.enabledNetworks.length > 0
           ? ctx.enabledNetworks
@@ -429,9 +434,9 @@ export const eip155ChainFamily: ChainFamilyDriver = {
         const cid = Number.parseInt(caip2.slice('eip155:'.length), 10);
         if (!Number.isInteger(cid) || cid <= 0) continue;
         chainIds.add(cid);
-        const url = ctx.getRpcUrl(caip2);
-        if (url !== undefined) {
-          rpcUrlByChainId.set(cid, url);
+        const provider = ctx.getProvider(caip2);
+        if (provider !== undefined) {
+          providerByChainId.set(cid, provider);
         }
       }
 
@@ -441,7 +446,7 @@ export const eip155ChainFamily: ChainFamilyDriver = {
         message: ctx.body['message'] as string,
         signature: ctx.body['signature'] as string,
         allowedChainIds: chainIds,
-        rpcUrlByChainId,
+        providerByChainId,
         ...(ctx.now !== undefined ? { now: ctx.now } : {}),
       });
     },
@@ -458,9 +463,8 @@ export const eip155ChainFamily: ChainFamilyDriver = {
       } catch {
         // Fall through to ERC-1271/6492 RPC verification
       }
-      if (ctx.rpcUrl !== undefined) {
-        const client = createPublicClient({ transport: http(ctx.rpcUrl) });
-        return client
+      if (ctx.provider !== undefined) {
+        return publicClientFor(ctx.provider)
           .verifyMessage({
             address: storedAddr as Address,
             message: ctx.text,
