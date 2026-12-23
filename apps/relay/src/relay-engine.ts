@@ -1,5 +1,6 @@
 import {
   EventEntity,
+  PostgresListener,
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
   ZKPAY_QUEUES,
@@ -20,7 +21,6 @@ import { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { DelayedError, Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
-import { Client as PgClient } from 'pg';
 import type { DataSource } from 'typeorm';
 import { keccak256 } from 'viem';
 import {
@@ -146,7 +146,7 @@ export class RelayEngine {
   private running = false;
   private stopping = false;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
-  private listenClient: PgClient | undefined;
+  private listener: PostgresListener | undefined;
   private readonly inflightControllers = new Set<AbortController>();
   private readonly inflightByEndpoint = new Map<string, number>();
   private readonly fanOutPasses = new Set<Promise<void>>();
@@ -230,7 +230,18 @@ export class RelayEngine {
     }
 
     if (this.databaseUrlForListen !== undefined) {
-      await this.startPgListener(this.databaseUrlForListen);
+      this.listener = new PostgresListener({
+        connectionString: this.databaseUrlForListen,
+        channel: 'zkpay_events',
+        logger: this.logger,
+        onNotification: () => {
+          this.triggerFanOut();
+        },
+        onListening: () => {
+          this.triggerFanOut();
+        },
+      });
+      await this.listener.start();
     }
 
     this.pollTimer = setInterval(() => {
@@ -254,23 +265,6 @@ export class RelayEngine {
     );
     this.fanOutPasses.add(pass);
     void pass.then(() => this.fanOutPasses.delete(pass));
-  }
-
-  private async startPgListener(connectionString: string): Promise<void> {
-    try {
-      const client = new PgClient({ connectionString });
-      await client.connect();
-      client.on('notification', () => {
-        this.triggerFanOut();
-      });
-      client.on('error', () => {
-        // Polling fallback continues seamlessly
-      });
-      await client.query('LISTEN zkpay_events');
-      this.listenClient = client;
-    } catch {
-      // Polling fallback still guarantees delivery
-    }
   }
 
   /**
@@ -938,10 +932,7 @@ export class RelayEngine {
       this.pollTimer = undefined;
     }
 
-    if (this.listenClient !== undefined) {
-      await this.listenClient.end().catch(() => {});
-      this.listenClient = undefined;
-    }
+    this.listener?.stop();
 
     const graceTimer =
       this.inflightControllers.size > 0

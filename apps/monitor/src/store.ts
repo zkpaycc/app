@@ -1,4 +1,5 @@
 import {
+  PostgresListener,
   acquireOrRenewRedisLease,
   applyTransition,
   assertRedisLeaseFence,
@@ -10,10 +11,9 @@ import {
   unwrapReturningRows,
   type RedisFencedLease,
 } from '@app/db';
-import { canonicalWatchAddressForFamily } from '@app/domain';
+import { canonicalWatchAddressForFamily, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
-import { Client as PgClient } from 'pg';
 import type { DataSource, EntityManager } from 'typeorm';
 import { LruCache, ScalableBloomFilter } from './bloom.js';
 import type {
@@ -28,6 +28,8 @@ const LEASE_TTL_MS = 30_000;
 const RELOAD_PAGE_SIZE = 50_000;
 const DEFAULT_LRU_CAPACITY = 10_000;
 const INCREMENTAL_SYNC_INTERVAL_MS = 60_000;
+const SYNC_PAGE_SIZE = 5_000;
+const SETTLE_MARGIN_MS = 60_000;
 
 export interface MonitorLease extends RedisFencedLease {
   readonly network: string;
@@ -66,6 +68,14 @@ interface PaymentWatchRow {
   readonly created_at: Date | string;
 }
 
+interface PaymentSyncPosition {
+  readonly digest: Buffer;
+  /** `created_at` in full: a JS `Date` drops the microseconds that paging needs. */
+  readonly created_at_text: string;
+}
+
+type PaymentSyncRow = PaymentWatchRow & PaymentSyncPosition;
+
 function rowToWatchedDeposit(r: PaymentWatchRow): WatchedDeposit {
   return {
     digest: r.digest,
@@ -87,6 +97,10 @@ export interface WatchSetManagerOptions {
   readonly lruCapacity?: number;
   /** Initial Bloom filter capacity (auto-scales cleanly to 10M+ addresses). */
   readonly initialBloomCapacity?: number;
+  /** Payments read per query while syncing (default `5_000`). */
+  readonly syncPageSize?: number;
+  /** Covers transactions `pg_stat_activity` does not show, or not yet (default `60_000`). */
+  readonly settleMarginMs?: number;
 }
 
 /**
@@ -110,16 +124,20 @@ export class WatchSetManager implements WatchSet {
   private readonly byDigestLru: LruCache<string, WatchedDeposit>;
   /** Caches confirmed Bloom false positives so repeated hot program/pool addresses never re-hit Postgres. */
   private readonly negativeAddressLru: LruCache<string, true>;
-  private listenClient: PgClient | undefined;
+  private readonly syncPageSize: number;
+  private readonly settleMarginMs: number;
+  private listener: PostgresListener | undefined;
   private syncTimer: ReturnType<typeof setInterval> | undefined;
-  private lastSyncedAt: Date = new Date(0);
-  private watchedAddressCount = 0;
+  /** Every payment created before this time is in the set. */
+  private syncedUntil = '-infinity';
 
   constructor(options: WatchSetManagerOptions) {
     this.ds = options.dataSource;
     this.family = options.family;
     this.networkFilter = options.networkFilter;
     this.lruCapacity = options.lruCapacity ?? DEFAULT_LRU_CAPACITY;
+    this.syncPageSize = options.syncPageSize ?? SYNC_PAGE_SIZE;
+    this.settleMarginMs = options.settleMarginMs ?? SETTLE_MARGIN_MS;
     this.bloom = new ScalableBloomFilter(options.initialBloomCapacity);
     this.byAddressLru = new LruCache<string, WatchedDeposit>(this.lruCapacity);
     this.byDigestLru = new LruCache<string, WatchedDeposit>(this.lruCapacity);
@@ -128,10 +146,6 @@ export class WatchSetManager implements WatchSet {
 
   get bloomByteLength(): number {
     return this.bloom.byteLength;
-  }
-
-  get watchedCount(): number {
-    return this.watchedAddressCount;
   }
 
   private normalizeLookupKey(address: string): string {
@@ -144,8 +158,26 @@ export class WatchSetManager implements WatchSet {
 
     const depKey = this.normalizeLookupKey(watched.deposit);
     this.negativeAddressLru.delete(depKey);
-    this.bloom.add(depKey);
+    if (!this.bloom.mightContain(depKey)) this.bloom.add(depKey);
     this.byAddressLru.set(depKey, watched);
+  }
+
+  /**
+   * The time before which every payment is already visible. `created_at` is when a transaction
+   * started, not when it committed, so the oldest open transaction can still add one that old.
+   * Postgres hides the transactions of other roles, unless this one has `pg_read_all_stats`.
+   */
+  private async readSettledTime(): Promise<string> {
+    const [row] = await this.ds.query<{ settled: string }[]>(
+      `
+      SELECT (LEAST(now(), min(xact_start)) - $1 * interval '1 millisecond')::text AS settled
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+      `,
+      [this.settleMarginMs],
+    );
+    if (row === undefined) throw new Error('Postgres did not return the settled time');
+    return row.settled;
   }
 
   /**
@@ -158,7 +190,7 @@ export class WatchSetManager implements WatchSet {
     this.byAddressLru.clear();
     this.byDigestLru.clear();
     this.negativeAddressLru.clear();
-    this.watchedAddressCount = 0;
+    const settled = await this.readSettledTime();
 
     let lastAddress = '';
 
@@ -180,7 +212,6 @@ export class WatchSetManager implements WatchSet {
 
       for (const row of page) {
         this.bloom.add(row.watch_address);
-        this.watchedAddressCount += 1;
       }
 
       const lastRow = page[page.length - 1];
@@ -188,7 +219,7 @@ export class WatchSetManager implements WatchSet {
       lastAddress = lastRow.watch_address;
     }
 
-    // Warm bounded LRU with newest payments & capture high-water `lastSyncedAt`
+    // Warm bounded LRU with newest payments
     const warmParams: unknown[] = [this.family, this.lruCapacity];
     let warmSql = `
       SELECT digest, family, network, deposit_address, deposit_bytes, asset, created_at
@@ -202,15 +233,8 @@ export class WatchSetManager implements WatchSet {
     warmSql += ` ORDER BY created_at DESC LIMIT $2`;
 
     const warmRows: PaymentWatchRow[] = await this.ds.query(warmSql, warmParams);
-    let maxCreatedAt = new Date(0);
-    for (const r of warmRows) {
-      const wd = rowToWatchedDeposit(r);
-      this.cacheWatchedDeposit(wd);
-      if (wd.createdAt > maxCreatedAt) {
-        maxCreatedAt = wd.createdAt;
-      }
-    }
-    this.lastSyncedAt = maxCreatedAt;
+    for (const row of warmRows) this.cacheWatchedDeposit(rowToWatchedDeposit(row));
+    this.syncedUntil = settled;
   }
 
   /**
@@ -235,88 +259,77 @@ export class WatchSetManager implements WatchSet {
     const row = rows[0];
     if (row === undefined) return;
 
-    const wd = rowToWatchedDeposit(row);
-    const existed = this.byDigestLru.get(clean) !== undefined;
-    this.cacheWatchedDeposit(wd);
-    if (!existed) {
-      this.watchedAddressCount += 1;
-    }
-    if (wd.createdAt > this.lastSyncedAt) {
-      this.lastSyncedAt = wd.createdAt;
-    }
+    this.cacheWatchedDeposit(rowToWatchedDeposit(row));
   }
 
-  /**
-   * Incremental catch-up for any payments registered since `lastSyncedAt` (covers missed NOTIFYs).
-   */
-  async syncSinceLast(): Promise<number> {
-    const params: unknown[] = [this.family, this.lastSyncedAt];
+  /** Adds the payments saved since the last sync, in whatever order their transactions ended. */
+  async syncSinceLast(): Promise<void> {
+    const settled = await this.readSettledTime();
+    let after: PaymentSyncPosition = {
+      created_at_text: this.syncedUntil,
+      digest: Buffer.alloc(0),
+    };
+    for (;;) {
+      const page = await this.readPaymentsAfter(after);
+      for (const row of page) this.cacheWatchedDeposit(rowToWatchedDeposit(row));
+
+      const last = page.at(-1);
+      if (last === undefined || page.length < this.syncPageSize) break;
+      after = last;
+    }
+    this.syncedUntil = settled;
+  }
+
+  private async readPaymentsAfter(after: PaymentSyncPosition): Promise<PaymentSyncRow[]> {
+    const params: unknown[] = [
+      this.family,
+      after.created_at_text,
+      after.digest,
+      this.syncPageSize,
+    ];
     let sql = `
-      SELECT digest, family, network, deposit_address, deposit_bytes, asset, created_at
+      SELECT digest, family, network, deposit_address, deposit_bytes, asset, created_at,
+             created_at::text AS created_at_text
       FROM payments
-      WHERE family = $1 AND created_at > $2
+      WHERE family = $1 AND (created_at, digest) > ($2::timestamptz, $3)
     `;
     if (this.networkFilter !== undefined) {
       params.push(this.networkFilter);
-      sql += ` AND network = $3`;
+      sql += ` AND network = $5`;
     }
-    sql += ` ORDER BY created_at ASC LIMIT 5000`;
-
-    const rows: PaymentWatchRow[] = await this.ds.query(sql, params);
-    for (const r of rows) {
-      const wd = rowToWatchedDeposit(r);
-      const digestHex = wd.digest.toString('hex').toLowerCase();
-      const existed = this.byDigestLru.get(digestHex) !== undefined;
-      this.cacheWatchedDeposit(wd);
-      if (!existed) {
-        this.watchedAddressCount += 1;
-      }
-      if (wd.createdAt > this.lastSyncedAt) {
-        this.lastSyncedAt = wd.createdAt;
-      }
-    }
-    return rows.length;
+    sql += ` ORDER BY created_at, digest LIMIT $4`;
+    return this.ds.query<PaymentSyncRow[]>(sql, params);
   }
 
-  async startListening(databaseUrl: string): Promise<void> {
-    try {
-      const client = new PgClient({ connectionString: databaseUrl });
-      await client.connect();
-      client.on('notification', (msg) => {
-        if (typeof msg.payload === 'string' && msg.payload.length >= 64) {
-          void this.addByDigest(msg.payload).catch(() => {});
-        } else {
-          void this.syncSinceLast().catch(() => {});
-        }
-      });
-      client.on('error', () => {
-        // Periodic incremental sync catches anything missed while reconnecting
-      });
-      await client.query('LISTEN zkpay_payments');
-      this.listenClient = client;
-    } catch {
-      // Non-fatal; periodic incremental sync still catches new registrations
-    }
+  async startListening(databaseUrl: string, logger: StructuredLogger): Promise<void> {
+    const reportFailure = (error: unknown): void => {
+      logger.warn('watch_set_sync_failed', { family: this.family, error });
+    };
+    const sync = (): void => {
+      void this.syncSinceLast().catch(reportFailure);
+    };
+    this.listener = new PostgresListener({
+      connectionString: databaseUrl,
+      channel: 'zkpay_payments',
+      logger,
+      onNotification: (digestHex) => {
+        void this.addByDigest(digestHex).catch(reportFailure);
+      },
+      onListening: sync,
+    });
+    await this.listener.start();
 
-    this.syncTimer = setInterval(() => {
-      void this.syncSinceLast().catch(() => {});
-    }, INCREMENTAL_SYNC_INTERVAL_MS);
+    this.syncTimer = setInterval(sync, INCREMENTAL_SYNC_INTERVAL_MS);
     this.syncTimer.unref();
   }
 
-  async stopListening(): Promise<void> {
-    if (this.syncTimer !== undefined) {
-      clearInterval(this.syncTimer);
-      this.syncTimer = undefined;
-    }
-    if (this.listenClient !== undefined) {
-      await this.listenClient.end().catch(() => {});
-      this.listenClient = undefined;
-    }
+  stopListening(): void {
+    clearInterval(this.syncTimer);
+    this.listener?.stop();
   }
 
   isEmpty(): boolean {
-    return this.watchedAddressCount === 0 && this.bloom.size === 0;
+    return this.bloom.size === 0;
   }
 
   mayContain(address: string): boolean {

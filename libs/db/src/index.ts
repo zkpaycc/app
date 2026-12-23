@@ -2,6 +2,7 @@ export * from './data-source.js';
 export * from './entities/index.js';
 export * from './migrations/index.js';
 export * from './owner/index.js';
+export * from './postgres-listener.js';
 export * from './query-utils.js';
 export * from './queues.js';
 export * from './redis-state.js';

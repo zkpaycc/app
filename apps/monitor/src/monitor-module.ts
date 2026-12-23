@@ -61,16 +61,13 @@ export class MonitorModule implements ProcessModule {
 
   async stop(): Promise<void> {
     this.chainWatch?.stop();
-    await stopAll([
-      ...[...this.workers].map(([network, worker]) => ({
+    for (const watch of this.watchManagers.values()) watch.stopListening();
+    await stopAll(
+      [...this.workers].map(([network, worker]) => ({
         name: `${network} follower`,
         stop: () => worker.stop(),
       })),
-      ...[...this.watchManagers].map(([key, watch]) => ({
-        name: `${key} watch set`,
-        stop: () => watch.stopListening(),
-      })),
-    ]);
+    );
   }
 
   private async seedWatchIds(context: ModuleContext): Promise<void> {
@@ -157,7 +154,7 @@ export class MonitorModule implements ProcessModule {
     });
     this.watchManagers.set(key, watch);
     await watch.reload();
-    await watch.startListening(this.config.DATABASE_URL);
+    await watch.startListening(this.config.DATABASE_URL, context.logger);
     return watch;
   }
 

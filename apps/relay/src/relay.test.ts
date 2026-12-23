@@ -521,6 +521,37 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     expect(pushed).toEqual(['https://realtime.zkpay.test/internal/publish/pay_cache_down']);
   });
 
+  it('fans an event out as soon as it is announced', async () => {
+    const transaction = vi.spyOn(dataSource, 'transaction');
+    const engine = new RelayEngine({
+      dataSource,
+      redis,
+      signingService,
+      databaseUrlForListen: DATABASE_URL,
+      pollIntervalMs: 60_000,
+    });
+    try {
+      await engine.start();
+      await Promise.all(transaction.mock.results.map(({ value }) => value as Promise<unknown>));
+      const eventId = generateEventId();
+      await dataSource.query(
+        `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+         VALUES ($1, 'payment.state_changed', NULL, NULL, '{}'::jsonb, $1)`,
+        [eventId],
+      );
+
+      await dataSource.query(`SELECT pg_notify('zkpay_events', '')`);
+
+      await vi.waitFor(async () => {
+        const event = await dataSource.getRepository(EventEntity).findOneByOrFail({ id: eventId });
+        expect(event.fannedOutAt).not.toBeNull();
+      }, { timeout: 10_000 });
+    } finally {
+      transaction.mockRestore();
+      await engine.shutdown();
+    }
+  });
+
   it('logs a background fan-out that fails instead of crashing the process, and fans out again', async () => {
     const lines: string[] = [];
     const engine = new RelayEngine({

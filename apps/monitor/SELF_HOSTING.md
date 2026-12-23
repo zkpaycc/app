@@ -51,7 +51,7 @@ The monitor exposes local HTTP probes on `PROBE_PORT` (default `9101`):
 You have two options:
 
 1. **Static or boot-seeded IDs (`WATCH_IDS_PATH`)**: add one canonical `zkpay1...` ID per line in `watch-ids.txt` and restart the monitor. Each ID is decoded, anchor-checked, derived locally, and inserted idempotently (`ON CONFLICT (digest) DO NOTHING`, `registered_via = 'selfhost'`).
-2. **Dynamic registration from your own service**: insert into `payments` and run `SELECT pg_notify('zkpay_payments', encode(digest, 'hex'))`. Running monitor workers listen on `zkpay_payments` and immediately add new deposits to their in-memory Bloom filter and LRU watch cache without restarting.
+2. **Dynamic registration from your own service**: insert into `payments` and run `SELECT pg_notify('zkpay_payments', encode(digest, 'hex'))`. Running monitor workers listen on `zkpay_payments` and immediately add new deposits to their in-memory Bloom filter and LRU watch cache without restarting. Insert with the monitor's own database role, or grant that role `pg_read_all_stats`. Otherwise a payment from a transaction open for over a minute can be missed until a restart if its notification is lost.
 
 ## Reading Transfers, Payment State, and Events
 
