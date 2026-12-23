@@ -107,6 +107,35 @@ resource "google_monitoring_alert_policy" "api_down" {
   }
 }
 
+resource "google_monitoring_alert_policy" "worker_pool_down" {
+  project               = var.project_id
+  display_name          = "[${var.environment}] [page] Cloud Run worker pool not running"
+  combiner              = "OR"
+  notification_channels = [google_monitoring_notification_channel.pager.id]
+
+  conditions {
+    display_name = "monitor or worker pool averages under half an instance for 5 minutes"
+    condition_threshold {
+      filter                  = "metric.type=\"run.googleapis.com/container/instance_count\" AND resource.type=\"cloud_run_worker_pool\" AND metric.labels.state=\"active\" AND resource.labels.worker_pool_name=one_of(\"${var.monitor_worker_pool_name}\", \"${var.worker_pool_name}\")"
+      comparison              = "COMPARISON_LT"
+      threshold_value         = 0.5
+      duration                = "300s"
+      evaluation_missing_data = "EVALUATION_MISSING_DATA_ACTIVE"
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_MEAN"
+        cross_series_reducer = "REDUCE_SUM"
+        group_by_fields      = ["resource.label.worker_pool_name"]
+      }
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Runbook: ${var.runbook_base_url}/worker-outage.md\n\nA worker pool is stopped or keeps failing to start. Without `worker`, sweeps, webhooks and live updates wait; without `monitor`, payment detection waits."
+  }
+}
+
 resource "google_monitoring_alert_policy" "postgres_high_cpu" {
   project               = var.project_id
   display_name          = "[${var.environment}] [page] Cloud SQL PostgreSQL CPU > 85%"

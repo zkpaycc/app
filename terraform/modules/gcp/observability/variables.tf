@@ -18,6 +18,16 @@ variable "pay_hostname" {
   type        = string
 }
 
+variable "monitor_worker_pool_name" {
+  description = "Cloud Run worker pool name for `monitor`."
+  type        = string
+}
+
+variable "worker_pool_name" {
+  description = "Cloud Run worker pool name for `worker` (sweeper + relay)."
+  type        = string
+}
+
 variable "postgres_instance_name" {
   description = "Cloud SQL PostgreSQL 18 instance name for resource alerts."
   type        = string

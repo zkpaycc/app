@@ -103,7 +103,7 @@ variable "cloudflare_plan" {
 }
 
 variable "rate_limit_free_plan_per_10s" {
-  description = "Combined edge IP rate limit per 10 s on unauthenticated POST write routes when cloudflare_plan == \"free\"."
+  description = "Combined edge IP rate limit per 10 s on POST /v2/payments, POST /v2/orders and GET /v2/auth/nonce when cloudflare_plan == \"free\"."
   type        = number
   default     = 10
 }
@@ -120,8 +120,8 @@ variable "rate_limit_orders_per_minute" {
   default     = 15
 }
 
-variable "rate_limit_auth_challenge_per_minute" {
-  description = "Edge IP rate limit per minute on POST /v2/auth/challenge (D-167)."
+variable "rate_limit_auth_nonce_per_minute" {
+  description = "Edge IP rate limit per minute on GET /v2/auth/nonce (D-167)."
   type        = number
   default     = 20
 }

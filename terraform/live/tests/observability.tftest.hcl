@@ -1,0 +1,38 @@
+mock_provider "google" {}
+
+variables {
+  project_id               = "test-project"
+  environment              = "live"
+  api_hostname             = "api.example.test"
+  pay_hostname             = "pay.example.test"
+  postgres_instance_name   = "test-postgres"
+  valkey_instance_id       = "test-valkey"
+  monitor_worker_pool_name = "test-monitor"
+  worker_pool_name         = "test-worker"
+  pager_email              = "pager@example.test"
+  team_email               = "team@example.test"
+}
+
+run "a_stopped_worker_pool_pages" {
+  command = plan
+  module {
+    source = "../modules/gcp/observability"
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.worker_pool_down.conditions[0].condition_threshold[0].filter, "resource.labels.worker_pool_name=one_of(\"test-monitor\", \"test-worker\")")
+    error_message = "One condition must watch both the monitor and worker pools."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.worker_pool_down.conditions[0].condition_threshold[0].aggregations[0].group_by_fields == tolist(["resource.label.worker_pool_name"])
+    error_message = "Each pool must be judged on its own, across its revisions."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.worker_pool_down.conditions[0].condition_threshold[0].evaluation_missing_data == "EVALUATION_MISSING_DATA_ACTIVE"
+    error_message = "A stopped pool reports nothing after a few minutes, which must count as down."
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.worker_pool_down.documentation[0].content, "/worker-outage.md")
+    error_message = "The page must link its runbook."
+  }
+}

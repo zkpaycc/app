@@ -158,15 +158,17 @@ resource "cloudflare_dns_record" "gcp_cert_dns_auth" {
 module "gcp_observability" {
   source = "../modules/gcp/observability"
 
-  project_id             = var.project_id
-  environment            = local.environment
-  api_hostname           = local.api_hostname
-  pay_hostname           = local.pay_hostname
-  postgres_instance_name = module.gcp_data.postgres_instance_name
-  valkey_instance_id     = module.gcp_data.valkey_instance_id
-  valkey_has_replicas    = var.valkey_replica_count > 0
-  pager_email            = var.pager_email
-  team_email             = var.team_email
+  project_id               = var.project_id
+  environment              = local.environment
+  api_hostname             = local.api_hostname
+  pay_hostname             = local.pay_hostname
+  monitor_worker_pool_name = module.gcp_compute.monitor_worker_pool_name
+  worker_pool_name         = module.gcp_compute.worker_pool_name
+  postgres_instance_name   = module.gcp_data.postgres_instance_name
+  valkey_instance_id       = module.gcp_data.valkey_instance_id
+  valkey_has_replicas      = var.valkey_replica_count > 0
+  pager_email              = var.pager_email
+  team_email               = var.team_email
 }
 
 # 8. Cloud Build Inline CD Trigger (Google-2FA approval gate on main push, D-185)

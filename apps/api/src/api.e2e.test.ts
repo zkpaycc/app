@@ -487,6 +487,14 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   // -------------------------------------------------------------------------
   // 4. Multi-Family CAIP-122 Auth (EVM SIWE, Solana SIWS, Sui Personal Msg)
   // -------------------------------------------------------------------------
+  it.each(['/V2/auth/nonce', '/v2/auth/NONCE', '/v2/auth/nonce/'])(
+    'does not serve %s, which the exact-path edge rate limit would miss',
+    async (path) => {
+      await request(app.getHttpServer()).get('/v2/auth/nonce').set('Origin', ORIGIN).expect(200);
+      await request(app.getHttpServer()).get(path).set('Origin', ORIGIN).expect(404);
+    },
+  );
+
   it('AUTH-01/02/05: verifies EVM SIWE single-use concurrent GETDEL, logout denylist, Solana SIWS, and Sui sign-in', async () => {
     const nonceRes = await request(app.getHttpServer())
       .get('/v2/auth/nonce?family=eip155')
