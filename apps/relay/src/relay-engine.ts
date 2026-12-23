@@ -16,11 +16,6 @@ import {
   type StructuredLogger,
 } from '@app/domain';
 import { SsrfHttpError, ssrfSafePost, type SsrfPostRequest } from '@app/http';
-import {
-  LogEmailTransport,
-  sendOwnerEmail,
-  type EmailTransport,
-} from '@app/notify';
 import { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { DelayedError, Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
@@ -62,7 +57,6 @@ export interface RelayEngineOptions {
   readonly realtimePushUrl?: string;
   readonly realtimeAuthTokenProvider?: RealtimeAuthTokenProvider;
   readonly signingService: SigningService;
-  readonly emailTransport?: EmailTransport;
   readonly hostLimiter?: HostRateLimiter;
   readonly maxConcurrency?: number;
   readonly pollIntervalMs?: number;
@@ -105,7 +99,7 @@ export interface WebhookAttemptResult {
  * - Signs every attempt fresh via `@app/signing` (`signWebhook` -> EIP-712 `eip712v1`)
  * - Delivers via `@app/http` (`ssrfSafePost`, zero redirects, pinned IP, 64 KiB cap)
  * - Handles `webhook.ping` endpoint promotion + Redis `webhook:ping:<event_id>` notification
- * - Tracks endpoint health (`failing` at 24h, `disabled` at 7d) + best-effort `@app/notify` email
+ * - Tracks endpoint health (`failing` at 24h, `disabled` at 7d)
  */
 export class RelayEngine {
   private readonly ds: DataSource;
@@ -115,7 +109,6 @@ export class RelayEngine {
   private readonly realtimePushUrl: string | undefined;
   private readonly realtimeAuthTokenProvider: RealtimeAuthTokenProvider | undefined;
   private readonly signingService: SigningService;
-  private readonly emailTransport: EmailTransport;
   private readonly hostLimiter: HostRateLimiter;
   private readonly maxConcurrency: number;
   private readonly pollIntervalMs: number;
@@ -166,7 +159,6 @@ export class RelayEngine {
     this.realtimePushUrl = options.realtimePushUrl?.replace(/\/+$/, '');
     this.realtimeAuthTokenProvider = options.realtimeAuthTokenProvider;
     this.signingService = options.signingService;
-    this.emailTransport = options.emailTransport ?? new LogEmailTransport();
     this.hostLimiter =
       options.hostLimiter ??
       new HostRateLimiter({
@@ -842,61 +834,54 @@ export class RelayEngine {
 
     const deliveryStatus: 'retrying' | 'failed' = next.exhausted ? 'failed' : 'retrying';
 
-    const ownerEmailTemplate = await this.ds.transaction(
-      async (mgr): Promise<'endpoint_failing' | 'endpoint_disabled' | null> => {
-        let emailTpl: 'endpoint_failing' | 'endpoint_disabled' | null = null;
+    await this.ds.transaction(async (mgr) => {
+      await mgr.getRepository(WebhookDeliveryEntity).save({
+        eventSeq: params.data.eventSeq,
+        endpointId: params.data.endpointId,
+        attempt: params.attemptNum,
+        status: deliveryStatus,
+        statusCode: params.statusCode,
+        durationMs: params.durationMs,
+        error: params.errorCode,
+        signerAddress: params.signerAddress,
+        createdAt: now,
+      });
 
-        await mgr.getRepository(WebhookDeliveryEntity).save({
-          eventSeq: params.data.eventSeq,
-          endpointId: params.data.endpointId,
-          attempt: params.attemptNum,
-          status: deliveryStatus,
-          statusCode: params.statusCode,
-          durationMs: params.durationMs,
-          error: params.errorCode,
-          signerAddress: params.signerAddress,
-          createdAt: now,
-        });
+      if (params.isPing) return;
 
-        if (params.isPing) return null;
+      if (params.endpoint.merchantId !== null) {
+        const freshEp = await mgr
+          .getRepository(WebhookEndpointEntity)
+          .findOneBy({ id: params.endpoint.id });
+        if (freshEp !== null && freshEp.deletedAt === null) {
+          const failingSince = freshEp.failingSince ?? now;
+          const failingElapsedMs = now.getTime() - failingSince.getTime();
 
-        if (params.endpoint.merchantId !== null) {
-          const freshEp = await mgr
-            .getRepository(WebhookEndpointEntity)
-            .findOneBy({ id: params.endpoint.id });
-          if (freshEp !== null && freshEp.deletedAt === null) {
-            const failingSince = freshEp.failingSince ?? now;
-            const failingElapsedMs = now.getTime() - failingSince.getTime();
-
-            if (
-              freshEp.status !== 'disabled' &&
-              failingElapsedMs >= ENDPOINT_DISABLED_THRESHOLD_MS
-            ) {
-              freshEp.status = 'disabled';
-              freshEp.failingSince = failingSince;
-              freshEp.disabledAt = now;
-              freshEp.updatedAt = now;
-              await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
-              emailTpl = 'endpoint_disabled';
-            } else if (
-              freshEp.status === 'active' &&
-              failingElapsedMs >= ENDPOINT_FAILING_THRESHOLD_MS
-            ) {
-              freshEp.status = 'failing';
-              freshEp.failingSince = failingSince;
-              freshEp.updatedAt = now;
-              await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
-              emailTpl = 'endpoint_failing';
-            } else if (freshEp.failingSince === null) {
-              freshEp.failingSince = failingSince;
-              freshEp.updatedAt = now;
-              await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
-            }
+          if (
+            freshEp.status !== 'disabled' &&
+            failingElapsedMs >= ENDPOINT_DISABLED_THRESHOLD_MS
+          ) {
+            freshEp.status = 'disabled';
+            freshEp.failingSince = failingSince;
+            freshEp.disabledAt = now;
+            freshEp.updatedAt = now;
+            await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
+          } else if (
+            freshEp.status === 'active' &&
+            failingElapsedMs >= ENDPOINT_FAILING_THRESHOLD_MS
+          ) {
+            freshEp.status = 'failing';
+            freshEp.failingSince = failingSince;
+            freshEp.updatedAt = now;
+            await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
+          } else if (freshEp.failingSince === null) {
+            freshEp.failingSince = failingSince;
+            freshEp.updatedAt = now;
+            await mgr.getRepository(WebhookEndpointEntity).save(freshEp);
           }
         }
-        return emailTpl;
-      },
-    );
+      }
+    });
 
     if (params.isPing) {
       this.metrics.pingsFailed += 1;
@@ -909,16 +894,6 @@ export class RelayEngine {
       this.metrics.deliveriesFailed += 1;
     } else {
       this.metrics.deliveriesRetried += 1;
-    }
-
-    if (ownerEmailTemplate !== null && params.endpoint.merchantId !== null) {
-      await sendOwnerEmail(
-        this.ds,
-        this.emailTransport,
-        params.endpoint.merchantId,
-        ownerEmailTemplate,
-        { endpoint_id: params.endpoint.id, url: params.endpoint.url },
-      ).catch(() => {});
     }
 
     const nextDelayMs = next.exhausted

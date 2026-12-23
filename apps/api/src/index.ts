@@ -15,10 +15,7 @@ import {
   createRequestContextMiddleware,
 } from './common/errors.filter.js';
 import type { ZkpayRequest } from './common/http.types.js';
-import {
-  ApiRuntimeService,
-  type ApiRuntimeOptions,
-} from './runtime/api-runtime.service.js';
+import { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
 export { ApiModule } from './api.module.js';
 export { AuthGuard } from './auth/auth.guard.js';
@@ -31,8 +28,6 @@ export {
   API_RUNTIME_TOKEN,
   ApiRuntimeService,
   type ApiRuntimeOptions,
-  type OwnerEmailNotification,
-  type OwnerEmailSender,
 } from './runtime/api-runtime.service.js';
 
 export interface RunningApiApp {
@@ -189,7 +184,6 @@ export async function createApiNestApp(
 export interface StartApiProcessOverrides {
   readonly readerOverrides?: Readonly<Record<string, unknown>>;
   readonly allowHttpWebhookLocalhost?: boolean;
-  readonly notifyOwnerEmail?: ApiRuntimeOptions['notifyOwnerEmail'];
 }
 
 export async function startApiProcess(
@@ -231,9 +225,6 @@ export async function startApiProcess(
       : {}),
     ...(overrides.allowHttpWebhookLocalhost !== undefined
       ? { allowHttpWebhookLocalhost: overrides.allowHttpWebhookLocalhost }
-      : {}),
-    ...(overrides.notifyOwnerEmail !== undefined
-      ? { notifyOwnerEmail: overrides.notifyOwnerEmail }
       : {}),
   });
 

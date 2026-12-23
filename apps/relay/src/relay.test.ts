@@ -14,7 +14,6 @@ import {
   generateEventId,
   MAX_WEBHOOK_BODY_BYTES,
 } from '@app/domain';
-import { MemoryEmailTransport } from '@app/notify';
 import { LocalDevKeyBackend, SigningService, WEBHOOK_DOMAIN, WEBHOOK_TYPES } from '@app/signing';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -76,7 +75,7 @@ async function startLocalReceiver(
   };
 }
 
-describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
+describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let registry: RegistryProvider;
@@ -227,7 +226,6 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
     try {
       const merchant = await dataSource.getRepository(MerchantEntity).save({
         displayName: 'Relay Test Co',
-        alertEmail: 'alerts@relay.test',
         status: 'active',
       });
       const ep = await dataSource.getRepository(WebhookEndpointEntity).save({
@@ -352,8 +350,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
     }
   });
 
-  it('WH-02: marks body_too_large failed without retry, transitions health failing (24h) -> disabled (7d) with emails, and records webhook_deliveries audit rows', async () => {
-    const emailTransport = new MemoryEmailTransport();
+  it('WH-02: marks body_too_large failed without retry, transitions health failing (24h) -> disabled (7d), and records webhook_deliveries audit rows', async () => {
     const receiver = await startLocalReceiver((_req, respond) => {
       respond(500);
     });
@@ -361,7 +358,6 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
     try {
       const merchant = await dataSource.getRepository(MerchantEntity).save({
         displayName: 'Health Co',
-        alertEmail: 'ops@health.test',
         status: 'active',
       });
       const ep = await dataSource.getRepository(WebhookEndpointEntity).save({
@@ -427,7 +423,6 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
         dataSource,
         redis,
         signingService,
-        emailTransport,
         allowHttpLocalhost: true,
         nodeEnv: 'test',
       });
@@ -444,7 +439,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
         .getRepository(WebhookEndpointEntity)
         .findOneByOrFail({ id: ep.id });
       expect(epAfter25h.status).toBe('failing');
-      expect(emailTransport.sent.some((m) => m.template === 'endpoint_failing')).toBe(true);
+      expect(epAfter25h.disabledAt).toBeNull();
 
       const bigEvRow = await dataSource.getRepository(EventEntity).findOneByOrFail({ id: bigEv });
       const bigDel = await dataSource
@@ -453,7 +448,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
       expect(bigDel.status).toBe('failed');
       expect(bigDel.error).toBe('body_too_large');
 
-      // Push failingSince past 7 days -> disables endpoint & sends `endpoint_disabled`
+      // Push failingSince past 7 days -> disables endpoint
       await dataSource.query(
         `UPDATE webhook_endpoints SET failing_since = now() - interval '8 days' WHERE id = $1`,
         [ep.id],
@@ -468,7 +463,7 @@ describe('apps/relay & @app/notify on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-17
         .getRepository(WebhookEndpointEntity)
         .findOneByOrFail({ id: ep.id });
       expect(epAfter8d.status).toBe('disabled');
-      expect(emailTransport.sent.some((m) => m.template === 'endpoint_disabled')).toBe(true);
+      expect(epAfter8d.disabledAt).toBeInstanceOf(Date);
 
       if (retryJob !== undefined) {
         const skipped = await engine.processWebhookJob(retryJob, 3);

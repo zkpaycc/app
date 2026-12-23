@@ -191,6 +191,49 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 - After the apply, with a bad release: `pnpm rollback:live <tag>` works for any release that supports the combined command line. There is none before the first cutover, so use the next option.
 - After the apply, back to the old topology: set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in `web` and run `pnpm deploy:realtime` if step 6 is done. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
 
+## Resetting the Testnet Database
+
+Run this once, after a release that edits `CoreV2Schema` in place is live. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. The release itself runs on both.
+
+This permanently deletes every merchant, API key, webhook endpoint, order and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 4. Never run it once mainnet is enabled.
+
+1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
+
+   ```bash
+   gcloud run services update zkpay-api --project=zkpay-518416 --region=us-central1 --scaling=0
+   for pool in zkpay-monitor zkpay-worker; do
+     gcloud beta run worker-pools update "$pool" --project=zkpay-518416 --region=us-central1 --scaling=0
+   done
+   ```
+
+2. Drop the database and create it again, empty.
+
+   ```bash
+   gcloud sql databases delete zkpay --instance=zkpay-pg18 --project=zkpay-518416
+   gcloud sql databases create zkpay --instance=zkpay-pg18 --project=zkpay-518416
+   ```
+
+3. Build the schema.
+
+   ```bash
+   gcloud run jobs execute zkpay-migrate --project=zkpay-518416 --region=us-central1 --wait
+   ```
+
+4. Start everything again and check it.
+
+   ```bash
+   gcloud run services update zkpay-api --project=zkpay-518416 --region=us-central1 --scaling=auto
+   for pool in zkpay-monitor zkpay-worker; do
+     gcloud beta run worker-pools update "$pool" --project=zkpay-518416 --region=us-central1 --scaling=1
+   done
+   gcloud run jobs execute zkpay-check-readiness --project=zkpay-518416 --region=us-central1 --wait
+   curl -fsS https://api.zkpay.cc/readyz
+   ```
+
+5. Run `pnpm tf:plan`. It must show no change to the database or the pools. It may show the `scaling` block of `zkpay-api`, because `--scaling=0` clears the maximum instance count: run `pnpm tf:apply` to put it back.
+
+Backups of the old data stay on the instance until they expire: 14 daily backups and 7 days of transaction logs. For 24 hours after the reset, an anonymous caller that repeats an old registration from the same IP gets the saved response from Valkey and nothing is registered. Use a new payment ID for tests. After the reset, do not roll `api` back to a release from before the schema edit.
+
 ## Switching Backend Cloud Provider
 
 1. Replace `modules/gcp/*` in `live/main.tf` with the new provider's modules (e.g., `modules/aws/*` or `modules/hetzner/*`).

@@ -11,7 +11,6 @@ Backend built from one image and run as three processes (`api`, `monitor`, `work
 - `libs/domain`: Config schemas, known-example secret guard, IP HMAC, account canonicalization, payment state machine (`computeState` / `applyTransition`), payer projection, deterministic webhook renderer (`renderEvent`), destination validation.
 - `libs/db`: TypeORM 1.1 `DataSource`, v2 entities, expand-only migrations + linter + drift checker, `OwnerScope` owner-scoped query helpers (`AUTH-03`).
 - `libs/http`: SSRF-safe HTTP client (`WH-04`) and the `/livez` + `/readyz` probe server.
-- `libs/notify`: Owner emails. Only a log transport exists until a mail provider is picked.
 - `libs/process-host`: Runs one or more worker modules in one process on one Postgres pool, one Redis client, one registry, one probe server and one shutdown.
 - `libs/chain`: Hash-verified `RegistryProvider` and multi-provider RPC pool (`MON-03`).
 - `libs/signing`: `@app/signing` Cloud KMS + local-dev signer with strict tx allow-list and gas/fee caps (`SWP-03`).

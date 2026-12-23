@@ -87,16 +87,14 @@ locals {
 
   optional_secret_env = {
     api = {
-      RPC_CONFIG_JSON     = "rpc-config-json"
-      NOTIFY_MAIL_API_KEY = "notify-mail-api-key"
-      SCAM_INTEL_API_KEY  = "scam-intel-api-key"
+      RPC_CONFIG_JSON    = "rpc-config-json"
+      SCAM_INTEL_API_KEY = "scam-intel-api-key"
     }
     monitor = {
       RPC_CONFIG_JSON = "rpc-config-json"
     }
     worker = {
-      RPC_CONFIG_JSON     = "rpc-config-json"
-      NOTIFY_MAIL_API_KEY = "notify-mail-api-key"
+      RPC_CONFIG_JSON = "rpc-config-json"
     }
     migrate         = {}
     check_readiness = {}

@@ -20,21 +20,6 @@ import type { VerifiedAnchor } from '@zkpay/core';
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { bestEffort } from '../common/best-effort.js';
-
-export interface OwnerEmailNotification {
-  readonly merchantId: string;
-  readonly template:
-    | 'endpoint_failing'
-    | 'endpoint_disabled'
-    | 'endpoint_created'
-    | 'endpoint_changed'
-    | 'endpoint_deleted'
-    | 'destination_changed';
-  readonly vars: Readonly<Record<string, string>>;
-}
-
-export type OwnerEmailSender = (notice: OwnerEmailNotification) => Promise<void>;
 
 export interface ApiRuntimeOptions {
   readonly config: ApiConfig;
@@ -45,7 +30,6 @@ export interface ApiRuntimeOptions {
   readonly rpcConfig?: RpcConfigFile;
   readonly readerOverrides?: Readonly<Record<string, unknown>>;
   readonly suiGrpcUrls?: readonly string[];
-  readonly notifyOwnerEmail?: OwnerEmailSender;
   readonly allowHttpWebhookLocalhost?: boolean;
 }
 
@@ -67,7 +51,6 @@ export class ApiRuntimeService {
   readonly readers = new Map<string, unknown>();
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
   readonly mismatchCounters = new Map<string, number>();
-  private readonly notifyFn: OwnerEmailSender;
   private webhookQueue: Queue<WebhookJobData> | undefined;
   private prefundQueue: Queue<PrefundJobData> | undefined;
   shuttingDown = false;
@@ -80,7 +63,6 @@ export class ApiRuntimeService {
     this.registry = options.registry;
     this.allowHttpWebhookLocalhost =
       options.allowHttpWebhookLocalhost === true && options.config.NODE_ENV !== 'production';
-    this.notifyFn = options.notifyOwnerEmail ?? (() => Promise.resolve());
 
     const rpcConfig =
       options.rpcConfig ??
@@ -148,10 +130,6 @@ export class ApiRuntimeService {
     ]);
     this.webhookQueue = undefined;
     this.prefundQueue = undefined;
-  }
-
-  async sendOwnerEmailBestEffort(notice: OwnerEmailNotification): Promise<void> {
-    await bestEffort(`owner_email_${notice.template}`, () => this.notifyFn(notice));
   }
 
   /**

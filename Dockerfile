@@ -17,7 +17,6 @@ COPY libs/chain/package.json ./libs/chain/
 COPY libs/db/package.json ./libs/db/
 COPY libs/domain/package.json ./libs/domain/
 COPY libs/http/package.json ./libs/http/
-COPY libs/notify/package.json ./libs/notify/
 COPY libs/process-host/package.json ./libs/process-host/
 COPY libs/signing/package.json ./libs/signing/
 RUN pnpm install --frozen-lockfile --ignore-scripts
@@ -63,7 +62,6 @@ RUN pnpm prune --prod --ignore-scripts \
       /stage-monitor/srv/app/node_modules/@app/api \
       /stage-monitor/srv/app/node_modules/@app/sweeper \
       /stage-monitor/srv/app/node_modules/@app/relay \
-      /stage-monitor/srv/app/node_modules/@app/notify \
       /stage-monitor/srv/app/node_modules/@google-cloud \
       /stage-monitor/srv/app/node_modules/.pnpm/@google-cloud+kms@*
 

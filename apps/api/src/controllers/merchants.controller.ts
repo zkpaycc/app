@@ -137,18 +137,6 @@ export class MerchantsController {
         { param: 'display_name' },
       );
     }
-    const alertEmail =
-      typeof body['alert_email'] === 'string' && body['alert_email'].trim().length > 0
-        ? body['alert_email'].trim()
-        : null;
-    if (alertEmail !== null && (alertEmail.length > 254 || !alertEmail.includes('@'))) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'alert_email must be a valid email address up to 254 characters.',
-        { param: 'alert_email' },
-      );
-    }
 
     const parts = auth.account.split(':');
     const verifiedChain =
@@ -158,7 +146,6 @@ export class MerchantsController {
       const created = await this.runtime.dataSource.transaction(async (mgr) => {
         const merchant = await mgr.getRepository(MerchantEntity).save({
           displayName,
-          alertEmail,
           status: 'active',
           toleranceBps: 0,
           fiatCurrency: 'USD',
@@ -178,7 +165,6 @@ export class MerchantsController {
       return {
         id: created.id,
         display_name: created.displayName,
-        alert_email: created.alertEmail,
         role: 'owner' as const,
         account: auth.account,
         owner_wallet: auth.account,
@@ -228,55 +214,10 @@ export class MerchantsController {
     return {
       id: merchant.id,
       display_name: merchant.displayName,
-      alert_email: merchant.alertEmail,
       role: req.auth.role,
       account: req.auth.account,
       owner_wallet: ownerWallet,
       created_at: formatUtcSeconds(merchant.createdAt),
-    };
-  }
-
-  @Owner('owner')
-  @Patch('merchants/me')
-  @ApiOperation({ summary: 'Update optional alert email (owner action signature required)' })
-  async patchMe(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
-    if (req.auth.kind !== 'session' || req.auth.merchantId === null) {
-      throw new ApiDomainError(403, API_ERROR_CODES.forbidden, 'Owner session required.');
-    }
-    const alertEmail =
-      typeof body['alert_email'] === 'string' && body['alert_email'].trim().length > 0
-        ? body['alert_email'].trim()
-        : null;
-    if (alertEmail !== null && (alertEmail.length > 254 || !alertEmail.includes('@'))) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'alert_email must be a valid email address up to 254 characters.',
-        { param: 'alert_email' },
-      );
-    }
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(
-      req,
-      'merchant.alert_email',
-      { alert_email: alertEmail },
-    );
-
-    const merchantId = req.auth.merchantId;
-    const updated = await this.runtime.dataSource.transaction(async (mgr) => {
-      await this.authService.recordActionSignature(mgr, actionPayload);
-      const merchant = await mgr.getRepository(MerchantEntity).findOneByOrFail({ id: merchantId });
-      merchant.alertEmail = alertEmail;
-      return mgr.getRepository(MerchantEntity).save(merchant);
-    });
-
-    return {
-      id: updated.id,
-      display_name: updated.displayName,
-      alert_email: updated.alertEmail,
-      role: req.auth.role,
-      account: req.auth.account,
-      created_at: formatUtcSeconds(updated.createdAt),
     };
   }
 
@@ -1087,12 +1028,6 @@ export class MerchantsController {
       return { destRow, changeRow };
     });
 
-    await this.runtime.sendOwnerEmailBestEffort({
-      merchantId: scope.merchantId,
-      template: 'destination_changed',
-      vars: { family, new_destination: saved.destRow.caip10 },
-    });
-
     return {
       id: saved.destRow.id,
       family: saved.destRow.family,
@@ -1184,12 +1119,6 @@ export class MerchantsController {
     await Promise.all(
       affectedDigests.map((d) => invalidateCachedPayerProjection(this.runtime.redis, d.toString('hex'))),
     );
-
-    await this.runtime.sendOwnerEmailBestEffort({
-      merchantId: scope.merchantId,
-      template: 'destination_changed',
-      vars: { family: existing.family, action: 'retire', old_destination: existing.caip10 },
-    });
 
     return {
       id: existing.id,

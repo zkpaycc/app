@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { RegistryProvider } from '@app/chain';
 import {
   EventEntity,
+  MerchantActionEntity,
   PaymentEntity,
   TransferEntity,
   WebhookDeliveryEntity,
@@ -42,7 +43,7 @@ import { createApiNestApp } from './index.js';
 import { checkOpenApiCompat } from './openapi/compat.js';
 import { buildOpenApiDocument } from './openapi/generate.js';
 import { WebhooksDocsController } from './openapi/webhooks.controller.js';
-import { ApiRuntimeService, type OwnerEmailNotification } from './runtime/api-runtime.service.js';
+import { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -268,7 +269,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   let baseSepoliaPaymentId = '';
   let baseSepoliaDigest = '';
   let firstDestIdA = '';
-  const sentEmails: OwnerEmailNotification[] = [];
 
   beforeAll(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'zkpay-api-e2e-'));
@@ -324,10 +324,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
         'eip155:84532': mockReader,
       },
       allowHttpWebhookLocalhost: true,
-      notifyOwnerEmail: async (notice) => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        sentEmails.push(notice);
-      },
     });
 
     app = await createApiNestApp(runtime);
@@ -345,6 +341,27 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     }
     rmSync(tempDir, { recursive: true, force: true });
   });
+
+  async function expectDestinationChangeRecorded(
+    res: request.Response,
+    signedAction: string,
+    change: Record<string, unknown>,
+  ): Promise<void> {
+    const changeId = bodyOf<{ change_id: string }>(res).change_id;
+    const event = await dataSource
+      .getRepository(EventEntity)
+      .findOneByOrFail({ dedupeKey: `destination.changed:${changeId}` });
+    expect(event).toMatchObject({
+      type: 'destination.changed',
+      merchantId: merchantAId,
+      data: { change: { id: changeId, ...change } },
+    });
+    const auditRow = await dataSource
+      .getRepository(MerchantActionEntity)
+      .findOneByOrFail({ id: changeId });
+    expect(auditRow).toMatchObject({ merchantId: merchantAId, action: signedAction });
+    expect(auditRow.signature).toMatch(/^0x[0-9a-f]+$/);
+  }
 
   // -------------------------------------------------------------------------
   // 1. AUTH-03 Route Inventory & OpenApiDocs Isolation
@@ -616,6 +633,15 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .send({ display_name: 'Acme Store', alert_email: 'ops@acme.test' })
       .expect(201);
     merchantAId = bodyOf<{ id: string }>(createA).id;
+    expect(createA.body).not.toHaveProperty('alert_email');
+
+    const profileA = await request(app.getHttpServer())
+      .get('/v2/merchants/me')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    expect(profileA.body).toMatchObject({ id: merchantAId, display_name: 'Acme Store' });
+    expect(profileA.body).not.toHaveProperty('alert_email');
 
     // Duplicate merchant creation on same wallet -> 409 wallet_already_linked
     await request(app.getHttpServer())
@@ -775,6 +801,26 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('X-Zkpay-Action-Nonce', removeSig.action_nonce)
       .set('X-Zkpay-Action-Signature', removeSig.action_signature)
       .expect(204);
+  });
+
+  it('has no merchant profile update route and no alert email action to sign', async () => {
+    await request(app.getHttpServer())
+      .patch('/v2/merchants/me')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ alert_email: 'ops@acme.test' })
+      .expect(404);
+
+    const challengeRes = await request(app.getHttpServer())
+      .post('/v2/auth/actions')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Origin', ORIGIN)
+      .send({ action: 'merchant.alert_email', params: { alert_email: 'ops@acme.test' } })
+      .expect(400);
+    expect(bodyOf<ErrorBody>(challengeRes).error).toMatchObject({
+      code: 'invalid_request',
+      param: 'action',
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -1023,12 +1069,16 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     const retireSig = await signOwnerAction(app, ownerAToken, ownerA, 'destination.retire', {
       destination_id: firstDestIdA,
     });
-    await request(app.getHttpServer())
+    const retireRes = await request(app.getHttpServer())
       .post(`/v2/destinations/${firstDestIdA}/retire`)
       .set('Authorization', `Bearer ${ownerAToken}`)
       .set('Origin', ORIGIN)
       .send(retireSig)
       .expect(200);
+    await expectDestinationChangeRecorded(retireRes, 'destination.retire', {
+      action: 'retire',
+      new: null,
+    });
 
     const retiredViewRes = await request(app.getHttpServer())
       .get(`/v2/payments/${baseMainnetPaymentId}`)
@@ -1048,12 +1098,17 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       'destination.set',
       addDestParams,
     );
-    await request(app.getHttpServer())
+    const addDestRes = await request(app.getHttpServer())
       .post('/v2/destinations')
       .set('Authorization', `Bearer ${ownerAToken}`)
       .set('Origin', ORIGIN)
       .send({ ...addDestParams, ...addDestSig })
       .expect(201);
+    await expectDestinationChangeRecorded(addDestRes, 'destination.set', {
+      action: 'add',
+      old: null,
+      new: bodyOf<{ destination: string }>(addDestRes).destination,
+    });
 
     const changesRes = await request(app.getHttpServer())
       .get('/v2/destinations/changes')
@@ -1084,6 +1139,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     const activityAt = await getCheckoutActivityAt(redis, baseMainnetDigest);
     expect(activityAt).not.toBeNull();
 
+    const longestCustomerName = 'n'.repeat(200);
     const orderRes = await request(app.getHttpServer())
       .post('/v2/orders')
       .set('Authorization', `Bearer ${liveKeyA}`)
@@ -1091,13 +1147,13 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
         payments: [baseMainnetPaymentId],
         label: 'Pro Subscription',
         fiat: { currency: 'USD', total: '25.00' },
-        customer: { email: 'buyer@example.com' },
+        customer: { name: `  ${longestCustomerName}  ` },
       })
       .expect(201);
     const orderBody = bodyOf<{ handle: string; customer?: Record<string, unknown> }>(orderRes);
     const handle = orderBody.handle;
     expect(handle).toMatch(/^[0-9A-HJKMNP-TV-Z]{12}$/);
-    expect(orderBody.customer).toEqual({ email: 'buyer@example.com' });
+    expect(orderBody.customer).toEqual({ name: longestCustomerName });
 
     const publicOrderRes = await request(app.getHttpServer())
       .get(`/v2/orders/${handle}`)
@@ -1142,6 +1198,41 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .post(`/v2/payments/${baseMainnetPaymentId}/prefund`)
       .expect(200);
     expect(bodyOf<{ status: string }>(prefundRes).status).toBe('not_needed');
+  });
+
+  describe('order customer', () => {
+    const createOrder = (customer: unknown, apiKey?: string): request.Test => {
+      const req = request(app.getHttpServer()).post('/v2/orders');
+      if (apiKey !== undefined) void req.set('Authorization', `Bearer ${apiKey}`);
+      return req.send({ payments: [baseMainnetPaymentId], customer });
+    };
+
+    it.each([
+      ['an email', { email: 'buyer@example.com' }],
+      ['an email next to a name', { name: 'Ada', email: 'buyer@example.com' }],
+      ['any other key', { name: 'Ada', phone: '555' }],
+      ['no name', {}],
+      ['a blank name', { name: '   ' }],
+      ['a name over 200 characters', { name: 'n'.repeat(201) }],
+      ['a name that is not a string', { name: 42 }],
+      ['a list', [{ name: 'Ada' }]],
+      ['a plain string', 'Ada'],
+    ])('rejects %s', async (_label, customer) => {
+      const res = await createOrder(customer, liveKeyA).expect(400);
+      expect(bodyOf<ErrorBody>(res).error).toMatchObject({
+        code: 'invalid_request',
+        param: 'customer',
+      });
+    });
+
+    it('rejects a valid name on an anonymous order', async () => {
+      const res = await createOrder({ name: 'Ada' }).expect(400);
+      expect(bodyOf<ErrorBody>(res).error).toMatchObject({
+        code: 'invalid_request',
+        param: 'customer',
+        message: 'Anonymous orders cannot carry customer data.',
+      });
+    });
   });
 
   it('finishes its Redis writes before it answers a payment read, whether or not it was cached', async () => {
@@ -1210,11 +1301,22 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       relayResponder,
     ]);
 
-    expect(sentEmails.at(-1)?.template).toBe('endpoint_created');
     const epBody = bodyOf<{ id: string; status: string; types: string[] }>(epCreateRes);
     const endpointId = epBody.id;
     expect(epBody.status).toBe('active');
     expect(epBody.types).toEqual(['payment.confirmed', 'payment.forwarded']);
+
+    const listEndpoints = async (): Promise<unknown[]> => {
+      const res = await request(app.getHttpServer())
+        .get('/v2/webhook-endpoints')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .expect(200);
+      return bodyOf<{ data: unknown[] }>(res).data;
+    };
+    expect(await listEndpoints()).toEqual([
+      expect.objectContaining({ id: endpointId, status: 'active' }),
+    ]);
 
     // Unreachable ping -> 422 endpoint_unreachable
     const badUrl = 'http://127.0.0.1:45556/dead';
@@ -1315,7 +1417,11 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('X-Zkpay-Action-Nonce', delSig.action_nonce)
       .set('X-Zkpay-Action-Signature', delSig.action_signature)
       .expect(204);
-    expect(sentEmails.at(-1)?.template).toBe('endpoint_deleted');
+    expect(await listEndpoints()).toEqual([]);
+    const deleteAudit = await dataSource
+      .getRepository(MerchantActionEntity)
+      .findOneByOrFail({ merchantId: merchantAId, action: 'webhook_endpoint.delete' });
+    expect(deleteAudit.params).toEqual({ endpoint_id: endpointId });
   });
 
   describe('API key last_used_at', () => {

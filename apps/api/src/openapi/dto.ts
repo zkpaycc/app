@@ -371,8 +371,14 @@ export class CreateOrderRequestDto {
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   fiat?: { currency: string; total: string };
 
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
-  customer?: Record<string, unknown>;
+  @ApiProperty({
+    type: 'object',
+    selfRequired: false,
+    properties: { name: { type: 'string', minLength: 1, maxLength: 200 } },
+    required: ['name'],
+    additionalProperties: false,
+  })
+  customer?: { name: string };
 
   @ApiPropertyOptional()
   due_date?: string;
@@ -524,9 +530,6 @@ export class CreateActionChallengeRequestDto {
 export class CreateMerchantRequestDto {
   @ApiProperty()
   display_name!: string;
-
-  @ApiPropertyOptional({ type: String, nullable: true })
-  alert_email?: string | null;
 }
 
 export class CreateApiKeyRequestDto {

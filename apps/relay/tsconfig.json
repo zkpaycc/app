@@ -12,7 +12,6 @@
     { "path": "../../libs/http" },
     { "path": "../../libs/chain" },
     { "path": "../../libs/process-host" },
-    { "path": "../../libs/notify" },
     { "path": "../../libs/signing" }
   ]
 }

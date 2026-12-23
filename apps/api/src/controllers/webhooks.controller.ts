@@ -299,12 +299,6 @@ export class WebhooksController {
     const refreshed =
       (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
 
-    await this.runtime.sendOwnerEmailBestEffort({
-      merchantId: scope.merchantId,
-      template: 'endpoint_created',
-      vars: { endpoint_id: refreshed.id, url: refreshed.url },
-    });
-
     const httpStatus = outcome?.ok === true || refreshed.status === 'active' ? 201 : 202;
     res.status(httpStatus);
     return this.formatEndpoint(refreshed);
@@ -415,20 +409,10 @@ export class WebhooksController {
       }
       const refreshed =
         (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
-      await this.runtime.sendOwnerEmailBestEffort({
-        merchantId: scope.merchantId,
-        template: 'endpoint_changed',
-        vars: { endpoint_id: refreshed.id },
-      });
       res.status(outcome?.ok === true ? 200 : 202);
       return this.formatEndpoint(refreshed);
     }
 
-    await this.runtime.sendOwnerEmailBestEffort({
-      merchantId: scope.merchantId,
-      template: 'endpoint_changed',
-      vars: { endpoint_id: endpoint.id },
-    });
     res.status(200);
     return this.formatEndpoint(endpoint);
   }
@@ -519,12 +503,6 @@ export class WebhooksController {
       endpoint.status = 'disabled';
       endpoint.updatedAt = new Date();
       await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
-    });
-
-    await this.runtime.sendOwnerEmailBestEffort({
-      merchantId: scope.merchantId,
-      template: 'endpoint_deleted',
-      vars: { endpoint_id: endpoint.id },
     });
   }
 

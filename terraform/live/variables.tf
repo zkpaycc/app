@@ -149,7 +149,7 @@ variable "kms_webhook_key_names" {
 }
 
 variable "optional_secrets" {
-  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json, notify-mail-api-key, scam-intel-api-key)."
+  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json, scam-intel-api-key)."
   type        = list(string)
   default     = []
 }

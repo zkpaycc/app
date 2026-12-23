@@ -8,9 +8,6 @@ export class MerchantEntity {
   @Column({ name: 'display_name', type: 'text', nullable: true })
   displayName!: string | null;
 
-  @Column({ name: 'alert_email', type: 'text', nullable: true })
-  alertEmail!: string | null;
-
   @Column({ type: 'text', default: 'active' })
   status!: string;
 
@@ -137,8 +134,7 @@ export class DestinationEntity {
 
 /**
  * Unified signed audit log for sensitive owner actions (destination changes/retires, API key
- * creation, wallet linking/removal, alert email updates). Replaces `action_signatures` +
- * `destination_changes`.
+ * creation, wallet linking/removal). Replaces `action_signatures` + `destination_changes`.
  */
 @Entity({ name: 'merchant_actions' })
 export class MerchantActionEntity {
