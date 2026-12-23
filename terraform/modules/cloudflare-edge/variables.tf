@@ -78,50 +78,8 @@ variable "pages_project_prefix" {
   type        = string
 }
 
-variable "aop_client_cert_pem" {
-  description = "PEM-encoded client certificate uploaded to Cloudflare Authenticated Origin Pulls for mutual TLS to the API origin. Leave null until rotated/provisioned."
-  type        = string
-  default     = null
-}
-
-variable "aop_client_key_pem" {
-  description = "PEM-encoded private key paired with aop_client_cert_pem."
-  type        = string
-  sensitive   = true
-  default     = null
-}
-
-variable "cloudflare_plan" {
-  description = "Cloudflare zone plan tier governing http_ratelimit ruleset limits (free: 1 rule / 10 s window; pro+: 3 per-route 60 s rules)."
-  type        = string
-  default     = "free"
-
-  validation {
-    condition     = contains(["free", "pro", "business", "enterprise"], var.cloudflare_plan)
-    error_message = "cloudflare_plan must be one of free, pro, business, or enterprise."
-  }
-}
-
-variable "rate_limit_free_plan_per_10s" {
-  description = "Combined edge IP rate limit per 10 s on POST /v2/payments, POST /v2/orders and GET /v2/auth/nonce when cloudflare_plan == \"free\"."
+variable "rate_limit_per_10s" {
+  description = "Requests per IP and Cloudflare location every 10 s, shared by all rate-limited api routes."
   type        = number
   default     = 10
-}
-
-variable "rate_limit_payments_per_minute" {
-  description = "Edge IP rate limit per minute on POST /v2/payments (protects noeviction Redis, D-167)."
-  type        = number
-  default     = 30
-}
-
-variable "rate_limit_orders_per_minute" {
-  description = "Edge IP rate limit per minute on POST /v2/orders (D-167)."
-  type        = number
-  default     = 15
-}
-
-variable "rate_limit_auth_nonce_per_minute" {
-  description = "Edge IP rate limit per minute on GET /v2/auth/nonce (D-167)."
-  type        = number
-  default     = 20
 }

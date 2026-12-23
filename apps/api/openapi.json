@@ -426,7 +426,13 @@
           "digest": {
             "type": "string"
           },
+          "fee_amount": {
+            "type": "string"
+          },
           "id": {
+            "type": "string"
+          },
+          "merchant_amount": {
             "type": "string"
           },
           "merchant_reference": {
@@ -443,7 +449,9 @@
           "id",
           "digest",
           "ref",
-          "merchant_reference"
+          "merchant_reference",
+          "merchant_amount",
+          "fee_amount"
         ],
         "type": "object"
       },
@@ -1922,7 +1930,7 @@
             "description": ""
           }
         },
-        "summary": "Report checkout address cross-check mismatch metric (writes nothing to DB)",
+        "summary": "Report a checkout address cross-check mismatch (logged, not stored)",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]

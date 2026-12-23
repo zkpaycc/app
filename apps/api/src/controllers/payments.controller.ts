@@ -286,12 +286,6 @@ export class PaymentsController {
         limit: 600,
         windowSeconds: 60,
       });
-    } else {
-      await this.runtime.enforceRateLimit({
-        key: `rl:pay:create:ip:${req.clientIpHash.toString('hex')}`,
-        limit: 30,
-        windowSeconds: 60,
-      });
     }
 
     // Check 1: Body schema

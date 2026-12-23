@@ -14,13 +14,10 @@ variables {
   manage_edge_rate_limits = true
 }
 
-run "free_plan_limits_the_sign_in_nonce" {
+run "one_rule_covers_every_unauthenticated_write" {
   command = plan
   module {
     source = "../modules/cloudflare-edge"
-  }
-  variables {
-    cloudflare_plan = "free"
   }
 
   assert {
@@ -28,26 +25,27 @@ run "free_plan_limits_the_sign_in_nonce" {
     error_message = "The Free plan allows one rate-limiting rule."
   }
   assert {
-    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].expression == "(http.host eq \"api.example.test\" and ((http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\"}) or (http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\")))"
-    error_message = "The rule must cover payment and order creation and the nonce route, on the api host only."
+    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].expression == "(http.host eq \"api.example.test\" and ((http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\" \"/v2/incidents/address-mismatch\"}) or (http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\")))"
+    error_message = "The rule must cover payments, orders, mismatch reports and the nonce route, on the api host only."
+  }
+  assert {
+    condition     = cloudflare_url_normalization_settings.edge[0].type == "cloudflare" && cloudflare_url_normalization_settings.edge[0].scope == "incoming"
+    error_message = "Doubled slashes and backslashes must be merged before the exact-path rule runs."
   }
 }
 
-run "paid_plans_limit_the_sign_in_nonce" {
+run "cloudflare_always_presents_a_client_certificate" {
   command = plan
   module {
     source = "../modules/cloudflare-edge"
   }
-  variables {
-    cloudflare_plan                  = "business"
-    rate_limit_auth_nonce_per_minute = 7
-  }
 
   assert {
-    condition = one([
-      for rule in cloudflare_ruleset.edge_rate_limits[0].rules : rule.ratelimit.requests_per_period
-      if rule.expression == "(http.host eq \"api.example.test\" and http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\")"
-    ]) == 7
-    error_message = "The nonce route needs its own rule at the configured rate."
+    condition     = cloudflare_authenticated_origin_pulls.api.config[0].enabled && cloudflare_authenticated_origin_pulls.api.config[0].hostname == "api.example.test"
+    error_message = "Cloudflare must present its client certificate on the api host."
+  }
+  assert {
+    condition     = contains(tls_locally_signed_cert.aop_client.allowed_uses, "client_auth") && !tls_locally_signed_cert.aop_client.is_ca_certificate
+    error_message = "Google only accepts a non-CA leaf with the clientAuth usage."
   }
 }

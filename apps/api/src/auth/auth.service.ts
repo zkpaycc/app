@@ -152,7 +152,6 @@ export class AuthService {
     readonly originHeader?: string;
     readonly originQuery?: string;
     readonly address?: string;
-    readonly clientIpHash: Buffer;
   }): Promise<{
     readonly nonce: string;
     readonly expires_at: string;
@@ -171,14 +170,6 @@ export class AuthService {
     }
 
     const origin = this.parseAllowedOrigin(params.originHeader ?? params.originQuery);
-
-    // 20/min per client IP, fail-closed (`AUTH-01`)
-    await this.runtime.enforceRateLimit({
-      key: `rl:nonce:${params.clientIpHash.toString('hex')}`,
-      limit: 20,
-      windowSeconds: 60,
-      failClosed: true,
-    });
 
     const now = new Date();
     const expiresAt = new Date(now.getTime() + NONCE_TTL_SECONDS * 1000);

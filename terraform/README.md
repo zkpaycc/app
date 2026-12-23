@@ -9,14 +9,14 @@ Both clouds are managed in one unified live state (`live/`) serving both testnet
 ```mermaid
 flowchart LR
   subgraph CF["Cloudflare (modules/cloudflare-edge)"]
-    DNS["DNS, IP rate limits<br/>optional origin pulls"]
+    DNS["DNS, IP rate limits<br/>origin pull certificate"]
     PAGES["Pages: pay, dashboard"]
     DO["Worker domain: rt.zkpay.cc"]
   end
 
   subgraph GCP["Google Cloud (modules/gcp/*)"]
     CB["Cloud Build trigger<br/>(cloudbuild)"]
-    ALB["Load balancer + Cloud Armor<br/>optional mTLS (edge)"]
+    ALB["Load balancer + Cloud Armor<br/>mTLS (edge)"]
     subgraph RUN["Cloud Run (compute)"]
       API["api"]
       MONITOR["monitor"]
@@ -62,9 +62,9 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/data/` | Cloud SQL `POSTGRES_18` (private IP, CMEK, PITR, 14-day backups, Query Insights), Memorystore for Valkey `VALKEY_9_1` (`noeviction`, TLS, `TOKEN_AUTH`), and minimal 5-secret Secret Manager matrix (`D-183`). |
 | `modules/gcp/compute/` | Artifact Registry (`immutable_tags = true`), `api` Cloud Run service, `monitor` and `worker` worker pools, and `migrate` & `check-readiness` jobs. Enforces explicit version-tagged images (`D-177`). |
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
-| `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), optional ALB mTLS, and 90-day ALB access logs. |
+| `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
-| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `POST /v2/orders`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
+| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `POST /v2/orders`, `POST /v2/incidents/address-mismatch`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
 | `live/` | Single unified stack (`zkpay-518416`, `us-central1`) running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
 
 ## Processes and Network Egress
@@ -120,13 +120,21 @@ flowchart TB
       S4["4. tf:apply: zkpay-worker created, NAT and proxy removed<br/>api billed per request, monitor may blip"]
       S5["5. check-readiness passes, test webhook arrives"]
     end
-    S6["6. pnpm deploy:realtime in web"]
+    S6["6. pnpm deploy:all in web"]
   end
   S7["7. Remove the moved block and this section"]
   S1 --> S2 --> P1
   S3 --> S4 --> S5
   P2 --> S6
   P1 --> S7
+```
+
+Before you start, check your access and read the plan while everything still runs. `pnpm tf:plan` needs the Google login for `~/.config/gcloud-zkpay` and `CLOUDFLARE_API_TOKEN` in the environment, and stops with a message if either is missing. Set `bootstrap_app_image_tag` in `live/live.tfvars` to the tag that runs now, run `pnpm tf:plan`, and compare it with the list in step 4. Do not apply it.
+
+Step 6 runs from a clean, up-to-date `main` of the `web` repo whose CI has passed. It needs the `zkpay` Wrangler profile, a `gh` login and a git signing key, because it pushes a signed tag. Check them now, since live checkout pushes stay paused until step 6 is done:
+
+```bash
+npx wrangler@4.176.2 auth token --profile zkpay > /dev/null && gh auth status && git config user.signingkey
 ```
 
 The order matters for three reasons. The new image has to be in Artifact Registry before Terraform creates the pool. The `api` code that awaits all its work has to be live before Terraform turns on request-based billing. The old sweeper has to be stopped before the new one starts.
@@ -159,12 +167,18 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
    - Replace: `google_cloud_run_v2_worker_pool.worker`, moved from `sweeper`. Terraform destroys the old pool first and creates the new one after its secret access, KMS access and firewall rules exist.
    - Destroy: the relay pool, the Smokescreen VM group, template, health check, load balancer, address and subnet, Cloud NAT and its router, the old firewall rules, and the `zkpay-sweeper`, `zkpay-relay` and `zkpay-smokescreen` service accounts with their IAM bindings.
-   - Create: the `zkpay-worker` service account with its IAM bindings, and three `worker` firewall rules.
-   - Update in place: `api`, `monitor`, both jobs and the Cloud Build trigger.
+   - Create: the `zkpay-worker` service account with its IAM bindings, three `worker` firewall rules, the "worker pool not running" alert policy, the Cloudflare URL normalization setting, and nine resources for the origin certificate: five `tls_*`, two `cloudflare_authenticated_origin_pulls*`, the trust config and the server TLS policy.
+   - Update in place: `api`, `monitor`, both jobs, the Cloud Build trigger, the HTTPS proxy, the Cloudflare rate-limit ruleset and seven alert policies, where only the runbook text changes.
 
    Stop if it touches a KMS key (`prevent_destroy` would also fail the plan), Cloud SQL, Valkey, the VPC, the `zkpay-cloudrun` subnet, the Private Services Access range or the Memorystore PSC policy. The new design still uses all of them.
 
    `monitor` can lose its RPC connections for a moment while Cloud NAT goes away and its new revision starts. It resumes from its saved cursor. If creating `zkpay-worker` fails with a permission error on a secret, the new IAM binding has not propagated yet: wait two minutes and apply again. The old sweeper is already gone, so the retry is safe.
+
+   Terraform also turns on mutual TLS between Cloudflare and the load balancer in this apply. Cloudflare confirms the certificate before every edge location uses it, so requests can fail for a few minutes. If `https://api.zkpay.cc/readyz` still fails after 10 minutes, turn the check off while you look into it. The next apply turns it back on.
+
+   ```bash
+   gcloud compute target-https-proxies update zkpay-api-https-proxy --project=zkpay-518416 --global --clear-server-tls-policy
+   ```
 
 5. Verify. The job passes only when `monitor`, `sweeper` and `relay` all report a heartbeat on the new tag.
 
@@ -173,12 +187,19 @@ The order matters for three reasons. The new image has to be in Artifact Registr
    curl -fsS https://api.zkpay.cc/readyz
    ```
 
-   Send a test webhook from the dashboard and check that it arrives.
-
-6. Move the realtime Worker to the new caller. It accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, check that the value in `apps/realtime/wrangler.toml` is `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step: the Worker would start refusing the old `zkpay-relay` account while it is still the one pushing.
+   Check that the load balancer refuses anyone who is not Cloudflare. The second command must fail with a TLS or connection error and no HTTP status. A `403` means only the IP allow-list stopped it and mutual TLS is off.
 
    ```bash
-   pnpm deploy:realtime
+   LB_IP=$(gcloud compute forwarding-rules describe zkpay-api-https-fr --project=zkpay-518416 --global --format='value(IPAddress)')
+   curl -sS --resolve "api.zkpay.cc:443:${LB_IP}" https://api.zkpay.cc/readyz
+   ```
+
+   Send a test webhook from the dashboard and check that it arrives.
+
+6. Deploy the web apps: the realtime Worker, the pay page and the dashboard. The Worker accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, check that the value in `apps/realtime/wrangler.toml` is `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy. The dashboard from before this release still asks for email addresses, and the new `api` refuses an invoice whose customer has one, so do not leave it running. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step: the Worker would start refusing the old `zkpay-relay` account while it is still the one pushing.
+
+   ```bash
+   pnpm deploy:all
    ```
 
    Open a testnet checkout, pay it, and check in the browser's network panel that status frames arrive on the `rt.zkpay.cc` WebSocket.
@@ -189,7 +210,7 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
 - After step 2 or 3, before the apply: if you stopped the pools, set each one back with `--scaling=1` first. Then, from the previous commit, run `pnpm rollback:live <old-tag>`.
 - After the apply, with a bad release: `pnpm rollback:live <tag>` works for any release that supports the combined command line. There is none before the first cutover, so use the next option.
-- After the apply, back to the old topology: set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in `web` and run `pnpm deploy:realtime` if step 6 is done. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
+- After the apply, back to the old topology: if step 6 is done, set `REALTIME_OIDC_ALLOWED_EMAIL` back to `zkpay-relay@zkpay-518416.iam.gserviceaccount.com` in a `web` pull request, merge it, wait for CI on `main`, and run `pnpm deploy:realtime`, which refuses anything that is not on `main`. The new pay page and dashboard can stay, because the old `api` accepts what they send. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project=zkpay-518416 --region=us-central1 --scaling=0` and wait for its `process_signal_received` log line. Run the `--clear-server-tls-policy` command from step 4, because Google refuses to delete a policy the proxy still uses. From the previous commit, set `bootstrap_app_image_tag` to the old tag, run `pnpm tf:apply`, then `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
 
 ## Resetting the Testnet Database
 
@@ -238,5 +259,5 @@ Backups of the old data stay on the instance until they expire: 14 daily backups
 
 1. Replace `modules/gcp/*` in `live/main.tf` with the new provider's modules (e.g., `modules/aws/*` or `modules/hetzner/*`).
 2. Wire the new origin load balancer IP into `module.cloudflare_edge.api_origin_ip`.
-3. Pass `module.cloudflare_edge.cloudflare_ipv4_cidrs` and `cloudflare_ipv6_cidrs` into the new origin firewall/WAF and load the same AOP CA cert for origin mTLS.
+3. Pass `module.cloudflare_edge.cloudflare_ipv4_cidrs` and `cloudflare_ipv6_cidrs` into the new origin firewall/WAF and `module.cloudflare_edge.aop_ca_cert_pem` into its mTLS trust store.
 4. `modules/cloudflare-edge/` requires **zero** resource edits.

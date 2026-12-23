@@ -4,8 +4,8 @@
 # - Cloud Armor allows ONLY live Cloudflare edge IPv4/IPv6 ranges (chunked into
 #   rules of <= 10 CIDRs per Cloud Armor rule limit) and denies all direct
 #   internet traffic to the ALB IP with 403.
-# - Optional ALB mTLS (`TrustConfig` + `ServerTlsPolicy`) verifies Cloudflare's
-#   Authenticated Origin Pulls client certificate against our CA bundle.
+# - ALB mTLS (`TrustConfig` + `ServerTlsPolicy`) verifies Cloudflare's
+#   Authenticated Origin Pulls client certificate against our generated CA.
 # - TLS policy enforces TLS >= 1.2 (MODERN) + HTTP -> HTTPS 301 redirect.
 # =============================================================================
 
@@ -131,12 +131,10 @@ resource "google_certificate_manager_certificate_map_entry" "api" {
 }
 
 # ---------------------------------------------------------------------------
-# Optional ALB mTLS verifying Cloudflare Authenticated Origin Pulls CA
+# ALB mTLS verifying Cloudflare Authenticated Origin Pulls CA
 # ---------------------------------------------------------------------------
 
 resource "google_certificate_manager_trust_config" "cloudflare_aop" {
-  count = var.aop_ca_cert_pem != null ? 1 : 0
-
   project     = var.project_id
   name        = "${local.name_prefix}-cf-aop-trust"
   location    = "global"
@@ -151,8 +149,6 @@ resource "google_certificate_manager_trust_config" "cloudflare_aop" {
 }
 
 resource "google_network_security_server_tls_policy" "cloudflare_aop" {
-  count = var.aop_ca_cert_pem != null ? 1 : 0
-
   project     = var.project_id
   name        = "${local.name_prefix}-cf-aop-mtls"
   location    = "global"
@@ -162,7 +158,7 @@ resource "google_network_security_server_tls_policy" "cloudflare_aop" {
 
   mtls_policy {
     client_validation_mode         = "REJECT_INVALID"
-    client_validation_trust_config = "projects/${var.project_id}/locations/global/trustConfigs/${google_certificate_manager_trust_config.cloudflare_aop[0].name}"
+    client_validation_trust_config = "projects/${var.project_id}/locations/global/trustConfigs/${google_certificate_manager_trust_config.cloudflare_aop.name}"
   }
 }
 
@@ -182,7 +178,7 @@ resource "google_compute_target_https_proxy" "api" {
   url_map           = google_compute_url_map.api_https.id
   certificate_map   = "//certificatemanager.googleapis.com/${google_certificate_manager_certificate_map.api.id}"
   ssl_policy        = google_compute_ssl_policy.modern.id
-  server_tls_policy = var.aop_ca_cert_pem != null ? google_network_security_server_tls_policy.cloudflare_aop[0].id : null
+  server_tls_policy = google_network_security_server_tls_policy.cloudflare_aop.id
 }
 
 resource "google_compute_global_forwarding_rule" "api_https" {

@@ -19,12 +19,6 @@ variable "cloudflare_zone_id" {
   type        = string
 }
 
-variable "cloudflare_plan" {
-  description = "Cloudflare zone plan tier (free, pro, business, enterprise)."
-  type        = string
-  default     = "free"
-}
-
 variable "root_domain" {
   description = "Canonical root domain (zkpay.cc)."
   type        = string
@@ -113,25 +107,6 @@ variable "api_max_instances" {
   default     = 10
 }
 
-variable "aop_client_cert_pem" {
-  description = "Optional PEM client cert for Cloudflare Authenticated Origin Pulls."
-  type        = string
-  default     = null
-}
-
-variable "aop_client_key_pem" {
-  description = "Optional PEM private key for Cloudflare Authenticated Origin Pulls."
-  type        = string
-  sensitive   = true
-  default     = null
-}
-
-variable "aop_ca_cert_pem" {
-  description = "Optional PEM CA certificate for GCP ALB mTLS verification of Cloudflare AOP."
-  type        = string
-  default     = null
-}
-
 variable "pager_email" {
   description = "On-call notification email for page-severity alerts."
   type        = string
@@ -149,7 +124,7 @@ variable "kms_webhook_key_names" {
 }
 
 variable "optional_secrets" {
-  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json, scam-intel-api-key)."
+  description = "Optional Secret Manager secrets to provision when those integrations are enabled (rpc-config-json)."
   type        = list(string)
   default     = []
 }

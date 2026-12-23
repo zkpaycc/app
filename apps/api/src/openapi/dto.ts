@@ -444,6 +444,12 @@ export class ForwardPaymentItemDto {
 
   @ApiProperty({ type: String, nullable: true })
   merchant_reference!: string | null;
+
+  @ApiProperty()
+  merchant_amount!: string;
+
+  @ApiProperty()
+  fee_amount!: string;
 }
 
 export class ForwardLedgerItemDto {

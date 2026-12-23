@@ -46,7 +46,6 @@ export interface RunningApiApp {
  * Configures a hardened NestJS 12 + Express application (`API-14`):
  * - `helmet()` security headers
  * - strict CORS origin allowlist from `CORS_ORIGINS`
- * - `trust proxy` from `TRUST_PROXY_HOPS`
  * - exact path matching, because the Cloudflare rate limits match exact paths
  * - 16,384-byte raw JSON body cap (returns `413 request_too_large` in v2 error envelope)
  * - request context middleware (`req_<ULID>`, HMAC IP hash)
@@ -68,8 +67,6 @@ export async function createApiNestApp(
       logger: runtime.config.NODE_ENV === 'test' ? false : ['error', 'warn', 'log'],
     },
   );
-
-  app.set('trust proxy', runtime.config.TRUST_PROXY_HOPS);
 
   expressApp.use(helmet());
 

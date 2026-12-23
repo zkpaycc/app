@@ -40,7 +40,6 @@ module "cloudflare_edge" {
   environment             = local.environment
   cloudflare_account_id   = var.cloudflare_account_id
   cloudflare_zone_id      = var.cloudflare_zone_id
-  cloudflare_plan         = var.cloudflare_plan
   root_domain             = var.root_domain
   api_hostname            = local.api_hostname
   pay_hostname            = local.pay_hostname
@@ -53,8 +52,6 @@ module "cloudflare_edge" {
   api_origin_ip           = module.gcp_network.api_origin_ip
   realtime_worker_service = "zkpay-realtime"
   pages_project_prefix    = "zkpay"
-  aop_client_cert_pem     = var.aop_client_cert_pem
-  aop_client_key_pem      = var.aop_client_key_pem
 }
 
 # 3. Cloud KMS Operator Keys (secp256k1 HSM for EVM+Sui, Ed25519 software for Solana)
@@ -139,7 +136,7 @@ module "gcp_edge" {
   api_origin_address_self_link = module.gcp_network.api_origin_address_self_link
   cloudflare_ipv4_cidrs        = module.cloudflare_edge.cloudflare_ipv4_cidrs
   cloudflare_ipv6_cidrs        = module.cloudflare_edge.cloudflare_ipv6_cidrs
-  aop_ca_cert_pem              = var.aop_ca_cert_pem
+  aop_ca_cert_pem              = module.cloudflare_edge.aop_ca_cert_pem
   labels                       = local.labels
 }
 
