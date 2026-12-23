@@ -120,14 +120,6 @@ resource "google_artifact_registry_repository" "backend" {
   docker_config {
     immutable_tags = true
   }
-
-  cleanup_policies {
-    id     = "keep-recent-releases"
-    action = "KEEP"
-    most_recent_versions {
-      keep_count = 30
-    }
-  }
 }
 
 # Allow all runtime service accounts to pull from Artifact Registry
@@ -348,13 +340,6 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
 # ---------------------------------------------------------------------------
 # `worker` worker pool (sweeper + relay)
 # ---------------------------------------------------------------------------
-
-# Replaces the old sweeper pool in place, so Terraform destroys it before it creates
-# this one and the two never run together. Remove once every state has applied it.
-moved {
-  from = google_cloud_run_v2_worker_pool.sweeper
-  to   = google_cloud_run_v2_worker_pool.worker
-}
 
 resource "google_cloud_run_v2_worker_pool" "worker" {
   project             = var.project_id

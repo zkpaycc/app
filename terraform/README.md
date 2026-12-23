@@ -120,138 +120,65 @@ Nothing in the scripts names a project, region, zone or account:
 
 `bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
 
-## Cutover From the Sweeper and Relay Pools
+## Planning, Applying and Rolling Back
 
-Run this once to move the live stack from the `zkpay-sweeper` and `zkpay-relay` pools to `zkpay-worker`. Sweeps and webhooks pause from step 3 until step 5 passes, and live checkout pushes from step 3 until step 6 is deployed. Webhook deliveries wait in Postgres and go out afterwards.
-
-```mermaid
-flowchart TB
-  S1["1. Note the running tag,<br/>reject other pending builds"]
-  S2["2. Approve the build: new image on the old pools<br/>most webhooks fail and retry"]
-  subgraph P1["Live checkout pushes paused"]
-    subgraph P2["Sweeps and webhooks paused"]
-      S3["3. Stop zkpay-sweeper and zkpay-relay"]
-      S4["4. tf:apply: zkpay-worker created, NAT and proxy removed<br/>api billed per request, monitor may blip"]
-      S5["5. check-readiness passes, test webhook arrives"]
-    end
-    S6["6. pnpm deploy:all in web"]
-  end
-  S7["7. Remove the moved block and this section"]
-  S1 --> S2 --> P1
-  S3 --> S4 --> S5
-  P2 --> S6
-  P1 --> S7
-```
-
-Before you start, check your access and read the plan while everything still runs. `pnpm tf:plan` needs the Google login for `~/.config/gcloud-zkpay` and a `cf` login named `zkpay`. Run the plan and compare it with the list in step 4. Do not apply it. Keep `project_id`, `cloudflare_account_id` and `cloudflare_zone_id` in `live/live.tfvars` until you no longer need to roll back, because the previous commit cannot plan without them.
-
-Log in to Cloudflare in the browser, with 2FA:
+Both commands need the Google login in `~/.config/gcloud-zkpay` and a `cf` login named `zkpay`. Log in to Cloudflare in the browser, with 2FA:
 
 ```bash
 unset CLOUDFLARE_API_TOKEN
 CLOUDFLARE_AUTH_USE_KEYRING=false npx cf@1.3.0 auth create zkpay --scopes account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write
 ```
 
-The script takes the token from that login and refuses to start when a scope is missing or the token has less than 20 minutes left. Tokens last one hour, so log in again right before step 3, while everything still runs. `cf` can renew the login without the browser until you delete it, so run `npx cf@1.3.0 auth delete zkpay` once you no longer need to roll back. The Wrangler login cannot replace it, because it has no access to DNS, zone settings, rate limits or origin certificates.
+The script takes the token from that login and refuses to start when a scope is missing or the token has less than 20 minutes left. Tokens last one hour. `cf` renews an expired one without the browser on its next command, and it can do so until you delete the login, so run `npx cf@1.3.0 auth delete zkpay` when you are done. The Wrangler login cannot replace it, because it has no access to DNS, zone settings, rate limits or origin certificates.
 
-The commands below use the project and region of the same Google login. Set them in the shell you will use, from the `app` repo, and check the line it prints:
+Read the plan first:
+
+```bash
+pnpm tf:plan
+```
+
+Stop if it touches a KMS key (`prevent_destroy` would also fail it), Cloud SQL, Valkey, the VPC, the `zkpay-cloudrun` subnet, the Private Services Access range or the Memorystore PSC policy, unless that is the change you are making. Then apply it:
+
+```bash
+pnpm tf:apply
+```
+
+If creating a pool fails with a permission error on a secret, the new IAM binding has not propagated yet: wait two minutes and apply again.
+
+After an apply that touches a workload, the network or the edge, set the project and region from the `app` repo, check the line it prints, and verify:
 
 ```bash
 source scripts/gcp-login.sh
+gcloud run jobs execute zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --wait
+curl -fsS https://api.zkpay.cc/readyz
 ```
 
-Step 6 runs from a clean, up-to-date `main` of the `web` repo whose CI has passed. It needs the `zkpay` Wrangler profile, a `gh` login and a git signing key, because it pushes a signed tag. Check them now, since live checkout pushes stay paused until step 6 is done:
+The job passes only when `monitor`, `sweeper` and `relay` all report a heartbeat on the running tag. Then check that the load balancer refuses anyone who is not Cloudflare. The second command must fail with a TLS or connection error and no HTTP status. A `403` means only the IP allow-list stopped it and mutual TLS is off.
 
 ```bash
-npx wrangler@4.176.2 auth token --profile zkpay > /dev/null && gh auth status && git config user.signingkey
+LB_IP=$(gcloud compute forwarding-rules describe zkpay-api-https-fr --project="$PROJECT_ID" --global --format='value(IPAddress)')
+curl -sS --resolve "api.zkpay.cc:443:${LB_IP}" https://api.zkpay.cc/readyz
 ```
 
-The order matters for three reasons. The new image has to be in Artifact Registry before Terraform creates the pool. The `api` code that awaits all its work has to be live before Terraform turns on request-based billing. The old sweeper has to be stopped before the new one starts.
+After mutual TLS is first turned on or its certificate is replaced, requests can fail for a few minutes until every Cloudflare location uses the certificate. If they still fail after 10 minutes, turn the check off while you look into it. The next apply turns it back on. Run the same command before an apply that removes the policy, because Google refuses to delete one the proxy still uses.
 
-1. Write down the image tag that runs now. It is the rollback target. Reject every pending Cloud Build approval except the one for the commit you are releasing.
+```bash
+gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
+```
 
-   ```bash
-   gcloud run worker-pools describe zkpay-sweeper --project="$PROJECT_ID" --region="$REGION" --format='value(spec.template.spec.containers[0].image)'
-   ```
-
-2. Approve the build for that commit. It was queued by the old trigger, so it rolls the new image out to the old pools, which still work with one role each. Note the new tag. The new relay no longer uses the proxy and the old firewall blocks direct webhooks, so most deliveries fail and retry until the cutover is done. Continue right away.
-
-3. Stop both old pools, then check that each one logged `process_signal_received` for this stop. Cloud Run kills an instance 10 seconds after that signal.
-
-   ```bash
-   for pool in zkpay-sweeper zkpay-relay; do
-     gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=0
-   done
-   gcloud logging read 'resource.type="cloud_run_worker_pool" AND jsonPayload.message="process_signal_received"' --project="$PROJECT_ID" --freshness=10m --format='value(timestamp,resource.labels.worker_pool_name)'
-   ```
-
-4. Plan and apply. The first lines must name the new tag from step 2.
-
-   ```bash
-   pnpm tf:plan
-   pnpm tf:apply
-   ```
-
-   The plan must show:
-
-   - Replace: `google_cloud_run_v2_worker_pool.worker`, moved from `sweeper`. Terraform destroys the old pool first and creates the new one after its secret access, KMS access and firewall rules exist.
-   - Destroy: the relay pool, the Smokescreen VM group, template, health check, load balancer, address and subnet, Cloud NAT and its router, the old firewall rules, and the `zkpay-sweeper`, `zkpay-relay` and `zkpay-smokescreen` service accounts with their IAM bindings.
-   - Create: the `zkpay-worker` service account with its IAM bindings, three `worker` firewall rules, the "worker pool not running" alert policy, the Cloudflare URL normalization setting, and nine resources for the origin certificate: five `tls_*`, two `cloudflare_authenticated_origin_pulls*`, the trust config and the server TLS policy.
-   - Update in place: `api`, `monitor`, both jobs, the Cloud Build trigger, the HTTPS proxy, the Cloudflare rate-limit ruleset and seven alert policies, where only the runbook text changes.
-
-   Stop if it touches a KMS key (`prevent_destroy` would also fail the plan), Cloud SQL, Valkey, the VPC, the `zkpay-cloudrun` subnet, the Private Services Access range or the Memorystore PSC policy. The new design still uses all of them.
-
-   `monitor` can lose its RPC connections for a moment while Cloud NAT goes away and its new revision starts. It resumes from its saved cursor. If creating `zkpay-worker` fails with a permission error on a secret, the new IAM binding has not propagated yet: wait two minutes and apply again. The old sweeper is already gone, so the retry is safe.
-
-   Terraform also turns on mutual TLS between Cloudflare and the load balancer in this apply. Cloudflare confirms the certificate before every edge location uses it, so requests can fail for a few minutes. If `https://api.zkpay.cc/readyz` still fails after 10 minutes, turn the check off while you look into it. The next apply turns it back on.
-
-   ```bash
-   gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
-   ```
-
-5. Verify. The job passes only when `monitor`, `sweeper` and `relay` all report a heartbeat on the new tag.
-
-   ```bash
-   gcloud run jobs execute zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --wait
-   curl -fsS https://api.zkpay.cc/readyz
-   ```
-
-   Check that the load balancer refuses anyone who is not Cloudflare. The second command must fail with a TLS or connection error and no HTTP status. A `403` means only the IP allow-list stopped it and mutual TLS is off.
-
-   ```bash
-   LB_IP=$(gcloud compute forwarding-rules describe zkpay-api-https-fr --project="$PROJECT_ID" --global --format='value(IPAddress)')
-   curl -sS --resolve "api.zkpay.cc:443:${LB_IP}" https://api.zkpay.cc/readyz
-   ```
-
-   Send a test webhook from the dashboard and check that it arrives.
-
-6. Deploy the web apps: the realtime Worker, the pay page and the dashboard. The Worker accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. The deploy script sets it to the `zkpay-worker` account of the project you are logged in to, and stops if that account does not exist. The dashboard from before this release still asks for email addresses, and the new `api` refuses an invoice whose customer has one, so do not leave it running. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step. Until step 4 creates that account they stop by themselves.
-
-   ```bash
-   pnpm deploy:all
-   ```
-
-   Open a testnet checkout, pay it, and check in the browser's network panel that status frames arrive on the `rt.zkpay.cc` WebSocket.
-
-7. Remove the `moved` block in `modules/gcp/compute/main.tf` and this section. A build queued before step 4 still names the old pools: reject it and run the trigger again.
-
-### Rollback
-
-- After step 2 or 3, before the apply: if you stopped the pools, set each one back with `--scaling=1` first. Then, from the previous commit, run `pnpm rollback:live <old-tag>`.
-- After the apply, with a bad release: `pnpm rollback:live <tag>` works for any release that supports the combined command line. There is none before the first cutover, so use the next option.
-- After the apply, back to the old topology: if step 6 is done, run `REALTIME_OIDC_ALLOWED_EMAIL="zkpay-relay@${PROJECT_ID}.iam.gserviceaccount.com" pnpm deploy:realtime` in the `web` repo. The new pay page and dashboard can stay, because the old `api` accepts what they send. Check that `live/live.tfvars` in the checkout of the previous commit has the three IDs from "Before you start". The scripts of the previous commit do not know the `cf` login, so log in as above and load its token before you stop anything: `export CLOUDFLARE_API_TOKEN="$(jq -r .oauth_token "$HOME/Library/Preferences/cloudflare/config/zkpay.json")"`. Stop the worker with `gcloud beta run worker-pools update zkpay-worker --project="$PROJECT_ID" --region="$REGION" --scaling=0` and wait for its `process_signal_received` log line. Run the `--clear-server-tls-policy` command from step 4, because Google refuses to delete a policy the proxy still uses. From the previous commit, run `TF_VAR_bootstrap_app_image_tag=<old-tag> pnpm tf:apply`, then `unset CLOUDFLARE_API_TOKEN` and `pnpm rollback:live <old-tag>` to move `api`, `monitor` and the jobs back as well. Stopping first matters here: the previous commit has no `moved` block, so nothing orders the old sweeper after the worker. Never run an image from before the cutover on `zkpay-worker`.
+To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations. Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
 
 ## Resetting the Testnet Database
 
-Set the project and region first, from the `app` repo, and check the line it prints, because step 2 deletes a database:
+Set the project and region first, from the `app` repo, and check the line it prints, because step 3 deletes a database:
 
 ```bash
 source scripts/gcp-login.sh
 ```
 
-Run this once, after a release that edits `CoreV2Schema` in place is live. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. The release itself runs on both.
+Run this after each release that edits `CoreV2Schema` in place, once it is live. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. The release itself runs on both.
 
-This permanently deletes every merchant, API key, webhook endpoint, order and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 4. Never run it once mainnet is enabled.
+This permanently deletes every merchant, API key, webhook endpoint, order and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 5. Never run it once mainnet is enabled.
 
 1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
 
@@ -262,20 +189,39 @@ This permanently deletes every merchant, API key, webhook endpoint, order and pa
    done
    ```
 
-2. Drop the database and create it again, empty.
+2. Empty Valkey. It holds the monitor's cursors, the queues and saved responses, and the monitor reads its cursor there before it looks in Postgres. Valkey has no public address, so a temporary job with the settings of `zkpay-check-readiness` does it. The job must print `valkey_flushed` with `after` at 0.
+
+   ```bash
+   gcloud run jobs describe zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --format=json \
+     | jq --arg script "import { createRedisClient } from '@app/db';
+         const redis = createRedisClient(process.env.REDIS_URL, { caCertPem: process.env.REDIS_TLS_CA_CERT });
+         await redis.flushall();
+         console.log(JSON.stringify({ message: 'valkey_flushed', after: await redis.dbsize() }));
+         await redis.quit();" '
+       {apiVersion, kind, metadata: {name: "zkpay-valkey-flush"}, spec: {template: .spec.template}}
+       | .spec.template.metadata |= {annotations}
+       | .spec.template.spec.template.spec.containers[0] |= (.command = ["/nodejs/bin/node"] | .args = ["--input-type=module", "-e", $script])' \
+     > /tmp/zkpay-valkey-flush.json
+   gcloud run jobs replace /tmp/zkpay-valkey-flush.json --project="$PROJECT_ID" --region="$REGION"
+   gcloud run jobs execute zkpay-valkey-flush --project="$PROJECT_ID" --region="$REGION" --wait
+   gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="zkpay-valkey-flush" AND jsonPayload.message="valkey_flushed"' --project="$PROJECT_ID" --freshness=10m --format='value(jsonPayload.after)'
+   gcloud run jobs delete zkpay-valkey-flush --project="$PROJECT_ID" --region="$REGION" --quiet
+   ```
+
+3. Drop the database and create it again, empty.
 
    ```bash
    gcloud sql databases delete zkpay --instance=zkpay-pg18 --project="$PROJECT_ID"
    gcloud sql databases create zkpay --instance=zkpay-pg18 --project="$PROJECT_ID"
    ```
 
-3. Build the schema.
+4. Build the schema.
 
    ```bash
    gcloud run jobs execute zkpay-migrate --project="$PROJECT_ID" --region="$REGION" --wait
    ```
 
-4. Start everything again and check it.
+5. Start everything again and check it.
 
    ```bash
    gcloud run services update zkpay-api --project="$PROJECT_ID" --region="$REGION" --scaling=auto
@@ -286,9 +232,9 @@ This permanently deletes every merchant, API key, webhook endpoint, order and pa
    curl -fsS https://api.zkpay.cc/readyz
    ```
 
-5. Run `pnpm tf:plan`. It must show no change to the database or the pools. It may show the `scaling` block of `zkpay-api`, because `--scaling=0` clears the maximum instance count: run `pnpm tf:apply` to put it back.
+6. Run `pnpm tf:plan`. It must show no change to the database or the pools. It may show the `scaling` block of `zkpay-api`, because `--scaling=0` clears the maximum instance count: run `pnpm tf:apply` to put it back.
 
-Backups of the old data stay on the instance until they expire: 14 daily backups and 7 days of transaction logs. For 24 hours after the reset, an anonymous caller that repeats an old registration from the same IP gets the saved response from Valkey and nothing is registered. Use a new payment ID for tests. After the reset, do not roll `api` back to a release from before the schema edit.
+Backups of the old data stay on the instance until they expire: 14 daily backups and 7 days of transaction logs. After the reset, do not roll `api` back to a release from before the schema edit.
 
 ## Switching Backend Cloud Provider
 
