@@ -67,3 +67,18 @@ output "smokescreen_proxy_url" {
   description = "Internal Smokescreen webhook egress proxy URL."
   value       = module.gcp_compute.smokescreen_proxy_url
 }
+
+output "cloudbuild_service_account_email" {
+  description = "Dedicated least-privilege Cloud Build deploy service account email (when enabled)."
+  value       = length(module.gcp_cloudbuild) > 0 ? module.gcp_cloudbuild[0].service_account_email : null
+}
+
+output "cloudbuild_trigger_id" {
+  description = "Cloud Build live deploy trigger ID (when enabled)."
+  value       = length(module.gcp_cloudbuild) > 0 ? module.gcp_cloudbuild[0].trigger_id : null
+}
+
+output "cloudbuild_approval_integration_name" {
+  description = "GCP Application Integration workflow sending deploy approval emails from noreply-application-integration@google.com."
+  value       = length(module.gcp_cloudbuild) > 0 ? module.gcp_cloudbuild[0].approval_integration_name : null
+}

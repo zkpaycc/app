@@ -160,3 +160,21 @@ variable "optional_secrets" {
   type        = list(string)
   default     = []
 }
+
+variable "cloudbuild_github_connection_name" {
+  description = "Cloud Build 2nd-gen GitHub connection name in var.region (set once the one-time GitHub App OAuth connection exists, D-185)."
+  type        = string
+  default     = null
+}
+
+variable "cloudbuild_github_repository" {
+  description = "GitHub repository connected to Cloud Build for approved main-branch rollouts."
+  type        = string
+  default     = "zkpaycc/app"
+}
+
+variable "cloudbuild_approval_emails" {
+  description = "Recipient emails for GCP Application Integration Cloud Build PENDING approval emails (defaults to [var.team_email])."
+  type        = list(string)
+  default     = null
+}

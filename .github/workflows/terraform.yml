@@ -51,23 +51,31 @@ jobs:
       - name: Enforce architecture guardrails (D-177, D-178, D-182, D-185, OPS-11)
         working-directory: terraform
         run: |
-          if grep -rn 'google_' modules/cloudflare-edge/; then
+          if grep -rn --exclude-dir=.terraform 'google_' modules/cloudflare-edge/; then
             echo "ERROR: modules/cloudflare-edge/ must not reference google_* resources (D-178)"
             exit 1
           fi
 
-          if grep -rnE '(image|default)\s*=\s*"[^"]*(@sha256:|:latest)"' bootstrap/ modules/ live/; then
+          if grep -rnE --exclude-dir=.terraform '(image|default)\s*=\s*"[^"]*(@sha256:|:latest)"' bootstrap/ modules/ live/; then
             echo "ERROR: Container images must use explicit version tags (no :latest or @sha256:, D-177)"
             exit 1
           fi
 
-          if grep -rnE 'roles/run\.|roles/iam\.serviceAccountUser|zkpay-tf-apply|zkpay-tf-plan' bootstrap/ live/identities.tf; then
-            echo "ERROR: CI identities must never hold Cloud Run deploy, runtime SA impersonation, or Terraform apply/plan roles (D-185)"
+          if grep -rnE --exclude-dir=.terraform 'google_iam_workload_identity_pool|zkpay-cd-deploy|zkpay-tf-apply|zkpay-tf-plan|roles/run\.|roles/iam\.serviceAccountUser' bootstrap/ live/identities.tf; then
+            echo "ERROR: Bootstrap and live identities must hold zero GitHub WIF pools or CI deploy/Terraform roles (D-185)"
             exit 1
           fi
 
           python3 - <<'PY'
           import pathlib, re, sys
+          cb = pathlib.Path("modules/gcp/cloudbuild/main.tf").read_text()
+          if not re.search(r'approval_required\s*=\s*true', cb):
+              print("ERROR: modules/gcp/cloudbuild/main.tf must require manual Google-2FA approval (approval_required = true, D-185)")
+              sys.exit(1)
+          if re.search(r'^\s*filename\s*=', cb, re.M):
+              print("ERROR: modules/gcp/cloudbuild/main.tf must use inline build config, never a repo filename (D-185)")
+              sys.exit(1)
+
           text = pathlib.Path("modules/gcp/observability/main.tf").read_text()
           blocks = re.findall(r'resource\s+"google_monitoring_alert_policy"\s+"([^"]+)"\s*\{(.*?)\n\}', text, re.S)
           assert blocks, "No alert policies found"
@@ -75,5 +83,5 @@ jobs:
           if missing:
               print(f"ERROR: Page-severity alerts missing Runbook URL (OPS-11): {missing}")
               sys.exit(1)
-          print(f"OK: verified {len(blocks)} alert policies, cloud-agnostic Cloudflare module, zero-deploy CI IAM, and version-tagged images")
+          print(f"OK: verified {len(blocks)} alert policies, cloud-agnostic Cloudflare module, zero-GitHub-GCP credentials, Cloud Build approval gate, and version-tagged images")
           PY

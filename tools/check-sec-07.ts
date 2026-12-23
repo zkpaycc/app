@@ -142,28 +142,18 @@ export function runSec07Audit(rootDir: string): Sec07AuditResult {
     }
 
     if (wf === 'cd.yml') {
-      if (!content.includes('google-github-actions/auth@')) {
-        errors.push(`${rel}: CD must authenticate via google-github-actions/auth WIF (SEC-07)`);
-      }
-      if (!content.includes('workload_identity_provider:')) {
-        errors.push(`${rel}: CD must configure workload_identity_provider (SEC-07)`);
-      }
-      if (/credentials_json\s*:/.test(content)) {
-        errors.push(`${rel}: CD must never use static credentials_json keys (SEC-07)`);
-      }
-      if (/^ {2}(?:workflow_run|push)\s*:/m.test(content)) {
-        errors.push(`${rel}: CD must require manual workflow_dispatch (no auto-deploy on push/workflow_run, SEC-07)`);
-      }
-      if (/gcloud\s+run\b/.test(content)) {
-        errors.push(`${rel}: GitHub Actions must only build/push images and never deploy directly to Cloud Run (D-185)`);
-      }
+      errors.push(`${rel}: GitHub Actions cd.yml is forbidden; backend deploys run in GCP Cloud Build with approval_required=true (D-185)`);
+    }
+
+    if (/(?:google-github-actions\/auth|workload_identity_provider|credentials_json|gcloud\s+run\b)/.test(content)) {
+      errors.push(`${rel}: GitHub Actions must hold zero GCP credentials or Cloud Run deploy logic (D-185)`);
     }
 
     if (wf === 'terraform.yml') {
       if (/terraform\s+apply\b/.test(content)) {
         errors.push(`${rel}: Terraform apply must run via local Google-2FA keyless gcloud session, never GitHub Actions (D-185)`);
       }
-      if (/(?:GCP_TF_APPLY_SA|GCP_TF_PLAN_SA|GCP_PLAN_WIF_PROVIDER)/.test(content)) {
+      if (/(?:GCP_TF_APPLY_SA|GCP_TF_PLAN_SA|GCP_PLAN_WIF_PROVIDER|GCP_DEPLOY_WIF_PROVIDER|GCP_CD_DEPLOY_SA)/.test(content)) {
         errors.push(`${rel}: Terraform CI is read-only validate; must not reference removed remote WIF/SA variables (D-185)`);
       }
     }

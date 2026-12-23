@@ -3,6 +3,11 @@ output "artifact_registry_repository" {
   value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}"
 }
 
+output "artifact_registry_repository_id" {
+  description = "Artifact Registry Docker repository ID."
+  value       = google_artifact_registry_repository.backend.repository_id
+}
+
 output "api_service_name" {
   description = "Cloud Run v2 service name for `api` (attached to Serverless NEG)."
   value       = google_cloud_run_v2_service.api.name

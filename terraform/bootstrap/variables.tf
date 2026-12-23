@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "Google Cloud project ID holding Terraform state, GitHub Actions WIF pool, and the unified zkpay stack (D-182)."
+  description = "Google Cloud project ID holding Terraform state and the unified zkpay stack (D-182)."
   type        = string
 }
 
@@ -7,34 +7,6 @@ variable "region" {
   description = "Primary Google Cloud region for Terraform state storage and KMS."
   type        = string
   default     = "us-central1"
-}
-
-variable "github_repository" {
-  description = "GitHub repository in owner/repo format allowed to federate into GCP."
-  type        = string
-  default     = "zkpaycc/app"
-}
-
-variable "github_repository_owner" {
-  description = "GitHub organization/owner allowed by the OIDC issuer condition."
-  type        = string
-  default     = "zkpaycc"
-}
-
-variable "cd_workflow_ref" {
-  description = "Full GitHub workflow_ref permitted to build and push backend container images (SEC-07, D-185)."
-  type        = string
-  default     = "zkpaycc/app/.github/workflows/cd.yml@refs/heads/main"
-}
-
-variable "authorized_actor_ids" {
-  description = "Numeric GitHub actor IDs permitted to dispatch manual image builds on main (D-151, D-185)."
-  type        = list(string)
-
-  validation {
-    condition     = length(var.authorized_actor_ids) > 0
-    error_message = "At least one authorized GitHub actor_id must be configured."
-  }
 }
 
 variable "state_bucket_name" {

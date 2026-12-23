@@ -189,3 +189,35 @@ module "gcp_observability" {
   pager_email            = var.pager_email
   team_email             = var.team_email
 }
+
+# 8. Cloud Build Inline CD Trigger (Google-2FA approval gate on main push, D-185)
+module "gcp_cloudbuild" {
+  count  = var.cloudbuild_github_connection_name != null ? 1 : 0
+  source = "../modules/gcp/cloudbuild"
+
+  project_id                      = var.project_id
+  region                          = var.region
+  environment                     = local.environment
+  github_connection_name          = var.cloudbuild_github_connection_name
+  github_repository               = var.cloudbuild_github_repository
+  artifact_registry_repository    = module.gcp_compute.artifact_registry_repository
+  artifact_registry_repository_id = module.gcp_compute.artifact_registry_repository_id
+  api_hostname                    = local.api_hostname
+  api_service_name                = module.gcp_compute.api_service_name
+  monitor_worker_pool_name        = module.gcp_compute.monitor_worker_pool_name
+  sweeper_worker_pool_name        = module.gcp_compute.sweeper_worker_pool_name
+  relay_worker_pool_name          = module.gcp_compute.relay_worker_pool_name
+  migrate_job_name                = module.gcp_compute.migrate_job_name
+  check_readiness_job_name        = module.gcp_compute.check_readiness_job_name
+  approval_notification_emails    = coalesce(var.cloudbuild_approval_emails, [var.team_email])
+  labels                          = local.labels
+  runtime_service_account_emails = {
+    api     = local.sa_emails.api
+    monitor = local.sa_emails.monitor
+    sweeper = local.sa_emails.sweeper
+    relay   = local.sa_emails.relay
+    migrate = local.sa_emails.migrate
+  }
+
+  depends_on = [google_project_service.apis]
+}

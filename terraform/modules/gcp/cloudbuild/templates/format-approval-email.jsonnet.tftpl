@@ -1,0 +1,71 @@
+local f = import "functions";
+
+local msg = f.extVar("CloudPubSubMessage");
+local attrs = if std.objectHas(msg, "attributes") && msg.attributes != null then msg.attributes else {};
+local status = if std.objectHas(attrs, "status") then attrs.status else "";
+local buildId = if std.objectHas(attrs, "buildId") then attrs.buildId else "";
+
+local rawData = if std.objectHas(msg, "data") && std.isString(msg.data) then msg.data else "";
+local decodedData =
+  if rawData == "" then ""
+  else if std.startsWith(rawData, "{") then rawData
+  else std.base64Decode(rawData);
+local payload = if std.startsWith(decodedData, "{") then std.parseJson(decodedData) else {};
+
+local triggerId = if std.objectHas(payload, "buildTriggerId") then payload.buildTriggerId else "";
+local subs = if std.objectHas(payload, "substitutions") && payload.substitutions != null then payload.substitutions else {};
+local commitSha = if std.objectHas(subs, "COMMIT_SHA") then subs.COMMIT_SHA else "";
+local shortSha = if std.length(commitSha) >= 12 then std.substr(commitSha, 0, 12) else commitSha;
+local branch = if std.objectHas(subs, "BRANCH_NAME") then subs.BRANCH_NAME else "main";
+
+local approveUrl = "https://console.cloud.google.com/cloud-build/builds;region=${region}/" + buildId + "?project=${project_id}";
+local commitUrl =
+  if commitSha != "" then "https://github.com/${github_repository}/commit/" + commitSha
+  else "https://github.com/${github_repository}";
+
+local shouldNotify =
+  (status == "PENDING")
+  && (buildId != "")
+  && (triggerId == "" || triggerId == "${trigger_id}");
+
+local subject =
+  "[zkpay] Deploy approval required: ${github_repository}"
+  + (if shortSha != "" then "@" + shortSha else "");
+
+local commitCell =
+  if commitSha != "" then
+    "<a href=\"" + commitUrl + "\" style=\"color:#0969da;text-decoration:none;\"><code>" + shortSha + "</code></a>"
+  else
+    "<code>(manual trigger)</code>";
+
+local htmlBody =
+  "<!DOCTYPE html>"
+  + "<html><body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111827;line-height:1.5;max-width:600px;margin:0 auto;padding:24px;\">"
+  + "<h2 style=\"margin:0 0 12px;\">Backend deploy awaiting Google-2FA approval</h2>"
+  + "<p style=\"margin:0 0 16px;color:#4b5563;\">A new commit on <code>${github_repository}</code> queued a Cloud Build rollout (<code>zkpay-deploy-live</code>). Verify GitHub Actions CI is green before approving.</p>"
+  + "<table style=\"border-collapse:collapse;width:100%;margin:0 0 20px;font-size:14px;\">"
+  + "<tr><td style=\"padding:6px 12px 6px 0;color:#6b7280;white-space:nowrap;\">Repository</td><td style=\"padding:6px 0;\"><code>${github_repository}</code></td></tr>"
+  + "<tr><td style=\"padding:6px 12px 6px 0;color:#6b7280;white-space:nowrap;\">Branch</td><td style=\"padding:6px 0;\"><code>" + branch + "</code></td></tr>"
+  + "<tr><td style=\"padding:6px 12px 6px 0;color:#6b7280;white-space:nowrap;\">Commit</td><td style=\"padding:6px 0;\">" + commitCell + "</td></tr>"
+  + "<tr><td style=\"padding:6px 12px 6px 0;color:#6b7280;white-space:nowrap;\">Build ID</td><td style=\"padding:6px 0;\"><code>" + buildId + "</code></td></tr>"
+  + "<tr><td style=\"padding:6px 12px 6px 0;color:#6b7280;white-space:nowrap;\">Project</td><td style=\"padding:6px 0;\"><code>${project_id}</code> (<code>${region}</code>)</td></tr>"
+  + "</table>"
+  + "<p style=\"margin:0 0 20px;\"><a href=\"" + approveUrl + "\" style=\"display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;\">Review &amp; Approve in Google Cloud Console</a></p>"
+  + "<p style=\"margin:0;font-size:12px;color:#6b7280;\">Or approve via CLI:<br><code>gcloud builds approve projects/${project_id}/locations/${region}/builds/" + buildId + "</code></p>"
+  + "</body></html>";
+
+local textBody =
+  "Backend deploy awaiting Google-2FA approval\n\n"
+  + "Repository: ${github_repository}\n"
+  + "Branch: " + branch + "\n"
+  + "Commit: " + (if commitSha != "" then commitUrl else "(manual trigger)") + "\n"
+  + "Build ID: " + buildId + "\n"
+  + "Approve URL: " + approveUrl + "\n\n"
+  + "CLI: gcloud builds approve projects/${project_id}/locations/${region}/builds/" + buildId + "\n";
+
+{
+  should_notify: shouldNotify,
+  email_subject: subject,
+  email_html: htmlBody,
+  email_text: textBody,
+}
