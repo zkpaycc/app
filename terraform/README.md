@@ -1,6 +1,6 @@
 # zkpay v2 Infrastructure as Code (`app/terraform/`)
 
-Unified **Google Cloud + Cloudflare** Terraform configuration for zkpay v2 (`D-137`, `D-167`, `D-177`, `D-178`, `D-181`, `D-182`, `D-183`, `D-185`).
+Unified **Google Cloud + Cloudflare** Terraform configuration for zkpay v2 (`D-137`, `D-167`, `D-177`, `D-178`, `D-181`, `D-182`, `D-183`, `D-185`, `D-186`).
 
 Both clouds are managed in one unified live state (`live/`) serving both testnets and mainnets on `zkpay.cc`, while Cloudflare edge configuration stays isolated inside the cloud-agnostic `modules/cloudflare-edge/` module so backend compute can be moved to another cloud provider by replacing `modules/gcp/*` and passing the new origin IP.
 
@@ -8,41 +8,49 @@ Both clouds are managed in one unified live state (`live/`) serving both testnet
 
 ```mermaid
 flowchart LR
-  subgraph CF["Cloudflare (modules/cloudflare-edge/)"]
-    DNS["DNS: api, pay, app, rt"]
-    WAF["Edge IP Rate Limits (D-167)"]
-    AOP["Authenticated Origin Pulls (mTLS)"]
+  subgraph CF["Cloudflare (modules/cloudflare-edge)"]
+    DNS["DNS, IP rate limits<br/>optional origin pulls"]
     PAGES["Pages: pay, dashboard"]
-    DO["Workers DO Domain: rt.zkpay.cc"]
-    CFIPS["data.cloudflare_ip_ranges"]
+    DO["Worker domain: rt.zkpay.cc"]
   end
 
   subgraph GCP["Google Cloud (modules/gcp/*)"]
-    IP["Global Static IP (network)"]
-    ALB["External ALB + Cloud Armor + mTLS (edge)"]
-    API["Cloud Run Service: api (60s HTTP, request-based billing)"]
-    MONITOR["Worker Pool: monitor"]
-    WORKER["Worker Pool: worker (sweeper + relay, 1 instance)"]
-    MIG["Cloud Run Jobs: migrate, check-readiness"]
-    CB["Cloud Build Inline Trigger (approval_required=true)"]
-    FW["Egress firewall on tag worker: Postgres 5432 + Valkey 6379 only"]
-    DB["Cloud SQL PostgreSQL 18 + Valkey 9.1 noeviction (data)"]
-    KMS["Cloud KMS: EVM/Sui HSM + Solana Ed25519 (kms-operator)"]
+    CB["Cloud Build trigger<br/>(cloudbuild)"]
+    ALB["Load balancer + Cloud Armor<br/>optional mTLS (edge)"]
+    subgraph RUN["Cloud Run (compute)"]
+      API["api"]
+      MONITOR["monitor"]
+      WORKER["worker:<br/>sweeper + relay"]
+      JOBS["jobs: migrate,<br/>check-readiness"]
+    end
+    subgraph VPC["VPC (network)"]
+      FW["Firewall on tag worker:<br/>5432, 6379 only"]
+      DB[("Cloud SQL,<br/>Valkey (data)")]
+    end
+    KMS["Cloud KMS<br/>(kms-operator)"]
   end
 
-  IP -- "api_origin_ip" --> DNS
-  CFIPS -- "ipv4/ipv6 cidrs" --> ALB
-  DNS --> WAF --> AOP --> ALB --> API --> DB
+  RPC["RPC providers"]
+  MERCHANTS["Merchant endpoints"]
+
+  DNS --> PAGES
+  DNS --> DO
+  DNS -- "api.zkpay.cc" --> ALB
+  ALB --> API
+  CB -- "approved rollout" --> RUN
+  API --> DB
   MONITOR --> DB
+  JOBS --> DB
   WORKER --> FW --> DB
+  API -- "direct, no NAT" --> RPC
+  MONITOR -- "direct, no NAT" --> RPC
+  WORKER -- "direct, no NAT" --> RPC
   WORKER --> KMS
+  WORKER -- "webhooks" --> MERCHANTS
   WORKER -- "OIDC push" --> DO
-  WORKER -- "webhooks over HTTPS" --> MERCHANTS["Merchant endpoints"]
-  CB -- "Google-2FA approved rollout" --> MIG
-  CB -- "Google-2FA approved rollout" --> API
-  CB -- "Google-2FA approved rollout" --> MONITOR
-  CB -- "Google-2FA approved rollout" --> WORKER
 ```
+
+The module that creates each piece is in parentheses. How one module's outputs feed the next is in the `docs` repo, `09-operations.md` "Infrastructure as code".
 
 ## Directory Layout
 
@@ -61,9 +69,11 @@ flowchart LR
 
 ## Processes and Network Egress
 
-`api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no code change. `worker` stays at exactly one instance because two sweepers running at once are not safe yet.
+`api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no application code change, but the deploy scripts name their pools and have to learn the new one; the steps are in the `docs` repo, `09-operations.md` "Compute: Cloud Run". `worker` stays at exactly one instance because two sweepers running at once are not safe yet.
 
-All three use Direct VPC egress with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. A provider or merchant that needs a fixed source IP needs `ALL_TRAFFIC` plus Cloud NAT with a static address.
+What each service account may read or sign is in the `docs` repo, `09-operations.md` "Keys and secrets in operation".
+
+All three use Direct VPC egress (`D-186`) with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. A provider or merchant that needs a fixed source IP needs `ALL_TRAFFIC` plus Cloud NAT with a static address.
 
 `ssrfSafePost` in `libs/http` is the webhook SSRF guard. The VPC firewall is the second layer: traffic tagged `worker` reaches TCP 5432 in the Private Services Access range (Cloud SQL) and TCP 6379 in the Cloud Run subnet (the Valkey PSC endpoints), and nothing else. The deny rule covers `0.0.0.0/0`, so switching the pool to `ALL_TRAFFIC` by mistake cuts its internet access instead of opening the VPC. The metadata server (`169.254.169.254`, also DNS) is [always reachable](https://docs.cloud.google.com/firewall/docs/firewalls#alwaysallowed) and a firewall rule cannot block it, so the SSRF guard is its only protection.
 
@@ -99,6 +109,25 @@ terraform -chdir=live test
 ## Cutover From the Sweeper and Relay Pools
 
 Run this once to move the live stack from the `zkpay-sweeper` and `zkpay-relay` pools to `zkpay-worker`. Sweeps and webhooks pause from step 3 until step 5 passes, and live checkout pushes from step 3 until step 6 is deployed. Webhook deliveries wait in Postgres and go out afterwards.
+
+```mermaid
+flowchart TB
+  S1["1. Note the running tag,<br/>reject other pending builds"]
+  S2["2. Approve the build: new image on the old pools<br/>most webhooks fail and retry"]
+  subgraph P1["Live checkout pushes paused"]
+    subgraph P2["Sweeps and webhooks paused"]
+      S3["3. Stop zkpay-sweeper and zkpay-relay"]
+      S4["4. tf:apply: zkpay-worker created, NAT and proxy removed<br/>api billed per request, monitor may blip"]
+      S5["5. check-readiness passes, test webhook arrives"]
+    end
+    S6["6. pnpm deploy:realtime in web"]
+  end
+  S7["7. Remove the moved block and this section"]
+  S1 --> S2 --> P1
+  S3 --> S4 --> S5
+  P2 --> S6
+  P1 --> S7
+```
 
 The order matters for three reasons. The new image has to be in Artifact Registry before Terraform creates the pool. The `api` code that awaits all its work has to be live before Terraform turns on request-based billing. The old sweeper has to be stopped before the new one starts.
 
@@ -146,7 +175,7 @@ The order matters for three reasons. The new image has to be in Artifact Registr
 
    Send a test webhook from the dashboard and check that it arrives.
 
-6. Move the realtime Worker to the new caller. It accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, set the value in `apps/realtime/wrangler.toml` to `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy:
+6. Move the realtime Worker to the new caller. It accepts pushes only from the service account in `REALTIME_OIDC_ALLOWED_EMAIL`, so it refuses every push from `zkpay-worker` until this is deployed. Webhooks and payments are not affected, but an open checkout page gets no updates until it reloads or reconnects, because it polls only while its WebSocket is closed. In the `web` repo, check that the value in `apps/realtime/wrangler.toml` is `zkpay-worker@zkpay-518416.iam.gserviceaccount.com`, then deploy. Do not run `pnpm deploy:realtime` or `pnpm deploy:all` before this step: the Worker would start refusing the old `zkpay-relay` account while it is still the one pushing.
 
    ```bash
    pnpm deploy:realtime
