@@ -18,7 +18,7 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FORK_CHAIN_PINS,
   FORK_TEST_ACCOUNTS,
@@ -82,7 +82,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       );
 
       const startBlock = (await harness.currentBlockNumber(harness.ethUrl)) + 1n;
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
 
       try {
         const payReceipt = await harness.transferErc20(
@@ -94,7 +94,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         );
 
         // Tip block -> Seen (depth = 1 not yet reached)
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         const seenPayment = await harness.dataSource
           .getRepository(PaymentEntity)
@@ -106,7 +106,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
 
         // Advance 1 block -> Confirmed / Paid
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
 
         const paidPayment = await harness.dataSource
@@ -141,7 +141,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
 
         // Confirm sweep block in monitor -> settlement row + payment.forwarded
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.forwarded', payment.id);
 
@@ -173,7 +173,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(treasuryAfter - treasuryBefore).toBe(expectedFee);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -240,9 +240,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       expect(ethRevertReceipt.status).toBe('0x0');
 
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await new Promise<void>((r) => {
           setTimeout(r, 150);
@@ -264,11 +264,11 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(storedPayment.receivedPending).toBe('0');
         expect(harness.webhookReceiver.accepted).toHaveLength(0);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
-    it('3. The same log delivered twice (duplicate log via proxy + second provider rescan) -> one row keyed (caip2, tx hash, source)', async () => {
+    it('3. The same block read twice -> one row keyed (caip2, tx hash, source)', async () => {
       const amount = 100_000_000n;
       const payment = await harness.registerPayment({
         assetContract: harness.fixtures.usdc,
@@ -283,39 +283,16 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         payment.depositAddress,
         amount,
       );
-      const payBlockNum = BigInt(payReceipt.blockNumber);
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      // Fault #1: Primary HTTP proxy duplicates every matching Transfer log in eth_getLogs
-      harness.ethProxy.enableDuplicateLogs(
-        (log) => log.transactionHash?.toLowerCase() === payReceipt.transactionHash.toLowerCase(),
-      );
-
-      const { worker: primaryWorker } = await harness.createEthMonitor({
-        startBlockNumber: startBlock,
-        useRangeLogsFallback: true,
-        holderId: `dup-primary-${profile}`,
-      });
-
-      try {
-        await primaryWorker.stepOnce();
-        expect(harness.ethProxy.metrics.duplicateLogsInjected).toBeGreaterThanOrEqual(1);
-      } finally {
-        await primaryWorker.stop();
-      }
-
-      // Fault #2: Independent second provider re-ingests the exact same block via rescanRange
-      const secondaryPool = harness.createEthPool({ secondaryProvider: true });
-      const { worker: secondaryWorker } = await harness.createEthMonitor({
-        startBlockNumber: payBlockNum,
-        holderId: `dup-secondary-${profile}`,
-        pool: secondaryPool,
-      });
-
-      try {
-        await secondaryWorker.rescanRange(payBlockNum, payBlockNum);
-      } finally {
-        await secondaryWorker.stop();
+      for (let reading = 1; reading <= 2; reading += 1) {
+        await harness.dataSource.query('DELETE FROM monitor_cursors');
+        const monitor = harness.createEthMonitor(startBlock);
+        try {
+          await monitor.runOnce();
+        } finally {
+          await monitor.stop();
+        }
       }
 
       await harness.flushRelay();
@@ -338,7 +315,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       expect(harness.webhookReceiver.rejected).toEqual([]);
     });
 
-    it('4. RPC returns a null block, then the real one -> block is retried, nothing skipped', async () => {
+    it('4. RPC returns a null block, then the real one -> block is read again, nothing skipped', async () => {
       const amount = 100_000_000n;
       const payment = await harness.registerPayment({
         assetContract: harness.fixtures.usdc,
@@ -359,20 +336,19 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       // Inject 2 consecutive null responses for the payment block through the HTTP proxy
       harness.ethProxy.injectNullBlocks([payBlock], 2);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        // Attempt 1 & 2: proxy returns null -> monitor retries, must NOT advance past payBlock
-        const step1 = await worker.stepOnce();
-        expect(step1.advanced).toBe(0);
-        const step2 = await worker.stepOnce();
-        expect(step2.advanced).toBe(0);
-        expect(harness.ethProxy.metrics.nullBlocksInjected).toBe(2);
-        expect(worker.metrics.nullBlockRetries).toBe(2);
+        await monitor.runOnce();
         expect(await harness.dataSource.getRepository(TransferEntity).count()).toBe(0);
 
-        // Attempt 3: proxy now forwards real block -> payment detected & confirmed with zero skipped blocks
-        const step3 = await worker.stepOnce();
-        expect(step3.advanced).toBeGreaterThanOrEqual(2);
+        await vi.waitFor(
+          async () => {
+            await monitor.runOnce();
+            expect(await harness.dataSource.getRepository(TransferEntity).count()).toBe(1);
+          },
+          { timeout: 15_000, interval: 500 },
+        );
+        expect(harness.ethProxy.metrics.nullBlocksInjected).toBe(2);
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
@@ -389,7 +365,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(storedPayment.status).toBe('paid');
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -400,12 +376,11 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         amount,
       });
 
-      // Mine a clean anchor block into the monitor's reorg ring before the payment block
       const anchorBlock = await harness.mineEmptyBlocks(harness.ethUrl, 1);
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: anchorBlock });
+      const monitor = harness.createEthMonitor(anchorBlock);
 
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
 
         // Payment lands at the tip (depth = 1 -> detected / Seen, NOT confirmed)
         await harness.transferErc20(
@@ -415,7 +390,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
           payment.depositAddress,
           amount,
         );
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
 
         const seenPayment = await harness.dataSource
@@ -428,13 +403,11 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         await rawRpc(harness.ethUrl, 'anvil_reorg', [1, []]);
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await new Promise<void>((r) => {
           setTimeout(r, 200);
         });
-
-        expect(worker.metrics.reorgCount).toBe(1);
 
         const rows = await harness.dataSource.getRepository(TransferEntity).find({
           where: { direction: 'in' },
@@ -454,7 +427,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(emittedTypes).not.toContain('payment.confirmed');
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -487,9 +460,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       expect(fwdReceipt.status).toBe('0x1');
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
@@ -520,7 +493,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.forwarded', payment.id);
 
@@ -530,7 +503,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(treasuryAfter - treasuryBefore).toBe(expectedFee);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -576,9 +549,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       expect(bundleReceipt.status).toBe('0x1');
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', paySuccess.id);
 
@@ -601,7 +574,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(harness.webhookReceiver.eventsForPayment(payFailed.id)).toHaveLength(0);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -653,9 +626,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
 
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', pay1.id);
         await harness.webhookReceiver.waitForEvent('payment.confirmed', pay2.id);
@@ -689,13 +662,13 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.forwarded', pay1.id);
         await harness.webhookReceiver.waitForEvent('payment.forwarded', pay2.id);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -733,9 +706,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       expect(safeRec.status).toBe('0x1');
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', pay1.id);
         await harness.webhookReceiver.waitForEvent('payment.confirmed', pay2.id);
@@ -756,7 +729,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(p2.status).toBe('paid');
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -770,7 +743,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       });
 
       const startBlock = (await harness.currentBlockNumber(harness.ethUrl)) + 1n;
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
 
       try {
         // Leg 1: 40 USDC -> Partial
@@ -782,7 +755,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
           firstLeg,
         );
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.partial', payment.id);
 
@@ -802,7 +775,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
           secondLeg,
         );
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
@@ -826,7 +799,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.forwarded', payment.id);
 
@@ -838,7 +811,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(settlements[0]?.feeAmount).toBe('500000');
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -862,9 +835,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         amount,
       );
 
-      const { worker: baseWorker } = await harness.createBaseMonitor(baseStartBlock);
+      const baseMonitor = harness.createBaseMonitor(baseStartBlock);
       try {
-        await baseWorker.stepOnce();
+        await baseMonitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.wrong_network', payment.id);
 
@@ -907,7 +880,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(remainingBaseBal).toBe(amount);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await baseWorker.stop();
+        await baseMonitor.stop();
       }
     });
 
@@ -956,9 +929,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       expect((await waitForReceipt(harness.ethUrl, payHash)).status).toBe('0x1');
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
@@ -992,7 +965,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.deferred', payment.id);
 
@@ -1018,7 +991,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(heldPayment.exceptions).toContain('held');
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -1063,9 +1036,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       );
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
@@ -1083,7 +1056,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.forwarded', payment.id);
         await harness.webhookReceiver.waitForEvent('payment.deferred', payment.id);
@@ -1130,7 +1103,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(rvtAtDeposit).toBe(badAmount);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
-        await worker.stop();
+        await monitor.stop();
       }
     });
 
@@ -1151,9 +1124,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       );
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
-      const { worker } = await harness.createEthMonitor({ startBlockNumber: startBlock });
+      const monitor = harness.createEthMonitor(startBlock);
       try {
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
@@ -1225,7 +1198,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
 
         // Confirm sweep block in monitor -> settlement recorded, payment.forwarded verified
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
-        await worker.stepOnce();
+        await monitor.runOnce();
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.forwarded', payment.id);
 
@@ -1237,7 +1210,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
         await rawRpc(harness.ethUrl, 'evm_setAutomine', [true]).catch(() => {});
-        await worker.stop();
+        await monitor.stop();
       }
     });
   });

@@ -1,6 +1,4 @@
-import { setImmediate } from 'node:timers/promises';
 import { RpcProviderPool } from '@app/chain';
-import { RequestQueue } from '../request-queue.js';
 import type { RpcTransaction } from './solana-vm.js';
 
 interface ChainBlock {
@@ -52,18 +50,13 @@ export class SolanaChain {
   servesFullBlocks = true;
   /** Requests this returns `true` for get HTTP 503. */
   fails: (request: RpcRequest) => boolean = () => false;
-  /** Requests this returns `true` for are answered after all others that are on their way. */
-  isSlow: (request: RpcRequest) => boolean = () => false;
   /** Requests this returns a state for are answered by a node that stands there. */
   answersFrom: (request: RpcRequest) => SolanaNodeState | undefined = () => undefined;
   readonly requests: RpcRequest[] = [];
 
   private readonly blocks = new Map<number, ChainBlock>();
-  private readonly queue = new RequestQueue();
   private tipSlot = 0;
   private forks = 0;
-  private openRequests = 0;
-  mostRequestsAtOnce = 0;
 
   constructor(readonly network: string) {}
 
@@ -163,17 +156,13 @@ export class SolanaChain {
       fetchFn: (input, init) => {
         const provider = new URL(input as string).hostname.split('.')[0] ?? '';
         const { method, params } = JSON.parse(init?.body as string) as Omit<RpcRequest, 'provider'>;
-        return this.queue.serve(() => this.respond({ provider, method, params }));
+        return Promise.resolve(this.respond({ provider, method, params }));
       },
     });
   }
 
-  private async respond(request: RpcRequest): Promise<Response> {
+  private respond(request: RpcRequest): Response {
     this.requests.push(request);
-    this.openRequests += 1;
-    this.mostRequestsAtOnce = Math.max(this.mostRequestsAtOnce, this.openRequests);
-    await (this.isSlow(request) ? this.queue.waitForOthers() : setImmediate());
-    this.openRequests -= 1;
     return this.fails(request)
       ? new Response('', { status: 503 })
       : Response.json({ jsonrpc: '2.0', id: 1, ...this.answer(request) });
@@ -210,20 +199,10 @@ export class SolanaChain {
         const result = this.blockResponse(slot, config.transactionDetails, node);
         return result === null ? { error: SLOT_SKIPPED } : { result };
       }
-      case 'getTransaction':
-        return { result: findTransaction(node, params[0] as string) };
       default:
         return { error: { code: -32601, message: 'Method not found' } };
     }
   }
-}
-
-function findTransaction(node: SolanaNodeState, signature: string): object | null {
-  for (const [slot, { transactions }] of node.blocks) {
-    const found = transactions.find((tx) => tx.transaction.signatures[0] === signature);
-    if (found !== undefined) return { slot, version: 0, ...withoutTopLevelHeights(found) };
-  }
-  return null;
 }
 
 /** Nodes older than Agave 2 report no stack height on top-level instructions. */
@@ -262,18 +241,4 @@ function toAccountsEntry(tx: RpcTransaction): object {
       postTokenBalances: tx.meta.postTokenBalances,
     },
   };
-}
-
-/** The same transaction under another signature. */
-export function withSignature(tx: RpcTransaction, signature: string): RpcTransaction {
-  return { ...tx, transaction: { ...tx.transaction, signatures: [signature] } };
-}
-
-/** `count` copies of a transaction, each under its own signature, which starts with `name`. */
-export function repeatTransaction(
-  tx: RpcTransaction,
-  count: number,
-  name = 'copy',
-): RpcTransaction[] {
-  return Array.from({ length: count }, (_, i) => withSignature(tx, `${name}-${String(i)}`));
 }

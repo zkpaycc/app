@@ -2,7 +2,7 @@
 
 `zkpay/app` enforces a strict separation between **shared payment core** and **blockchain family adapters**.
 Core business logic (HTTP API, CAIP-122 auth & action sessions, payment state machine, payer/webhook
-projections, monitor block-following / 10M+ Bloom watch sets / reorg & poison-pill handling, sweeper
+projections, monitor block following / matching / confirmation, sweeper
 leases / selection / economics / backoff, and webhook relay) never hardcodes a chain ID, never switches
 on a family name, and never assumes a specific wire protocol (JSON-RPC vs gRPC).
 
@@ -14,7 +14,7 @@ on a family name, and never assumes a specific wire protocol (JSON-RPC vs gRPC).
 flowchart TB
   subgraph Core["100% Shared Core Business Logic (Zero Family Branches, Zero Chain IDs)"]
     API["apps/api\nControllers, AuthService, OpenAPI"]
-    MON["apps/monitor\nBlockFollowerWorker, WatchSetManager (10M+ Bloom)"]
+    MON["apps/monitor\nChainMonitor: BlockFollower + confirmFinalBlocks"]
     SWP["apps/sweeper\nSweeperNetworkWorker, Selector, Economics"]
     REL["apps/relay\nWebhook Delivery Engine"]
     DB["@app/db + @app/domain\nState Machine, Projections, Transitions"]
@@ -68,11 +68,11 @@ flowchart LR
   end
 
   subgraph Adapter["Uniform FamilyAdapter Output"]
-    SB["ScannedBlock\n{ header, candidates[], sweepFacts[] }\n+ declarative traits:\n  streamBlocks?\n  sparseBlockHeights?\n  streamIsFinalized?\n  close?()"]
+    SB["ScannedBlock\n{ header, candidates[], sweepFacts[] }\noptional: streamBlocks, listHeights, close"]
   end
 
-  subgraph Worker["ONE Shared BlockFollowerWorker"]
-    W["Fenced lease -> Initial catch-up (fetchWindow)\n-> Live push stream OR self-paced poll loop\n-> Automatic gap backfill & reorg unwind\n-> Poison-pill guard -> Finality promotion\n-> Postgres transfers / settlements / events"]
+  subgraph Worker["ONE Shared ChainMonitor"]
+    W["follow: read every new block, store transfers as detected\nconfirm: prove their blocks final, then confirm or drop"]
   end
 
   CORE --> T_EVM & T_SUI & T_SOL
@@ -90,17 +90,21 @@ flowchart LR
 - **Solana** follows new blocks with `YellowstoneClient` (`libs/chain/src/families/yellowstone/`), whose provider sends every block header but only the transactions touching a watched account. It uses `pool.jsonRpc` (`getBlocks`/`getBlock(accounts)`) to fill gaps.
 - **gRPC families** share `GrpcChannels` (`libs/chain/src/grpc/channels.ts`), which owns the HTTP/2 connections, framing, silence timeouts and status codes. A new gRPC family adds its own message types and nothing else at that level. `pool.stream('grpc', signal, open)` moves a live stream to the next provider when one breaks or ends it.
 
-### Layer 2: Uniform `FamilyAdapter` → `BlockFollowerWorker` (`apps/monitor/src/families/adapter.ts`)
-- Every family normalizes raw chain data into one identical shape: **`ScannedBlock = { header, candidates, sweepFacts }`**.
-- Chain model differences are expressed **declaratively** on `FamilyAdapter` rather than via `if (family === ...)`:
-  - **Pull vs Push+Pull**: EVM implements `fetchWindow` only (`BlockFollowerWorker` runs its self-paced GCRA catch-up loop). Sui and Solana also implement `streamBlocks({ signal, watch, resumeAfter, onBlock })` (`BlockFollowerWorker` opens the stream right away, and `resumeAfter()` tells the adapter which height it has, for providers that can replay. It fills short gaps via `fetchWindow`. For long gaps, reorgs and failures it leaves the stream, polls, and then opens the stream again).
-  - **Who filters**: Sui sends every transaction and the adapter matches them against `watch`. Solana's provider does the matching, so the adapter keeps its account list current from `watch.addressPages()` and `watch.onAddressAdded()`, and checks each match against `watch` again. It sets `mayMissPayments` on a block the provider matched before it knew the whole list, and the worker polls that block instead.
-  - **Sparse heights**: Solana sets `sparseBlockHeights: true` so `BlockFollowerWorker` verifies skipped slots cryptographically via `frame.parentHash === cursorHash` with 0 HTTP calls.
-  - **Stream finality**: Sui checkpoints are irreversibly final (`streamIsFinalized: true` default → 0 finality calls); Solana `confirmed` frames set `streamIsFinalized: false` so `BlockFollowerWorker` promotes `detected → confirmed` as throttled `finalHead()` advances.
-  - **Proof of finality**: every adapter declares `finalBlockHash`. The worker confirms a transfer only after this answer, or a chain of parent hashes from one, names the transfer's block. An adapter that only ever delivers final blocks (Sui) sets it to `null`; one that cannot tell must throw, never guess. The worker halts (`monitor_halted`) when the final chain shows another block at the height it had proven last, since the node is wrong or lies. A restart halts again. To go on, follow the deep reorg steps in `operations/runbooks/rpc-outage-and-reorg.md` of the `docs` repo. When `finalHead()` returns a hash, that hash is the proof for its own height and saves the extra read.
-  - **Lagging nodes**: `tip(expected)` and `finalHead(knownTip, expected)` get the height the worker already knows of, or one more when the head has not moved for a minute (the tip) or ten minutes (the final head). An adapter with several nodes asks the next one when an answer is below it, and returns the lower answer when none knows better.
-  - **What is missed stays missed**: the worker never comes back to a block it moved past, so the logs are the only record. `monitor_block_skipped` names blocks that stayed unreadable while later ones could be read, `monitor_jumped_ahead` the blocks left out because the worker was too far behind the tip (more than 1,000 blocks), and `monitor_trace_unread` an EVM block stored without the payments that only its trace shows. `BlockFollowerWorker.rescanRange(from, to)` reads such a range once it is final.
-  - **Resource teardown**: `close?()` closes gRPC connections on worker stop.
+### Layer 2: `FamilyAdapter` and `ChainMonitor` (`apps/monitor/src/families/adapter.ts`)
+
+An adapter only reads and returns data. It has four required methods:
+
+- `tip(atLeast)` and `finalHeight(atLeast)`: the newest height, and the newest final one. An adapter with several nodes asks the next one when an answer is below `atLeast`, and returns the lower answer when none knows better.
+- `finalBlockHash(height)`: the hash the final chain has at a height, or `null` when that height has no block. This is the only proof the monitor confirms payments on, so an adapter that cannot tell must throw, never guess.
+- `readBlock(height, payments)`: the block as `ScannedBlock = { header, candidates, sweepFacts }`. The adapter collects the credited addresses of the block and looks them up with one `payments.byAddress` call. It throws when any part of the block is missing.
+
+Three more are optional:
+
+- `listHeights(from, to)`: for chains that skip heights, as Solana does. Without it every height is read.
+- `streamBlocks({ signal, payments, resumeAfter, onBlock })`: for chains that push blocks, as Solana and Sui do. `ChainMonitor` reads up to the tip, opens the stream, and reads whatever the stream leaves out. A provider that filters transactions itself gets its address list from `payments.addressPages(createdSince)`. The adapter sets `mayMissPayments` on a block that was filtered before the provider knew the whole list, and that block is read in full.
+- `close()`: closes connections when the monitor stops.
+
+`ChainMonitor` runs two loops per network that never wait for each other. `follow` always moves on: a block that cannot be read or stored is tried five more times over about four minutes and then left out (`monitor_block_skipped`). More than 1,000 blocks behind the tip, it leaves out the oldest (`monitor_jumped`). `confirm` compares the hash of every block with unconfirmed transfers with `finalBlockHash`, and confirms or drops them. What is missed stays missed, but nothing is confirmed without proof.
 
 ---
 
@@ -190,14 +194,12 @@ block/checkpoint workers, sweeper leases & executors, and webhook relay — work
    - `libs/signing/src/families/<name>.ts` → register in `BUILTIN_SIGNING_FAMILIES` (`SigningFamilyDriver`)
    - `apps/sweeper/src/executors/<name>.ts` → register in `BUILTIN_SWEEPER_FAMILIES` (`SweeperFamilyFactory`)
 
-   The monitor adapter needs `tip`, `finalHead` and `block`, plus either `fetchWindow` or both `scan`
-   and `sweepFacts`. To follow the chain live, add `streamBlocks` as well as `fetchWindow`, which
-   reads any block the stream missed. Set `streamIsFinalized: false` unless a streamed block can
-   never be replaced, because the default confirms payments on sight.
+   The monitor adapter needs `tip`, `finalHeight`, `finalBlockHash` and `readBlock`. Add `listHeights`
+   when the chain skips heights, and `streamBlocks` to follow it live.
 4. Add family unit tests and regenerate `apps/api/openapi.json` (`pnpm openapi:generate`).
 
 **Zero core files need edits** (`apps/api/src/controllers/**`, `apps/api/src/auth/auth.service.ts`,
-`apps/monitor/src/worker.ts`, `apps/monitor/src/store.ts`, `apps/sweeper/src/worker.ts`,
+`apps/monitor/src/chain-monitor.ts`, `apps/monitor/src/block-*.ts`, `apps/sweeper/src/worker.ts`,
 `apps/sweeper/src/selector.ts`, `libs/domain/src/state/**`, `libs/domain/src/projection/**`,
 `libs/db/**`, `apps/relay/**`).
 

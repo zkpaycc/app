@@ -465,10 +465,6 @@ export class RpcProviderPool {
     return val !== false;
   }
 
-  hasAnyProviderWithCapability(capability: string): boolean {
-    return this.providers.some((p) => this.isCapabilitySupported(p.name, capability));
-  }
-
   getMaxBatchSize(): number {
     let min = 24;
     for (const p of this.providers) {

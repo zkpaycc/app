@@ -2,10 +2,12 @@ packages:
   - 'apps/*'
   - 'libs/*'
 allowBuilds:
+  cpu-features: false
   esbuild: true
   '@scarf/scarf': false
   msgpackr-extract: false
   nx: false
   protobufjs: false
+  ssh2: false
 minimumReleaseAgeExclude:
   - '@zkpay/*'

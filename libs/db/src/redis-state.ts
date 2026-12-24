@@ -2,7 +2,7 @@ import type { PayerPaymentProjection, WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 
 // -----------------------------------------------------------------------------
-// 1. Atomic Fenced Distributed Leases (replaces `monitor_leases` + `sweeper_leases`)
+// 1. Atomic Fenced Distributed Leases (replaces `sweeper_leases`)
 // -----------------------------------------------------------------------------
 
 export interface RedisFencedLease {
@@ -68,19 +68,6 @@ export async function acquireOrRenewRedisLease(
     holder,
     fence: BigInt(res[1]),
   };
-}
-
-export async function assertRedisLeaseFence(
-  redis: Redis,
-  lease: RedisFencedLease,
-): Promise<void> {
-  const current = await redis.get(`zkpay:lease:${lease.key}`);
-  const expected = `${lease.holder}:${lease.fence.toString(10)}`;
-  if (current !== expected) {
-    throw new Error(
-      `Redis lease fence lost for ${lease.key} (holder=${lease.holder}, fence=${lease.fence.toString(10)})`,
-    );
-  }
 }
 
 export async function releaseRedisLease(
@@ -299,100 +286,7 @@ export async function setCachedAssetPolicy(
 }
 
 // -----------------------------------------------------------------------------
-// 5. Monitor Reorg Ring & Last Final Block (replaces `monitor_blocks`)
-// -----------------------------------------------------------------------------
-
-// Change the names of these keys together with what they hold. After a rollback the older release
-// reads its own keys again, and cannot read a newer format.
-
-export interface MonitorRingBlock {
-  readonly number: string;
-  readonly hash: string;
-  readonly parentHash: string;
-}
-
-export type MonitorFinalBlock = Pick<MonitorRingBlock, 'number' | 'hash'>;
-
-/** Covers the blocks between the final head and the tip on the slowest network, Base (`safe`). */
-const MONITOR_RING_SIZE = 1_024;
-
-export async function recordMonitorRingBlock(
-  redis: Redis,
-  network: string,
-  block: MonitorRingBlock,
-): Promise<void> {
-  const ringKey = `zkpay:monitor:ring:${network}`;
-  const orderKey = `zkpay:monitor:ring:ord:${network}`;
-  const score = Number(block.number);
-  const pipe = redis.pipeline();
-  pipe.hset(ringKey, block.number, JSON.stringify(block));
-  pipe.zadd(orderKey, score, block.number);
-  pipe.zcard(orderKey);
-  const res = await pipe.exec();
-  const count = Number(res?.[2]?.[1] ?? 0);
-  if (count > MONITOR_RING_SIZE) {
-    const evictCount = count - MONITOR_RING_SIZE;
-    const oldNums = await redis.zrange(orderKey, 0, evictCount - 1);
-    if (oldNums.length > 0) {
-      const p2 = redis.pipeline();
-      p2.hdel(ringKey, ...oldNums);
-      p2.zrem(orderKey, ...oldNums);
-      await p2.exec();
-    }
-  }
-}
-
-/** Lists the recorded blocks of `[from..to]`, lowest first. */
-export async function listMonitorRingBlocks(
-  redis: Redis,
-  network: string,
-  from: bigint,
-  to: bigint,
-): Promise<MonitorRingBlock[]> {
-  const numbers = await redis.zrangebyscore(
-    `zkpay:monitor:ring:ord:${network}`,
-    from.toString(10),
-    to.toString(10),
-  );
-  if (numbers.length === 0) return [];
-  const blocks = await redis.hmget(`zkpay:monitor:ring:${network}`, ...numbers);
-  return blocks.filter((raw) => raw !== null).map((raw) => JSON.parse(raw) as MonitorRingBlock);
-}
-
-export async function pruneMonitorRingAbove(
-  redis: Redis,
-  network: string,
-  ancestorHeight: bigint,
-): Promise<number> {
-  const ringKey = `zkpay:monitor:ring:${network}`;
-  const orderKey = `zkpay:monitor:ring:ord:${network}`;
-  const above = await redis.zrangebyscore(orderKey, `(${ancestorHeight.toString(10)}`, '+inf');
-  if (above.length === 0) return 0;
-  const pipe = redis.pipeline();
-  pipe.hdel(ringKey, ...above);
-  pipe.zrem(orderKey, ...above);
-  await pipe.exec();
-  return above.length;
-}
-
-export async function getMonitorFinalBlock(
-  redis: Redis,
-  network: string,
-): Promise<MonitorFinalBlock | null> {
-  const raw = await redis.get(`zkpay:monitor:final:${network}`);
-  return raw === null ? null : (JSON.parse(raw) as MonitorFinalBlock);
-}
-
-export async function setMonitorFinalBlock(
-  redis: Redis,
-  network: string,
-  block: MonitorFinalBlock,
-): Promise<void> {
-  await redis.set(`zkpay:monitor:final:${network}`, JSON.stringify(block));
-}
-
-// -----------------------------------------------------------------------------
-// 6. Idempotency Keys in Redis (replaces `idempotency_keys` Postgres table)
+// 5. Idempotency Keys in Redis (replaces `idempotency_keys` Postgres table)
 // -----------------------------------------------------------------------------
 
 export type RedisIdempotencyAcquireResult =

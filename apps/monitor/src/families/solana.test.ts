@@ -4,14 +4,9 @@ import { generateKeyPairSigner, type Address } from '@solana/kit';
 import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
-  decodeSolanaPubkeyRaw,
 } from '@zkpay/family-solana';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  SolanaChain,
-  repeatTransaction,
-  withSignature,
-} from '../../../../test/solana/solana-chain.js';
+import { SolanaChain } from '../../../../test/solana/solana-chain.js';
 import {
   SolanaVm,
   type Mint,
@@ -23,43 +18,19 @@ import {
   startYellowstoneNode,
   type YellowstoneNode,
 } from '../../../../test/solana/yellowstone-node.js';
-import {
-  UnreadBlockError,
-  type CandidateTransfer,
-  type ScannedBlock,
-  type StreamedBlock,
-  type WatchedAddressFeed,
-  type WatchedDeposit,
-  type WatchSet,
+import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
+import type {
+  CandidateTransfer,
+  PaymentLookup,
+  ScannedBlock,
 } from './adapter.js';
 import { SolanaMonitorAdapter } from './solana.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const SOL = `${NETWORK}/slip44:501`;
 
-function watching(...deposits: ZkpayDeposit[]): WatchSet {
-  const byAddress = new Map(
-    deposits.map((deposit): [string, WatchedDeposit] => [
-      deposit.address,
-      {
-        digest: Buffer.from(deposit.digest),
-        family: 'solana',
-        network: NETWORK,
-        deposit: deposit.address,
-        depositBytes: Buffer.from(decodeSolanaPubkeyRaw(deposit.address)),
-        asset: SOL,
-        createdAt: new Date(0),
-      },
-    ]),
-  );
-  return {
-    mayContain: (address) => byAddress.has(address),
-    lookup: (address) => byAddress.get(address),
-    resolve: (address) => Promise.resolve(byAddress.get(address)),
-    isEmpty: () => byAddress.size === 0,
-    all: () => [...byAddress.values()],
-  };
-}
+const watching = (...deposits: ZkpayDeposit[]): PaymentLookup =>
+  lookupOf(...deposits.map(({ address }) => watchedPayment(NETWORK, address)));
 
 const registry = new RegistryProvider({ nodeEnv: 'test' });
 
@@ -83,9 +54,7 @@ describe('SolanaMonitorAdapter', () => {
 
   async function scan(tx: RpcTransaction, watch = watching(deposit)): Promise<ScannedBlock> {
     chain.addBlock(100, [tx]);
-    const [frame] = await newAdapter().fetchWindow(100n, 100n, watch);
-    if (frame === undefined) throw new Error('No block was read');
-    return frame;
+    return newAdapter().readBlock(100n, watch);
   }
 
   beforeAll(async () => {
@@ -114,14 +83,12 @@ describe('SolanaMonitorAdapter', () => {
         {
           kind: 'swept',
           source: `delta:${deposit.address}`,
-          deposit: deposit.address,
+          payment: { address: deposit.address },
           asset: tokenAsset(usdc),
           merchantAmount: 995_000n,
           feeAmount: 5_000n,
           feeTo: 'treasury',
           sweptBy: vm.payerAddress,
-          blockNumber: 100n,
-          blockHash: 'hash-100',
         },
       ]);
     });
@@ -187,7 +154,7 @@ describe('SolanaMonitorAdapter', () => {
       ]);
     });
 
-    it('does not fetch a sweep of a deposit nobody watches', async () => {
+    it('ignores a sweep of a deposit nobody watches', async () => {
       await vm.run([vm.transferSol(deposit.address, 2_000_000n)]);
 
       const { sweepFacts } = await scan(
@@ -196,7 +163,6 @@ describe('SolanaMonitorAdapter', () => {
       );
 
       expect(sweepFacts).toEqual([]);
-      expect(chain.countRequests('getTransaction')).toBe(0);
     });
   });
 
@@ -221,7 +187,7 @@ describe('SolanaMonitorAdapter', () => {
           internal: false,
         },
       ]);
-      expect(chain.countRequests('getTransaction')).toBe(0);
+      expect(chain.countRequests('getBlock')).toBe(1);
     });
 
     it('credits a payment made next to a sweep of another deposit', async () => {
@@ -244,7 +210,9 @@ describe('SolanaMonitorAdapter', () => {
           internal: false,
         },
       ]);
-      expect(sweepFacts).toMatchObject([{ deposit: swept.address, merchantAmount: 398_000n }]);
+      expect(sweepFacts).toMatchObject([
+        { payment: { address: swept.address }, merchantAmount: 398_000n },
+      ]);
     });
 
     it('credits the full payment when it is swept in the same transaction', async () => {
@@ -313,9 +281,7 @@ describe('SolanaMonitorAdapter', () => {
     async function read(...transactions: RpcTransaction[]): Promise<ScannedBlock> {
       chain.rollBackTo(99);
       chain.addBlock(100, transactions);
-      const [frame] = await adapter.fetchWindow(100n, 100n, watching(deposit));
-      if (frame === undefined) throw new Error('No block was read');
-      return frame;
+      return adapter.readBlock(100n, watching(deposit));
     }
 
     it('credits only the associated account', async () => {
@@ -331,10 +297,9 @@ describe('SolanaMonitorAdapter', () => {
       ]);
     });
 
-    it('warns once about money in the other account, however often its block is read', async () => {
+    it('warns about money in the other account', async () => {
       const paid = await vm.run([vm.mintToAccount(other, mint, 700_000n)]);
 
-      await read(paid);
       const { candidates } = await read(paid);
 
       expect(candidates).toEqual([]);
@@ -407,172 +372,50 @@ describe('SolanaMonitorAdapter', () => {
   });
 
   describe('when the node falls short', () => {
-    let paid: RpcTransaction;
+    let sweep: RpcTransaction;
 
     beforeEach(async () => {
-      paid = await vm.run([vm.transferSol(deposit.address, 2_000_000n)]);
+      await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
+      sweep = await vm.run([vm.transferSol(deposit.address, 2_000_000n), vm.sweepNative(deposit)]);
     });
 
-    const slots = (frames: readonly (ScannedBlock | null)[]): (bigint | undefined)[] =>
-      frames.map((frame) => frame?.header.number);
+    it('refuses a block whose sweeps it cannot read', async () => {
+      chain.servesFullBlocks = false;
+      await expect(scan(sweep)).rejects.toThrow();
+    });
 
-    it('refuses a block until its sweep transaction can be read', async () => {
-      chain.addBlock(100, [await vm.run([vm.sweepNative(deposit)])]);
-      chain.fails = ({ method }) => method === 'getTransaction';
-      const adapter = newAdapter();
-
-      await expect(adapter.fetchWindow(100n, 100n, watching(deposit))).rejects.toMatchObject({
-        name: 'UnreadBlockError',
-        blockNumber: 100n,
-        laterBlockRead: false,
-      });
-
-      chain.fails = () => false;
-      const [frame] = await adapter.fetchWindow(100n, 100n, watching(deposit));
-      expect(frame?.sweepFacts).toMatchObject([{ kind: 'swept', merchantAmount: 1_990_000n }]);
+    it('refuses to read the sweeps from a block of another fork', async () => {
+      chain.addBlock(100, [sweep]);
+      const elsewhere = chain.snapshot();
+      chain.rollBackTo(99);
+      chain.answersFrom = ({ params }) =>
+        (params[1] as { transactionDetails?: string }).transactionDetails === 'full'
+          ? elsewhere
+          : undefined;
+      await expect(scan(sweep)).rejects.toThrow('could not be read with its instructions');
     });
 
     it('refuses a sweep transaction that came without its inner instructions', async () => {
-      const sweep = await vm.run([vm.sweepNative(deposit)]);
       const cut = { ...sweep, meta: { ...sweep.meta, innerInstructions: null } };
-
       await expect(scan(cut as unknown as RpcTransaction)).rejects.toThrow(
         'Solana transaction has no inner instruction record',
       );
     });
 
     it('refuses a block that came without its transactions', async () => {
-      chain.addBlock(100, [paid]);
       chain.omitsTransactions = true;
-
-      await expect(
-        newAdapter().fetchWindow(100n, 100n, watching(deposit)),
-      ).rejects.toMatchObject({ name: 'UnreadBlockError', blockNumber: 100n });
-    });
-
-    it('returns the blocks before the first unread one', async () => {
-      for (const slot of [100, 101, 102]) chain.addBlock(slot);
-      chain.fails = ({ method, params }) => method === 'getBlock' && params[0] === 101;
-
-      const frames = await newAdapter().fetchWindow(100n, 102n, watching(deposit));
-
-      expect(slots(frames)).toEqual([100n]);
-    });
-
-    it('says whether later blocks could be read when the first one could not', async () => {
-      for (const slot of [100, 101]) chain.addBlock(slot);
-      chain.fails = ({ method, params }) => method === 'getBlock' && params[0] === 100;
-
-      const read = newAdapter().fetchWindow(100n, 101n, watching(deposit));
-
-      await expect(read).rejects.toBeInstanceOf(UnreadBlockError);
-      await expect(read).rejects.toMatchObject({ blockNumber: 100n, laterBlockRead: true });
-    });
-
-    it('reads a block that getBlocks left out but a later block names as its parent', async () => {
-      chain.addBlock(100);
-      chain.addBlock(102, [paid]);
-      chain.addBlock(103);
-      chain.unlisted.add(100).add(102);
-
-      const frames = await newAdapter().fetchWindow(100n, 103n, watching(deposit));
-
-      expect(slots(frames)).toEqual([100n, 102n, 103n]);
-      expect(frames[1]?.candidates).toMatchObject([{ amount: 2_000_000n }]);
+      await expect(scan(sweep)).rejects.toThrow('without transactions');
     });
 
     it.each([100, 101])('refuses block 100 when it names %i as its parent', async (parentSlot) => {
-      chain.addBlock(100);
-      chain.addBlock(101);
       chain.wrongParentSlots.set(100, parentSlot);
-
-      await expect(
-        newAdapter().fetchWindow(100n, 101n, watching(deposit)),
-      ).rejects.toMatchObject({ name: 'UnreadBlockError', blockNumber: 100n });
-      await expect(newAdapter().block(100n)).rejects.toThrow();
+      await expect(scan(sweep)).rejects.toThrow();
     });
+  });
 
-    it('refuses a block no node lists when it names itself as its parent', async () => {
-      chain.addBlock(100);
-      chain.addBlock(101);
-      chain.unlisted.add(100);
-      chain.wrongParentSlots.set(100, 100);
-
-      await expect(
-        newAdapter().fetchWindow(100n, 101n, watching(deposit)),
-      ).rejects.toMatchObject({ name: 'UnreadBlockError', blockNumber: 100n });
-    });
-
-    it('names the left-out parent when that is the block it cannot read', async () => {
-      for (const slot of [100, 101]) chain.addBlock(slot);
-      chain.unlisted.add(100);
-      chain.fails = ({ method, params }) => method === 'getBlock' && params[0] === 100;
-
-      await expect(
-        newAdapter().fetchWindow(100n, 101n, watching(deposit)),
-      ).rejects.toMatchObject({ blockNumber: 100n, laterBlockRead: true });
-    });
-
-    it('reads at most 100 blocks of a wide window', async () => {
-      for (let slot = 100; slot < 220; slot += 1) chain.addBlock(slot);
-      const frames = await newAdapter().fetchWindow(100n, 219n, watching(deposit));
-      expect(frames).toHaveLength(100);
-      expect(chain.countRequests('getBlock')).toBe(100);
-    });
-
-    it('returns nothing when getBlocks lists nothing', async () => {
-      chain.addBlock(100);
-      chain.unlisted.add(100);
-
-      expect(await newAdapter().fetchWindow(100n, 100n, watching(deposit))).toEqual([]);
-    });
-
-    it('says that a later block could be read when only a sweep in it is missing', async () => {
-      const sweep = await vm.run([vm.sweepNative(deposit)]);
-      for (const slot of [100, 101]) chain.addBlock(slot, [sweep]);
-      chain.fails = ({ method }) => method === 'getTransaction';
-
-      await expect(
-        newAdapter().fetchWindow(100n, 101n, watching(deposit)),
-      ).rejects.toMatchObject({ blockNumber: 100n, laterBlockRead: true });
-    });
-
-    it('refuses an answer about another execution of a sweep, and does not keep it', async () => {
-      const [other, current] = [
-        await vm.run([vm.transferSol(deposit.address, 3_000_000n), vm.sweepNative(deposit)]),
-        await vm.run([vm.transferSol(deposit.address, 1_000_000n), vm.sweepNative(deposit)]),
-      ];
-      const adapter = newAdapter();
-      const read = (): Promise<readonly ScannedBlock[]> =>
-        adapter.fetchWindow(100n, 100n, watching(deposit));
-
-      for (const [slot, answer] of [
-        [100, other],
-        [98, current],
-      ] as const) {
-        chain.rollBackTo(97);
-        chain.addBlock(slot, [withSignature(answer, 'sweep')]);
-        const elsewhere = chain.snapshot();
-        chain.rollBackTo(97);
-        chain.addBlock(100, [withSignature(current, 'sweep')]);
-        chain.answersFrom = ({ method }) => (method === 'getTransaction' ? elsewhere : undefined);
-        await expect(read()).rejects.toThrow();
-      }
-
-      chain.answersFrom = () => undefined;
-      const [frame] = await read();
-      expect(frame?.candidates).toMatchObject([{ amount: 1_000_000n }]);
-      expect(frame?.sweepFacts).toMatchObject([{ merchantAmount: 995_000n }]);
-    });
-
-    it('throws from block() when no provider answers', async () => {
-      chain.addBlock(100);
-      const adapter = newAdapter();
-      expect(await adapter.block(100n)).toMatchObject({ hash: 'hash-100', parentNumber: 99n });
-
-      chain.fails = () => true;
-      await expect(adapter.block(100n)).rejects.toThrow();
-    });
+  it('lists the slots that have a block', async () => {
+    chain.addBlock(102);
+    expect(await newAdapter().listHeights(98n, 105n)).toEqual([99n, 102n]);
   });
 
   describe('finalBlockHash', () => {
@@ -616,207 +459,15 @@ describe('SolanaMonitorAdapter', () => {
     });
   });
 
-  describe('when a block holds many transactions that mention a deposit', () => {
-    const sweepCalls = (): number => chain.countRequests('getTransaction');
-
-    async function mentions(count: number, name?: string): Promise<RpcTransaction[]> {
-      const mention = await vm.run([vm.mention(vm.programId, deposit.address)]);
-      return repeatTransaction(mention, count, name);
-    }
-
-    beforeEach(() => {
-      chain.servesFullBlocks = false;
-    });
-
-    it('fetches several at once, within a limit', async () => {
-      chain.addBlock(100, await mentions(30));
-
-      await newAdapter().fetchWindow(100n, 100n, watching(deposit));
-
-      expect(sweepCalls()).toBe(30);
-      expect(chain.mostRequestsAtOnce).toBe(6);
-    });
-
-    it('fetches only the failed ones again', async () => {
-      chain.addBlock(100, await mentions(30));
-      chain.fails = ({ params }) => params[0] === 'copy-3';
-      const adapter = newAdapter();
-      await expect(adapter.fetchWindow(100n, 100n, watching(deposit))).rejects.toThrow();
-      expect(sweepCalls()).toBe(30);
-
-      chain.fails = () => false;
-      await adapter.fetchWindow(100n, 100n, watching(deposit));
-      expect(sweepCalls()).toBe(31);
-    });
-
-    it('reads them once the node recovers although it never serves the full block', async () => {
-      chain.addBlock(100, await mentions(30));
-      chain.fails = ({ method }) => method === 'getTransaction';
-      const adapter = new SolanaMonitorAdapter({
-        network: NETWORK,
-        pool: chain.pool({ breakerOpenDurationMs: 30_000 }),
-        registry: registry.client,
-      });
-      const read = (): Promise<unknown> => adapter.fetchWindow(100n, 100n, watching(deposit));
-      await expect(read()).rejects.toThrow();
-
-      chain.fails = () => false;
-      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30_000);
-      try {
-        expect(await read()).toHaveLength(1);
-      } finally {
-        clock.mockRestore();
-      }
-    });
-
-    it('spreads more of them than one pass may fetch over several passes', async () => {
-      chain.addBlock(100, await mentions(400));
-      chain.addBlock(101, await mentions(400, 'other'));
-      const adapter = newAdapter();
-      const read = (): Promise<unknown> => adapter.fetchWindow(100n, 101n, watching(deposit));
-
-      await read().catch(() => undefined);
-      expect(sweepCalls()).toBe(500);
-
-      expect(await read()).toHaveLength(2);
-      expect(sweepCalls()).toBe(800);
-    });
-
-    it('says whether the next attempt gets further', async () => {
-      chain.addBlock(100, await mentions(600));
-      const adapter = newAdapter();
-      const read = (): Promise<unknown> => adapter.fetchWindow(100n, 100n, watching(deposit));
-
-      chain.fails = ({ method }) => method === 'getTransaction';
-      await expect(read()).rejects.toMatchObject({ hasMoreToRead: false });
-
-      chain.fails = ({ params }) => params[0] === 'copy-3';
-      await expect(read()).rejects.toMatchObject({ hasMoreToRead: true });
-      await expect(read()).rejects.toMatchObject({ hasMoreToRead: false });
-    });
-
-    it('spends its requests on the first block before the next one', async () => {
-      chain.addBlock(100, await mentions(900));
-      chain.addBlock(101, await mentions(200, 'other'));
-      chain.isSlow = ({ method, params }) => method === 'getBlock' && params[0] === 100;
-      const adapter = newAdapter();
-      const read = (): Promise<readonly ScannedBlock[]> =>
-        adapter.fetchWindow(100n, 101n, watching(deposit));
-
-      await expect(read()).rejects.toMatchObject({ blockNumber: 100n, hasMoreToRead: true });
-      expect(await read()).toMatchObject([{ header: { number: 100n } }]);
-    });
-
-    it('finds a payment that is swept in the same transaction behind more than 500 of them', async () => {
-      const paidAndSwept = await vm.run([
-        vm.transferSol(deposit.address, 2_000_000n),
-        vm.sweepNative(deposit),
-      ]);
-      chain.addBlock(100, [...(await mentions(600)), paidAndSwept]);
-      const adapter = newAdapter();
-      const read = (): Promise<readonly ScannedBlock[]> =>
-        adapter.fetchWindow(100n, 100n, watching(deposit));
-
-      await expect(read()).rejects.toMatchObject({
-        readable: { candidates: [], sweepFacts: [] },
-      });
-      const [frame] = await read();
-      expect(frame?.candidates).toMatchObject([{ amount: 2_000_000n }]);
-      expect(sweepCalls()).toBe(601);
-    });
-
-    describe('and the node serves full blocks', () => {
-      const fullBlocks = (): number =>
-        chain.requests.filter(
-          ({ params }) =>
-            (params[1] as { transactionDetails?: string }).transactionDetails === 'full',
-        ).length;
-
-      beforeEach(() => {
-        chain.servesFullBlocks = true;
-      });
-
-      it('reads all of them, sweeps included, with one request', async () => {
-        const paidAndSwept = await vm.run([
-          vm.transferSol(deposit.address, 2_000_000n),
-          vm.sweepNative(deposit),
-        ]);
-        chain.addBlock(100, [...(await mentions(600)), paidAndSwept]);
-
-        const [frame] = await newAdapter().fetchWindow(100n, 100n, watching(deposit));
-
-        expect(frame?.candidates).toMatchObject([{ amount: 2_000_000n }]);
-        expect(frame?.sweepFacts).toMatchObject([{ merchantAmount: 1_990_000n }]);
-        expect(fullBlocks()).toBe(1);
-        expect(sweepCalls()).toBe(0);
-      });
-
-      it('fetches a few of them on their own', async () => {
-        chain.addBlock(100, await mentions(12));
-
-        await newAdapter().fetchWindow(100n, 100n, watching(deposit));
-
-        expect(fullBlocks()).toBe(0);
-        expect(sweepCalls()).toBe(12);
-      });
-
-      it('does not use a full block from another fork', async () => {
-        chain.addBlock(100, await mentions(30));
-        const elsewhere = chain.snapshot();
-        chain.rollBackTo(99);
-        chain.addBlock(100, await mentions(30));
-        chain.answersFrom = ({ params }) =>
-          (params[1] as { transactionDetails?: string }).transactionDetails === 'full'
-            ? elsewhere
-            : undefined;
-
-        await newAdapter().fetchWindow(100n, 100n, watching(deposit));
-
-        expect(sweepCalls()).toBe(30);
-      });
-    });
-
-    it('hands over the credits it is sure of along with the error', async () => {
-      const payment = await vm.run([vm.transferSol(deposit.address, 2_000_000n)]);
-      const paidAndSwept = await vm.run([
-        vm.transferSol(deposit.address, 3_000_000n),
-        vm.sweepNative(deposit),
-      ]);
-      chain.addBlock(100, [paidAndSwept, payment]);
-      chain.fails = ({ method }) => method === 'getTransaction';
-
-      await expect(
-        newAdapter().fetchWindow(100n, 100n, watching(deposit)),
-      ).rejects.toMatchObject({
-        readable: {
-          header: { number: 100n, hash: 'hash-100' },
-          candidates: [{ txHash: payment.transaction.signatures[0], amount: 2_000_000n }],
-          sweepFacts: [],
-        },
-      });
-    });
-  });
-
   describe('streamBlocks', () => {
     const LATER = '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi';
-    let node: YellowstoneNode | undefined;
+    let node: YellowstoneNode;
     let adapter: SolanaMonitorAdapter;
     let controller: AbortController;
-    let listeners: Set<(address: string) => void>;
-    let loads: number;
-    let betweenPages: () => void;
-    let onSync: () => void;
-
-    beforeEach(() => {
-      listeners = new Set();
-      loads = 0;
-      betweenPages = () => undefined;
-      onSync = () => undefined;
-    });
 
     afterEach(async () => {
       adapter.close();
-      await node?.close();
+      await node.close();
     });
 
     async function open(slots: readonly number[]): Promise<YellowstoneNode> {
@@ -829,38 +480,13 @@ describe('SolanaMonitorAdapter', () => {
       return node;
     }
 
-    const announce = (address: string): void => {
-      for (const listener of listeners) listener(address);
-    };
-
-    function feed(watch: WatchSet): WatchSet & WatchedAddressFeed {
-      return {
-        ...watch,
-        syncSinceLast() {
-          onSync();
-          return Promise.resolve();
-        },
-        addressPages: async function* () {
-          loads += 1;
-          for (const { deposit: address } of watch.all()) {
-            yield await Promise.resolve([address]);
-            betweenPages();
-          }
-        },
-        onAddressAdded(listener) {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      };
-    }
-
-    async function readTo(last: number, deposits = [deposit]): Promise<StreamedBlock[]> {
+    async function readTo(last: number, payments = watching(deposit)): Promise<ScannedBlock[]> {
       controller = new AbortController();
-      const blocks: StreamedBlock[] = [];
+      const blocks: ScannedBlock[] = [];
       await adapter.streamBlocks({
         signal: controller.signal,
-        watch: feed(watching(...deposits)),
-        resumeAfter: () => Promise.resolve(98n),
+        payments,
+        resumeAfter: () => 98n,
         onBlock(block) {
           blocks.push(block);
           if (block.header.number === BigInt(last)) controller.abort();
@@ -868,6 +494,18 @@ describe('SolanaMonitorAdapter', () => {
         },
       });
       return blocks;
+    }
+
+    /** `LATER` is registered once the stream is open. */
+    function withLaterPayment(): PaymentLookup {
+      const payments = watching(deposit);
+      return {
+        ...payments,
+        addressPages: async function* (createdSince) {
+          yield* payments.addressPages(createdSince);
+          if (createdSince.getTime() > 0) yield [LATER];
+        },
+      };
     }
 
     function asksFor(request: SubscribeRequestMessage | undefined, addresses: string[]): boolean {
@@ -905,81 +543,61 @@ describe('SolanaMonitorAdapter', () => {
 
       expect(streamed[0]?.candidates).toHaveLength(3);
       expect(streamed[0]?.sweepFacts).toHaveLength(2);
-      const [, ...polled] = await newAdapter().fetchWindow(99n, 103n, watching(deposit));
+      const polled = await Promise.all(
+        [100n, 103n].map((slot) => newAdapter().readBlock(slot, watching(deposit))),
+      );
       expect(streamed).toEqual(polled);
     });
 
-    it('asks for the sweep program and every watched deposit, also one added while loading', async () => {
+    it('asks for the sweep program and every deposit', async () => {
       const other = await newDeposit();
       chain.addBlock(100);
       const { requests } = await open([99, 100]);
-      betweenPages = () => {
-        betweenPages = () => undefined;
-        announce(LATER);
-      };
 
-      await readTo(100, [deposit, other]);
+      await readTo(100, watching(deposit, other));
 
-      const expected = [vm.programId, deposit.address, LATER, other.address];
-      expect(asksFor(requests[0], expected)).toBe(true);
+      expect(asksFor(requests[0], [vm.programId, deposit.address, other.address])).toBe(true);
     });
 
-    it('asks for a deposit added while the stream is open', async () => {
-      const { requests } = await open([99]);
-      const done = readTo(100);
-      await vi.waitFor(() => {
-        expect(requests).toHaveLength(1);
+    it('asks for a deposit registered while the stream is open, and distrusts the blocks until then', async () => {
+      chain.addBlock(100);
+      const { requests } = await open([99, 100]);
+      const payments = withLaterPayment();
+      const blocks: ScannedBlock[] = [];
+      controller = new AbortController();
+      const done = adapter.streamBlocks({
+        signal: controller.signal,
+        payments,
+        resumeAfter: () => 98n,
+        onBlock(block) {
+          blocks.push(block);
+          return Promise.resolve();
+        },
       });
-
-      announce(LATER);
 
       await vi.waitFor(() => {
         expect(requests).toHaveLength(2);
       });
+
       expect(asksFor(requests[1], [vm.programId, deposit.address, LATER])).toBe(true);
+      expect(blocks[0]?.mayMissPayments).toBe(true);
       controller.abort();
       await done;
     });
 
-    it('marks a block that ends before the provider can know a deposit found by then', async () => {
-      chain.addBlock(100);
-      await open([99, 100]);
-      onSync = () => {
-        announce(LATER);
-      };
-
-      const [block] = await readTo(100);
-
-      expect(block?.mayMissPayments).toBe(true);
-    });
-
     it('loads the deposits again after that failed', async () => {
       chain.addBlock(100);
-      await open([99, 100]);
-      betweenPages = () => {
-        throw new Error('database is down');
+      const { requests } = await open([99, 100]);
+      const broken: PaymentLookup = {
+        ...watching(deposit),
+        addressPages: () => {
+          throw new Error('database is down');
+        },
       };
-      await expect(readTo(100)).rejects.toThrow('database is down');
-      expect(listeners.size).toBe(0);
-
-      betweenPages = () => undefined;
+      await expect(readTo(100, broken)).rejects.toThrow('database is down');
 
       expect(await readTo(100)).toHaveLength(1);
-    });
-
-    it('loads the deposits once for all its streams, and again after it was closed', async () => {
-      chain.addBlock(100);
-      await open([99, 100]);
-
-      await readTo(100);
-      await readTo(100);
-      expect(loads).toBe(1);
-
-      adapter.close();
-      expect(listeners.size).toBe(0);
-      await readTo(100);
-      expect(loads).toBe(2);
-      expect(listeners.size).toBe(1);
+      expect(asksFor(requests[0], [vm.programId, deposit.address])).toBe(true);
     });
   });
 });

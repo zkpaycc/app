@@ -5,31 +5,24 @@ import {
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
-import { getFamilySpec, parseMonitorConfig, type MonitorConfig } from '@app/domain';
+import { parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
+import { ChainMonitor } from './chain-monitor.js';
 import { ChainWatchRunner } from './chain-watch.js';
 import type { FamilyAdapter } from './families/adapter.js';
 import { createMonitorAdapter } from './families/index.js';
 import { seedWatchIdsFromFile } from './selfhost.js';
-import { WatchSetManager } from './store.js';
-import { BlockFollowerWorker } from './worker.js';
-
-const FINAL_HEAD_POLL_INTERVAL_MS = 15_000;
-const CHECKPOINT_INTERVAL_BLOCKS = 25;
 
 export interface MonitorModuleOverrides {
   readonly rpcConfig?: RpcConfigFile;
   readonly adapterOverrides?: Readonly<Record<string, FamilyAdapter>>;
   readonly pollIntervalMs?: number;
-  readonly startBlockNumber?: bigint;
-  readonly checkpointIntervalBlocks?: number;
   readonly disableChainWatch?: boolean;
 }
 
 export class MonitorModule implements ProcessModule {
   readonly role = 'monitor';
-  readonly workers = new Map<string, BlockFollowerWorker>();
-  readonly watchManagers = new Map<string, WatchSetManager>();
+  readonly monitors = new Map<string, ChainMonitor>();
   private readonly config: MonitorConfig;
   private readonly pools: ReadonlyMap<string, RpcProviderPool>;
   private chainWatch: ChainWatchRunner | undefined;
@@ -48,11 +41,9 @@ export class MonitorModule implements ProcessModule {
 
   async start(context: ModuleContext): Promise<void> {
     await this.seedWatchIds(context);
-    for (const network of this.config.enabledNetworks) {
-      await this.startNetwork(network, context);
-    }
+    for (const network of this.config.enabledNetworks) this.startNetwork(network, context);
     this.startChainWatch(context);
-    context.logger.info('monitor_started', { networks: [...this.workers.keys()] });
+    context.logger.info('monitor_started', { networks: [...this.monitors.keys()] });
   }
 
   isReady(): boolean {
@@ -61,11 +52,10 @@ export class MonitorModule implements ProcessModule {
 
   async stop(): Promise<void> {
     this.chainWatch?.stop();
-    for (const watch of this.watchManagers.values()) watch.stopListening();
     await stopAll(
-      [...this.workers].map(([network, worker]) => ({
-        name: `${network} follower`,
-        stop: () => worker.stop(),
+      [...this.monitors].map(([network, monitor]) => ({
+        name: `${network} monitor`,
+        stop: () => monitor.stop(),
       })),
     );
   }
@@ -95,30 +85,23 @@ export class MonitorModule implements ProcessModule {
     return readers;
   }
 
-  private async startNetwork(network: string, context: ModuleContext): Promise<void> {
+  private startNetwork(network: string, context: ModuleContext): void {
     const family = context.registry.client.getNetwork(network)?.family;
     if (family === undefined) return;
-
-    const watch = await this.getOrCreateWatchManager(family, network, context);
-    const adapter =
-      this.overrides.adapterOverrides?.[network] ?? this.createAdapter(family, network, context);
+    const { adapterOverrides, pollIntervalMs } = this.overrides;
+    const adapter = adapterOverrides?.[network] ?? this.createAdapter(family, network, context);
     if (adapter === undefined) return;
 
-    const { checkpointIntervalBlocks, pollIntervalMs, startBlockNumber } = this.overrides;
-    const worker = new BlockFollowerWorker({
+    const monitor = new ChainMonitor({
       adapter,
       dataSource: context.dataSource,
       redis: context.redis,
-      watch,
       registry: context.registry.client,
-      holderId: context.instanceId,
-      finalHeadPollIntervalMs: FINAL_HEAD_POLL_INTERVAL_MS,
-      checkpointIntervalBlocks: checkpointIntervalBlocks ?? CHECKPOINT_INTERVAL_BLOCKS,
+      logger: context.logger,
       ...(pollIntervalMs !== undefined ? { pollIntervalMs } : {}),
-      ...(startBlockNumber !== undefined ? { startBlockNumber } : {}),
     });
-    this.workers.set(network, worker);
-    await worker.start();
+    this.monitors.set(network, monitor);
+    monitor.start();
   }
 
   private createAdapter(
@@ -134,28 +117,6 @@ export class MonitorModule implements ProcessModule {
       providers: pool.providers,
       registry: context.registry.client,
     });
-  }
-
-  private async getOrCreateWatchManager(
-    family: string,
-    network: string,
-    context: ModuleContext,
-  ): Promise<WatchSetManager> {
-    const sharedAcrossNetworks =
-      getFamilySpec(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
-    const key = sharedAcrossNetworks ? family : network;
-    const existing = this.watchManagers.get(key);
-    if (existing !== undefined) return existing;
-
-    const watch = new WatchSetManager({
-      dataSource: context.dataSource,
-      family,
-      ...(sharedAcrossNetworks ? {} : { networkFilter: network }),
-    });
-    this.watchManagers.set(key, watch);
-    await watch.reload();
-    await watch.startListening(this.config.DATABASE_URL, context.logger);
-    return watch;
   }
 
   private startChainWatch(context: ModuleContext): void {

@@ -1,8 +1,10 @@
 import { RegistryProvider, RpcProviderPool, type ProviderEntry } from '@app/chain';
+import { createLogger } from '@app/domain';
+import { encodeAbiParameters, pad, toEventSelector, type Hex } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DenseChain, type DenseTransaction } from '../../../../test/dense-chain.js';
-import { EvmNode } from '../../../../test/evm-node.js';
-import type { ScannedBlock, WatchSet, WatchedDeposit } from './adapter.js';
+import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
+import type { ScannedBlock } from './adapter.js';
+import { ERC20_TRANSFER_TOPIC, type RpcLog } from './evm-logs.js';
 import { EvmMonitorAdapter } from './evm.js';
 
 const ETHEREUM = 'eip155:1';
@@ -137,188 +139,221 @@ describe('EvmMonitorAdapter.finalBlockHash', () => {
   });
 });
 
-describe.each([
-  ['with eth_getBlockReceipts', true],
-  ['without eth_getBlockReceipts', false],
-])('EvmMonitorAdapter.fetchWindow %s', (_, servesBlockReceipts) => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' });
+describe('EvmMonitorAdapter.readBlock', () => {
+  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
   const DEPOSIT = `0x${'33'.repeat(20)}`;
-  const TOKEN = `${BASE}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
-  const paid: DenseTransaction = { hash: hash('a1'), paid: 2_000_000n };
-  const watch: WatchSet = {
-    mayContain: (address) => address.toLowerCase() === DEPOSIT,
-    lookup: () => undefined,
-    resolve: (address) =>
-      Promise.resolve(address.toLowerCase() === DEPOSIT ? ({} as WatchedDeposit) : undefined),
-    isEmpty: () => false,
-    all: () => [],
-  };
-  let chain: DenseChain;
-  let node: EvmNode;
-  let adapter: EvmMonitorAdapter;
+  const PAYER = `0x${'12'.repeat(20)}`;
+  const TOKEN = `0x${'44'.repeat(20)}`;
+  const HASH = `0x${'aa'.repeat(32)}`;
+  const NATIVE = `${BASE}/slip44:60`;
+  const payment = watchedPayment(BASE, DEPOSIT);
 
-  function hash(byte: string): string {
-    return `0x${byte.repeat(32)}`;
+  interface Transaction {
+    readonly hash: string;
+    readonly to?: string;
+    readonly value?: string;
+    readonly status?: string;
+    readonly logs?: readonly RpcLog[];
   }
+  type Answers = Record<string, object | null>;
 
-  const read = (from: bigint, to = from): Promise<readonly (ScannedBlock | null)[]> =>
-    adapter.fetchWindow(from, to, watch);
-
-  const useProviders = (...names: string[]): RpcProviderPool => {
-    const pool = node.pool(names);
-    adapter = new EvmMonitorAdapter({ network: BASE, pool, registry: registry.client });
-    return pool;
-  };
+  let answers: Record<string, Answers>;
+  let asked: string[];
+  let warnings: object[];
 
   beforeEach(() => {
-    chain = new DenseChain(BASE, { asset: TOKEN, deposit: DEPOSIT, depositBytes: new Uint8Array(20) });
-    node = new EvmNode(chain);
-    node.servesBlockReceipts = servesBlockReceipts;
-    useProviders('node');
+    asked = [];
+    warnings = [];
   });
 
-  it('reads payments and sweeps, with log positions counted inside their transaction', async () => {
-    chain.addBlock(100, [
-      { hash: hash('b1'), paid: 5n },
-      paid,
-      { hash: hash('b2'), paidNative: 7n, swept: 9n },
-      { hash: hash('b3'), paidNative: 11n, failed: true },
-    ]);
-
-    const [frame] = await read(100n);
-
-    expect(frame?.candidates.map(({ txHash, source, amount }) => [txHash, source, amount])).toEqual(
-      expect.arrayContaining([
-        [hash('b1'), 'log:1', 5n],
-        [paid.hash, 'log:1', 2_000_000n],
-        [hash('b2'), 'tx', 7n],
-      ]),
-    );
-    expect(frame?.candidates).toHaveLength(3);
-    expect(frame?.sweepFacts).toMatchObject([
-      { txHash: hash('b2'), source: 'log:0', merchantAmount: 9n },
-    ]);
+  const transferLog = (to: string, amount: bigint, address = TOKEN): RpcLog => ({
+    address,
+    topics: [ERC20_TRANSFER_TOPIC, pad(PAYER as Hex), pad(to as Hex)],
+    data: encodeAbiParameters([{ type: 'uint256' }], [amount]),
   });
 
-  it('does not mix a block with the content of the one that replaces it', async () => {
-    chain.addBlock(100, [paid]);
-    const dead = chain.snapshot();
-    chain.rollBackTo(99);
-    chain.addBlock(100, [{ ...paid, paid: 1n }]);
-    const current = chain.snapshot();
-
-    for (const [header, content] of [
-      [dead, current],
-      [current, dead],
-    ] as const) {
-      node.answersFrom = ({ method }) => (method === 'eth_getBlockByNumber' ? header : content);
-      expect(await read(100n)).toEqual([null]);
-
-      node.answersFrom = ({ method }) => (method.includes('Receipt') ? content : header);
-      expect(await read(100n)).toEqual([null]);
-    }
-  });
-
-  it('leaves a block unread whose content no node has, and returns the ones before it', async () => {
-    for (const height of [100, 101, 102]) {
-      chain.addBlock(height, [{ ...paid, hash: hash(`c${String(height - 100)}`) }]);
-    }
-    const missing = chain.snapshot().blocks.get(101)?.hash;
-    node.misses = ({ method, subject }) =>
-      method !== 'eth_getBlockByNumber' && ['0x65', missing, hash('c1')].includes(subject);
-
-    const frames = await read(100n, 102n);
-
-    expect(frames[0]?.candidates).toHaveLength(1);
-    expect(frames[1]).toBeNull();
-  });
-
-  it('keeps the first blocks when requests for later ones fail', async () => {
-    for (let height = 100; height < 120; height += 1) chain.addBlock(height);
-    node.fails = ({ subject }) => subject === '0x70';
-    expect(await read(100n, 119n)).toHaveLength(10);
-  });
-
-  it('asks the next provider when the first one does not have the block yet', async () => {
-    chain.addBlock(100, [paid]);
-    node.misses = ({ provider }) => provider === 'behind';
-    const pool = useProviders('behind', 'current');
-
-    for (let i = 0; i < 25; i += 1) {
-      const [frame] = await read(100n);
-      expect(frame?.candidates).toHaveLength(1);
-    }
-
-    expect(pool.getMetrics().flatMap(({ openBreakers }) => openBreakers)).toEqual([]);
-  });
-
-  it('goes on using block receipts after a node did not know a block', async () => {
-    chain.addBlock(100, [paid]);
-    node.misses = ({ method }) => method === 'eth_getBlockReceipts';
-    node.unknownBlockMessage = 'requested block does not exist';
-    const pool = useProviders('node');
-
-    await read(100n);
-
-    expect(pool.isCapabilitySupported('node', 'blockReceipts')).toBe(servesBlockReceipts);
-  });
-});
-
-describe('EvmMonitorAdapter.fetchWindow when a provider lists no logs without an address', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' });
-  const DEPOSIT = `0x${'33'.repeat(20)}`;
-  const TOKEN = `${BASE}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
-  const watch: WatchSet = {
-    mayContain: (address) => address.toLowerCase() === DEPOSIT,
-    lookup: () => undefined,
-    resolve: () => Promise.resolve({} as WatchedDeposit),
-    isEmpty: () => false,
-    all: () => [],
-  };
-  let node: EvmNode;
-
-  async function readMovedAmounts(providers: readonly string[]): Promise<object | null> {
-    const pool = node.pool(providers);
-    const adapter = new EvmMonitorAdapter({ network: BASE, pool, registry: registry.client });
-    const [frame] = await adapter.fetchWindow(100n, 100n, watch);
-    if (!frame) return null;
+  function blockOf(transactions: readonly Transaction[], blockHash = HASH): Answers {
     return {
-      paid: frame.candidates.map(({ amount }) => amount),
-      swept: frame.sweepFacts.map(({ merchantAmount }) => merchantAmount),
+      eth_getBlockByNumber: {
+        number: '0x64',
+        hash: HASH,
+        parentHash: `0x${'99'.repeat(32)}`,
+        timestamp: '0x1',
+        transactions: transactions.map(({ hash, to = TOKEN, value = '0x0' }) => ({
+          hash,
+          from: PAYER,
+          to,
+          value,
+        })),
+      },
+      eth_getBlockReceipts: transactions.map(({ hash, status = '0x1', logs = [] }) => ({
+        transactionHash: hash,
+        blockHash,
+        from: PAYER,
+        status,
+        logs,
+      })),
     };
   }
 
-  beforeEach(() => {
-    const chain = new DenseChain(BASE, {
-      asset: TOKEN,
-      deposit: DEPOSIT,
-      depositBytes: new Uint8Array(20),
+  function read(nodes: Record<string, Answers>, enableTraces = false): Promise<ScannedBlock> {
+    answers = nodes;
+    const pool = new RpcProviderPool({
+      network: BASE,
+      jitterMs: 0,
+      providers: Object.keys(nodes).map((name) => ({
+        name,
+        url: `https://${name}.example.com`,
+        capabilities: { trace: true, archive: false, maxLogRange: 1, maxOrList: 1 },
+      })),
+      fetchFn: (input, init) => {
+        const node = answers[new URL(input as string).hostname.split('.')[0] ?? ''] ?? {};
+        const answer = ({ id, method }: RpcCall): object => {
+          asked.push(method);
+          const result = node[method];
+          return result === undefined
+            ? { jsonrpc: '2.0', id, error: { code: -32601, message: 'method not found' } }
+            : { jsonrpc: '2.0', id, result };
+        };
+        const calls = JSON.parse(init?.body as string) as RpcCall | RpcCall[];
+        return Promise.resolve(
+          Response.json(Array.isArray(calls) ? calls.map(answer) : answer(calls)),
+        );
+      },
     });
-    chain.addBlock(100, [
-      { hash: `0x${'a1'.repeat(32)}`, paid: 5n },
-      { hash: `0x${'b2'.repeat(32)}`, swept: 9n },
+    const sink = (line: string): void => {
+      warnings.push(JSON.parse(line) as object);
+    };
+    const logger = createLogger('test', { sink });
+    const adapter = new EvmMonitorAdapter({ network: BASE, pool, registry, enableTraces, logger });
+    return adapter.readBlock(100n, lookupOf(payment));
+  }
+
+  it('reads token and native payments, with log positions counted inside their transaction', async () => {
+    const { header, candidates } = await read({
+      node: blockOf([
+        { hash: '0xA1', logs: [transferLog(PAYER, 1n), transferLog(DEPOSIT, 5n)] },
+        { hash: '0xa2', logs: [transferLog(DEPOSIT, 6n)] },
+        { hash: '0xa3', to: DEPOSIT, value: '0x7' },
+      ]),
+    });
+
+    expect(header).toMatchObject({ number: 100n, parentNumber: 99n, hash: HASH });
+    expect(candidates).toMatchObject([
+      { txHash: '0xa1', source: 'log:1', amount: 5n, asset: `${BASE}/erc20:${TOKEN}`, payment },
+      { txHash: '0xa2', source: 'log:0', amount: 6n },
+      { txHash: '0xa3', source: 'tx', amount: 7n, asset: NATIVE, from: `${BASE}:${PAYER}` },
     ]);
-    node = new EvmNode(chain);
-    node.servesBlockReceipts = false;
-    node.refusesOpenLogFilters = ({ provider }) => provider !== 'open';
+    expect(asked).toEqual(['eth_getBlockByNumber', 'eth_getBlockReceipts']);
   });
 
-  it.each([[['refusing', 'open']], [['open', 'refusing']]])(
-    'reads the sweeps from the one that does, given %j',
-    async (providers) => {
-      expect(await readMovedAmounts(providers)).toEqual({ paid: [5n], swept: [9n] });
-    },
-  );
+  it('reads sweeps and held payouts of a deposit, and ignores them from another contract', async () => {
+    const topicOf = (event: string): string => toEventSelector(event);
+    const swept = (address: string): RpcLog => ({
+      address,
+      topics: [
+        topicOf('Swept(address,address,uint256,uint256,bool)'),
+        pad(TOKEN as Hex),
+        pad(PAYER as Hex),
+      ],
+      data: encodeAbiParameters(
+        [{ type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }],
+        [995n, 5n, true],
+      ),
+    });
+    const deferred: RpcLog = {
+      address: DEPOSIT,
+      topics: [topicOf('PayoutDeferred(address,uint256)'), pad('0x00')],
+      data: encodeAbiParameters([{ type: 'uint256' }], [9n]),
+    };
 
-  it('reads the payments without the sweeps when every provider refuses', async () => {
-    expect(await readMovedAmounts(['refusing', 'another'])).toEqual({ paid: [5n], swept: [] });
+    const { sweepFacts } = await read({
+      node: blockOf([{ hash: '0xa1', logs: [swept(PAYER), swept(DEPOSIT), deferred] }]),
+    });
+
+    expect(sweepFacts).toMatchObject([
+      {
+        source: 'log:1',
+        kind: 'swept',
+        asset: `${BASE}/erc20:${TOKEN}`,
+        merchantAmount: 995n,
+        feeAmount: 5n,
+        feeTo: 'treasury',
+      },
+      { source: 'log:2', kind: 'deferred', asset: NATIVE, merchantAmount: 9n, feeAmount: 0n },
+    ]);
   });
 
-  it.each([[['refusing', 'open']], [['open', 'refusing']]])(
-    'reads the payments from the one that refuses while the other has no logs of the block, given %j',
-    async (providers) => {
-      node.misses = ({ provider, method }) => provider === 'open' && method === 'eth_getLogs';
-      expect(await readMovedAmounts(providers)).toEqual({ paid: [5n], swept: [] });
-    },
-  );
+  it('credits nothing from a failed transaction, whatever its logs say', async () => {
+    const { candidates } = await read({
+      node: blockOf([
+        { hash: '0xa1', to: DEPOSIT, value: '0x7', status: '0x0', logs: [transferLog(DEPOSIT, 5n)] },
+      ]),
+    });
+    expect(candidates).toEqual([]);
+  });
+
+  it.each([
+    ['of another fork', blockOf([{ hash: '0xa1' }], `0x${'bb'.repeat(32)}`)],
+    [
+      'that leave out a transaction',
+      { ...blockOf([{ hash: '0xa1' }]), eth_getBlockReceipts: [] },
+    ],
+  ])('refuses receipts %s', async (_, node) => {
+    await expect(read({ node })).rejects.toThrow('do not fit');
+  });
+
+  it.each([
+    ['does not have the block yet', { eth_getBlockByNumber: null, eth_getBlockReceipts: null }],
+    ['serves no receipts', { eth_getBlockByNumber: {} }],
+  ])('asks the next node when the first one %s', async (_, first) => {
+    const { candidates } = await read({
+      first,
+      second: blockOf([{ hash: '0xa1', logs: [transferLog(DEPOSIT, 5n)] }]),
+    });
+    expect(candidates).toHaveLength(1);
+  });
+
+  it('refuses a block no node has', async () => {
+    const node = { eth_getBlockByNumber: null, eth_getBlockReceipts: null };
+    await expect(read({ node })).rejects.toThrow('has block 100');
+  });
+
+  describe('with traces', () => {
+    const block = blockOf([{ hash: '0xa1' }, { hash: '0xa2', status: '0x0' }]);
+    const call = (value: string, change: object = {}): object => ({
+      type: 'CALL',
+      from: TOKEN,
+      to: DEPOSIT,
+      value,
+      ...change,
+    });
+
+    it('credits native coin that a contract sent, unless the call or transaction failed', async () => {
+      const calls = [
+        call('0x5'),
+        call('0x6', { error: 'reverted', calls: [call('0x7')] }),
+        call('0x8', { type: 'DELEGATECALL', calls: [call('0x9')] }),
+      ];
+      const debug_traceBlockByHash = [{ result: { calls } }, { result: { calls } }];
+
+      const { candidates } = await read({ node: { ...block, debug_traceBlockByHash } }, true);
+
+      expect(candidates).toMatchObject([
+        { txHash: '0xa1', source: 'trace:0', amount: 5n, asset: NATIVE, method: 'trace' },
+        { txHash: '0xa1', source: 'trace:2.0', amount: 9n },
+      ]);
+    });
+
+    it.each([
+      ['no node serves them', block],
+      ['one is missing', { ...block, debug_traceBlockByHash: [{ result: {} }] }],
+    ])('returns the block without them, to be read again, when %s', async (_, node) => {
+      expect(await read({ node }, true)).toMatchObject({
+        header: { hash: HASH },
+        mayMissPayments: true,
+      });
+      expect(warnings).toMatchObject([{ message: 'monitor_trace_unread', block: '100' }]);
+    });
+  });
 });

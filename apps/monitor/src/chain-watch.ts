@@ -1,7 +1,7 @@
 import type { RpcProviderPool } from '@app/chain';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
-import { probeEvmChainCapabilities, type ChainWatchProbeReport } from './families/evm.js';
+import { probeEvmChainCapabilities, type ChainWatchProbeReport } from './families/evm-probe.js';
 import { getMonitorFamily } from './families/index.js';
 
 export { probeEvmChainCapabilities, type ChainWatchProbeReport };

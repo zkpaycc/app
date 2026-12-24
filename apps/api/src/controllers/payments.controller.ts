@@ -925,7 +925,6 @@ export class PaymentsController {
           );
         }
 
-        await mgr.query(`SELECT pg_notify('zkpay_payments', $1)`, [digestHex]);
         return { created: true as const, payment: inserted, includeOwner: ownerScope !== null };
       });
     } catch (err: unknown) {

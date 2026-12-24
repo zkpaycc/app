@@ -66,7 +66,8 @@ export interface SuiNormalizedCheckpoint {
 }
 
 export interface SuiCheckpointClient {
-  getLatestCheckpointHeight(): Promise<bigint>;
+  /** Asks the next provider when one is below `atLeast`. */
+  getLatestCheckpointHeight(atLeast?: bigint): Promise<bigint>;
   getCheckpoint(sequenceNumber: bigint): Promise<SuiNormalizedCheckpoint | null>;
   subscribeCheckpoints?(
     signal: AbortSignal,
@@ -281,13 +282,17 @@ export class SuiGrpcPoolClient implements SuiCheckpointClient {
     this.channels.close();
   }
 
-  async getLatestCheckpointHeight(): Promise<bigint> {
+  async getLatestCheckpointHeight(atLeast = 0n): Promise<bigint> {
     const reqBytes = GrpcTypes.GetServiceInfoRequest.toBinary(
       GrpcTypes.GetServiceInfoRequest.create({}),
     );
     const { value } = await this.pool.read<bigint>(
       'sui.grpc.getServiceInfo',
-      { methodClass: 'head', requireTransport: 'grpc' },
+      {
+        methodClass: 'head',
+        requireTransport: 'grpc',
+        isInconclusive: (height) => (height as bigint) < atLeast,
+      },
       async (provider, signal) => {
         const resBytes = await this.channels.unary(provider, PATH_GET_SERVICE_INFO, reqBytes, signal);
         const resp = GrpcTypes.GetServiceInfoResponse.fromBinary(resBytes);

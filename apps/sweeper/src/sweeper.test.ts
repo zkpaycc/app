@@ -13,7 +13,7 @@ import {
   createAppDataSource,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
-import { BlockFollowerWorker, EvmMonitorAdapter, WatchSetManager } from '@app/monitor';
+import { ChainMonitor, EvmMonitorAdapter } from '@app/monitor';
 import { RelayEngine } from '@app/relay';
 import {
   LocalDevKeyBackend,
@@ -436,24 +436,20 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
             },
           ],
         });
-        const watch = new WatchSetManager({ dataSource, family: 'eip155' });
-        await watch.reload();
         const evmAdapter = new EvmMonitorAdapter({
           network: 'eip155:8453',
           pool,
           registry: registry.client,
         });
-        const monitorWorker = new BlockFollowerWorker({
+        const monitor = new ChainMonitor({
           adapter: evmAdapter,
           dataSource,
           redis,
-          watch,
           registry: registry.client,
-          holderId: 'e2e-mon',
-          startBlockNumber: BigInt(payReceipt.blockNumber),
+          firstBlock: BigInt(payReceipt.blockNumber),
         });
 
-        await monitorWorker.stepOnce();
+        await monitor.runOnce();
         const paidRow = await dataSource
           .getRepository(PaymentEntity)
           .findOneByOrFail({ digest: Buffer.from(regBody.digest, 'hex') });
@@ -518,8 +514,8 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
         expect(treasuryAfter - treasuryBefore).toBe(500_000_000_000_000n);
 
         // 10. Monitor scans the sweep block -> decodes `Swept`, writes unified `transfers (direction='sweep')`, emits `payment.forwarded`!
-        await monitorWorker.stepOnce();
-        await monitorWorker.stop();
+        await monitor.runOnce();
+        await monitor.stop();
 
         const settlements = await dataSource.getRepository(TransferEntity).find({
           where: { direction: 'sweep', status: 'confirmed' },

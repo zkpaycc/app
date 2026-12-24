@@ -256,8 +256,8 @@ export class PaymentEntity {
   depositAddress!: string;
 
   /**
-   * Canonical normalized watch key for `Index Only Scan` Bloom-filter loading (eliminates separate
-   * `watched_deposits` table; lowercase for case-insensitive families, exact for case-sensitive ones).
+   * The deposit address as the monitor looks it up: lowercase for case-insensitive families, exact
+   * for case-sensitive ones.
    */
   @Column({ name: 'watch_address', type: 'text' })
   watchAddress!: string;

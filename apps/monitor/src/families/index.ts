@@ -2,11 +2,8 @@ import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import type { BackendFamily, PerFamily } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { FamilyAdapter } from './adapter.js';
-import {
-  EvmMonitorAdapter,
-  probeEvmChainCapabilities,
-  type ChainWatchProbeReport,
-} from './evm.js';
+import { probeEvmChainCapabilities, type ChainWatchProbeReport } from './evm-probe.js';
+import { EvmMonitorAdapter } from './evm.js';
 import { SolanaMonitorAdapter } from './solana.js';
 import { SuiMonitorAdapter } from './sui.js';
 
