@@ -10,7 +10,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import { getChainFamily } from '@app/chain';
 import {
   MerchantEntity,
@@ -977,7 +977,7 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('payments')
-  @ApiOperation({ summary: 'List caller merchant payments (OwnerScope + D-175 mode isolated)' })
+  @ApiOperation({ summary: 'List your payments. An API key sees only its own mode, live or test' })
   @ApiQuery({ name: 'status', required: false })
   @ApiQuery({ name: 'network', required: false })
   @ApiQuery({ name: 'asset', required: false })
@@ -1455,7 +1455,7 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('exports')
-  @ApiOperation({ summary: 'Export caller merchant payments in CSV or JSON (OwnerScope + D-175 isolated)' })
+  @ApiOperation({ summary: 'Export your payments as CSV or JSON' })
   @ApiQuery({ name: 'from', required: false })
   @ApiQuery({ name: 'to', required: false })
   @ApiQuery({ name: 'format', required: false, enum: ['csv', 'json'] })

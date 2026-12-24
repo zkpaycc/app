@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Post, Query, Req } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import { API_ERROR_CODES, ApiDomainError, BACKEND_FAMILIES } from '@app/domain';
 import { AuthService } from '../auth/auth.service.js';
 import { Owner, Public, Session } from '../auth/decorators.js';
@@ -39,7 +39,7 @@ export class AuthController {
   @Public()
   @Post('session')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Verify CAIP-122 signature and issue v2 Bearer JWT session' })
+  @ApiOperation({ summary: 'Exchange a signed CAIP-122 message for a Bearer session token' })
   @ApiBody({ type: CreateSessionRequestDto })
   @ApiResponse({ status: 200 })
   async createSession(@Body() body: Record<string, unknown>) {
@@ -49,7 +49,7 @@ export class AuthController {
   @Session()
   @Delete('session')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Log out and add session jti to Redis denylist' })
+  @ApiOperation({ summary: 'Log out and revoke the session token' })
   @ApiResponse({ status: 204 })
   async deleteSession(@Req() req: ZkpayRequest): Promise<void> {
     if (req.auth.kind !== 'session') {

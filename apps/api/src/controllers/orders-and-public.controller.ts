@@ -11,7 +11,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import { getChainFamilyByTxRequestChannel } from '@app/chain';
 import {
   OrderEntity,
@@ -430,7 +430,7 @@ export class OrdersAndPublicController {
   @Public()
   @Post('v2/destinations/validate')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Validate a payout destination and asset list per family (D-111)' })
+  @ApiOperation({ summary: 'Validate a payout destination and asset list per family' })
   @ApiBody({ type: ValidateDestinationRequestDto })
   async validateDest(@Body() body: Record<string, unknown>) {
     const dest = typeof body['destination'] === 'string' ? body['destination'].trim() : '';
@@ -514,7 +514,7 @@ export class OrdersAndPublicController {
 
   @Public()
   @Get('v2/risk/destination')
-  @ApiOperation({ summary: 'Cached, fail-open public threat-intel scam lookup for checkout warning banner (D-160)' })
+  @ApiOperation({ summary: 'Look up a destination in public scam lists. Answers from a cache and never blocks a payment' })
   @ApiQuery({ name: 'family', required: true })
   @ApiQuery({ name: 'address', required: true })
   async checkDestinationRisk(

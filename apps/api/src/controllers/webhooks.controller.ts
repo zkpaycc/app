@@ -12,7 +12,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiTags } from '#openapi-decorators';
 import {
   PaymentEntity,
   WebhookDeliveryEntity,
@@ -220,7 +220,7 @@ export class WebhooksController {
   @Owner('owner')
   @Post('webhook-endpoints')
   @ApiOperation({
-    summary: 'Register a merchant webhook endpoint (verifies via relay-dispatched webhook.ping)',
+    summary: 'Register a webhook endpoint. zkpay verifies it with a signed webhook.ping',
   })
   @ApiBody({ type: CreateWebhookEndpointRequestDto })
   async createEndpoint(
@@ -419,7 +419,7 @@ export class WebhooksController {
 
   @Owner('owner')
   @Post('webhook-endpoints/:id/enable')
-  @ApiOperation({ summary: 'Re-enable a failing or disabled endpoint via relay verification ping' })
+  @ApiOperation({ summary: 'Re-enable a failing or disabled endpoint after a verification ping' })
   async enableEndpoint(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
@@ -509,7 +509,7 @@ export class WebhooksController {
   @Owner('owner', 'staff')
   @Post('webhook-endpoints/:id/ping')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Send a test webhook.ping event through the relay outbox' })
+  @ApiOperation({ summary: 'Send a test webhook.ping event' })
   async sendTestPing(@Req() req: ZkpayRequest, @Param('id') endpointId: string) {
     const scope = requireOwnerScope(req);
     const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
@@ -544,7 +544,7 @@ export class WebhooksController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('events')
-  @ApiOperation({ summary: 'List merchant events with delivery status (OwnerScope + D-175 isolated)' })
+  @ApiOperation({ summary: 'List your events with their delivery status' })
   @ApiQuery({ name: 'payment', required: false })
   @ApiQuery({ name: 'endpoint', required: false })
   @ApiQuery({ name: 'type', required: false })
@@ -740,7 +740,7 @@ export class WebhooksController {
   @Owner('owner')
   @Post('events/:id/resend')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Resend an event with a fresh 72h BullMQ delivery window (owner session only)' })
+  @ApiOperation({ summary: 'Resend an event with a fresh 72-hour delivery window (owner session only)' })
   async resendEvent(
     @Req() req: ZkpayRequest,
     @Param('id') eventId: string,

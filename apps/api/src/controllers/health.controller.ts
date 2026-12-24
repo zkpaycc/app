@@ -1,11 +1,13 @@
+import { fileURLToPath } from 'node:url';
 import { Controller, Get, Inject, Query, Res } from '@nestjs/common';
-import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import { checkDatabaseReadiness, type CachedAssetPolicy } from '@app/db';
 import { formatUtcSeconds } from '@app/domain';
 import type { Response } from 'express';
 import { Public } from '../auth/decorators.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
+const OPENAPI_DOCUMENT_PATH = fileURLToPath(new URL('../../openapi.json', import.meta.url));
 const POLICY_STALE_MS = 24 * 60 * 60 * 1000;
 
 function parseSafeThreshold(raw: string | undefined): bigint {
@@ -65,6 +67,17 @@ export class HealthController {
       .setHeader('etag', `"${this.runtime.registry.sha256}"`)
       .setHeader('cache-control', 'public, max-age=60, s-maxage=300')
       .send(this.runtime.registry.rawBytes);
+  }
+
+  @Public()
+  @Get('v2/openapi.json')
+  @ApiOperation({ summary: 'This OpenAPI document' })
+  @ApiResponse({ status: 200 })
+  getOpenApiDocument(@Res() res: Response): void {
+    res
+      .setHeader('access-control-allow-origin', '*')
+      .setHeader('cache-control', 'public, max-age=60, s-maxage=300')
+      .sendFile(OPENAPI_DOCUMENT_PATH, { cacheControl: false });
   }
 
   @Public()

@@ -1286,7 +1286,7 @@
   },
   "info": {
     "contact": {},
-    "description": "zkpay v2 HTTP API and EIP-712 Webhook specification (clean-slate v2, open enums, CAIP-2/10/19).",
+    "description": "The zkpay HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.",
     "title": "zkpay API v2",
     "version": "2.0.0"
   },
@@ -1532,7 +1532,7 @@
             "description": ""
           }
         },
-        "summary": "Log out and add session jti to Redis denylist",
+        "summary": "Log out and revoke the session token",
         "tags": [
           "Auth"
         ]
@@ -1555,7 +1555,7 @@
             "description": ""
           }
         },
-        "summary": "Verify CAIP-122 signature and issue v2 Bearer JWT session",
+        "summary": "Exchange a signed CAIP-122 message for a Bearer session token",
         "tags": [
           "Auth"
         ]
@@ -1596,7 +1596,7 @@
             "description": ""
           }
         },
-        "summary": "Add or immediately replace a pinned payout destination (owner action signature required, D-171)",
+        "summary": "Add or immediately replace a pinned payout destination (owner action signature required)",
         "tags": [
           "Merchants & Auth Admin"
         ]
@@ -1636,7 +1636,7 @@
             "description": ""
           }
         },
-        "summary": "Validate a payout destination and asset list per family (D-111)",
+        "summary": "Validate a payout destination and asset list per family",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]
@@ -1716,7 +1716,7 @@
             "description": ""
           }
         },
-        "summary": "List merchant events with delivery status (OwnerScope + D-175 isolated)",
+        "summary": "List your events with their delivery status",
         "tags": [
           "Webhooks & Events"
         ]
@@ -1764,7 +1764,7 @@
             "description": ""
           }
         },
-        "summary": "Resend an event with a fresh 72h BullMQ delivery window (owner session only)",
+        "summary": "Resend an event with a fresh 72-hour delivery window (owner session only)",
         "tags": [
           "Webhooks & Events"
         ]
@@ -1808,7 +1808,7 @@
             "description": ""
           }
         },
-        "summary": "Export caller merchant payments in CSV or JSON (OwnerScope + D-175 isolated)",
+        "summary": "Export your payments as CSV or JSON",
         "tags": [
           "Payments & Forwards"
         ]
@@ -2079,6 +2079,21 @@
         ]
       }
     },
+    "/v2/openapi.json": {
+      "get": {
+        "operationId": "HealthController_getOpenApiDocument",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "This OpenAPI document",
+        "tags": [
+          "System"
+        ]
+      }
+    },
     "/v2/orders": {
       "get": {
         "operationId": "OrdersAndPublicController_listOrders",
@@ -2284,7 +2299,7 @@
             "description": ""
           }
         },
-        "summary": "List caller merchant payments (OwnerScope + D-175 mode isolated)",
+        "summary": "List your payments. An API key sees only its own mode, live or test",
         "tags": [
           "Payments & Forwards"
         ]
@@ -2505,7 +2520,7 @@
             "description": ""
           }
         },
-        "summary": "Cached, fail-open public threat-intel scam lookup for checkout warning banner (D-160)",
+        "summary": "Look up a destination in public scam lists. Answers from a cache and never blocks a payment",
         "tags": [
           "Orders, Validation & Public Utilities"
         ]
@@ -2623,7 +2638,7 @@
             "description": ""
           }
         },
-        "summary": "Register a merchant webhook endpoint (verifies via relay-dispatched webhook.ping)",
+        "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping",
         "tags": [
           "Webhooks & Events"
         ]
@@ -2693,7 +2708,7 @@
             "description": ""
           }
         },
-        "summary": "Re-enable a failing or disabled endpoint via relay verification ping",
+        "summary": "Re-enable a failing or disabled endpoint after a verification ping",
         "tags": [
           "Webhooks & Events"
         ]
@@ -2717,7 +2732,7 @@
             "description": ""
           }
         },
-        "summary": "Send a test webhook.ping event through the relay outbox",
+        "summary": "Send a test webhook.ping event",
         "tags": [
           "Webhooks & Events"
         ]
@@ -2751,7 +2766,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Owner signed an immediate payout destination add, change, or retire (D-171)",
+        "summary": "The owner signed an add, change or retire of a payout destination. It applies immediately",
         "tags": [
           "Webhooks"
         ]
@@ -2976,7 +2991,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Endpoint verification or dashboard test ping signed and delivered by relay",
+        "summary": "Endpoint verification, or a test ping from the dashboard",
         "tags": [
           "Webhooks"
         ]

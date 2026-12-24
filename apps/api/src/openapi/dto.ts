@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '#openapi-decorators';
 import { BACKEND_FAMILIES } from '@app/domain';
 import type {
   DestinationChangeData,

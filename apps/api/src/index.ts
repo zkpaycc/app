@@ -49,7 +49,7 @@ export interface RunningApiApp {
  * - exact path matching, because the Cloudflare rate limits match exact paths
  * - 16,384-byte raw JSON body cap (returns `413 request_too_large` in v2 error envelope)
  * - request context middleware (`req_<ULID>`, HMAC IP hash)
- * - Swagger UI is NEVER mounted in production (`API-14`).
+ * - `GET /v2/openapi.json` is the only docs route; `docs.zkpay.cc` renders it (`API-14`).
  */
 export async function createApiNestApp(
   runtime: ApiRuntimeService,

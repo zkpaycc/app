@@ -33,6 +33,11 @@ variable "dashboard_hostname" {
   type        = string
 }
 
+variable "docs_hostname" {
+  description = "FQDN for the developer docs (e.g. docs.zkpay.cc)."
+  type        = string
+}
+
 variable "realtime_hostname" {
   description = "FQDN for the Cloudflare Workers Durable Objects WebSocket hub (e.g. rt.zkpay.cc)."
   type        = string
