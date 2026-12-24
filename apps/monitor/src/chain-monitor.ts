@@ -143,7 +143,6 @@ export class ChainMonitor {
       finality: this.options.adapter.finality,
       store: this.store,
       logger: this.logger,
-      readTip: () => this.queue.readCursor(),
     });
   }
 

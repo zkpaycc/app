@@ -10,7 +10,6 @@ export interface ConfirmOptions {
   readonly finality: FinalityProver;
   readonly store: BlockStore;
   readonly logger: StructuredLogger;
-  readonly readTip: () => Promise<bigint | undefined>;
 }
 
 /**
@@ -24,13 +23,12 @@ export async function confirmFinalBlocks(options: ConfirmOptions): Promise<void>
   const finalHeight = await finality.finalHeight(oldest);
   const blocks = await store.listPendingBlocks(finalHeight, MAX_BLOCKS_PER_ROUND);
   if (blocks.length === 0) return;
-  const tip = (await options.readTip()) ?? finalHeight;
 
   const settle = async (block: BlockId): Promise<void> => {
     try {
       const finalHash = await finality.finalBlockHash(block.number);
       if (finalHash === block.hash) {
-        await store.confirm(block, tip);
+        await store.confirm(block);
       } else {
         await store.drop(block);
       }

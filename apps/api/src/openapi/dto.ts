@@ -61,12 +61,6 @@ export class PayerTransferDto implements PayerTransferProjection {
   @ApiProperty({ example: 'confirmed' })
   status!: string;
 
-  @ApiProperty({ type: Number, nullable: true, example: 12 })
-  confirmations!: number | null;
-
-  @ApiProperty({ type: Number, nullable: true, example: 12 })
-  confirmations_required!: number | null;
-
   @ApiProperty({ example: '40211455' })
   block_number!: string;
 

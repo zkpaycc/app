@@ -201,17 +201,6 @@ describe('ChainMonitor', () => {
   });
 
   describe('a confirmed payment', () => {
-    it('counts its confirmations from the tip', async () => {
-      chain.addBlock(101n, [pay()]);
-      chain.addBlocks(102n, 110n);
-      chain.final = 101n;
-      await monitor.runOnce();
-
-      expect(
-        await dataSource.query('SELECT confirmations, confirmations_required FROM transfers'),
-      ).toEqual([{ confirmations: 10, confirmations_required: null }]);
-    });
-
     it('stays confirmed when its block is read again', async () => {
       chain.addBlock(101n, [pay()]);
       chain.final = 101n;

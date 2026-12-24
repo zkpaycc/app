@@ -405,12 +405,6 @@ export class TransferEntity {
   @Column({ type: 'text' })
   status!: string;
 
-  @Column({ type: 'integer', nullable: true })
-  confirmations!: number | null;
-
-  @Column({ name: 'confirmations_required', type: 'integer', nullable: true })
-  confirmationsRequired!: number | null;
-
   @Column({ type: 'text', default: 'payment' })
   role!: string;
 

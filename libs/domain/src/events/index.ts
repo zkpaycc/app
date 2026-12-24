@@ -117,10 +117,6 @@ function jNullableStr(value: string | null | undefined): string {
   return value === null || value === undefined ? 'null' : jStr(value);
 }
 
-function jNullableNum(value: number | null | undefined): string {
-  return value === null || value === undefined ? 'null' : String(value);
-}
-
 function renderMetadata(metadata: Readonly<Record<string, string>>): string {
   const entries = sortMetadataEntriesUtf8(metadata);
   const parts = entries.map(([k, v]) => `${jStr(k)}:${jStr(v)}`);
@@ -136,8 +132,6 @@ function renderTransfer(t: PayerTransferProjection): string {
     `,"amount":${jStr(t.amount)}` +
     `,"from":${jNullableStr(t.from)}` +
     `,"status":${jStr(t.status)}` +
-    `,"confirmations":${jNullableNum(t.confirmations)}` +
-    `,"confirmations_required":${jNullableNum(t.confirmations_required)}` +
     `,"block_number":${jStr(t.block_number)}` +
     `,"block_time":${jStr(t.block_time)}` +
     `,"match":${jStr(t.match)}}`

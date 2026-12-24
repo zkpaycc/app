@@ -23,10 +23,10 @@ import {
 } from './index.js';
 
 const EXPECTED_GOLDEN_BODY =
-  '{"object":"event","id":"evt_01KDSYWEJRNZNVM0JSY01JJQXD","type":"payment.confirmed","version":2,"created_at":"2025-12-31T10:22:31Z","data":{"payment":{"id":"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c","digest":"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437","ref":"7W301-Z651K","scheme":"eip155/1","network":"eip155:8453","anchor":"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1","destination":"eip155:8453:0x1111111111111111111111111111111111111111","deposit_address":"0x3333333333333333333333333333333333333333","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","quote_expiry":"2026-01-01T00:00:00Z","kind":"single","livemode":true,"status":"paid","amount_status":"paid","settlement_status":"none","destination_retired_at":null,"tolerance_bps":100,"received":{"confirmed":"100000000","pending":"0"},"transfers":[{"network":"eip155:8453","tx_hash":"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c","source":"log:12","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","from":"eip155:8453:0x2222222222222222222222222222222222222222","status":"confirmed","confirmations":12,"confirmations_required":12,"block_number":"40211455","block_time":"2025-12-31T10:22:07Z","match":"expected"}],"settlements":[],"exceptions":[],"metadata":{"cart":"4411"},"redirect_url":"https://shop.example/thanks/4411","order":null,"created_at":"2025-12-31T10:00:00Z","sequence":3},"transfer":{"network":"eip155:8453","tx_hash":"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c","source":"log:12","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","from":"eip155:8453:0x2222222222222222222222222222222222222222","status":"confirmed","confirmations":12,"confirmations_required":12,"block_number":"40211455","block_time":"2025-12-31T10:22:07Z","match":"expected"}}}';
+  '{"object":"event","id":"evt_01KDSYWEJRNZNVM0JSY01JJQXD","type":"payment.confirmed","version":2,"created_at":"2025-12-31T10:22:31Z","data":{"payment":{"id":"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c","digest":"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437","ref":"7W301-Z651K","scheme":"eip155/1","network":"eip155:8453","anchor":"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1","destination":"eip155:8453:0x1111111111111111111111111111111111111111","deposit_address":"0x3333333333333333333333333333333333333333","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","quote_expiry":"2026-01-01T00:00:00Z","kind":"single","livemode":true,"status":"paid","amount_status":"paid","settlement_status":"none","destination_retired_at":null,"tolerance_bps":100,"received":{"confirmed":"100000000","pending":"0"},"transfers":[{"network":"eip155:8453","tx_hash":"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c","source":"log:12","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","from":"eip155:8453:0x2222222222222222222222222222222222222222","status":"confirmed","block_number":"40211455","block_time":"2025-12-31T10:22:07Z","match":"expected"}],"settlements":[],"exceptions":[],"metadata":{"cart":"4411"},"redirect_url":"https://shop.example/thanks/4411","order":null,"created_at":"2025-12-31T10:00:00Z","sequence":3},"transfer":{"network":"eip155:8453","tx_hash":"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c","source":"log:12","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","from":"eip155:8453:0x2222222222222222222222222222222222222222","status":"confirmed","block_number":"40211455","block_time":"2025-12-31T10:22:07Z","match":"expected"}}}';
 
 const EXPECTED_GOLDEN_BODY_HASH =
-  '0xf2da176c42c24cd1d26c3265b7da22a331136aa18c577c777d426c681b27a650';
+  '0x5b33cf06f164e2e840beeed2543ac3890d0980fdb551d2dbccde1add3132eab2';
 
 function makeGoldenProjection() {
   return serializePayerProjection(
@@ -67,8 +67,6 @@ function makeGoldenProjection() {
         amount: 100_000_000n,
         fromAddress: 'eip155:8453:0x2222222222222222222222222222222222222222',
         status: 'confirmed',
-        confirmations: 12,
-        confirmationsRequired: 12,
         blockNumber: 40_211_455n,
         blockTime: new Date('2025-12-31T10:22:07.456Z'),
         role: 'payment',
@@ -80,7 +78,7 @@ function makeGoldenProjection() {
 }
 
 describe('@app/domain webhook renderer & projection (WH-01)', () => {
-  it('renders the exact 2,051-byte golden example body with exact keccak256 hash', () => {
+  it('renders the exact 1,957-byte golden example body with exact keccak256 hash', () => {
     const proj = makeGoldenProjection();
     const trigger = proj.transfers[0];
     expect(trigger).toBeDefined();
@@ -98,7 +96,7 @@ describe('@app/domain webhook renderer & projection (WH-01)', () => {
       2,
     );
 
-    expect(bytes.length).toBe(2051);
+    expect(bytes.length).toBe(1957);
     expect(new TextDecoder().decode(bytes)).toBe(EXPECTED_GOLDEN_BODY);
     const hash = `0x${Buffer.from(keccak_256(bytes)).toString('hex')}`;
     expect(hash).toBe(EXPECTED_GOLDEN_BODY_HASH);
@@ -146,8 +144,6 @@ describe('@app/domain webhook renderer & projection (WH-01)', () => {
       amount: '1000',
       from: null,
       status: 'confirmed',
-      confirmations: 12,
-      confirmations_required: 12,
       block_number: String(100 + i),
       block_time: `2025-12-31T10:00:${String(i).padStart(2, '0')}Z`,
       match: 'expected',
@@ -229,7 +225,7 @@ describe('@app/domain payment state machine (API-03)', () => {
     ...overrides,
   });
 
-  it('handles waiting -> seen -> confirming -> waiting on reorg drop', () => {
+  it('handles waiting -> seen -> waiting on reorg drop', () => {
     const seen = computeState(
       { payment: basePayment, transfers: [mkTx({ status: 'detected' })], settlements: [], sweepsInFlight: 0 },
       initialState,
@@ -238,16 +234,9 @@ describe('@app/domain payment state machine (API-03)', () => {
     expect(seen.receivedPending).toBe(100_000_000n);
     expect(seen.events.map((e) => e.type)).toEqual(['payment.seen']);
 
-    const confirming = computeState(
-      { payment: basePayment, transfers: [mkTx({ status: 'confirming' })], settlements: [], sweepsInFlight: 0 },
-      { ...initialState, status: 'seen', amountStatus: 'seen', stateVersion: 1 },
-    );
-    expect(confirming.status).toBe('confirming');
-    expect(confirming.events.some((e) => e.type === 'payment.state_changed')).toBe(true);
-
     const dropped = computeState(
       { payment: basePayment, transfers: [mkTx({ status: 'dropped' })], settlements: [], sweepsInFlight: 0 },
-      { ...initialState, status: 'confirming', amountStatus: 'confirming', stateVersion: 2 },
+      { ...initialState, status: 'seen', amountStatus: 'seen', stateVersion: 1 },
     );
     expect(dropped.status).toBe('waiting');
     expect(dropped.receivedPending).toBe(0n);
