@@ -122,7 +122,7 @@ describe('@app/domain pre-staging config parsing (OPS-02, OPS-07, SWP-03, WH-03)
     REDIS_URL: 'redis://127.0.0.1:6379',
   };
 
-  it('parses NETWORK_ENV, STAGING_TESTNET_ONLY, RPC_CONFIG_JSON, and REDIS_TLS_CA_CERT', () => {
+  it('parses NETWORK_ENV, RPC_CONFIG_JSON, and REDIS_TLS_CA_CERT', () => {
     const api = parseApiConfig({
       ...base,
       JWT_SECRET: 's'.repeat(40),
@@ -147,13 +147,12 @@ describe('@app/domain pre-staging config parsing (OPS-02, OPS-07, SWP-03, WH-03)
     expect(() => parseDailyGasFeeCapsJson('{"eip155:1":"-10"}')).toThrow(/non-negative integer/);
   });
 
-  it('parses multi-key KMS_WEBHOOK_KEY_NAMES without repeating the primary key', () => {
+  it('keeps the order of KMS_WEBHOOK_KEY_NAMES and drops repeated keys', () => {
     const relay = parseRelayConfig({
       ...base,
       SIGNER_BACKEND: 'kms',
-      KMS_WEBHOOK_KEY_NAME: 'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2',
       KMS_WEBHOOK_KEY_NAMES:
-        'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2,projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1',
+        'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2,projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1,projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2',
     });
     expect(relay.kmsWebhookKeyNames).toEqual([
       'projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/2',

@@ -47,7 +47,6 @@ locals {
       KMS_EVM_KEY_NAME        = var.kms_key_version_names.evm
       KMS_SUI_KEY_NAME        = var.kms_key_version_names.sui
       KMS_SOLANA_KEY_NAME     = var.kms_key_version_names.solana
-      KMS_WEBHOOK_KEY_NAME    = var.kms_key_version_names.evm
       KMS_WEBHOOK_KEY_NAMES   = join(",", local.webhook_key_names)
       REALTIME_PUSH_URL       = var.realtime_publish_base_url
       REALTIME_PUSH_AUTH_MODE = "gcp_oidc"
