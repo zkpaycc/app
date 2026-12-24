@@ -14,7 +14,6 @@ import {
   WebhookEndpointEntity,
   createAppDataSource,
   getCachedPayerProjection,
-  getCheckoutActivityAt,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
@@ -1121,7 +1120,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   // -------------------------------------------------------------------------
   // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents + Prefund
   // -------------------------------------------------------------------------
-  it('API-06/08/10/12: public GET serves Redis cache with ETag/304 & Redis checkout activity, plus orders/redirects/quotes/risk/incidents/prefund', async () => {
+  it('API-06/08/10/12: public GET serves Redis cache with ETag/304, plus orders/redirects/quotes/risk/incidents/prefund', async () => {
     const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`);
     expect(firstGet.status).toBe(200);
     const etag = firstGet.headers.get('etag');
@@ -1135,9 +1134,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       headers: { 'if-none-match': etag ?? '' },
     });
     expect(notMod.status).toBe(304);
-
-    const activityAt = await getCheckoutActivityAt(redis, baseMainnetDigest);
-    expect(activityAt).not.toBeNull();
 
     const longestCustomerName = 'n'.repeat(200);
     const orderRes = await request(app.getHttpServer())
@@ -1247,22 +1243,16 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     });
   });
 
-  it('finishes its Redis writes before it answers a payment read, whether or not it was cached', async () => {
+  it('caches the payer view before it answers a payment read', async () => {
     const setNow = redis.set.bind(redis) as (...args: unknown[]) => Promise<unknown>;
     const slowSet = vi.spyOn(redis, 'set').mockImplementation((async (...args: unknown[]) => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       return setNow(...args);
     }) as typeof redis.set);
-    const forgetActivity = () => redis.del(`zkpay:checkout:active:${baseMainnetDigest}`);
     try {
-      await Promise.all([forgetActivity(), redis.del(`zkpay:proj:${baseMainnetDigest}`)]);
+      await redis.del(`zkpay:proj:${baseMainnetDigest}`);
       await request(app.getHttpServer()).get(`/v2/payments/${baseMainnetPaymentId}`).expect(200);
       expect(await getCachedPayerProjection(redis, baseMainnetDigest)).not.toBeNull();
-      expect(await getCheckoutActivityAt(redis, baseMainnetDigest)).not.toBeNull();
-
-      await forgetActivity();
-      await request(app.getHttpServer()).get(`/v2/payments/${baseMainnetPaymentId}`).expect(200);
-      expect(await getCheckoutActivityAt(redis, baseMainnetDigest)).not.toBeNull();
     } finally {
       slowSet.mockRestore();
     }

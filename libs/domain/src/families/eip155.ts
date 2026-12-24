@@ -39,7 +39,6 @@ export const eip155FamilySpec: BackendFamilySpec = {
   capabilities: {
     sharedWatchSetAcrossNetworks: true,
     supportsReusableNative: false,
-    requiresFirstSweepActivityHold: true,
     supportsWrongNetworkRecovery: true,
   },
 

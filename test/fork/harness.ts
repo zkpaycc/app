@@ -740,8 +740,6 @@ export class EvmForkHarness {
       .expect(201);
 
     const body = res.body as { digest: string; deposit_address: Address; status: string };
-    // Clear D-40 checkout activity TTL so test sweeps proceed deterministically without 30m sleep
-    await this.redis.del(`zkpay:checkout:active:${body.digest}`);
 
     return {
       id,

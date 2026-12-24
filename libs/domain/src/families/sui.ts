@@ -14,7 +14,6 @@ export const suiFamilySpec: BackendFamilySpec = {
   capabilities: {
     sharedWatchSetAcrossNetworks: false,
     supportsReusableNative: true,
-    requiresFirstSweepActivityHold: false,
     supportsWrongNetworkRecovery: false,
   },
 

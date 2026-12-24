@@ -29,7 +29,6 @@ import {
   listOwnerPayments,
   setCachedPayerProjection,
   setPrefundStatus,
-  touchCheckoutActivity,
 } from '@app/db';
 import {
   API_ERROR_CODES,
@@ -151,12 +150,6 @@ type PaymentWithOptionalOwner = PayerPaymentProjection & {
 @Controller('v2')
 export class PaymentsController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
-
-  private async touchCheckout(digestHex: string): Promise<void> {
-    await bestEffort('touch_checkout_activity', () =>
-      touchCheckoutActivity(this.runtime.redis, digestHex),
-    );
-  }
 
   private async cachePayerProjection(
     digestHex: string,
@@ -1053,8 +1046,8 @@ export class PaymentsController {
   }
 
   /**
-   * `GET /v2/payments/:key` — High-throughput public payer projection (Redis cached + ETag/304 +
-   * Redis TTL checkout activity, zero Postgres writes!) or private owner view.
+   * `GET /v2/payments/:key` — High-throughput public payer projection (Redis cached + ETag/304,
+   * zero Postgres writes!) or private owner view.
    */
   @Public()
   @Scopes('payments:read')
@@ -1075,7 +1068,6 @@ export class PaymentsController {
     if (ownerScope === null) {
       const cached = await getCachedPayerProjection(this.runtime.redis, digestHex);
       if (cached !== null) {
-        await this.touchCheckout(digestHex);
         const etag = `W/"${String(cached.stateVersion)}"`;
         res.setHeader('etag', etag);
         res.setHeader('cache-control', 'public, max-age=0, s-maxage=2');
@@ -1104,11 +1096,7 @@ export class PaymentsController {
       includeOwner = owned !== null;
     }
 
-    // Touch checkout activity in Redis TTL (30m) — zero Postgres UPDATEs! (`D-40`)
-    const [[hydrated]] = await Promise.all([
-      this.hydratePayments([payment], includeOwner),
-      this.touchCheckout(digestHex),
-    ]);
+    const [hydrated] = await this.hydratePayments([payment], includeOwner);
     if (hydrated === undefined) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
     }
@@ -1217,8 +1205,6 @@ export class PaymentsController {
     if (payment === null) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
     }
-
-    await this.touchCheckout(digestHex);
 
     if (payment.merchantId === null) {
       res.status(200);

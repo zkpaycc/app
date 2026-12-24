@@ -210,36 +210,7 @@ export async function waitForWorkerHeartbeats(
 }
 
 // -----------------------------------------------------------------------------
-// 3. Checkout Activity TTL (replaces `payments.last_checkout_activity_at` UPDATEs)
-// -----------------------------------------------------------------------------
-
-export const CHECKOUT_ACTIVITY_TTL_SECONDS = 1_800; // 30 min (`D-40`)
-
-export async function touchCheckoutActivity(
-  redis: Redis,
-  digestHex: string,
-  ttlSeconds = CHECKOUT_ACTIVITY_TTL_SECONDS,
-): Promise<void> {
-  await redis.set(`zkpay:checkout:active:${digestHex}`, String(Date.now()), 'EX', ttlSeconds);
-}
-
-export async function getCheckoutActivityAt(
-  redis: Redis | undefined,
-  digestHex: string,
-): Promise<Date | null> {
-  if (redis === undefined) return null;
-  try {
-    const val = await redis.get(`zkpay:checkout:active:${digestHex}`);
-    if (val === null) return null;
-    const ms = Number.parseInt(val, 10);
-    return Number.isFinite(ms) ? new Date(ms) : null;
-  } catch {
-    return null;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// 4. Payer Projection Cache (powers 44k ops/s `GET /v2/payments/:key` + ETag 304)
+// 3. Payer Projection Cache (powers 44k ops/s `GET /v2/payments/:key` + ETag 304)
 // -----------------------------------------------------------------------------
 
 export interface CachedPayerProjection {
@@ -285,7 +256,7 @@ export async function invalidateCachedPayerProjection(
 }
 
 // -----------------------------------------------------------------------------
-// 5. Asset Sweep Policy Cache (replaces `asset_policies` table)
+// 4. Asset Sweep Policy Cache (replaces `asset_policies` table)
 // -----------------------------------------------------------------------------
 
 export interface CachedAssetPolicy {
@@ -328,7 +299,7 @@ export async function setCachedAssetPolicy(
 }
 
 // -----------------------------------------------------------------------------
-// 6. Monitor Reorg Ring & Last Final Block (replaces `monitor_blocks`)
+// 5. Monitor Reorg Ring & Last Final Block (replaces `monitor_blocks`)
 // -----------------------------------------------------------------------------
 
 // Change the names of these keys together with what they hold. After a rollback the older release
@@ -421,7 +392,7 @@ export async function setMonitorFinalBlock(
 }
 
 // -----------------------------------------------------------------------------
-// 7. Idempotency Keys in Redis (replaces `idempotency_keys` Postgres table)
+// 6. Idempotency Keys in Redis (replaces `idempotency_keys` Postgres table)
 // -----------------------------------------------------------------------------
 
 export type RedisIdempotencyAcquireResult =
@@ -517,7 +488,7 @@ export async function releaseRedisIdempotency(
 }
 
 // -----------------------------------------------------------------------------
-// 8. Prefund Status & Daily Spend Caps in Redis (replaces `prefund_requests`)
+// 7. Prefund Status & Daily Spend Caps in Redis (replaces `prefund_requests`)
 // -----------------------------------------------------------------------------
 
 export interface RedisPrefundStatus {

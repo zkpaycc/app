@@ -21,7 +21,6 @@ import {
 } from '../economics.js';
 import {
   clearSweepDepositFailure,
-  isHeldByFirstSweepRule,
   recordSweepDepositFailure,
   type SweepCandidate,
 } from '../selector.js';
@@ -88,9 +87,8 @@ export async function jsonRpcPost<T>(
 }
 
 /**
- * EVM sweep executor (`SWP-04`, `D-40`, `D-82`, `D-167`):
+ * EVM sweep executor (`SWP-04`, `D-82`, `D-167`):
  * - Bulk-reads live on-chain deposit balances & deployment code state.
- * - Enforces `D-40` 30-minute checkout activity hold (from Redis TTL) before deploying a native deposit.
  * - Evaluates economics from simulated gas cost * margin (`SWP-02`).
  * - Builds `sweep` / `sweepMany` calldata via `@zkpay/family-evm/sweep` ABI.
  * - Signs in-process via `@app/signing` (`signEip155Sweep`), **persists `operator_txs` row
@@ -251,21 +249,6 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
       if (primary === undefined) continue;
 
       try {
-        const deployed = await this.hasDeployedCode(primary.depositAddress);
-        if (
-          isHeldByFirstSweepRule({
-            family: 'eip155',
-            paymentAsset: primary.paymentAsset,
-            kind: primary.kind,
-            lastCheckoutActivityAt: primary.lastCheckoutActivityAt,
-            depositAlreadyDeployed: deployed,
-            now,
-          })
-        ) {
-          skippedCount += group.length;
-          continue;
-        }
-
         const payableAssets: Address[] = [];
         const payableCaip19s: string[] = [];
 
@@ -283,9 +266,10 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
           let assetPriceUsd: number | null = null;
           let expectedCostUsd: number | null = null;
           if (this.priceReader !== undefined && regAsset !== undefined) {
-            const [assetQ, nativeQ] = await Promise.all([
+            const [assetQ, nativeQ, deployed] = await Promise.all([
               this.priceReader.getPriceUsd(regAsset.symbol),
               this.priceReader.getPriceUsd('ETH'),
+              this.hasDeployedCode(primary.depositAddress),
             ]);
             if (assetQ !== null && nativeQ !== null) {
               assetPriceUsd = assetQ.priceUsd;

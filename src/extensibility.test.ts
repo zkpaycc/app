@@ -646,7 +646,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       capabilities: {
         sharedWatchSetAcrossNetworks: false,
         supportsReusableNative: true,
-        requiresFirstSweepActivityHold: false,
         supportsWrongNetworkRecovery: false,
       },
       canonicalAccountAddress: (input) => formatMockAddr(parseMockAddr(input)),

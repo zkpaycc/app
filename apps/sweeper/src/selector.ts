@@ -3,12 +3,11 @@ import {
   releaseRedisLease,
   type RedisFencedLease,
 } from '@app/db';
-import { getFamilySpec, getFamilySpecForNetwork } from '@app/domain';
+import { getFamilySpecForNetwork } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 
-export const FIRST_SWEEP_ACTIVITY_HOLD_MS = 30 * 60 * 1000; // 30 min (`D-40`)
 export const MAX_SWEEP_ATTEMPTS = 10;
 export const BASE_RETRY_BACKOFF_MS = 60_000; // 1 min doubling to 6 h
 export const MAX_RETRY_BACKOFF_MS = 6 * 60 * 60 * 1000;
@@ -107,44 +106,9 @@ export interface SweepCandidate {
   readonly destinationBytes: Buffer;
   readonly destinationCaip10: string;
   readonly asset: string;
-  readonly paymentAsset: string;
-  readonly kind: string;
-  readonly lastCheckoutActivityAt: Date | null;
   readonly unsettledAmount: bigint;
   readonly oldestConfirmedAt: Date;
   readonly reason: 'routine' | 'wrong_asset';
-}
-
-/**
- * Checks the `D-40` first-sweep rule (never deploy an EVM native-accepting deposit while a
- * checkout quote may be in flight, and never auto-deploy reusable EVM native deposits).
- */
-export function isHeldByFirstSweepRule(params: {
-  readonly family: string;
-  readonly paymentAsset: string;
-  readonly kind: string;
-  readonly lastCheckoutActivityAt: Date | null;
-  readonly depositAlreadyDeployed: boolean;
-  readonly now: Date;
-}): boolean {
-  if (getFamilySpec(params.family)?.capabilities.requiresFirstSweepActivityHold !== true) {
-    return false;
-  }
-  if (params.depositAlreadyDeployed) return false;
-  const isNativeOption = params.paymentAsset.includes('/slip44:');
-  if (!isNativeOption) return false;
-
-  if (params.kind === 'reusable') {
-    return true;
-  }
-
-  if (params.lastCheckoutActivityAt !== null) {
-    const elapsedMs = params.now.getTime() - params.lastCheckoutActivityAt.getTime();
-    if (elapsedMs < FIRST_SWEEP_ACTIVITY_HOLD_MS) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function deployedAnchors(registry: RegistryClient, network: string): readonly Buffer[] {
@@ -164,7 +128,7 @@ function deployedAnchors(registry: RegistryClient, network: string): readonly Bu
  * - Contracts in the registry ONLY: the sweep executors build calls to no other contract.
  * - Registry assets ONLY (`t.match IN ('expected', 'wrong_asset')`, never `unknown_asset`).
  * - Skips any digest with an active in-flight `operator_txs` (`purpose = 'sweep' AND status IN ('signed', 'broadcast')`).
- * - Hydrates `lastCheckoutActivityAt` & filters failure backoff via single batched Redis `MGET`s.
+ * - Filters failure backoff via a single batched Redis `MGET`.
  * - Ordered oldest unsettled first so nothing starves.
  */
 export async function selectSweepCandidates(
@@ -187,8 +151,6 @@ export async function selectSweepCandidates(
     deposit_address: string;
     destination: Buffer;
     destination_caip10: string;
-    payment_asset: string;
-    kind: string;
     asset: string;
     confirmed_total: string;
     settled_total: string;
@@ -244,8 +206,6 @@ export async function selectSweepCandidates(
       p.deposit_address,
       p.destination,
       p.destination_caip10,
-      p.asset AS payment_asset,
-      p.kind,
       cs.asset,
       cs.confirmed_total::text AS confirmed_total,
       COALESCE(ss.settled_total, 0)::text AS settled_total,
@@ -266,17 +226,8 @@ export async function selectSweepCandidates(
 
   if (rows.length === 0) return [];
 
-  // Single batched Redis MGET for both checkout activity TTLs (`D-40`) and deposit failure backoff
-  let activityValues: Array<string | null> = rows.map(() => null);
-  let failureValues: Array<string | null> = rows.map(() => null);
-  if (redis !== undefined) {
-    const actKeys = rows.map((r) => `zkpay:checkout:active:${r.digest.toString('hex')}`);
-    const failKeys = rows.map((r) => sweepFailureKey(network, r.deposit_bytes));
-    [activityValues, failureValues] = await Promise.all([
-      redis.mget(...actKeys).catch(() => rows.map(() => null)),
-      redis.mget(...failKeys).catch(() => rows.map(() => null)),
-    ]);
-  }
+  const failureKeys = rows.map((r) => sweepFailureKey(network, r.deposit_bytes));
+  const failureValues = (await redis?.mget(...failureKeys).catch(() => [])) ?? [];
 
   const nowMs = now.getTime();
   const candidates: SweepCandidate[] = [];
@@ -308,15 +259,6 @@ export async function selectSweepCandidates(
       }
     }
 
-    let lastCheckoutActivityAt: Date | null = null;
-    const rawAct = activityValues[i];
-    if (rawAct !== null && rawAct !== undefined) {
-      const ms = Number.parseInt(rawAct, 10);
-      if (Number.isFinite(ms)) {
-        lastCheckoutActivityAt = new Date(ms);
-      }
-    }
-
     candidates.push({
       network: r.network,
       family: r.family,
@@ -328,9 +270,6 @@ export async function selectSweepCandidates(
       destinationBytes: r.destination,
       destinationCaip10: r.destination_caip10,
       asset: r.asset,
-      paymentAsset: r.payment_asset,
-      kind: r.kind,
-      lastCheckoutActivityAt,
       unsettledAmount: unsettled,
       oldestConfirmedAt:
         r.oldest_confirmed_at instanceof Date

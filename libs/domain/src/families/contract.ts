@@ -23,14 +23,9 @@ export interface FamilyCapabilities {
   readonly sharedWatchSetAcrossNetworks: boolean;
   /**
    * Whether `reusable` and `per_customer` payment kinds are supported for the family's native coin.
-   * (`false` for EVM due to `D-40` CREATE2 first-sweep deploy semantics.)
+   * (`false` for EVM: once its first sweep deploys code, a deposit rejects a 21,000-gas send, `D-39`.)
    */
   readonly supportsReusableNative: boolean;
-  /**
-   * Whether native-accepting deposits require the `D-40` 30-minute checkout activity hold before
-   * first sweep deployment.
-   */
-  readonly requiresFirstSweepActivityHold: boolean;
   /** Whether the family supports operator-initiated wrong-network receipt recovery (`POST /v2/payments/:key/recover`). */
   readonly supportsWrongNetworkRecovery: boolean;
 }

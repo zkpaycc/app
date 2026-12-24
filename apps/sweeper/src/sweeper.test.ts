@@ -45,7 +45,7 @@ import {
   upsertAssetPolicyWithHysteresis,
 } from './economics.js';
 import { EvmSweepExecutor } from './executors/evm.js';
-import { isHeldByFirstSweepRule, selectSweepCandidates } from './selector.js';
+import { selectSweepCandidates } from './selector.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -231,67 +231,6 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
     expect(major.row.sweepThreshold).toBe('1250');
   });
 
-  it('SWP-01 & D-40: enforces 30-min checkout activity hold on undeployed EVM native payments and ignores Solana/token-only', () => {
-    const now = new Date('2026-12-20T12:00:00Z');
-    // 10 min ago -> HELD
-    expect(
-      isHeldByFirstSweepRule({
-        family: 'eip155',
-        paymentAsset: 'eip155:8453/slip44:60',
-        kind: 'single',
-        lastCheckoutActivityAt: new Date(now.getTime() - 10 * 60_000),
-        depositAlreadyDeployed: false,
-        now,
-      }),
-    ).toBe(true);
-
-    // 31 min ago -> ALLOWED
-    expect(
-      isHeldByFirstSweepRule({
-        family: 'eip155',
-        paymentAsset: 'eip155:8453/slip44:60',
-        kind: 'single',
-        lastCheckoutActivityAt: new Date(now.getTime() - 31 * 60_000),
-        depositAlreadyDeployed: false,
-        now,
-      }),
-    ).toBe(false);
-
-    // Reusable native EVM -> ALWAYS HELD
-    expect(
-      isHeldByFirstSweepRule({
-        family: 'eip155',
-        paymentAsset: 'eip155:8453/slip44:60',
-        kind: 'reusable',
-        lastCheckoutActivityAt: null,
-        depositAlreadyDeployed: false,
-        now,
-      }),
-    ).toBe(true);
-
-    // Token-only EVM or Solana -> NEVER HELD
-    expect(
-      isHeldByFirstSweepRule({
-        family: 'eip155',
-        paymentAsset: 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-        kind: 'single',
-        lastCheckoutActivityAt: new Date(now.getTime() - 60_000),
-        depositAlreadyDeployed: false,
-        now,
-      }),
-    ).toBe(false);
-    expect(
-      isHeldByFirstSweepRule({
-        family: 'solana',
-        paymentAsset: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1/slip44:501',
-        kind: 'single',
-        lastCheckoutActivityAt: new Date(now.getTime() - 60_000),
-        depositAlreadyDeployed: false,
-        now,
-      }),
-    ).toBe(false);
-  });
-
   const anvilBin = findAnvilBinary();
   const requireAnvil = process.env['ZKPAY_REQUIRE_ANVIL'] === '1';
   const describeAnvil = anvilBin !== null || requireAnvil ? describe : describe.skip;
@@ -318,7 +257,7 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
       }
     });
 
-    it('registers ETH payment via api -> pays on Anvil -> monitor confirms -> sweeper sweeps -> monitor settles -> relay delivers verified EIP-712 webhooks', async () => {
+    it('registers ETH payment via api -> pays on Anvil -> monitor confirms -> payer reads checkout -> sweeper sweeps -> monitor settles -> relay delivers verified EIP-712 webhooks', async () => {
       if (anvilBin === null) {
         throw new Error('ZKPAY_REQUIRE_ANVIL=1 set but anvil binary was not found');
       }
@@ -533,8 +472,10 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
           webhookKeyIds: ['op-0'],
         });
 
-        // Clear Redis checkout activity TTL so D-40 hold does not block immediate test sweep
-        await redis.del(`zkpay:checkout:active:${regBody.digest}`);
+        const checkoutRead = await request(apiApp.getHttpServer())
+          .get(`/v2/payments/${idText}`)
+          .expect(200);
+        expect((checkoutRead.body as { status: string }).status).toBe('paid');
 
         const candidates = await selectSweepCandidates(dataSource, redis, registry.client, 'eip155:8453');
         expect(candidates).toHaveLength(1);
