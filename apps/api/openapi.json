@@ -633,20 +633,6 @@
             "example": "2025-12-31T10:22:07Z",
             "type": "string"
           },
-          "confirmations": {
-            "example": 12,
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "confirmations_required": {
-            "example": 12,
-            "type": [
-              "number",
-              "null"
-            ]
-          },
           "from": {
             "example": "eip155:8453:0x2222222222222222222222222222222222222222",
             "type": [
@@ -683,8 +669,6 @@
           "amount",
           "from",
           "status",
-          "confirmations",
-          "confirmations_required",
           "block_number",
           "block_time",
           "match"

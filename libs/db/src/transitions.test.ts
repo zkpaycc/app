@@ -180,8 +180,6 @@ async function insertArrivals(
     amount: '5000000',
     method: 'log',
     status: 'confirmed',
-    confirmations: 12,
-    confirmationsRequired: 12,
     role: 'payment',
     match: 'expected',
     digest: payment.digest,

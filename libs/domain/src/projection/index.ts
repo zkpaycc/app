@@ -11,8 +11,6 @@ export interface PayerTransferProjection {
   readonly amount: string;
   readonly from: string | null;
   readonly status: string;
-  readonly confirmations: number | null;
-  readonly confirmations_required: number | null;
   readonly block_number: string;
   readonly block_time: string;
   readonly match: string;
@@ -241,8 +239,6 @@ export interface ProjectionSourceTransfer {
   readonly amount: bigint;
   readonly fromAddress: string | null;
   readonly status: string;
-  readonly confirmations: number | null;
-  readonly confirmationsRequired: number | null;
   readonly blockNumber: bigint;
   readonly blockTime: Date;
   readonly role: string;
@@ -285,8 +281,6 @@ export function serializePayerProjection(
             ? formatDisplayIdentifierForNetwork(t.network, t.fromAddress)
             : null,
         status: t.status,
-        confirmations: t.confirmations,
-        confirmations_required: t.confirmationsRequired,
         block_number: t.blockNumber.toString(10),
         block_time: formatUtcSeconds(t.blockTime),
         match: t.match ?? 'unknown_asset',

@@ -36,7 +36,6 @@ interface TransferValues {
 
 interface Outcome {
   readonly status: 'confirmed' | 'dropped';
-  readonly confirmations: number;
   /** What becomes of our own transactions that made the sweeps in the block. */
   readonly operatorTxs: {
     readonly from: readonly string[];
@@ -47,14 +46,7 @@ interface Outcome {
 
 /** Everything one network's monitor writes. Storing the same block again changes nothing. */
 export class BlockStore {
-  /** `null` where finality is not a number of blocks. */
-  private readonly confirmationsRequired: number | null;
-
-  constructor(private readonly options: BlockStoreOptions) {
-    const finality = options.registry.getNetwork(options.network)?.finality;
-    this.confirmationsRequired =
-      finality?.kind === 'depth' && typeof finality.value === 'number' ? finality.value : null;
-  }
+  constructor(private readonly options: BlockStoreOptions) {}
 
   /** Stores what a block holds as detected. It counts as paid once `confirm` proves the block final. */
   async save({ header, candidates, sweepFacts }: ScannedBlock): Promise<void> {
@@ -75,7 +67,7 @@ export class BlockStore {
   async oldestPendingHeight(): Promise<bigint | undefined> {
     const [row] = await this.options.dataSource.query<{ height: string | null }[]>(
       `SELECT min(block_number)::text AS height FROM transfers
-       WHERE network = $1 AND status IN ('detected', 'confirming')`,
+       WHERE network = $1 AND status = 'detected'`,
       [this.options.network],
     );
     return row?.height == null ? undefined : BigInt(row.height);
@@ -85,18 +77,17 @@ export class BlockStore {
   async listPendingBlocks(finalHeight: bigint, limit: number): Promise<BlockId[]> {
     const rows = await this.options.dataSource.query<{ number: string; hash: string }[]>(
       `SELECT block_number::text AS number, block_hash AS hash FROM transfers
-       WHERE network = $1 AND status IN ('detected', 'confirming') AND block_number <= $2::numeric
+       WHERE network = $1 AND status = 'detected' AND block_number <= $2::numeric
        GROUP BY block_number, block_hash ORDER BY block_number DESC LIMIT $3`,
       [this.options.network, finalHeight.toString(10), limit],
     );
     return rows.map(({ number, hash }) => ({ number: BigInt(number), hash }));
   }
 
-  /** Counts the transfers of a block that is proven final, while the chain is at `tip`. */
-  async confirm(block: BlockId, tip: bigint): Promise<void> {
+  /** Counts the transfers of a block that is proven final. */
+  async confirm(block: BlockId): Promise<void> {
     await this.settle(block, {
       status: 'confirmed',
-      confirmations: tip > block.number ? Number(tip - block.number) + 1 : 1,
       operatorTxs: {
         from: ['signed', 'broadcast'],
         to: 'included',
@@ -109,13 +100,12 @@ export class BlockStore {
   async drop(block: BlockId): Promise<void> {
     await this.settle(block, {
       status: 'dropped',
-      confirmations: 0,
       operatorTxs: { from: ['included'], to: 'broadcast', includedBlock: null },
     });
   }
 
   private async settle(block: BlockId, outcome: Outcome): Promise<void> {
-    const { status, confirmations, operatorTxs } = outcome;
+    const { status, operatorTxs } = outcome;
     await this.change(async (manager) => {
       const rows = unwrapReturningRows<{
         digest: Buffer | null;
@@ -125,12 +115,11 @@ export class BlockStore {
         await manager.query(
           `UPDATE transfers
            SET status = $4,
-               confirmed_at = CASE WHEN $4 = 'confirmed' THEN now() END,
-               confirmations = $5
+               confirmed_at = CASE WHEN $4 = 'confirmed' THEN now() END
            WHERE network = $1 AND block_number = $2::numeric AND block_hash = $3
-             AND status IN ('detected', 'confirming')
+             AND status = 'detected'
            RETURNING digest, direction, tx_hash`,
-          [this.options.network, block.number.toString(10), block.hash, status, confirmations],
+          [this.options.network, block.number.toString(10), block.hash, status],
         ),
       );
       const sweeps = rows.filter(({ direction }) => direction === 'sweep');
@@ -201,10 +190,10 @@ export class BlockStore {
       `INSERT INTO transfers (
          network, direction, tx_hash, source, block_number, block_hash, block_time,
          deposit_bytes, from_address, asset, amount, fee_amount, fee_to, method,
-         role, match, digest, confirmations_required, status, confirmations
+         role, match, digest, status
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-         $18, 'detected', 0)
+         'detected')
        ON CONFLICT (network, tx_hash, direction, source) DO UPDATE
        SET block_number = EXCLUDED.block_number,
            block_hash = EXCLUDED.block_hash,
@@ -219,11 +208,9 @@ export class BlockStore {
            role = EXCLUDED.role,
            match = EXCLUDED.match,
            digest = EXCLUDED.digest,
-           status = EXCLUDED.status,
-           confirmations = EXCLUDED.confirmations
+           status = EXCLUDED.status
        WHERE transfers.status = 'dropped'
-          OR (transfers.status IN ('detected', 'confirming')
-              AND transfers.block_hash <> EXCLUDED.block_hash)
+          OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash)
        RETURNING old.digest AS previous_digest`,
       [
         this.options.network,
@@ -243,7 +230,6 @@ export class BlockStore {
         transfer.role,
         transfer.match,
         transfer.digest,
-        this.confirmationsRequired,
       ],
     );
     return rows.flatMap(({ previous_digest: previous }) => [previous, transfer.digest]);

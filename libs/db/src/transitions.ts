@@ -82,8 +82,6 @@ export function buildPayerProjectionFromEntities(
       amount: BigInt(t.amount),
       fromAddress: t.fromAddress,
       status: t.status,
-      confirmations: t.confirmations,
-      confirmationsRequired: t.confirmationsRequired,
       blockNumber: BigInt(t.blockNumber),
       blockTime: t.blockTime,
       role: t.role,

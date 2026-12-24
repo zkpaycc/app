@@ -248,9 +248,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         fee_amount             numeric(78,0) NOT NULL DEFAULT 0 CHECK (fee_amount >= 0),
         fee_to                 text,
         method                 text          NOT NULL,
-        status                 text          NOT NULL CHECK (status IN ('detected', 'confirming', 'confirmed', 'dropped')),
-        confirmations          integer,
-        confirmations_required integer,
+        status                 text          NOT NULL CHECK (status IN ('detected', 'confirmed', 'dropped')),
         role                   text          NOT NULL DEFAULT 'payment' CHECK (role IN ('payment', 'internal', 'sweep')),
         match                  text,
         digest                 bytea         REFERENCES payments(digest),
@@ -271,7 +269,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE INDEX transfers_pending_block
         ON transfers (network, block_number)
-        WHERE status IN ('detected', 'confirming')
+        WHERE status = 'detected'
     `);
     await queryRunner.query(`
       CREATE INDEX transfers_confirmed_sweeps

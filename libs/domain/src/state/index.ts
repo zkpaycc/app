@@ -18,7 +18,7 @@ export interface StateTransferRow {
   readonly source: string;
   readonly asset: string;
   readonly amount: bigint;
-  readonly status: 'detected' | 'confirming' | 'confirmed' | 'dropped';
+  readonly status: 'detected' | 'confirmed' | 'dropped';
   readonly role: 'payment' | 'internal';
   readonly match: 'expected' | 'wrong_asset' | 'wrong_network' | 'unknown_asset';
   readonly blockNumber: bigint;
@@ -110,9 +110,7 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
         formatFactKey(b.network, b.txHash, b.source),
       );
     });
-  const pendingExpected = expectedTransfers.filter(
-    (t) => t.status === 'detected' || t.status === 'confirming',
-  );
+  const pendingExpected = expectedTransfers.filter((t) => t.status === 'detected');
 
   const confirmedWrongAsset = payerTransfers.filter(
     (t) => t.match === 'wrong_asset' && t.status === 'confirmed',
@@ -127,10 +125,8 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
   }
 
   let receivedPending = 0n;
-  let hasConfirming = false;
   for (const t of pendingExpected) {
     receivedPending += t.amount;
-    if (t.status === 'confirming') hasConfirming = true;
   }
 
   // ------------------------------------------------------------------
@@ -165,7 +161,7 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
 
     if (receivedConfirmed === 0n) {
       if (receivedPending > 0n) {
-        amountStatus = hasConfirming ? 'confirming' : 'seen';
+        amountStatus = 'seen';
       } else if (confirmedWrongAsset.length > 0) {
         amountStatus = 'wrong_asset';
       } else if (confirmedWrongNetwork.length > 0) {
@@ -208,7 +204,7 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
         exceptionsSet.add('below_minimum');
       }
     } else if (receivedPending > 0n) {
-      amountStatus = hasConfirming ? 'confirming' : 'seen';
+      amountStatus = 'seen';
     } else if (confirmedWrongAsset.length > 0) {
       amountStatus = 'wrong_asset';
     } else if (confirmedWrongNetwork.length > 0) {
@@ -277,7 +273,7 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
   // ------------------------------------------------------------------
   const events: StateEventSpec[] = [];
 
-  // payment.seen: once per payment when first expected transfer is detected/confirming/confirmed
+  // payment.seen: once per payment when first expected transfer is detected or confirmed
   if (expectedTransfers.some((t) => t.status !== 'dropped')) {
     const firstSeen = expectedTransfers.find((t) => t.status !== 'dropped');
     if (firstSeen !== undefined) {
@@ -385,12 +381,10 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
   const nextStateVersion = stateDiffers ? previous.stateVersion + 1 : previous.stateVersion;
 
   // Emit internal `payment.state_changed` for state transitions that have no webhook type of their own
-  // (confirming, dropped->waiting, below_minimum, sweep pending/dropped), so SSE sees every transition.
+  // (dropped->waiting, below_minimum, sweep pending/dropped), so SSE sees every transition.
   const amountChangedWithoutWebhook =
     amountStatus !== previous.amountStatus &&
-    (amountStatus === 'confirming' ||
-      amountStatus === 'waiting' ||
-      amountStatus === 'below_minimum');
+    (amountStatus === 'waiting' || amountStatus === 'below_minimum');
   const settlementChangedWithoutWebhook =
     settlementStatus !== previous.settlementStatus &&
     (settlementStatus === 'pending' || settlementStatus === 'none');
