@@ -5,7 +5,7 @@ import {
   formatSolanaAddress,
   parseSolanaAddress,
   solanaAdapter,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import type { BackendFamilySpec } from './contract.js';
 
 export const solanaFamilySpec: BackendFamilySpec = {

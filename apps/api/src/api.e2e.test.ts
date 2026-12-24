@@ -27,8 +27,8 @@ import {
   type Eip155Reader,
   type Term,
 } from '@zkpay/core';
-import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
-import { formatSolanaAddress } from '@zkpay/family-solana';
+import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
+import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { NETWORKS, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import request from 'supertest';

@@ -2,7 +2,7 @@ import { messageWithIntent, toSerializedSignature } from '@mysten/sui/cryptograp
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { normalizeSuiAddress } from '@zkpay/family-sui';
+import { normalizeSuiAddress } from '@zkpay/sdk/sui';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Secp256k1SignatureResult } from '../kms.js';
 import { SigningPolicyError } from '../policy-error.js';

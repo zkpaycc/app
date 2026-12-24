@@ -2,8 +2,8 @@ import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import { OperatorTxEntity, applyTransition } from '@app/db';
 import type { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
-import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
+import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -90,7 +90,7 @@ export async function jsonRpcPost<T>(
  * EVM sweep executor (`SWP-04`, `D-82`, `D-167`):
  * - Bulk-reads live on-chain deposit balances & deployment code state.
  * - Evaluates economics from simulated gas cost * margin (`SWP-02`).
- * - Builds `sweep` / `sweepMany` calldata via `@zkpay/family-evm/sweep` ABI.
+ * - Builds `sweep` / `sweepMany` calldata via `@zkpay/sdk/evm/sweep` ABI.
  * - Signs in-process via `@app/signing` (`signEip155Sweep`), **persists `operator_txs` row
  *   BEFORE broadcasting**, transitions `payments.settlement_status = 'pending'`, tracks receipts,
  *   and performs +13% (>= 12.5%) same-nonce fee-bump replacement for stuck transactions.

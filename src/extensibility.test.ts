@@ -65,8 +65,8 @@ import {
   type AnyFamilyAdapter,
 } from '@zkpay/core';
 import { issueVerifiedAnchor } from '@zkpay/core/adapter-internal';
-import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
-import { buildDeployFactoryTx } from '@zkpay/family-evm/sweep';
+import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
+import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
 import { ESLint } from 'eslint';
 import { Redis } from 'ioredis';
 import request from 'supertest';
@@ -1015,7 +1015,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
     // Core controller importing family SDK directly -> blocked
     const sdkLeakRules = await lintSnippet(
       'apps/api/src/controllers/health.controller.ts',
-      `import { eip155Adapter } from '@zkpay/family-evm';\nexport const x = eip155Adapter;\n`,
+      `import { eip155Adapter } from '@zkpay/sdk/evm';\nexport const x = eip155Adapter;\n`,
     );
     expect(sdkLeakRules).toContain('families/no-family-sdk-import');
 
@@ -1061,10 +1061,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
     );
     expect(suiJsonRpcLeakRules).toContain('no-restricted-imports');
 
-    // Legitimate family adapter inside families/ IS allowed to import @zkpay/family-* and compare its family
+    // Legitimate family adapter inside families/ IS allowed to import @zkpay/sdk adapters and compare its family
     const allowedRules = await lintSnippet(
       'libs/domain/src/families/eip155.ts',
-      `import { eip155Adapter } from '@zkpay/family-evm';\nexport const ok = eip155Adapter.family === 'eip155';\n`,
+      `import { eip155Adapter } from '@zkpay/sdk/evm';\nexport const ok = eip155Adapter.family === 'eip155';\n`,
     );
     expect(allowedRules).not.toContain('families/no-family-sdk-import');
     expect(allowedRules).not.toContain('families/no-family-branching');

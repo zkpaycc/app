@@ -21,8 +21,8 @@ import {
 import {
   createEip155Reader,
   schemeConstants as evmSchemeConstants,
-} from '@zkpay/family-evm';
-import { buildDeployFactoryTx } from '@zkpay/family-evm/sweep';
+} from '@zkpay/sdk/evm';
+import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
 import type { INestApplication } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import request from 'supertest';

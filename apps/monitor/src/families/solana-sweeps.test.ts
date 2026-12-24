@@ -1,7 +1,11 @@
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/family-solana';
+import {
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+  computeSolanaProgramHash,
+  schemeConstants,
+} from '@zkpay/sdk/solana';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   SolanaVm,
@@ -17,7 +21,6 @@ import {
 import { toSolanaTransaction } from './solana-transaction.js';
 
 const PROGRAM_ID = '7zkPay11111111111111111111111111111111111111';
-const PROGRAM_SHA256 = '3da350d3b233c56f7dcdfb96bbdef3e9ba4cf1bc469d9b3e6831bf12a2d34d64';
 
 describe('readSolanaSweeps', () => {
   let vm: SolanaVm;
@@ -41,9 +44,9 @@ describe('readSolanaSweeps', () => {
     deposit = newDeposit(await newWallet());
   });
 
-  it('runs the program the contracts repo publishes', () => {
+  it('runs the program the SDK verifies', () => {
     const elf = readFileSync(new URL('../../../../test/solana/programs/zkpay.so', import.meta.url));
-    expect(createHash('sha256').update(elf).digest('hex')).toBe(PROGRAM_SHA256);
+    expect(computeSolanaProgramHash(elf).programHash).toBe(schemeConstants().programHash);
   });
 
   it('reads a native sweep with its fee', async () => {

@@ -1,13 +1,13 @@
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
 import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   deriveSolanaAta,
   deriveSolanaDepositPda,
   parseSolanaAddress,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import { createRegistryClient, getSnapshot, type Snapshot } from '@zkpay/registry';
 import { encodeFunctionData, type Address, type Hex } from 'viem';
 import { describe, expect, it } from 'vitest';

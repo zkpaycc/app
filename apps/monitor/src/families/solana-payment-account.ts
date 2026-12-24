@@ -1,4 +1,4 @@
-import { decodeSolanaPubkeyRaw, deriveSolanaAta } from '@zkpay/family-solana';
+import { decodeSolanaPubkeyRaw, deriveSolanaAta } from '@zkpay/sdk/solana';
 
 export interface SolanaToken {
   readonly mint: string;

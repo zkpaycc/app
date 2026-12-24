@@ -28,13 +28,13 @@ import {
   encodeSolanaAssetTerm,
   formatSolanaAddress,
   parseSolanaAddress,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import {
   buildSweep,
   simulateSweep,
   type SolanaSimulationRpc,
   type SolanaUnsignedSweepPayload,
-} from '@zkpay/family-solana/sweep';
+} from '@zkpay/sdk/solana/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';

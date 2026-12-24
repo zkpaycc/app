@@ -4,7 +4,7 @@ import { generateKeyPairSigner, type Address } from '@solana/kit';
 import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SolanaChain } from '../../../../test/solana/solana-chain.js';
 import {

@@ -64,7 +64,7 @@ const familiesPlugin = {
         return {
           ImportDeclaration(node) {
             const source = node.source?.value;
-            if (typeof source === 'string' && source.startsWith('@zkpay/family-')) {
+            if (typeof source === 'string' && source.startsWith('@zkpay/sdk')) {
               context.report({ node, messageId: 'forbidden', data: { source } });
             }
           },
