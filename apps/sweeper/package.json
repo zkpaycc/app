@@ -31,7 +31,6 @@
     "@zkpay/family-solana": "2.0.1",
     "@zkpay/family-sui": "2.0.1",
     "@zkpay/registry": "2.0.1",
-    "bullmq": "6.9.0",
     "ioredis": "6.2.0",
     "pg": "8.23.1",
     "typeorm": "1.1.4",

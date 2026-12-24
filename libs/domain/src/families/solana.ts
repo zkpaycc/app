@@ -44,14 +44,6 @@ export const solanaFamilySpec: BackendFamilySpec = {
     return isToken2022Reg ? termByte === 0x01 : termByte === 0x00;
   },
 
-  prefundReason({ asset, registry }): string | null {
-    const regAsset = registry.getAsset(asset);
-    if (regAsset !== undefined) {
-      return regAsset.standard === 'native' || regAsset.contract === null ? null : 'solana_ata';
-    }
-    return asset.includes('/slip44:') ? null : 'solana_ata';
-  },
-
   async checkDestinationWarnings({ address, reader }) {
     try {
       const info = await (reader as SolanaReader).getAccountInfo(address);

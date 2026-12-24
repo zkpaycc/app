@@ -51,7 +51,6 @@ const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const DEST_ADDR = '0x1111111111111111111111111111111111111111';
 const DEPOSIT_ADDR = '0x3333333333333333333333333333333333333333';
-const PREFUND_SENDER = 'eip155:8453:0x9999999999999999999999999999999999999999';
 
 function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex.replace(/^0x/i, ''), 'hex'));
@@ -208,7 +207,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(buildSuiBalanceSource('0xABCD', '0x2::sui::SUI')).toBe('bal:0xabcd:0x2::sui::SUI');
   });
 
-  it('MON-01/02 & SWP-05: handles null blocks, 3-block reorg + transfer revival, matcher quarantine/prefund/reverted, fenced dual workers, finalized settlements, and deep-reorg halt', async () => {
+  it('MON-01/02 & SWP-05: handles null blocks, 3-block reorg + transfer revival, matcher quarantine/reverted, fenced dual workers, finalized settlements, and deep-reorg halt', async () => {
     const adapter = new ScriptedChainAdapter('eip155:8453');
     const mkHash = (label: string): string =>
       `0x${Buffer.from(label).toString('hex').padEnd(64, '0').slice(0, 64)}`;
@@ -221,7 +220,6 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     const txPay = `0x${'aa'.repeat(32)}`;
     const txReverted = `0x${'bb'.repeat(32)}`;
     const txUnknown = `0x${'cc'.repeat(32)}`;
-    const txPrefund = `0x${'dd'.repeat(32)}`;
 
     adapter.blocks.set(1n, {
       header: { number: 1n, hash: h1, parentHash: mkHash('blk0'), time: new Date('2026-12-20T00:00:01Z') },
@@ -257,23 +255,6 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
           succeeded: true,
           internal: false,
           method: 'log',
-        },
-        // Pre-fund sender -> `role = 'prefund'`, never counts toward payment
-        {
-          network: 'eip155:8453',
-          txHash: txPrefund,
-          source: 'tx',
-          blockNumber: 1n,
-          blockHash: h1,
-          blockTime: new Date('2026-12-20T00:00:01Z'),
-          deposit: DEPOSIT_ADDR,
-          depositBytes: hexToBytes(DEPOSIT_ADDR),
-          from: PREFUND_SENDER,
-          asset: 'eip155:8453/slip44:60',
-          amount: 1_000_000n,
-          succeeded: true,
-          internal: false,
-          method: 'tx',
         },
       ],
       sweepFacts: [],
@@ -314,7 +295,6 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       holderId: 'mon-1',
       reorgWindow: 3,
       startBlockNumber: 1n,
-      prefundSenders: new Set([PREFUND_SENDER.toLowerCase()]),
     });
 
     // Second worker started on SAME network must NOT steal the live Redis lease (`MON-01`)
@@ -336,14 +316,12 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     const stepW2 = await worker2.stepOnce();
     expect(stepW2.advanced).toBe(0); // fenced out by worker1's live lease!
 
-    // Verify matcher outcomes: reverted discarded, unknown quarantined (`digest = null`), prefund tagged
+    // Verify matcher outcomes: reverted discarded, unknown quarantined (`digest = null`)
     const allTransfers = await dataSource.getRepository(TransferEntity).find();
     expect(allTransfers.some((t) => t.txHash === txReverted)).toBe(false);
     const unknownRow = allTransfers.find((t) => t.txHash === txUnknown);
     expect(unknownRow?.match).toBe('unknown_asset');
     expect(unknownRow?.digest).toBeNull();
-    const prefundRow = allTransfers.find((t) => t.txHash === txPrefund);
-    expect(prefundRow?.role).toBe('prefund');
 
     // Fill blocks 3a and 4a on branch A
     adapter.blocks.set(3n, {

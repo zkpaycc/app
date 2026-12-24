@@ -1,9 +1,9 @@
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
-import { keccak_256 } from '@noble/hashes/sha3.js';
-import { encodeId } from '@zkpay/core';
+import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
   deriveSolanaAta,
   deriveSolanaDepositPda,
   parseSolanaAddress,
@@ -303,30 +303,6 @@ describe('@app/signing (SWP-03, WH-03)', () => {
       nonce: Uint8Array.from(Buffer.alloc(16, 0x44)),
       terms: [{ tag: 1, value: Uint8Array.from([0, ...mintBytes]) }],
     });
-    const payloadDigest = keccak_256(
-      Uint8Array.from([
-        2, 3, 1, 32,
-        ...Buffer.from('45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0', 'hex'),
-        32, ...programBytes,
-        32, ...destBytes,
-        ...Buffer.alloc(16, 0x44),
-        1, 33, 0, ...mintBytes,
-      ]),
-    );
-    const depositPda = deriveSolanaDepositPda(programBytes, destBytes, payloadDigest).addressBytes;
-    const depositAta = deriveSolanaAta(
-      depositPda,
-      parseSolanaAddress('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
-      mintBytes,
-    ).address;
-    // Also confirm swapped (mint, tokenProgram) does NOT pass the allowlist!
-    const swappedBogusAta = deriveSolanaAta(
-      depositPda,
-      mintBytes,
-      parseSolanaAddress('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
-    ).address;
-    expect(swappedBogusAta).not.toBe(depositAta);
-
     expect(() => { validateSolanaSweepInstructions(
         {
           network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
@@ -334,11 +310,6 @@ describe('@app/signing (SWP-03, WH-03)', () => {
           estimatedFeeLamports: 10_000n,
           instructions: [
             { programId: SOLANA_COMPUTE_BUDGET_PROGRAM_ID, data: Uint8Array.from([2]), accountAddresses: [] },
-            {
-              programId: ASSOCIATED_TOKEN_PROGRAM_ID,
-              data: Uint8Array.from([1]),
-              accountAddresses: ['payer', depositAta],
-            },
             { programId: TEST_SOL_PROGRAM, data: Uint8Array.from([1]), accountAddresses: [] },
           ],
         },
@@ -374,23 +345,6 @@ describe('@app/signing (SWP-03, WH-03)', () => {
       ); },
     ).toThrow(SigningPolicyError);
 
-    expect(() => { validateSolanaSweepInstructions(
-        {
-          network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-          paymentIds: [solId],
-          estimatedFeeLamports: 10_000n,
-          instructions: [
-            {
-              programId: ASSOCIATED_TOKEN_PROGRAM_ID,
-              data: Uint8Array.from([1]),
-              accountAddresses: ['payer', swappedBogusAta],
-            },
-          ],
-        },
-        registry,
-      ); },
-    ).toThrow(SigningPolicyError);
-
     expect(() => { validateSuiSweepCalls(
         'sui:mainnet',
         [{ packageId: TEST_SUI_PACKAGE, module: 'deposit', functionName: 'drain_all' }],
@@ -414,6 +368,46 @@ describe('@app/signing (SWP-03, WH-03)', () => {
         evacuateTo: ANVIL_0_ADDR,
       }); },
     ).not.toThrow();
+  });
+
+  it('refuses to pay for a deposit token account next to a valid Solana sweep', () => {
+    const solId = encodeId({
+      family: 3,
+      scheme: 1,
+      networkRef: Uint8Array.from(
+        Buffer.from('45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0', 'hex'),
+      ),
+      anchor: parseSolanaAddress(TEST_SOL_PROGRAM),
+      destination: new Uint8Array(32).fill(0x33),
+      nonce: new Uint8Array(16).fill(0x44),
+      terms: [{ tag: 1, value: Uint8Array.from([0, ...new Uint8Array(32).fill(0x22)]) }],
+    });
+    const { fields, payload } = decodeId(solId);
+    const deposit = deriveSolanaDepositPda(fields.anchor, fields.destination, computeDigest(payload));
+    const depositAta = deriveSolanaAta(
+      deposit.addressBytes,
+      parseSolanaAddress(TOKEN_PROGRAM_ID),
+      new Uint8Array(32).fill(0x22),
+    ).address;
+
+    expect(() => {
+      validateSolanaSweepInstructions(
+        {
+          network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+          paymentIds: [solId],
+          estimatedFeeLamports: 10_000n,
+          instructions: [
+            {
+              programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+              data: Uint8Array.from([1]),
+              accountAddresses: ['payer', depositAta],
+            },
+            { programId: TEST_SOL_PROGRAM, data: Uint8Array.from([1]), accountAddresses: [] },
+          ],
+        },
+        makeTestRegistry(),
+      );
+    }).toThrow(expect.objectContaining({ code: 'disallowed_solana_program' }));
   });
 
   it('SWP-03: exposes family signer addresses without dummy signing, wires dailyGasFeeCaps from env, and enforces signEvacuate()', async () => {

@@ -19,7 +19,7 @@ export interface StateTransferRow {
   readonly asset: string;
   readonly amount: bigint;
   readonly status: 'detected' | 'confirming' | 'confirmed' | 'dropped';
-  readonly role: 'payment' | 'prefund' | 'internal';
+  readonly role: 'payment' | 'internal';
   readonly match: 'expected' | 'wrong_asset' | 'wrong_network' | 'unknown_asset';
   readonly blockNumber: bigint;
   readonly blockTime: Date;
@@ -96,7 +96,7 @@ export function computeState(input: StateInput, previous: StoredPaymentState): S
   const digest = payment.digestHex.toLowerCase();
   const isSingle = payment.kind === 'single' && payment.amount !== null;
 
-  // Filter strictly to payer transfers (ignore prefund & internal rows)
+  // Filter strictly to payer transfers (ignore internal rows)
   const payerTransfers = input.transfers.filter((t) => t.role === 'payment');
 
   const expectedTransfers = payerTransfers.filter((t) => t.match === 'expected');

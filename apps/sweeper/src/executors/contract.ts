@@ -21,8 +21,4 @@ export interface FamilySweepExecutor {
   trackBroadcastTransactions(): Promise<BroadcastTrackOutcome>;
   /** Evaluates economics & executes sweeps for confirmed unsettled candidates. */
   executeCandidates(candidates: readonly SweepCandidate[]): Promise<SweepExecutionOutcome>;
-  /** Optional lifecycle hook (e.g. Solana ATA prefund listener) started with the network worker. */
-  start?(): Promise<void>;
-  /** Optional lifecycle hook stopped cleanly during worker shutdown. */
-  stop?(): Promise<void>;
 }

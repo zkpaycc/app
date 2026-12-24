@@ -1,13 +1,9 @@
 import {
   FAMILY_CODES,
   decodeId,
-  digest as computeDigest,
   toCaip2,
 } from '@zkpay/core';
 import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  deriveSolanaAta,
-  deriveSolanaDepositPda,
   formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/family-solana';
@@ -37,10 +33,8 @@ export type SolanaSweepSignRequest = SolanaSweepAllowlistRequest & {
 };
 
 /**
- * Validates Solana sweep / deposit-ATA-prefund instructions against the `SWP-03` allow-list:
- * - Only `solana/1` program instructions (`sweep_native` tag `0` or `sweep_token` tag `1`),
- *   `ComputeBudget` instructions, or `CreateIdempotent` (byte `1`) on Associated Token Program
- *   for a deposit ATA `@app/signing` derives itself from `paymentIds` + pinned registry.
+ * Validates Solana sweep instructions against the `SWP-03` allow-list: only `solana/1` program
+ * instructions (`sweep_native` tag `0` or `sweep_token` tag `1`) and `ComputeBudget` instructions.
  */
 export function validateSolanaSweepInstructions(
   req: SolanaSweepAllowlistRequest,
@@ -56,7 +50,6 @@ export function validateSolanaSweepInstructions(
   const programId = deployment.anchor;
   const programBytes = parseSolanaAddress(programId);
 
-  const allowedDepositAtas = new Set<string>();
   for (const idText of req.paymentIds) {
     let parsed: ReturnType<typeof decodeId>;
     try {
@@ -86,22 +79,6 @@ export function validateSolanaSweepInstructions(
         'Solana paymentId anchor does not match pinned solana/1 program ID',
       );
     }
-    const idDigest = computeDigest(parsed.payload);
-    const depositPda = deriveSolanaDepositPda(
-      programBytes,
-      parsed.fields.destination,
-      idDigest,
-    ).addressBytes;
-    if (parsed.terms.asset !== undefined && parsed.terms.asset.length === 33) {
-      const tokenProgFlag = parsed.terms.asset[0];
-      const mintBytes = parsed.terms.asset.subarray(1);
-      const tokenProgram =
-        tokenProgFlag === 1
-          ? 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
-          : 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-      const ata = deriveSolanaAta(depositPda, parseSolanaAddress(tokenProgram), mintBytes);
-      allowedDepositAtas.add(ata.address);
-    }
   }
 
   if (req.instructions.length === 0) {
@@ -122,23 +99,6 @@ export function validateSolanaSweepInstructions(
       }
       continue;
     }
-    if (ix.programId === ASSOCIATED_TOKEN_PROGRAM_ID) {
-      if (ix.data.length !== 1 || ix.data[0] !== 1) {
-        throw new SigningPolicyError(
-          'disallowed_ata_ix',
-          'Associated Token Program instruction must be CreateIdempotent (byte 1)',
-        );
-      }
-      const targetAta = ix.accountAddresses[1];
-      if (targetAta === undefined || !allowedDepositAtas.has(targetAta)) {
-        throw new SigningPolicyError(
-          'ata_not_derived_deposit',
-          `ATA target ${targetAta ?? 'missing'} is not a derived deposit ATA for paymentIds`,
-        );
-      }
-      continue;
-    }
-
     throw new SigningPolicyError(
       'disallowed_solana_program',
       `Solana instruction targets disallowed program ${ix.programId}`,

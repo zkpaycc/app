@@ -13,7 +13,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  * 8.  `transfers`          — unified on-chain ledger (`direction IN ('in', 'sweep')`, covers both
  *                            incoming deposits and finalized/pending sweep settlements)
  * 9.  `monitor_cursors`    — periodic durable backup of Redis monitor tip/final cursors
- * 10. `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & prefunds)
+ * 10. `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & evacuations)
  * 11. `events`             — ACID transactional outbox (BullMQ 6 replays from here if Redis flushes)
  * 12. `webhook_endpoints`  — merchant endpoints + anonymous inline URLs
  * 13. `webhook_deliveries` — append-only attempt audit log (BullMQ 6 owns scheduling & 3-day backoff)
@@ -252,7 +252,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         status                 text          NOT NULL CHECK (status IN ('detected', 'confirming', 'confirmed', 'dropped')),
         confirmations          integer,
         confirmations_required integer,
-        role                   text          NOT NULL DEFAULT 'payment' CHECK (role IN ('payment', 'prefund', 'internal', 'sweep')),
+        role                   text          NOT NULL DEFAULT 'payment' CHECK (role IN ('payment', 'internal', 'sweep')),
         match                  text,
         digest                 bytea         REFERENCES payments(digest),
         detected_at            timestamptz   NOT NULL DEFAULT now(),
@@ -301,7 +301,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         network        text          NOT NULL,
         signer_address text          NOT NULL,
         nonce          numeric(20,0),
-        purpose        text          NOT NULL CHECK (purpose IN ('sweep', 'prefund', 'evacuate')),
+        purpose        text          NOT NULL CHECK (purpose IN ('sweep', 'evacuate')),
         unsigned       bytea         NOT NULL,
         raw_tx         bytea         NOT NULL,
         tx_hash        text          NOT NULL,

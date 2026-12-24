@@ -5,8 +5,6 @@ import { IdleRetiringRedis } from './idle-retiring-redis.js';
 
 export const ZKPAY_QUEUES = {
   webhooks: 'zkpay-webhooks',
-  sweeps: 'zkpay-sweeps',
-  prefunds: 'zkpay-prefunds',
 } as const;
 
 export interface WebhookJobData {
@@ -15,21 +13,6 @@ export interface WebhookJobData {
   readonly endpointId: string;
   readonly envelopeVersion: number;
   readonly windowStartedAtMs: number;
-}
-
-export interface SweepJobData {
-  readonly network: string;
-  readonly depositHex: string;
-  readonly digests: readonly string[];
-  readonly assets: readonly string[];
-  readonly reason: 'routine' | 'wrong_asset';
-}
-
-export interface PrefundJobData {
-  readonly digestHex: string;
-  readonly network: string;
-  readonly reason: string;
-  readonly merchantId: string;
 }
 
 export interface RedisConnectionConfigOptions {

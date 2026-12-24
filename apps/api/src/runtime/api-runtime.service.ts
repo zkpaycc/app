@@ -8,7 +8,6 @@ import {
 } from '@app/chain';
 import {
   ZKPAY_QUEUES,
-  type PrefundJobData,
   type WebhookJobData,
 } from '@app/db';
 import {
@@ -51,7 +50,6 @@ export class ApiRuntimeService {
   readonly readers = new Map<string, unknown>();
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
   private webhookQueue: Queue<WebhookJobData> | undefined;
-  private prefundQueue: Queue<PrefundJobData> | undefined;
   shuttingDown = false;
 
   constructor(options: ApiRuntimeOptions) {
@@ -104,26 +102,15 @@ export class ApiRuntimeService {
     return this.webhookQueue;
   }
 
-  getPrefundQueue(): Queue<PrefundJobData> {
-    if (this.prefundQueue === undefined) {
-      this.prefundQueue = new Queue<PrefundJobData>(ZKPAY_QUEUES.prefunds, { connection: this.redis });
-    }
-    return this.prefundQueue;
-  }
-
   async closeQueues(): Promise<void> {
     this.shuttingDown = true;
-    await Promise.allSettled([
-      this.webhookQueue?.close(),
-      this.prefundQueue?.close(),
-    ]);
+    await this.webhookQueue?.close().catch(() => {});
     this.webhookQueue = undefined;
-    this.prefundQueue = undefined;
   }
 
   /**
    * Sliding fixed-window Redis rate limiter (`API-10`).
-   * `failClosed`: `true` for auth/prefund/resend (503 when Redis down); `false` for reads.
+   * `failClosed`: `true` for resend (503 when Redis down); `false` for reads.
    */
   async enforceRateLimit(params: {
     readonly key: string;

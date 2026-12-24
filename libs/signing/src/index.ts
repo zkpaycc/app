@@ -203,7 +203,7 @@ export class SigningService {
     return this.signSweep<SignedEip155Tx>(eip155SigningDriver.family, request);
   }
 
-  /** Typed convenience wrapper for `solana/1` sweep & deposit-ATA-prefund signing. */
+  /** Typed convenience wrapper for `solana/1` sweep signing. */
   async signSolanaSweep(request: SolanaSweepSignRequest): Promise<Ed25519SignatureResult> {
     return this.signSweep<Ed25519SignatureResult>(solanaSigningDriver.family, request);
   }

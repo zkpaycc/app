@@ -461,7 +461,7 @@ export class WatchSetManager implements WatchSet, WatchedAddressFeed {
 }
 
 export interface MatchDecision {
-  readonly role: 'payment' | 'prefund' | 'internal';
+  readonly role: 'payment' | 'internal';
   readonly match: 'expected' | 'wrong_network' | 'wrong_asset' | 'unknown_asset' | null;
   readonly digest: Buffer | null;
 }
@@ -469,7 +469,7 @@ export interface MatchDecision {
 /**
  * Exact matcher flowchart from `docs/05-backend/monitor.md` ("Matching rows to payments", `MON-02`):
  * 1. Discard reverted (`!succeeded`) before calling.
- * 2. Check `internal` / `prefund` senders -> tagged, never counted toward payment.
+ * 2. Check `internal` movements -> tagged, never counted toward payment.
  * 3. Check asset in THIS network's registry BEFORE network check -> `unknown_asset` quarantined with `digest = null`.
  * 4. Check network === payment's home network -> `wrong_network` otherwise (`MON-05`).
  * 5. Check asset === payment's requested asset -> `wrong_asset` otherwise.
@@ -479,20 +479,11 @@ export function matchCandidateTransfer(params: {
   readonly candidate: CandidateTransfer;
   readonly watched: WatchedDeposit;
   readonly registry: RegistryClient;
-  readonly prefundSenders?: ReadonlySet<string>;
 }): MatchDecision {
-  const { candidate, watched, registry, prefundSenders } = params;
+  const { candidate, watched, registry } = params;
 
   if (candidate.internal) {
     return { role: 'internal', match: null, digest: watched.digest };
-  }
-
-  if (
-    candidate.from !== undefined &&
-    prefundSenders !== undefined &&
-    prefundSenders.has(candidate.from.toLowerCase())
-  ) {
-    return { role: 'prefund', match: null, digest: watched.digest };
   }
 
   const regAsset = registry.getAsset(candidate.asset);
@@ -536,12 +527,11 @@ async function upsertCandidateTransfer(
     readonly candidate: CandidateTransfer;
     readonly watch: WatchSet;
     readonly registry: RegistryClient;
-    readonly prefundSenders?: ReadonlySet<string>;
     readonly initialStatus: 'detected' | 'confirmed';
     readonly changed: ChangedPayments;
   },
 ): Promise<boolean> {
-  const { candidate, watch, registry, prefundSenders, initialStatus, changed } = params;
+  const { candidate, watch, registry, initialStatus, changed } = params;
   if (!candidate.succeeded || candidate.amount <= 0n) return false;
 
   const watched = await watch.resolve(candidate.deposit);
@@ -551,7 +541,6 @@ async function upsertCandidateTransfer(
     candidate,
     watched,
     registry,
-    ...(prefundSenders !== undefined ? { prefundSenders } : {}),
   });
 
   const confirmationsRequired = getEffectiveConfirmationsRequired(registry, candidate.network);
@@ -729,7 +718,6 @@ export async function ingestCanonicalBlock(
     readonly pendingSweepFacts?: readonly SweepFact[];
     readonly watch: WatchSet;
     readonly registry: RegistryClient;
-    readonly prefundSenders?: ReadonlySet<string>;
     readonly hasUnconfirmedTransfers?: boolean;
     readonly checkpointCursor?: boolean;
   },
@@ -761,7 +749,6 @@ export async function ingestCanonicalBlock(
           candidate,
           watch: params.watch,
           registry: params.registry,
-          ...(params.prefundSenders !== undefined ? { prefundSenders: params.prefundSenders } : {}),
           initialStatus: 'detected',
           changed,
         });
@@ -918,7 +905,6 @@ export async function ingestFinalBlocks(
     readonly frames: readonly ScannedBlock[];
     readonly watch: WatchSet;
     readonly registry: RegistryClient;
-    readonly prefundSenders?: ReadonlySet<string>;
   },
 ): Promise<void> {
   await assertLeaseFence(redis, params.lease);
@@ -931,7 +917,6 @@ export async function ingestFinalBlocks(
           candidate,
           watch: params.watch,
           registry: params.registry,
-          ...(params.prefundSenders !== undefined ? { prefundSenders: params.prefundSenders } : {}),
           initialStatus: 'confirmed',
           changed,
         });

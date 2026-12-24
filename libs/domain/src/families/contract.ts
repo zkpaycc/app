@@ -1,5 +1,4 @@
 import type { AnyFamilyAdapter } from '@zkpay/core';
-import type { RegistryClient } from '@zkpay/registry';
 
 /**
  * Canonical list of built-in backend families implemented in `zkpay/app`.
@@ -71,12 +70,6 @@ export interface BackendFamilySpec {
     assetTerm: Uint8Array,
     regAsset: { readonly standard: string; readonly contract: string | null; readonly tokenProgram?: string },
   ): boolean;
-  /** Returns the prefund request reason when a payment requires operator pre-funding, or `null`. */
-  prefundReason?(params: {
-    readonly asset: string;
-    readonly network: string;
-    readonly registry: RegistryClient;
-  }): string | null;
   /** Maps a family `checkDestination` refusal code to a user-facing validation issue. */
   formatDestinationRefusal?(code: string): DestinationValidationIssue;
   /** Optional non-blocking destination warnings (e.g. Solana 0-lamport rent warning). */

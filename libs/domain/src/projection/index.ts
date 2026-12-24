@@ -270,7 +270,7 @@ export function serializePayerProjection(
   transfers: readonly ProjectionSourceTransfer[],
   settlements: readonly ProjectionSourceSettlement[],
 ): PayerPaymentProjection {
-  // Never expose `prefund` or `internal` transfers in the payer projection (`05-backend/README.md`)
+  // Never expose `internal` transfers in the payer projection (`05-backend/README.md`)
   const visibleTransfers: PayerTransferProjection[] = sortTransfersForProjection(
     transfers
       .filter((t) => t.role === 'payment')
