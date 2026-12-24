@@ -18,7 +18,8 @@ import {
 } from '../../../../test/grpc-server.js';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
 import type { ScannedBlock } from './adapter.js';
-import { SuiMonitorAdapter, encodeSuiCoinCaip19 } from './sui.js';
+import { encodeSuiCoinCaip19 } from './sui-records.js';
+import { createSuiAdapter } from './sui.js';
 
 const NETWORK = 'sui:mainnet';
 const PACKAGE = `0x${'aa'.repeat(32)}`;
@@ -53,7 +54,7 @@ function poolOf(url: string): RpcProviderPool {
   });
 }
 
-describe('SuiMonitorAdapter.readBlock', () => {
+describe('Sui readBlock', () => {
   const payment = watchedPayment(NETWORK, DEPOSIT);
 
   function read(checkpoint: SuiNormalizedCheckpoint | null): Promise<ScannedBlock> {
@@ -62,8 +63,8 @@ describe('SuiMonitorAdapter.readBlock', () => {
       getCheckpoint: () => Promise.resolve(checkpoint),
     };
     const pool = poolOf('http://127.0.0.1:1');
-    const adapter = new SuiMonitorAdapter({ network: NETWORK, pool, registry, grpcClient });
-    return adapter.readBlock(8n, lookupOf(payment));
+    const adapter = createSuiAdapter({ network: NETWORK, pool, registry, grpcClient });
+    return adapter.scanner.readBlock(8n, lookupOf(payment));
   }
 
   const readTransaction = (tx: Partial<SuiNormalizedTransaction>): Promise<ScannedBlock> =>
@@ -214,7 +215,7 @@ describe('encodeSuiCoinCaip19', () => {
   });
 });
 
-describe('SuiMonitorAdapter.streamBlocks', () => {
+describe('Sui stream', () => {
   let server: GrpcTestServer | undefined;
 
   afterEach(async () => {
@@ -238,17 +239,17 @@ describe('SuiMonitorAdapter.streamBlocks', () => {
       }
       finishResponse(stream, 0);
     };
-    const adapter = new SuiMonitorAdapter({
+    const adapter = createSuiAdapter({
       network: NETWORK,
       pool: poolOf(server.url),
       registry: new RegistryProvider({ nodeEnv: 'test' }).client,
     });
     const blocks: ScannedBlock[] = [];
 
-    await adapter.streamBlocks({
+    await adapter.streamer?.stream({
       signal: new AbortController().signal,
       payments: lookupOf(),
-      resumeAfter: () => undefined,
+      resumeAfter: () => Promise.resolve(undefined),
       onBlock(block) {
         blocks.push(block);
         return Promise.resolve();
@@ -259,6 +260,6 @@ describe('SuiMonitorAdapter.streamBlocks', () => {
       { number: 7n, hash: 'digest-7', parentHash: 'digest-6' },
       { number: 8n, hash: 'digest-8', parentHash: 'digest-7' },
     ]);
-    adapter.close();
+    adapter.close?.();
   });
 });

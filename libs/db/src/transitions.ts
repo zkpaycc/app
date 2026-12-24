@@ -104,7 +104,8 @@ export function buildPayerProjectionFromEntities(
 }
 
 /**
- * Runs the pure state machine under `SELECT ... FOR UPDATE` on `payments`, updates status columns
+ * Runs the pure state machine under `SELECT ... FOR NO KEY UPDATE` on `payments`, which lets
+ * others insert rows that point at the payment and so cannot deadlock with them. Updates status columns
  * and `state_version`, writes every emitted event with `ON CONFLICT (dedupe_key) DO NOTHING`, and
  * executes `NOTIFY zkpay_events` inside the caller's transaction (`API-03`).
  */
@@ -116,7 +117,7 @@ export async function applyTransition(
   const payment = await manager
     .getRepository(PaymentEntity)
     .createQueryBuilder('p')
-    .setLock('pessimistic_write')
+    .setLock('for_no_key_update')
     .where('p.digest = :digest', { digest })
     .getOne();
 

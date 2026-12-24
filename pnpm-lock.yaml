@@ -483,6 +483,9 @@ importers:
       '@zkpay/registry':
         specifier: 2.0.1
         version: 2.0.1
+      bullmq:
+        specifier: 6.9.0
+        version: 6.9.0(ioredis@6.2.0(supports-color@7.2.0))(pg@8.23.1)
       ioredis:
         specifier: 6.2.0
         version: 6.2.0(supports-color@7.2.0)

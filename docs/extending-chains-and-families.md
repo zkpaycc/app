@@ -14,7 +14,7 @@ on a family name, and never assumes a specific wire protocol (JSON-RPC vs gRPC).
 flowchart TB
   subgraph Core["100% Shared Core Business Logic (Zero Family Branches, Zero Chain IDs)"]
     API["apps/api\nControllers, AuthService, OpenAPI"]
-    MON["apps/monitor\nChainMonitor: BlockFollower + confirmFinalBlocks"]
+    MON["apps/monitor\nChainMonitor: BlockFeed -> BlockReader, confirmFinalBlocks"]
     SWP["apps/sweeper\nSweeperNetworkWorker, Selector, Economics"]
     REL["apps/relay\nWebhook Delivery Engine"]
     DB["@app/db + @app/domain\nState Machine, Projections, Transitions"]
@@ -68,11 +68,11 @@ flowchart LR
   end
 
   subgraph Adapter["Uniform FamilyAdapter Output"]
-    SB["ScannedBlock\n{ header, candidates[], sweepFacts[] }\noptional: streamBlocks, listHeights, close"]
+    SB["scanner: read a block by height\nfinality: prove a block final\nstreamer (optional): get new blocks pushed\n\nall give ScannedBlock\n{ header, candidates[], sweepFacts[] }"]
   end
 
   subgraph Worker["ONE Shared ChainMonitor"]
-    W["follow: read every new block, store transfers as detected\nconfirm: prove their blocks final, then confirm or drop"]
+    W["feed: queue every new height, or follow the stream\nworkers: read queued blocks, store transfers as detected\nconfirm: prove their blocks final, then confirm or drop"]
   end
 
   CORE --> T_EVM & T_SUI & T_SOL
@@ -92,19 +92,24 @@ flowchart LR
 
 ### Layer 2: `FamilyAdapter` and `ChainMonitor` (`apps/monitor/src/families/adapter.ts`)
 
-An adapter only reads and returns data. It has four required methods:
+An adapter only reads and returns data. It is made of three parts, and `families/evm.ts`, `solana.ts` and `sui.ts` show how they are put together:
 
-- `tip(atLeast)` and `finalHeight(atLeast)`: the newest height, and the newest final one. An adapter with several nodes asks the next one when an answer is below `atLeast`, and returns the lower answer when none knows better.
-- `finalBlockHash(height)`: the hash the final chain has at a height, or `null` when that height has no block. This is the only proof the monitor confirms payments on, so an adapter that cannot tell must throw, never guess.
-- `readBlock(height, payments)`: the block as `ScannedBlock = { header, candidates, sweepFacts }`. The adapter collects the credited addresses of the block and looks them up with one `payments.byAddress` call. It throws when any part of the block is missing.
+| Part | Needed | What it does |
+| --- | --- | --- |
+| `scanner` (`BlockScanner`) | always | Reads the chain by height |
+| `finality` (`FinalityProver`) | always | Tells which block the final chain has |
+| `streamer` (`BlockStreamer`) | when a configured provider can push blocks | Delivers new blocks as they are made |
 
-Three more are optional:
+A chain with a stream still needs a scanner, because every stream leaves blocks out: before it opens, when it breaks, and while a provider does not know a new address yet.
 
-- `listHeights(from, to)`: for chains that skip heights, as Solana does. Without it every height is read.
-- `streamBlocks({ signal, payments, resumeAfter, onBlock })`: for chains that push blocks, as Solana and Sui do. `ChainMonitor` reads up to the tip, opens the stream, and reads whatever the stream leaves out. A provider that filters transactions itself gets its address list from `payments.addressPages(createdSince)`. The adapter sets `mayMissPayments` on a block that was filtered before the provider knew the whole list, and that block is read in full.
-- `close()`: closes connections when the monitor stops.
+- `scanner.tip(atLeast)` and `finality.finalHeight(atLeast)`: the newest height, and the newest final one. With several nodes, ask the next one when an answer is below `atLeast`, and return the lower answer when none knows better.
+- `scanner.readBlock(height, payments)`: the block as `ScannedBlock = { header, candidates, sweepFacts }`. Collect the credited addresses of the block and look them up with one `payments.byAddress` call. Throw when any part of the block is missing.
+- `scanner.listHeights(from, to)`: only for chains that skip heights, as Solana does. Without it every height is read.
+- `finality.finalBlockHash(height)`: the hash the final chain has at a height, or `null` when that height has no block. This is the only proof the monitor confirms payments on, so throw when it cannot be told, never guess.
+- `streamer.stream({ signal, payments, resumeAfter, onBlock })`: gives every block to `onBlock` as a `ScannedBlock`, the same as `readBlock` does. A provider that filters transactions itself gets its address list from `payments.addressPages(createdSince)`. Set `mayMissPayments` on a block that was filtered before the provider knew the whole list, and the scanner reads it in full.
+- `close()` on the adapter: closes connections when the monitor stops. Optional.
 
-`ChainMonitor` runs two loops per network that never wait for each other. `follow` always moves on: a block that cannot be read or stored is tried five more times over about four minutes and then left out (`monitor_block_skipped`). More than 1,000 blocks behind the tip, it leaves out the oldest (`monitor_jumped`). `confirm` compares the hash of every block with unconfirmed transfers with `finalBlockHash`, and confirms or drops them. What is missed stays missed, but nothing is confirmed without proof.
+`ChainMonitor` does the rest, the same for every chain. The feed puts new heights on a BullMQ queue per network and never waits for a block. Six workers read the queued blocks. One that fails is tried six more times over about four minutes and then left out (`monitor_block_skipped`). More than 1,000 blocks behind the tip, the feed leaves out the oldest (`monitor_jumped`). A loop of its own compares the hash of every block with unconfirmed transfers with `finalBlockHash`, and confirms or drops them. What is missed stays missed, but nothing is confirmed without proof.
 
 ---
 
@@ -194,8 +199,8 @@ block/checkpoint workers, sweeper leases & executors, and webhook relay — work
    - `libs/signing/src/families/<name>.ts` → register in `BUILTIN_SIGNING_FAMILIES` (`SigningFamilyDriver`)
    - `apps/sweeper/src/executors/<name>.ts` → register in `BUILTIN_SWEEPER_FAMILIES` (`SweeperFamilyFactory`)
 
-   The monitor adapter needs `tip`, `finalHeight`, `finalBlockHash` and `readBlock`. Add `listHeights`
-   when the chain skips heights, and `streamBlocks` to follow it live.
+   The monitor adapter needs a `scanner` and a `finality`. Give the scanner `listHeights` when the
+   chain skips heights, and add a `streamer` only when a provider can push blocks.
 4. Add family unit tests and regenerate `apps/api/openapi.json` (`pnpm openapi:generate`).
 
 **Zero core files need edits** (`apps/api/src/controllers/**`, `apps/api/src/auth/auth.service.ts`,

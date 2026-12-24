@@ -21,10 +21,11 @@ import {
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
 import type {
   CandidateTransfer,
+  FamilyAdapter,
   PaymentLookup,
   ScannedBlock,
 } from './adapter.js';
-import { SolanaMonitorAdapter } from './solana.js';
+import { createSolanaAdapter } from './solana.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const SOL = `${NETWORK}/slip44:501`;
@@ -34,7 +35,7 @@ const watching = (...deposits: ZkpayDeposit[]): PaymentLookup =>
 
 const registry = new RegistryProvider({ nodeEnv: 'test' });
 
-describe('SolanaMonitorAdapter', () => {
+describe('Solana adapter', () => {
   let vm: SolanaVm;
   let usdc: Mint;
   let deposit: ZkpayDeposit;
@@ -45,8 +46,8 @@ describe('SolanaMonitorAdapter', () => {
   const newDeposit = async (): Promise<ZkpayDeposit> =>
     vm.deposit(await newWallet(), new Uint8Array(32).fill(nextDigest++));
   const tokenAsset = (mint: Mint): string => `${NETWORK}/token:${mint.address}`;
-  const newAdapter = (): SolanaMonitorAdapter =>
-    new SolanaMonitorAdapter({
+  const newAdapter = (): FamilyAdapter =>
+    createSolanaAdapter({
       network: NETWORK,
       pool: chain.pool(),
       registry: registry.client,
@@ -54,7 +55,7 @@ describe('SolanaMonitorAdapter', () => {
 
   async function scan(tx: RpcTransaction, watch = watching(deposit)): Promise<ScannedBlock> {
     chain.addBlock(100, [tx]);
-    return newAdapter().readBlock(100n, watch);
+    return newAdapter().scanner.readBlock(100n, watch);
   }
 
   beforeAll(async () => {
@@ -257,7 +258,7 @@ describe('SolanaMonitorAdapter', () => {
     let associated: Address;
     let other: Address;
     let warnings: object[];
-    let adapter: SolanaMonitorAdapter;
+    let adapter: FamilyAdapter;
 
     beforeEach(async () => {
       mint = await vm.createMint(tokenProgram);
@@ -268,7 +269,7 @@ describe('SolanaMonitorAdapter', () => {
         vm.createTokenAccount(deposit.address, mint),
       ]);
       warnings = [];
-      adapter = new SolanaMonitorAdapter({
+      adapter = createSolanaAdapter({
         network: NETWORK,
         pool: chain.pool(),
         registry: registry.client,
@@ -281,7 +282,7 @@ describe('SolanaMonitorAdapter', () => {
     async function read(...transactions: RpcTransaction[]): Promise<ScannedBlock> {
       chain.rollBackTo(99);
       chain.addBlock(100, transactions);
-      return adapter.readBlock(100n, watching(deposit));
+      return adapter.scanner.readBlock(100n, watching(deposit));
     }
 
     it('credits only the associated account', async () => {
@@ -413,13 +414,17 @@ describe('SolanaMonitorAdapter', () => {
     });
   });
 
+  it('has no streamer without a gRPC provider', () => {
+    expect(newAdapter().streamer).toBeUndefined();
+  });
+
   it('lists the slots that have a block', async () => {
     chain.addBlock(102);
-    expect(await newAdapter().listHeights(98n, 105n)).toEqual([99n, 102n]);
+    expect(await newAdapter().scanner.listHeights?.(98n, 105n)).toEqual([99n, 102n]);
   });
 
   describe('finalBlockHash', () => {
-    const finalHash = (slot: bigint): Promise<string | null> => newAdapter().finalBlockHash(slot);
+    const finalHash = (slot: bigint): Promise<string | null> => newAdapter().finality.finalBlockHash(slot);
 
     beforeEach(() => {
       for (const slot of [100, 103, 104]) chain.addBlock(slot);
@@ -459,20 +464,20 @@ describe('SolanaMonitorAdapter', () => {
     });
   });
 
-  describe('streamBlocks', () => {
+  describe('stream', () => {
     const LATER = '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi';
     let node: YellowstoneNode;
-    let adapter: SolanaMonitorAdapter;
+    let adapter: FamilyAdapter;
     let controller: AbortController;
 
     afterEach(async () => {
-      adapter.close();
+      adapter.close?.();
       await node.close();
     });
 
     async function open(slots: readonly number[]): Promise<YellowstoneNode> {
       node = await startYellowstoneNode(chain, slots);
-      adapter = new SolanaMonitorAdapter({
+      adapter = createSolanaAdapter({
         network: NETWORK,
         pool: chain.pool({ grpcUrls: [node.url] }),
         registry: registry.client,
@@ -483,10 +488,10 @@ describe('SolanaMonitorAdapter', () => {
     async function readTo(last: number, payments = watching(deposit)): Promise<ScannedBlock[]> {
       controller = new AbortController();
       const blocks: ScannedBlock[] = [];
-      await adapter.streamBlocks({
+      await adapter.streamer?.stream({
         signal: controller.signal,
         payments,
-        resumeAfter: () => 98n,
+        resumeAfter: () => Promise.resolve(98n),
         onBlock(block) {
           blocks.push(block);
           if (block.header.number === BigInt(last)) controller.abort();
@@ -544,7 +549,7 @@ describe('SolanaMonitorAdapter', () => {
       expect(streamed[0]?.candidates).toHaveLength(3);
       expect(streamed[0]?.sweepFacts).toHaveLength(2);
       const polled = await Promise.all(
-        [100n, 103n].map((slot) => newAdapter().readBlock(slot, watching(deposit))),
+        [100n, 103n].map((slot) => newAdapter().scanner.readBlock(slot, watching(deposit))),
       );
       expect(streamed).toEqual(polled);
     });
@@ -565,10 +570,10 @@ describe('SolanaMonitorAdapter', () => {
       const payments = withLaterPayment();
       const blocks: ScannedBlock[] = [];
       controller = new AbortController();
-      const done = adapter.streamBlocks({
+      const done = adapter.streamer?.stream({
         signal: controller.signal,
         payments,
-        resumeAfter: () => 98n,
+        resumeAfter: () => Promise.resolve(98n),
         onBlock(block) {
           blocks.push(block);
           return Promise.resolve();

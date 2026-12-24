@@ -13,7 +13,7 @@ import {
   createAppDataSource,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
-import { ChainMonitor, EvmMonitorAdapter } from '@app/monitor';
+import { ChainMonitor, createEvmAdapter } from '@app/monitor';
 import { RelayEngine } from '@app/relay';
 import {
   LocalDevKeyBackend,
@@ -262,13 +262,12 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
         throw new Error('ZKPAY_REQUIRE_ANVIL=1 set but anvil binary was not found');
       }
 
-      // 1. Clean Postgres (13 tables) + Redis
+      // 1. Clean Postgres + Redis
       await dataSource.query(`
         TRUNCATE TABLE
           webhook_deliveries, events, webhook_endpoints,
           operator_txs, transfers, payments, orders,
-          destinations, api_keys, merchant_wallets, merchant_actions, merchants,
-          monitor_cursors
+          destinations, api_keys, merchant_wallets, merchant_actions, merchants
         RESTART IDENTITY CASCADE
       `);
       await redis.flushdb();
@@ -436,7 +435,7 @@ describe('apps/sweeper economics, selection rules & full Anvil E2E (SWP-01..05, 
             },
           ],
         });
-        const evmAdapter = new EvmMonitorAdapter({
+        const evmAdapter = createEvmAdapter({
           network: 'eip155:8453',
           pool,
           registry: registry.client,

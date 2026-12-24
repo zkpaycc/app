@@ -52,8 +52,8 @@ pnpm build
 pnpm test
 ```
 
-The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. Set `DATABASE_URL` and `REDIS_URL` to use others. For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
+The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. Set `DATABASE_URL` and `REDIS_URL` to use others. `pnpm test:fork` runs the whole payment flow on Anvil forks of Ethereum and Base. `pnpm test:live` takes a recent transfer from each public testnet, watches its recipient, and checks that the monitor confirms the payment. It needs no key or funds, and CI leaves it out because public nodes can be down. For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
 
 ## Deploy
 
-A push to `main` queues a Cloud Build that a maintainer approves in Google Cloud. It builds the image, runs the migrations, updates `api`, `monitor` and `worker`, and puts the previous `monitor` and `worker` images back if the new ones do not report ready. `pnpm rollback:live <tag>` goes back to an earlier version. Infrastructure, commands and the one-time move to the single `worker` pool are in [terraform/README.md](terraform/README.md). That move has not been run: the live stack still has separate `sweeper` and `relay` pools. The design and the reasons are in the `docs` repo (`02-architecture.md`, `09-operations.md`).
+A push to `main` queues a Cloud Build that a maintainer approves in Google Cloud. It builds the image, runs the migrations, updates `api`, `monitor` and `worker`, and puts the previous `monitor` and `worker` images back if the new ones do not report ready. `pnpm rollback:live <tag>` goes back to an earlier version. Infrastructure and commands are in [terraform/README.md](terraform/README.md). The design and the reasons are in the `docs` repo (`02-architecture.md`, `09-operations.md`).

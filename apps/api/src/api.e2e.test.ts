@@ -281,8 +281,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
         operator_txs, transfers, payments, orders,
-        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
-        monitor_cursors
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
 

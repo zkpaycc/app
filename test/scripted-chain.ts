@@ -1,7 +1,9 @@
 import type {
   BlockHeader,
-  BlockStream,
+  BlockScanner,
+  BlockStreamer,
   FamilyAdapter,
+  FinalityProver,
   PaymentLookup,
   ScannedBlock,
 } from '../apps/monitor/src/families/adapter.js';
@@ -21,7 +23,9 @@ interface ScriptedBlock {
 }
 
 /** A chain with scripted blocks, and switches for the ways its nodes fall short. */
-export class ScriptedChain implements FamilyAdapter {
+export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProver {
+  readonly scanner = this;
+  readonly finality = this;
   readonly family = 'eip155';
   final = 0n;
   tipHeight = 0n;
@@ -32,7 +36,7 @@ export class ScriptedChain implements FamilyAdapter {
   readonly incomplete = new Set<bigint>();
   readonly reads: bigint[] = [];
   listHeights?: (from: bigint, to: bigint) => Promise<readonly bigint[]>;
-  streamBlocks?: (stream: BlockStream) => Promise<void>;
+  streamer?: BlockStreamer;
 
   private readonly blocks = new Map<bigint, ScriptedBlock>();
   private readonly staleReads = new Map<bigint, ScriptedBlock>();
@@ -88,6 +92,15 @@ export class ScriptedChain implements FamilyAdapter {
 
   async readBlock(number: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
     this.reads.push(number);
+    return this.serve(number, payments);
+  }
+
+  /** The block as a stream sends it. */
+  streamed(number: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
+    return this.serve(number, payments);
+  }
+
+  private async serve(number: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
     const block = await this.answer(() => {
       const stale = this.staleReads.get(number);
       this.staleReads.delete(number);
@@ -118,13 +131,6 @@ export class ScriptedChain implements FamilyAdapter {
           feeTo: 'destination',
         })),
     };
-  }
-
-  /** The block as a stream sends it. */
-  async streamed(number: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
-    const block = await this.readBlock(number, payments);
-    this.reads.pop();
-    return block;
   }
 
   private async answer<T>(read: () => T): Promise<T> {

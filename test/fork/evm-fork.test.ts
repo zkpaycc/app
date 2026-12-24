@@ -286,7 +286,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       await harness.mineEmptyBlocks(harness.ethUrl, 1);
 
       for (let reading = 1; reading <= 2; reading += 1) {
-        await harness.dataSource.query('DELETE FROM monitor_cursors');
+        await harness.forgetMonitorCursors();
         const monitor = harness.createEthMonitor(startBlock);
         try {
           await monitor.runOnce();

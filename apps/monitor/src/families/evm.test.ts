@@ -3,9 +3,9 @@ import { createLogger } from '@app/domain';
 import { encodeAbiParameters, pad, toEventSelector, type Hex } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
-import type { ScannedBlock } from './adapter.js';
+import type { FinalityProver, ScannedBlock } from './adapter.js';
 import { ERC20_TRANSFER_TOPIC, type RpcLog } from './evm-logs.js';
-import { EvmMonitorAdapter } from './evm.js';
+import { createEvmAdapter } from './evm.js';
 
 const ETHEREUM = 'eip155:1';
 const BASE = 'eip155:8453';
@@ -23,12 +23,12 @@ const header = (number: number): object => ({
   timestamp: '0x1',
 });
 
-describe('EvmMonitorAdapter.finalBlockHash', () => {
+describe('EvmFinality.finalBlockHash', () => {
   const registry = new RegistryProvider({ nodeEnv: 'test' });
   let answers: Record<string, object>;
   let backupAnswers: Record<string, object>;
   let requests: RpcCall[][];
-  let adapter: EvmMonitorAdapter;
+  let finality: FinalityProver;
 
   const node = (name: string): ProviderEntry => ({
     name,
@@ -56,21 +56,21 @@ describe('EvmMonitorAdapter.finalBlockHash', () => {
         return Promise.resolve(Response.json(results));
       },
     });
-    adapter = new EvmMonitorAdapter({ network: ETHEREUM, pool, registry: registry.client });
+    finality = createEvmAdapter({ network: ETHEREUM, pool, registry: registry.client }).finality;
   });
 
   it('asks one node for the block and its final head at once', async () => {
-    expect(await adapter.finalBlockHash(100n)).toBe('0xabc100');
+    expect(await finality.finalBlockHash(100n)).toBe('0xabc100');
     expect(requests).toHaveLength(1);
   });
 
   describe('under another finality policy', () => {
-    function readUnder(finality: object | undefined): Promise<string> {
+    function readUnder(policy: object | undefined): Promise<string | null> {
       const network = registry.client.getNetwork(ETHEREUM);
       vi.spyOn(registry.client, 'getNetwork').mockReturnValue(
-        network && finality && { ...network, finality: { ...network.finality, ...finality } },
+        network && policy && { ...network, finality: { ...network.finality, ...policy } },
       );
-      return adapter.finalBlockHash(100n);
+      return finality.finalBlockHash(100n);
     }
 
     afterEach(() => {
@@ -96,7 +96,7 @@ describe('EvmMonitorAdapter.finalBlockHash', () => {
   it('asks the next node when the first one cannot tell', async () => {
     backupAnswers = { ...answers };
     answers['finalized'] = { error: { code: -39001, message: 'Unknown block' } };
-    expect(await adapter.finalBlockHash(100n)).toBe('0xabc100');
+    expect(await finality.finalBlockHash(100n)).toBe('0xabc100');
   });
 
   it('takes the block the final head is built on, whatever a node says about the height', async () => {
@@ -104,7 +104,7 @@ describe('EvmMonitorAdapter.finalBlockHash', () => {
     answers['0x64'] = { result: { ...header(100), hash: '0xdead' } };
     answers['0x65'] = { result: header(101) };
     answers['0x66'] = { result: header(102) };
-    expect(await adapter.finalBlockHash(100n)).toBe('0xabc100');
+    expect(await finality.finalBlockHash(100n)).toBe('0xabc100');
   });
 
   it.each([
@@ -114,19 +114,19 @@ describe('EvmMonitorAdapter.finalBlockHash', () => {
     answers['finalized'] = { result: header(103) };
     answers['0x65'] = { result: header(101) };
     answers['0x66'] = answer;
-    await expect(adapter.finalBlockHash(100n)).rejects.toThrow();
+    await expect(finality.finalBlockHash(100n)).rejects.toThrow();
   });
 
   it('takes the word of a node for a height further below the final head than a reorg reaches', async () => {
     answers['finalized'] = { result: header(165) };
-    expect(await adapter.finalBlockHash(100n)).toBe('0xabc100');
+    expect(await finality.finalBlockHash(100n)).toBe('0xabc100');
     expect(requests).toHaveLength(1);
   });
 
   it('does not combine the answers of two nodes', async () => {
     backupAnswers = { finalized: { result: header(100) } };
     answers['finalized'] = { result: header(99) };
-    await expect(adapter.finalBlockHash(100n)).rejects.toThrow();
+    await expect(finality.finalBlockHash(100n)).rejects.toThrow();
   });
 
   it.each([
@@ -135,11 +135,11 @@ describe('EvmMonitorAdapter.finalBlockHash', () => {
     ['it cannot tell what is final', { finalized: { error: { code: -39001, message: 'Unknown block' } } }],
   ])('throws when %s', async (_, change) => {
     Object.assign(answers, change);
-    await expect(adapter.finalBlockHash(100n)).rejects.toThrow('Invalid RPC response');
+    await expect(finality.finalBlockHash(100n)).rejects.toThrow('Invalid RPC response');
   });
 });
 
-describe('EvmMonitorAdapter.readBlock', () => {
+describe('EvmScanner.readBlock', () => {
   const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
   const DEPOSIT = `0x${'33'.repeat(20)}`;
   const PAYER = `0x${'12'.repeat(20)}`;
@@ -225,8 +225,8 @@ describe('EvmMonitorAdapter.readBlock', () => {
       warnings.push(JSON.parse(line) as object);
     };
     const logger = createLogger('test', { sink });
-    const adapter = new EvmMonitorAdapter({ network: BASE, pool, registry, enableTraces, logger });
-    return adapter.readBlock(100n, lookupOf(payment));
+    const { scanner } = createEvmAdapter({ network: BASE, pool, registry, enableTraces, logger });
+    return scanner.readBlock(100n, lookupOf(payment));
   }
 
   it('reads token and native payments, with log positions counted inside their transaction', async () => {

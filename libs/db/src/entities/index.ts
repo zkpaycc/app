@@ -427,24 +427,6 @@ export class TransferEntity {
   confirmedAt!: Date | null;
 }
 
-@Entity({ name: 'monitor_cursors' })
-export class MonitorCursorEntity {
-  @PrimaryColumn({ type: 'text' })
-  network!: string;
-
-  @Column({ name: 'tip_block', type: 'numeric', precision: 20, scale: 0 })
-  tipBlock!: string;
-
-  @Column({ name: 'tip_hash', type: 'text' })
-  tipHash!: string;
-
-  @Column({ name: 'final_block', type: 'numeric', precision: 20, scale: 0 })
-  finalBlock!: string;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt!: Date;
-}
-
 /**
  * Pre-broadcast signed operator transaction ledger (sweeps, evacuations).
  * Persisted before broadcast so crashes never lose or reuse EVM nonces or RBF fee-bump history.
@@ -621,7 +603,6 @@ export const ALL_V2_ENTITIES = [
   OrderEntity,
   PaymentEntity,
   TransferEntity,
-  MonitorCursorEntity,
   OperatorTxEntity,
   EventEntity,
   WebhookEndpointEntity,
