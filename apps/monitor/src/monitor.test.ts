@@ -1,6 +1,3 @@
-import { createHash } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
-import type { Duplex } from 'node:stream';
 import {
   RegistryProvider,
   RpcProviderPool,
@@ -12,7 +9,6 @@ import {
   PaymentEntity,
   TransferEntity,
   createAppDataSource,
-  getMonitorRingBlock,
 } from '@app/db';
 import { GrpcTypes } from '@mysten/sui/grpc';
 import {
@@ -24,7 +20,7 @@ import {
   paymentRef,
 } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
-import { formatSolanaAddress, parseSolanaAddress } from '@zkpay/family-solana';
+import { TOKEN_PROGRAM_ID, decodeSolanaPubkeyRaw, deriveSolanaAta } from '@zkpay/family-solana';
 import { createRegistryClient, getSnapshot, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import { encodeAbiParameters, parseAbiItem, toEventSelector } from 'viem';
@@ -61,158 +57,6 @@ function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex.replace(/^0x/i, ''), 'hex'));
 }
 
-function encodeU64Le(value: bigint): Buffer {
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64LE(value, 0);
-  return buf;
-}
-
-function formatSolanaSweptLog(params: {
-  readonly mintBytes: Uint8Array;
-  readonly digestBytes: Uint8Array;
-  readonly destBytes: Uint8Array;
-  readonly merchantAmount: bigint;
-  readonly fee: bigint;
-  readonly feeTo: 0 | 1;
-}): string {
-  const parts = [
-    Buffer.from('zkpay.swept', 'utf8'),
-    Buffer.from([1]),
-    Buffer.from(params.mintBytes),
-    Buffer.from(params.digestBytes),
-    Buffer.from(params.destBytes),
-    encodeU64Le(params.merchantAmount),
-    encodeU64Le(params.fee),
-    Buffer.from([params.feeTo]),
-  ];
-  return `Program data: ${parts.map((p) => p.toString('base64')).join(' ')}`;
-}
-
-function formatSolanaDeferredLog(params: {
-  readonly mintBytes: Uint8Array;
-  readonly digestBytes: Uint8Array;
-  readonly destBytes: Uint8Array;
-  readonly amountHeld: bigint;
-  readonly reasonCode: 1 | 2 | 3;
-}): string {
-  const parts = [
-    Buffer.from('zkpay.deferred', 'utf8'),
-    Buffer.from([1]),
-    Buffer.from(params.mintBytes),
-    Buffer.from(params.digestBytes),
-    Buffer.from(params.destBytes),
-    encodeU64Le(params.amountHeld),
-    Buffer.from([params.reasonCode]),
-  ];
-  return `Program data: ${parts.map((p) => p.toString('base64')).join(' ')}`;
-}
-
-function encodeWsTextFrame(text: string): Buffer {
-  const payload = Buffer.from(text, 'utf8');
-  if (payload.length < 126) {
-    return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
-  }
-  if (payload.length < 65536) {
-    const header = Buffer.alloc(4);
-    header[0] = 0x81;
-    header[1] = 126;
-    header.writeUInt16BE(payload.length, 2);
-    return Buffer.concat([header, payload]);
-  }
-  const header = Buffer.alloc(10);
-  header[0] = 0x81;
-  header[1] = 127;
-  header.writeBigUInt64BE(BigInt(payload.length), 2);
-  return Buffer.concat([header, payload]);
-}
-
-function decodeWsClientFrame(buf: Buffer): string | null {
-  if (buf.length < 6) return null;
-  const opcode = (buf[0] ?? 0) & 0x0f;
-  if (opcode !== 0x01) return null;
-  const secondByte = buf[1] ?? 0;
-  const masked = (secondByte & 0x80) !== 0;
-  let len = secondByte & 0x7f;
-  let offset = 2;
-  if (len === 126) {
-    if (buf.length < 8) return null;
-    len = buf.readUInt16BE(2);
-    offset = 4;
-  } else if (len === 127) {
-    if (buf.length < 14) return null;
-    len = Number(buf.readBigUInt64BE(2));
-    offset = 10;
-  }
-  if (!masked || len === 0 || buf.length < offset + 4 + len) return null;
-  const mask = buf.subarray(offset, offset + 4);
-  const data = Buffer.alloc(len);
-  for (let i = 0; i < len; i += 1) {
-    data[i] = (buf[offset + 4 + i] ?? 0) ^ (mask[i % 4] ?? 0);
-  }
-  return data.toString('utf8');
-}
-
-async function startMockWsServer(
-  onMessage: (text: string, send: (msg: string) => void, close: () => void) => void,
-): Promise<{ readonly url: string; readonly close: () => Promise<void> }> {
-  const sockets = new Set<Duplex>();
-  const server: Server = createServer();
-  server.on('upgrade', (req, socket) => {
-    sockets.add(socket);
-    socket.on('close', () => {
-      sockets.delete(socket);
-    });
-    const rawKey = req.headers['sec-websocket-key'];
-    const key = typeof rawKey === 'string' ? rawKey : '';
-    const accept = createHash('sha1')
-      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
-      .digest('base64');
-    socket.write(
-      [
-        'HTTP/1.1 101 Switching Protocols',
-        'Upgrade: websocket',
-        'Connection: Upgrade',
-        `Sec-WebSocket-Accept: ${accept}`,
-        '',
-        '',
-      ].join('\r\n'),
-    );
-    socket.on('data', (chunk: Buffer) => {
-      const decoded = decodeWsClientFrame(chunk);
-      if (decoded !== null) {
-        onMessage(
-          decoded,
-          (reply) => {
-            if (!socket.destroyed) socket.write(encodeWsTextFrame(reply));
-          },
-          () => {
-            socket.end();
-          },
-        );
-      }
-    });
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
-      resolve();
-    });
-  });
-  const addr = server.address();
-  const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
-  return {
-    url: `ws://127.0.0.1:${String(port)}`,
-    close: async () => {
-      for (const s of sockets) s.destroy();
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
-    },
-  };
-}
-
 interface FakeBlock {
   readonly header: BlockHeader;
   readonly transfers: readonly CandidateTransfer[];
@@ -247,6 +91,12 @@ class ScriptedChainAdapter implements FamilyAdapter {
       hash: b?.header.hash ?? `0x${this.finalHeight.toString(16).padStart(64, '0')}`,
     });
   }
+
+  readonly finalBlockHash = (height: bigint): Promise<string> => {
+    const hash = this.blocks.get(height)?.header.hash;
+    if (hash === undefined) return Promise.reject(new Error('Block not found'));
+    return Promise.resolve(hash);
+  };
 
   block(ref: bigint | BlockRef): Promise<BlockHeader | null> {
     const h = typeof ref === 'bigint' ? ref : ref.number;
@@ -597,7 +447,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(refreshedPayment.status).toBe('paid');
     expect(refreshedPayment.settlementStatus).toBe('forwarded');
 
-    // Now simulate a reorg deeper than `reorgWindow` (and below `finalHeight = 4n`) -> worker MUST halt!
+    // Now simulate a reorg below `finalHeight = 4n` -> worker MUST halt!
     adapter.blocks.set(6n, {
       header: { number: 6n, hash: mkHash('blk6c'), parentHash: mkHash('blk5c'), time: new Date('2026-12-20T00:00:06Z') },
       transfers: [],
@@ -786,10 +636,6 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(worker.metrics.blocksFailed).toBe(1);
     expect(worker.metrics.blocksIngested).toBe(4); // blocks 1, 2, 3, 5
 
-    const failedBlock = await getMonitorRingBlock(redis, 'eip155:10', 4n);
-    expect(failedBlock?.status).toBe('failed');
-    expect(failedBlock?.errorMessage).toBe('null_block_response');
-
     await worker.stop();
   });
 
@@ -814,6 +660,15 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       [{ type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }],
       [99_500_000n, 500_000n, true],
     );
+
+    const usdcTransfer = {
+      address: BASE_USDC,
+      topics: [ERC20_TOPIC, paddedSender, paddedDeposit],
+      data: '0x0000000000000000000000000000000000000000000000000000000005f5e100',
+      transactionHash: txUsdc,
+      logIndex: '0x0',
+      blockHash: blkHash100,
+    };
 
     let httpPosts = 0;
     const calledMethods: string[] = [];
@@ -887,14 +742,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                     status: '0x1',
                     from: `0x${'12'.repeat(20)}`,
                     logs: [
-                      {
-                        address: BASE_USDC,
-                        topics: [ERC20_TOPIC, paddedSender, paddedDeposit],
-                        data: '0x0000000000000000000000000000000000000000000000000000000005f5e100',
-                        transactionHash: txUsdc,
-                        logIndex: '0x0',
-                        blockHash: blkHash100,
-                      },
+                      usdcTransfer,
                     ],
                   },
                 ],
@@ -988,7 +836,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                 hash: blkHash100,
                 parentHash: `0x${'09'.repeat(32)}`,
                 timestamp: '0x69460000',
-                transactions: [],
+                transactions: [{ hash: txUsdc, from: `0x${'12'.repeat(20)}`, to: BASE_USDC, value: '0x0' }],
               },
             };
           }
@@ -998,16 +846,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
               return {
                 jsonrpc: '2.0',
                 id: req.id,
-                result: [
-                  {
-                    address: BASE_USDC,
-                    topics: [ERC20_TOPIC, paddedSender, paddedDeposit],
-                    data: '0x0000000000000000000000000000000000000000000000000000000005f5e100',
-                    transactionHash: txUsdc,
-                    logIndex: '0x0',
-                    blockHash: blkHash100,
-                  },
-                ],
+                result: [usdcTransfer],
               };
             }
             return { jsonrpc: '2.0', id: req.id, result: [] };
@@ -1016,7 +855,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
             return {
               jsonrpc: '2.0',
               id: req.id,
-              result: { transactionHash: txUsdc, status: '0x1', logs: [{ logIndex: '0x0' }] },
+              result: { transactionHash: txUsdc, blockHash: blkHash100, status: '0x1', logs: [usdcTransfer] },
             };
           }
           return { jsonrpc: '2.0', id: req.id, result: null };
@@ -1170,8 +1009,12 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
 
   it('Solana O(1) block_follower scans getBlocks/getBlock(accounts) with owner-based unknown SPL detection, cryptographic skipped-slot fast path, and WatchSet negative LRU caching', async () => {
     const solDeposit = 'So1DepositPda111111111111111111111111111111';
-    const customAta = 'CustomUnknownTokenAta1111111111111111111111';
     const customMint = 'CustomMint111111111111111111111111111111111';
+    const customAta = deriveSolanaAta(
+      decodeSolanaPubkeyRaw(solDeposit),
+      decodeSolanaPubkeyRaw(TOKEN_PROGRAM_ID),
+      decodeSolanaPubkeyRaw(customMint),
+    ).address;
     const solNet = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
     const solRegNet = registry.client.getNetwork(solNet);
     const solNetRefHex = (solRegNet?.networkRef ?? '0x01').replace(/^0x/i, '');
@@ -1219,6 +1062,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
       all: () => [],
     };
 
+    const headersRead: unknown[] = [];
     const calledMethods: string[] = [];
     const blockPool = new RpcProviderPool({
       network: solNet,
@@ -1235,7 +1079,11 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
           method: string;
           params: unknown[];
         };
-        calledMethods.push(req.method);
+        const isHeaderRead =
+          req.method === 'getBlock' &&
+          (req.params[1] as { transactionDetails: string }).transactionDetails === 'none';
+        if (isHeaderRead) headersRead.push(req.params[0]);
+        else calledMethods.push(req.method);
         if (req.method === 'getSlot') {
           return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 102 }), { status: 200 }));
         }
@@ -1254,6 +1102,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                   result: {
                     blockhash: 'HashSlot100',
                     previousBlockhash: 'HashSlot99',
+                    parentSlot: 99,
                     blockTime: 1_766_200_000,
                     transactions: [
                       {
@@ -1275,6 +1124,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                               accountIndex: 2,
                               mint: customMint,
                               owner: solDeposit, // Unknown custom SPL token matched purely via PDA owner!
+                              programId: TOKEN_PROGRAM_ID,
                               uiTokenAmount: { amount: '75000000' },
                             },
                           ],
@@ -1295,6 +1145,7 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
                   id: 1,
                   result: {
                     blockhash: 'HashSlot102',
+                    parentSlot: 100,
                     previousBlockhash: 'HashSlot100', // Directly chains across skipped slot 101!
                     blockTime: 1_766_200_001,
                     transactions: [],
@@ -1373,13 +1224,14 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     const blockCallsBeforeStream = calledMethods.filter((m) => m === 'getBlocks' || m === 'getBlock').length;
     const f0 = frames[0];
     const f1 = frames[1];
-    expect(f0).not.toBeNull();
-    expect(f1).not.toBeNull();
-    if (f0 !== null && f0 !== undefined) await solWorker.ingestStreamedFrame(f0);
-    if (f1 !== null && f1 !== undefined) await solWorker.ingestStreamedFrame(f1);
+    expect(f0).toBeDefined();
+    expect(f1).toBeDefined();
+    if (f0 !== undefined) await solWorker.ingestStreamedFrame(f0);
+    if (f1 !== undefined) await solWorker.ingestStreamedFrame(f1);
     expect(calledMethods.filter((m) => m === 'getBlocks' || m === 'getBlock').length).toBe(
       blockCallsBeforeStream,
     ); // ZERO HTTP gap-backfill calls for skipped slot 101!
+    expect(headersRead).toEqual([100, 102]); // One finality proof each time the final block advances
     expect(solWorker.metrics.blocksIngested).toBe(2);
     const solTransferRows: Array<{ asset: string; amount: string; status: string }> =
       await dataSource.query(
@@ -1597,235 +1449,5 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
     expect(scanned.sweepFacts[0]?.kind).toBe('deferred');
     expect(scanned.sweepFacts[0]?.source).toBe(`failed:${suiDeposit}:${usdcType}`);
     expect(scanned.sweepFacts[0]?.failureReason).toContain('MoveAbort(deny_list, 1)');
-  });
-
-  it('MON-07: parses Solana processStreamTransaction (swept + pay-and-sweep-in-one-tx, deferred, reverted) and subscribeCheckpoints WS failover on -32601', async () => {
-    const solNet = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
-    const depositBytes = new Uint8Array(32).fill(0x21);
-    const depositAddr = formatSolanaAddress(depositBytes);
-    const destBytes = new Uint8Array(32).fill(0x22);
-    const mintBytes = new Uint8Array(32).fill(0x33);
-    const mintAddr = formatSolanaAddress(mintBytes);
-    const digestBytes = Buffer.alloc(32, 0x44);
-    const digestHex = digestBytes.toString('hex');
-    const payerAddr = formatSolanaAddress(new Uint8Array(32).fill(0x55));
-
-    const watchStub = {
-      mayContain: (a: string) => a === depositAddr,
-      lookup: () => undefined,
-      resolve: (a: string) =>
-        Promise.resolve(
-          a === depositAddr
-            ? {
-                digest: digestBytes,
-                family: 'solana',
-                network: solNet,
-                deposit: depositAddr,
-                depositBytes: Buffer.from(depositBytes),
-                asset: `${solNet}/slip44:501`,
-                createdAt: new Date(),
-              }
-            : undefined,
-        ),
-      isEmpty: () => false,
-      all: () => [
-        {
-          digest: digestBytes,
-          family: 'solana',
-          network: solNet,
-          deposit: depositAddr,
-          depositBytes: Buffer.from(depositBytes),
-          asset: `${solNet}/slip44:501`,
-          createdAt: new Date(),
-        },
-      ],
-    };
-
-    const ws1 = await startMockWsServer((msg, send) => {
-      const req = JSON.parse(msg) as { id: number };
-      send(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: req.id,
-          error: { code: -32601, message: 'Method not found: blockSubscribe' },
-        }),
-      );
-    });
-
-    const ws2 = await startMockWsServer((msg, send) => {
-      const req = JSON.parse(msg) as { id: number };
-      send(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: 42 }));
-      send(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          method: 'blockNotification',
-          params: {
-            result: {
-              value: {
-                slot: 777,
-                block: {
-                  blockhash: 'WsHash777',
-                  previousBlockhash: 'WsHash776',
-                  blockTime: 1_766_200_777,
-                  transactions: [
-                    {
-                      transaction: {
-                        signatures: ['sigWsNative'],
-                        accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
-                      },
-                      meta: {
-                        err: null,
-                        preBalances: [10_000_000, 0],
-                        postBalances: [8_000_000, 2_000_000],
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        }),
-      );
-    });
-
-    try {
-      const pool = new RpcProviderPool({
-        network: solNet,
-        jitterMs: 0,
-        providers: [
-          {
-            name: 'sol-ws-1',
-            url: 'https://sol-1.example.com',
-            wsUrl: ws1.url,
-            capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-          },
-          {
-            name: 'sol-ws-2',
-            url: 'https://sol-2.example.com',
-            wsUrl: ws2.url,
-            capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-          },
-        ],
-      });
-      const adapter = new SolanaMonitorAdapter({
-        network: solNet,
-        pool,
-        registry: registry.client,
-      });
-
-      // 1. Native pay-and-sweep-in-one-tx: payer funds 2,000,000 and sweep drains it in same tx (rawDelta = 0, sweptTotal = 2,000,000)
-      const nativePayAndSweep = await adapter.processStreamTransaction(
-        {
-          slot: 500,
-          blockTime: 1_766_200_500,
-          transaction: {
-            signatures: ['sigPayAndSweepNative'],
-            accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
-          },
-          meta: {
-            err: null,
-            preBalances: [5_000_000, 0],
-            postBalances: [3_000_000, 0],
-            logMessages: [
-              formatSolanaSweptLog({
-                mintBytes: new Uint8Array(32),
-                digestBytes,
-                destBytes,
-                merchantAmount: 1_990_000n,
-                fee: 10_000n,
-                feeTo: 0,
-              }),
-            ],
-          },
-        },
-        'sigPayAndSweepNative',
-        'finalized',
-        watchStub,
-      );
-      expect(nativePayAndSweep.transfers).toHaveLength(1);
-      expect(nativePayAndSweep.transfers[0]?.amount).toBe(2_000_000n);
-      expect(nativePayAndSweep.transfers[0]?.asset).toBe(`${solNet}/slip44:501`);
-      expect(nativePayAndSweep.sweepFacts).toHaveLength(1);
-      expect(nativePayAndSweep.sweepFacts[0]?.kind).toBe('swept');
-      expect(nativePayAndSweep.sweepFacts[0]?.merchantAmount).toBe(1_990_000n);
-      expect(nativePayAndSweep.sweepFacts[0]?.feeAmount).toBe(10_000n);
-
-      // 2. SPL zkpay.deferred log -> emits deferred SweepFact
-      const splDeferred = await adapter.processStreamTransaction(
-        {
-          slot: 501,
-          blockTime: 1_766_200_501,
-          transaction: {
-            signatures: ['sigDeferredSpl'],
-            accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
-          },
-          meta: {
-            err: null,
-            preBalances: [5_000_000, 0],
-            postBalances: [4_995_000, 0],
-            logMessages: [
-              formatSolanaDeferredLog({
-                mintBytes: parseSolanaAddress(mintAddr),
-                digestBytes,
-                destBytes,
-                amountHeld: 50_000_000n,
-                reasonCode: 3,
-              }),
-            ],
-          },
-        },
-        'sigDeferredSpl',
-        'finalized',
-        watchStub,
-      );
-      expect(splDeferred.transfers).toHaveLength(0);
-      expect(splDeferred.sweepFacts).toHaveLength(1);
-      expect(splDeferred.sweepFacts[0]?.kind).toBe('deferred');
-      expect(splDeferred.sweepFacts[0]?.source).toBe(`deferred:${depositAddr}`);
-      expect(splDeferred.sweepFacts[0]?.asset).toBe(`${solNet}/token:${mintAddr}`);
-      expect(splDeferred.sweepFacts[0]?.merchantAmount).toBe(50_000_000n);
-
-      // 3. Reverted tx -> completely ignored
-      const reverted = await adapter.processStreamTransaction(
-        {
-          slot: 502,
-          blockTime: 1_766_200_502,
-          transaction: {
-            signatures: ['sigReverted'],
-            accountKeys: [{ pubkey: payerAddr }, { pubkey: depositAddr }],
-          },
-          meta: {
-            err: { InstructionError: [0, 'Custom'] },
-            preBalances: [5_000_000, 0],
-            postBalances: [3_000_000, 2_000_000],
-          },
-        },
-        'sigReverted',
-        'finalized',
-        watchStub,
-      );
-      expect(reverted.transfers).toHaveLength(0);
-      expect(reverted.sweepFacts).toHaveLength(0);
-
-      // 4. Live WS subscribeCheckpoints: caches -32601 on sol-ws-1 and fails over to sol-ws-2
-      const ac = new AbortController();
-      const receivedSlots: bigint[] = [];
-      await adapter.subscribeCheckpoints(
-        ac.signal,
-        (frame) => {
-          receivedSlots.push(frame.header.number);
-          expect(frame.candidates).toHaveLength(1);
-          expect(frame.candidates[0]?.amount).toBe(2_000_000n);
-          ac.abort();
-          return Promise.resolve();
-        },
-        watchStub,
-      );
-      expect(pool.isCapabilitySupported('sol-ws-1', 'blockSubscribe')).toBe(false);
-      expect(receivedSlots).toEqual([777n]);
-      expect(digestHex).toHaveLength(64);
-    } finally {
-      await Promise.all([ws1.close(), ws2.close()]);
-    }
   });
 });

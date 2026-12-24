@@ -328,32 +328,30 @@ export async function setCachedAssetPolicy(
 }
 
 // -----------------------------------------------------------------------------
-// 6. Monitor 64-Block Reorg Ring & Cursor Cache (replaces `monitor_blocks`)
+// 6. Monitor Reorg Ring & Last Final Block (replaces `monitor_blocks`)
 // -----------------------------------------------------------------------------
+
+// Change the names of these keys together with what they hold. After a rollback the older release
+// reads its own keys again, and cannot read a newer format.
 
 export interface MonitorRingBlock {
   readonly number: string;
   readonly hash: string;
   readonly parentHash: string;
-  readonly time: string;
-  readonly status: 'ingested' | 'failed';
-  readonly errorMessage?: string;
 }
 
-export interface MonitorCursorCache {
-  readonly tipBlock: string;
-  readonly tipHash: string;
-  readonly finalBlock: string;
-}
+export type MonitorFinalBlock = Pick<MonitorRingBlock, 'number' | 'hash'>;
+
+/** Covers the blocks between the final head and the tip on the slowest network, Base (`safe`). */
+const MONITOR_RING_SIZE = 1_024;
 
 export async function recordMonitorRingBlock(
   redis: Redis,
   network: string,
   block: MonitorRingBlock,
-  keepCount = 96,
 ): Promise<void> {
-  const ringKey = `zkpay:mon:ring:${network}`;
-  const orderKey = `zkpay:mon:ring:ord:${network}`;
+  const ringKey = `zkpay:monitor:ring:${network}`;
+  const orderKey = `zkpay:monitor:ring:ord:${network}`;
   const score = Number(block.number);
   const pipe = redis.pipeline();
   pipe.hset(ringKey, block.number, JSON.stringify(block));
@@ -361,8 +359,8 @@ export async function recordMonitorRingBlock(
   pipe.zcard(orderKey);
   const res = await pipe.exec();
   const count = Number(res?.[2]?.[1] ?? 0);
-  if (count > keepCount) {
-    const evictCount = count - keepCount;
+  if (count > MONITOR_RING_SIZE) {
+    const evictCount = count - MONITOR_RING_SIZE;
     const oldNums = await redis.zrange(orderKey, 0, evictCount - 1);
     if (oldNums.length > 0) {
       const p2 = redis.pipeline();
@@ -373,18 +371,21 @@ export async function recordMonitorRingBlock(
   }
 }
 
-export async function getMonitorRingBlock(
+/** Lists the recorded blocks of `[from..to]`, lowest first. */
+export async function listMonitorRingBlocks(
   redis: Redis,
   network: string,
-  blockNumber: bigint,
-): Promise<MonitorRingBlock | null> {
-  const raw = await redis.hget(`zkpay:mon:ring:${network}`, blockNumber.toString(10));
-  if (raw === null) return null;
-  try {
-    return JSON.parse(raw) as MonitorRingBlock;
-  } catch {
-    return null;
-  }
+  from: bigint,
+  to: bigint,
+): Promise<MonitorRingBlock[]> {
+  const numbers = await redis.zrangebyscore(
+    `zkpay:monitor:ring:ord:${network}`,
+    from.toString(10),
+    to.toString(10),
+  );
+  if (numbers.length === 0) return [];
+  const blocks = await redis.hmget(`zkpay:monitor:ring:${network}`, ...numbers);
+  return blocks.filter((raw) => raw !== null).map((raw) => JSON.parse(raw) as MonitorRingBlock);
 }
 
 export async function pruneMonitorRingAbove(
@@ -392,8 +393,8 @@ export async function pruneMonitorRingAbove(
   network: string,
   ancestorHeight: bigint,
 ): Promise<number> {
-  const ringKey = `zkpay:mon:ring:${network}`;
-  const orderKey = `zkpay:mon:ring:ord:${network}`;
+  const ringKey = `zkpay:monitor:ring:${network}`;
+  const orderKey = `zkpay:monitor:ring:ord:${network}`;
   const above = await redis.zrangebyscore(orderKey, `(${ancestorHeight.toString(10)}`, '+inf');
   if (above.length === 0) return 0;
   const pipe = redis.pipeline();
@@ -403,25 +404,20 @@ export async function pruneMonitorRingAbove(
   return above.length;
 }
 
-export async function getMonitorCursorCache(
+export async function getMonitorFinalBlock(
   redis: Redis,
   network: string,
-): Promise<MonitorCursorCache | null> {
-  const raw = await redis.get(`zkpay:mon:cursor:${network}`);
-  if (raw === null) return null;
-  try {
-    return JSON.parse(raw) as MonitorCursorCache;
-  } catch {
-    return null;
-  }
+): Promise<MonitorFinalBlock | null> {
+  const raw = await redis.get(`zkpay:monitor:final:${network}`);
+  return raw === null ? null : (JSON.parse(raw) as MonitorFinalBlock);
 }
 
-export async function setMonitorCursorCache(
+export async function setMonitorFinalBlock(
   redis: Redis,
   network: string,
-  cursor: MonitorCursorCache,
+  block: MonitorFinalBlock,
 ): Promise<void> {
-  await redis.set(`zkpay:mon:cursor:${network}`, JSON.stringify(cursor));
+  await redis.set(`zkpay:monitor:final:${network}`, JSON.stringify(block));
 }
 
 // -----------------------------------------------------------------------------

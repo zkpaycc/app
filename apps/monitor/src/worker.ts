@@ -1,31 +1,57 @@
-import {
-  applyTransition,
-  getMonitorCursorCache,
-  getMonitorRingBlock,
-} from '@app/db';
+import { listMonitorRingBlocks } from '@app/db';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
+import { BlockReader, minHeight, type WindowRead } from './block-reader.js';
 import type {
   BlockHeader,
   BlockRef,
   FamilyAdapter,
   ScannedBlock,
+  UnreadBlockError,
   WatchSet,
 } from './families/adapter.js';
 import {
+  finalHashReader,
+  highestSettled,
+  listAncestry,
+  proveFinal,
+  topsOfRuns,
+  type FinalBlock,
+  type FinalityProof,
+  type LinkedBlock,
+  type StoredBlock,
+} from './final-chain.js';
+import { HeadProgress, type HeadPatience } from './head-progress.js';
+import { LastingWarning } from './lasting-warning.js';
+import { rescanFinalRange } from './rescanner.js';
+import {
   acquireOrRenewMonitorLease,
-  applyFinalizedSweepFacts,
-  assertLeaseFence,
-  confirmUpToFinalHead,
+  confirmFinalBlocks,
   ingestCanonicalBlock,
-  recordFailedBlock,
+  listBlocksToProve,
+  openCursor,
   releaseMonitorLease,
+  restorePosition,
   rewindReorgToAncestor,
-  upsertCandidateTransfer,
+  skipBlocks,
+  type KnownBlock,
+  type MonitorCursor,
   type MonitorLease,
+  type SavedCursor,
 } from './store.js';
+
+const TIP_PATIENCE: HeadPatience = { standstillMs: 60_000, warnAfterMs: 60_000 };
+/** Ethereum moves its final head every 6.4 minutes, and later when an epoch is missed. */
+const FINAL_HEAD_PATIENCE: HeadPatience = { standstillMs: 10 * 60_000, warnAfterMs: 30 * 60_000 };
+/** Fewer than for a block nobody can read, as the payments that were read in it wait meanwhile. */
+const MAX_PARTIAL_BLOCK_ATTEMPTS = 2;
+/** A Solana node can list a block before it serves all of its transactions. */
+const MIN_PARTIAL_BLOCK_AGE_MS = 15_000;
+/** A node can take a few passes to have a new block, and may refuse a single request for a proof. */
+const FIRST_REPORTED_PASS = 5;
+const MAX_BLOCKS_BEHIND = 1_000n;
 
 export interface MonitorWorkerMetrics {
   tipLagBlocks: number;
@@ -51,7 +77,7 @@ export interface BlockFollowerWorkerOptions {
   readonly pollIntervalMs?: number;
   /**
    * Minimum interval between `tag`-based `finalHead()` RPC calls (ms).
-   * `depth` and `checkpoint` chains compute finality locally with 0 RPC calls regardless.
+   * `depth` and `checkpoint` chains take the final height from the tip, without a request for it.
    * Defaults to `0` (always fresh in tests; `MonitorModule` sets `15_000` in production).
    */
   readonly finalHeadPollIntervalMs?: number;
@@ -68,25 +94,79 @@ export interface BlockFollowerWorkerOptions {
    * block from a provider outage (default `5`). Set to `Infinity` to never skip poison blocks.
    */
   readonly maxBlockRetries?: number;
+  /** Blocks the follower may be behind the tip before it jumps ahead (default `1_000`). */
+  readonly maxBlocksBehind?: bigint;
   readonly startBlockNumber?: bigint;
   readonly prefundSenders?: ReadonlySet<string>;
   readonly useLiveStream?: boolean;
   readonly logger?: StructuredLogger;
 }
 
+/** The last block the follower has dealt with, moved along while a pass runs. */
+type ChainPosition = { -readonly [K in keyof MonitorCursor]: MonitorCursor[K] } & {
+  /** What this worker last read from Postgres or wrote there. */
+  saved: SavedCursor;
+};
+
+const NOTHING_TO_PROVE: FinalityProof = { final: [], orphaned: [], unknown: [] };
+
+interface ChainProgress {
+  readonly advanced: number;
+  /** The pass met a block that does not follow ours and could not tell which one is right. */
+  readonly chainInDoubt: boolean;
+}
+
+interface FailedBlock {
+  readonly attempts: number;
+  readonly firstFailedMs: number;
+}
+
+type ForkPoint =
+  | { readonly kind: 'found'; readonly block: KnownBlock }
+  | { readonly kind: 'last-final' }
+  | { readonly kind: 'unclear' }
+  | { readonly kind: 'halt'; readonly reason: string };
+
+function parentHeight(header: BlockHeader): bigint {
+  return header.parentNumber ?? header.number - 1n;
+}
+
+function follows(header: BlockHeader, parentHash: string | null): boolean {
+  return (
+    parentHash === null ||
+    header.parentHash.length === 0 ||
+    header.parentHash.toLowerCase() === parentHash.toLowerCase()
+  );
+}
+
+/** The first failure counts too, as a header may carry no time of its own or a wrong one. */
+function mayStillFillUp({ time }: BlockHeader, firstFailedMs: number): boolean {
+  return Date.now() - Math.min(time.getTime(), firstFailedMs) < MIN_PARTIAL_BLOCK_AGE_MS;
+}
+
+function isSameCursor(a: SavedCursor, b: SavedCursor): boolean {
+  return a.height === b.height && a.hash === b.hash && a.finalHeight === b.finalHeight;
+}
+
 /**
  * Industry-scale single-writer fenced block follower (`MON-01`, `MON-02`, `SWP-05`):
  * - Acquires & renews atomic fenced leases in Redis (30s expiry, renewed every 10s).
- * - Maintains a 64-block reorg ring & live cursor cache in Redis, checkpointing Postgres
- *   `monitor_cursors` immediately on every transfer/sweep/reorg and periodically on empty blocks.
- * - Ingests batched windows (`adapter.fetchWindow`) with 0 redundant finality-pass RPC calls:
- *   unfinalized sweep facts enter unified `transfers (direction='sweep', status='detected')` and
- *   promote atomically to `'confirmed'` at finality alongside incoming deposits.
- * - Walks gaplessly `cursor + 1`, handles reorg unwinds within `reorgWindow`, halts on reorgs
- *   deeper than `reorgWindow` or below finality.
+ * - Checkpoints Postgres `monitor_cursors` immediately on every transfer/sweep/reorg and periodically
+ *   on empty blocks. A restarted worker reads the blocks since the last checkpoint again.
+ * - Keeps the headers of recent blocks in a reorg ring in Redis. Losing it makes the next rewind go
+ *   back to the last final block instead of the fork point.
+ * - Ingests batched windows (`adapter.fetchWindow`); unfinalized sweep facts enter unified
+ *   `transfers (direction='sweep', status='detected')` alongside incoming deposits.
+ * - Confirms a row only when its block is proven to be on the final chain (`proveFinal`). That
+ *   takes one header each time the final head advances, and one more per gap in the chain.
+ * - Walks gaplessly `cursor + 1` and unwinds reorgs, those deeper than `reorgWindow` to the last
+ *   final block. Halts when that one was replaced.
+ * - Jumps ahead when it is more than `maxBlocksBehind` blocks behind the tip.
  * - Poison-pill block protection: retries a failing block up to `maxBlockRetries` times across all
- *   providers; if `N+1` is readable (proving healthy providers, not an outage), marks block `N`
- *   failed in the ring, advances cursor past `N`, and keeps moving.
+ *   providers; if a later block is readable (proving healthy providers, not an outage), advances
+ *   past it.
+ * - Never reads blocks it moved past again. The logs `monitor_block_skipped` and
+ *   `monitor_jumped_ahead`, written first, are the only record of them. `rescanRange` can read them.
  * - Supports native live streaming (Sui gRPC `SubscribeCheckpoints`, Solana WS `blockSubscribe`)
  *   with automatic gap backfill.
  */
@@ -106,6 +186,7 @@ export class BlockFollowerWorker {
   };
 
   private readonly adapter: FamilyAdapter;
+  private readonly reader: BlockReader;
   private readonly ds: DataSource;
   private readonly redis: Redis;
   private readonly watch: WatchSet;
@@ -117,12 +198,21 @@ export class BlockFollowerWorker {
   private readonly checkpointIntervalBlocks: number;
   private readonly windowSize: number;
   private readonly maxBlockRetries: number;
+  private readonly maxBlocksBehind: bigint;
   private readonly startBlockNumber: bigint | undefined;
   private readonly prefundSenders: ReadonlySet<string> | undefined;
   private readonly useLiveStream: boolean;
   private readonly logger: StructuredLogger;
+  private readonly parentMismatch: LastingWarning;
+  private readonly missingBlocks: LastingWarning;
+  private readonly unreadBlock: LastingWarning;
+  private readonly unknownFinalHead: LastingWarning;
+  private readonly unprovenBlocks: LastingWarning;
+  private readonly tipProgress: HeadProgress;
+  private readonly finalProgress: HeadProgress;
 
   private lease: MonitorLease | null = null;
+  private position: ChainPosition | null = null;
   private stopped = false;
   private haltedReason: string | null = null;
   private loopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -134,13 +224,15 @@ export class BlockFollowerWorker {
 
   private lastFinalRef: BlockRef | null = null;
   private lastFinalReadMs = 0;
-  private lastStreamFrameMs = 0;
   private blocksSinceCheckpoint = 0;
   private hasUnconfirmedTransfers = true;
-  private readonly failedBlockAttempts = new Map<bigint, { count: number; lastError: string }>();
+  private readonly failedBlocks = new Map<bigint, FailedBlock>();
+  /** Rewinds because of an orphaned block since the final head last advanced. */
+  private orphanRewinds = 0;
 
   constructor(options: BlockFollowerWorkerOptions) {
     this.adapter = options.adapter;
+    this.reader = new BlockReader(options.adapter, options.watch);
     this.network = options.adapter.network;
     this.ds = options.dataSource;
     this.redis = options.redis;
@@ -154,10 +246,32 @@ export class BlockFollowerWorker {
     this.checkpointIntervalBlocks = Math.max(1, options.checkpointIntervalBlocks ?? 1);
     this.windowSize = Math.max(1, options.windowSize ?? 20);
     this.maxBlockRetries = Math.max(1, options.maxBlockRetries ?? 5);
+    this.maxBlocksBehind = options.maxBlocksBehind ?? MAX_BLOCKS_BEHIND;
     this.startBlockNumber = options.startBlockNumber;
     this.prefundSenders = options.prefundSenders;
     this.useLiveStream = options.useLiveStream ?? true;
     this.logger = options.logger ?? createLogger('monitor');
+    this.parentMismatch = new LastingWarning(this.logger, 'monitor_parent_mismatch');
+    this.missingBlocks = new LastingWarning(this.logger, 'monitor_blocks_missing');
+    this.unreadBlock = new LastingWarning(
+      this.logger,
+      'monitor_block_unread',
+      FIRST_REPORTED_PASS,
+    );
+    this.unknownFinalHead = new LastingWarning(this.logger, 'monitor_final_head_unread');
+    this.unprovenBlocks = new LastingWarning(
+      this.logger,
+      'monitor_blocks_unproven',
+      FIRST_REPORTED_PASS,
+    );
+    this.tipProgress = new HeadProgress(
+      new LastingWarning(this.logger, 'monitor_tip_stalled'),
+      TIP_PATIENCE,
+    );
+    this.finalProgress = new HeadProgress(
+      new LastingWarning(this.logger, 'monitor_final_head_stalled'),
+      FINAL_HEAD_PATIENCE,
+    );
   }
 
   get isHalted(): boolean {
@@ -388,121 +502,226 @@ export class BlockFollowerWorker {
       const lease = this.lease ?? (await this.renewLease());
       if (lease === null) return;
 
-      const cursor = await this.readCursor(frame.header.number);
-      if (frame.header.number <= cursor.height) {
-        this.lastStreamFrameMs = Date.now();
-        return;
-      }
+      const position = await this.openPosition(lease, frame.header.number);
+      if (frame.header.number <= position.height) return;
 
-      let expectedHash = cursor.hash;
+      const extendsLastRead = (header: BlockHeader): boolean =>
+        parentHeight(header) <= position.height && follows(header, position.hash);
 
-      const isDirectSparseSuccessor =
-        this.adapter.sparseBlockHeights === true &&
-        expectedHash !== null &&
-        frame.header.parentHash.length > 0 &&
-        frame.header.parentHash.toLowerCase() === expectedHash.toLowerCase();
-
-      if (!isDirectSparseSuccessor && frame.header.number > cursor.height + 1n) {
+      if (parentHeight(frame.header) > position.height) {
         if (this.adapter.fetchWindow === undefined) return;
-        const gapStart = cursor.height + 1n;
+        const gapStart = position.height + 1n;
         const gapEnd = frame.header.number - 1n;
         const maxStreamGap = BigInt(Math.max(this.windowSize * 8, 128));
         if (gapEnd - gapStart + 1n > maxStreamGap) {
-          this.metrics.tipLagBlocks = Number(frame.header.number - cursor.height);
+          this.metrics.tipLagBlocks = Number(frame.header.number - position.height);
           this.streamGapOverflow = true;
           this.streamAbort?.abort();
           return;
         }
+        await this.watch.syncSinceLast?.();
         const chunkSpan = BigInt(this.windowSize);
         for (let c = gapStart; c <= gapEnd; c += chunkSpan) {
-          const cEnd = c + chunkSpan - 1n <= gapEnd ? c + chunkSpan - 1n : gapEnd;
+          const cEnd = minHeight(c + chunkSpan - 1n, gapEnd);
           const gapFrames = await this.adapter.fetchWindow(c, cEnd, this.watch);
           for (const gf of gapFrames) {
-            if (gf === null) return;
-            if (
-              expectedHash !== null &&
-              gf.header.parentHash.length > 0 &&
-              gf.header.parentHash.toLowerCase() !== expectedHash.toLowerCase()
-            ) {
-              return;
-            }
-            await this.ingestAndConfirmSingleFrame(lease, gf, frame.header.number);
-            expectedHash = gf.header.hash;
+            if (gf === null || !extendsLastRead(gf.header)) return;
+            await this.ingestFrame(lease, position, gf);
+            this.metrics.blocksIngested += 1;
+            this.metrics.tipLagBlocks = 0;
           }
         }
       }
 
-      if (
-        expectedHash !== null &&
-        frame.header.parentHash.length > 0 &&
-        frame.header.parentHash.toLowerCase() !== expectedHash.toLowerCase()
-      ) {
-        return;
-      }
+      if (!extendsLastRead(frame.header)) return;
 
-      await this.ingestAndConfirmSingleFrame(lease, frame, frame.header.number);
-      this.lastStreamFrameMs = Date.now();
+      const isCursorSaved = await this.ingestFrame(lease, position, frame);
+      this.metrics.blocksIngested += 1;
+      this.metrics.tipLagBlocks = 0;
+      if (isCursorSaved) await this.confirmStreamed(lease, position);
     } finally {
       this.stepping = false;
     }
   }
 
-  private async ingestAndConfirmSingleFrame(
-    lease: MonitorLease,
-    frame: ScannedBlock,
-    tipHeight: bigint,
-  ): Promise<void> {
-    const immediateFinal = this.adapter.streamIsFinalized !== false;
-    let confirmTarget = frame.header.number;
-    if (!immediateFinal) {
-      const finRef = await this.resolveFinalHead({ number: tipHeight, hash: frame.header.hash });
-      confirmTarget = finRef.number < frame.header.number ? finRef.number : frame.header.number;
-    }
+  private async confirmStreamed(lease: MonitorLease, position: ChainPosition): Promise<void> {
+    const tip = { number: position.height, hash: '' };
+    const finalHead =
+      this.adapter.streamIsFinalized !== false ? tip : await this.resolveFinalHead(tip, position);
+    await this.confirmFinal(lease, position, finalHead, tip.number);
+    this.reportFinalLag(finalHead, position);
+  }
 
+  private reportFinalLag(finalHead: BlockRef, { final }: ChainPosition): void {
+    const unproven = finalHead.number - final.height;
+    this.metrics.finalLagBlocks = Number(unproven > 0n ? unproven : 0n);
+  }
+
+  /** Stores a block on top of `position` and returns whether that saved the cursor in Postgres. */
+  private async ingestFrame(
+    lease: MonitorLease,
+    position: ChainPosition,
+    frame: ScannedBlock,
+  ): Promise<boolean> {
     this.blocksSinceCheckpoint += 1;
     const checkpointNow = this.blocksSinceCheckpoint >= this.checkpointIntervalBlocks;
 
-    const { insertedTransfers, bufferedSweeps } = await ingestCanonicalBlock(this.ds, this.redis, {
-      lease,
-      header: frame.header,
-      candidates: frame.candidates,
-      pendingSweepFacts: frame.sweepFacts,
-      watch: this.watch,
-      registry: this.registry,
-      ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-      finalBlockNumber: confirmTarget,
-      hasUnconfirmedTransfers: this.hasUnconfirmedTransfers,
-      checkpointCursor: checkpointNow,
-    });
-    if (checkpointNow || insertedTransfers > 0 || bufferedSweeps > 0) {
-      this.blocksSinceCheckpoint = 0;
-    }
-    if (insertedTransfers > 0 || bufferedSweeps > 0) {
-      this.hasUnconfirmedTransfers = true;
-    }
-    this.metrics.blocksIngested += 1;
-    this.metrics.transfersDetected += insertedTransfers;
-
-    if (confirmTarget >= 0n && (this.hasUnconfirmedTransfers || checkpointNow)) {
-      const { confirmedTransfers, recordedSettlements, remainingUnconfirmed } =
-        await confirmUpToFinalHead(this.ds, this.redis, {
-          lease,
-          finalHeight: confirmTarget,
-          tipHeight,
-          finalizedSweepFacts: [],
-          watch: this.watch,
-          cursorTipHeight: frame.header.number,
-          cursorTipHash: frame.header.hash,
-          writeFinalCursor: checkpointNow,
-        });
-      this.hasUnconfirmedTransfers = remainingUnconfirmed > 0;
-      this.metrics.transfersConfirmed += confirmedTransfers;
-      this.metrics.settlementsRecorded += recordedSettlements;
-    }
-    this.metrics.tipLagBlocks = 0;
-    this.metrics.finalLagBlocks = Number(
-      tipHeight > confirmTarget ? tipHeight - confirmTarget : 0n,
+    const { insertedTransfers, bufferedSweeps, isCursorSaved } = await ingestCanonicalBlock(
+      this.ds,
+      this.redis,
+      {
+        lease,
+        header: frame.header,
+        candidates: frame.candidates,
+        pendingSweepFacts: frame.sweepFacts,
+        watch: this.watch,
+        registry: this.registry,
+        ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
+        hasUnconfirmedTransfers: this.hasUnconfirmedTransfers,
+        checkpointCursor: checkpointNow,
+      },
     );
+    if (insertedTransfers > 0 || bufferedSweeps > 0) this.hasUnconfirmedTransfers = true;
+
+    position.height = frame.header.number;
+    position.hash = frame.header.hash;
+    if (isCursorSaved) this.markSaved(position);
+    this.failedBlocks.delete(frame.header.number);
+    this.parentMismatch.clear();
+    this.unreadBlock.clear();
+    this.metrics.transfersDetected += insertedTransfers;
+    return isCursorSaved;
+  }
+
+  private markSaved(position: ChainPosition): void {
+    const { height, hash, final } = position;
+    position.saved = { height, hash, finalHeight: final.height };
+    this.blocksSinceCheckpoint = 0;
+  }
+
+  private async isInRing({ height, hash }: KnownBlock): Promise<boolean> {
+    const [block] = await listMonitorRingBlocks(this.redis, this.network, height, height);
+    return block?.hash === hash;
+  }
+
+  /** The blocks from `from` up to the position the ring still has, and the position itself. */
+  private async listStoredBlocks(position: ChainPosition, from: bigint): Promise<LinkedBlock[]> {
+    const { height, hash } = position;
+    const stored = (await listMonitorRingBlocks(this.redis, this.network, from, height)).map(
+      (block) => ({
+        height: BigInt(block.number),
+        hash: block.hash,
+        parentHash: block.parentHash,
+      }),
+    );
+    const lacksPosition = hash !== null && !stored.some((block) => block.hash === hash);
+    return lacksPosition ? [...stored, { height, hash, parentHash: '' }] : stored;
+  }
+
+  /** Confirms up to the final head, or rewinds when a stored block is not on the final chain. */
+  private async confirmFinal(
+    lease: MonitorLease,
+    position: ChainPosition,
+    finalHead: BlockRef,
+    tipHeight: bigint,
+  ): Promise<void> {
+    if (!this.isActive()) return;
+    const { proof, stored } = await this.proveStoredBlocks(position, finalHead);
+    if (await this.rewindIfOrphaned(lease, position, proof, tipHeight)) return;
+    if (proof.final.length === 0) return;
+
+    const settled = highestSettled(proof, listAncestry(position, stored), position.final.height);
+    if (settled !== undefined) this.orphanRewinds = 0;
+    await this.confirmBlocks(lease, position, proof.final, settled ?? position.final, tipHeight);
+  }
+
+  /** Rows below the last final block are left over from before a jump. */
+  private async proveStoredBlocks(
+    position: ChainPosition,
+    finalHead: BlockRef,
+  ): Promise<{ readonly proof: FinalityProof; readonly stored: readonly LinkedBlock[] }> {
+    const height = minHeight(finalHead.number, position.height);
+    const firstOpen = position.final.height + 1n;
+    if (height < firstOpen && !this.hasUnconfirmedTransfers) {
+      return { proof: NOTHING_TO_PROVE, stored: [] };
+    }
+    const rows: StoredBlock[] = await listBlocksToProve(this.ds, this.network, height);
+    if (height < firstOpen && rows.length === 0) return { proof: NOTHING_TO_PROVE, stored: [] };
+
+    const lowest = rows.reduce((least, row) => minHeight(least, row.height), firstOpen);
+    const stored = await this.listStoredBlocks(position, lowest);
+    const open = stored.filter((block) => block.height >= firstOpen && block.height <= height);
+    const proof = await proveFinal(
+      finalHashReader(this.adapter, finalHead),
+      [...rows, ...topsOfRuns(open)],
+      stored.filter((block) => block.height <= height),
+    );
+    this.warnAboutUnprovenBlocks(proof);
+    return { proof, stored };
+  }
+
+  private warnAboutUnprovenBlocks({ unknown: [lowest] }: FinalityProof): void {
+    if (lowest === undefined) {
+      this.unprovenBlocks.clear();
+      return;
+    }
+    this.unprovenBlocks.report({
+      network: this.network,
+      block: lowest.height.toString(10),
+      error: lowest.reason,
+    });
+  }
+
+  private async rewindIfOrphaned(
+    lease: MonitorLease,
+    position: ChainPosition,
+    { orphaned }: FinalityProof,
+    tipHeight: bigint,
+  ): Promise<boolean> {
+    const [orphan] = orphaned;
+    if (orphan === undefined) return false;
+    this.logger.warn('monitor_orphaned_block_found', {
+      network: this.network,
+      block: orphan.height.toString(10),
+      hash: orphan.hash,
+    });
+    this.orphanRewinds += 1;
+    await this.rewindToFinal(lease, position, orphaned, tipHeight);
+    return true;
+  }
+
+  /** A node can keep serving a block that the final chain has replaced, which leaves the chain in doubt. */
+  private async settleDoubt(
+    lease: MonitorLease,
+    position: ChainPosition,
+    finalHead: BlockRef,
+    tipHeight: bigint,
+  ): Promise<void> {
+    if (!this.isActive()) return;
+    const { proof } = await this.proveStoredBlocks(position, finalHead);
+    await this.rewindIfOrphaned(lease, position, proof, tipHeight);
+  }
+
+  private async confirmBlocks(
+    lease: MonitorLease,
+    position: ChainPosition,
+    blocks: readonly FinalBlock[],
+    final: KnownBlock,
+    tipHeight: bigint,
+  ): Promise<void> {
+    const { confirmedTransfers, recordedSettlements, remainingUnconfirmed } =
+      await confirmFinalBlocks(this.ds, this.redis, {
+        lease,
+        blocks,
+        final,
+        position,
+        tipHeight,
+      });
+    position.final = final;
+    this.markSaved(position);
+    this.hasUnconfirmedTransfers = remainingUnconfirmed > 0;
+    this.metrics.transfersConfirmed += confirmedTransfers;
+    this.metrics.settlementsRecorded += recordedSettlements;
   }
 
   private async renewLease(): Promise<MonitorLease | null> {
@@ -511,52 +730,63 @@ export class BlockFollowerWorker {
     return this.lease;
   }
 
-  private async readCursor(
-    tipNumber: bigint,
-  ): Promise<{ height: bigint; hash: string | null; finalHeight: bigint; existed: boolean }> {
-    const cached = await getMonitorCursorCache(this.redis, this.network);
-    if (cached !== null) {
-      return {
-        height: BigInt(cached.tipBlock),
-        hash: cached.tipHash.length > 0 ? cached.tipHash : null,
-        finalHeight: BigInt(cached.finalBlock),
-        existed: true,
-      };
+  /**
+   * The position in memory counts while Postgres holds what this worker saved there. It does not after
+   * another worker had the lease, or after a write whose answer got lost.
+   */
+  private async openPosition({ network }: MonitorLease, tipHeight: bigint): Promise<ChainPosition> {
+    const saved = await openCursor(this.ds, network, this.startBlockNumber ?? tipHeight);
+    if (this.position === null || !isSameCursor(this.position.saved, saved)) {
+      this.position = { ...(await restorePosition(this.redis, network, saved)), saved };
+      this.hasUnconfirmedTransfers = true;
+      this.blocksSinceCheckpoint = 0;
     }
-
-    const cursorRows: Array<{
-      tip_block: string;
-      tip_hash: string;
-      final_block: string;
-    }> = await this.ds.query(
-      `SELECT tip_block::text, tip_hash, final_block::text FROM monitor_cursors WHERE network = $1`,
-      [this.network],
-    );
-
-    if (cursorRows[0] === undefined) {
-      const initHeight =
-        this.startBlockNumber !== undefined
-          ? this.startBlockNumber - 1n
-          : tipNumber > 0n
-            ? tipNumber - 1n
-            : -1n;
-      return {
-        height: initHeight,
-        hash: null,
-        finalHeight: initHeight >= 0n ? initHeight : 0n,
-        existed: false,
-      };
-    }
-
-    return {
-      height: BigInt(cursorRows[0].tip_block),
-      hash: cursorRows[0].tip_hash.length > 0 ? cursorRows[0].tip_hash : null,
-      finalHeight: BigInt(cursorRows[0].final_block),
-      existed: true,
-    };
+    return this.position;
   }
 
-  private async resolveFinalHead(tipRef: BlockRef): Promise<BlockRef> {
+  private isTooFarBehind(height: bigint, tipHeight: bigint): boolean {
+    return tipHeight - height > this.maxBlocksBehind;
+  }
+
+  /**
+   * New payments matter more than old blocks, so a follower that is too far behind leaves them out.
+   * That starts at the last final block: those read above it may be from a fork that lost. Returns
+   * whether it moved, which it does not while no block near the tip can be read.
+   */
+  private async jumpAhead(
+    lease: MonitorLease,
+    position: ChainPosition,
+    tipHeight: bigint,
+  ): Promise<boolean> {
+    const target = tipHeight - this.maxBlocksBehind;
+    if (!(await this.reader.canReadBlockAfter(target, tipHeight))) return false;
+
+    this.logger.warn('monitor_jumped_ahead', {
+      network: this.network,
+      from_block: (position.final.height + 1n).toString(10),
+      to_block: target.toString(10),
+      tip_block: tipHeight.toString(10),
+    });
+    await this.skipThrough(lease, position, target, { height: target, hash: null });
+    return true;
+  }
+
+  private async skipThrough(
+    lease: MonitorLease,
+    position: ChainPosition,
+    through: bigint,
+    final: KnownBlock,
+  ): Promise<void> {
+    await skipBlocks(this.ds, this.redis, { lease, through, finalHeight: final.height });
+    position.height = through;
+    position.hash = null;
+    position.final = final;
+    this.markSaved(position);
+    this.unreadBlock.clear();
+  }
+
+  /** Falls back to the last final head that is known, so nothing new is confirmed without one. */
+  private async resolveFinalHead(tipRef: BlockRef, position: ChainPosition): Promise<BlockRef> {
     const regNet = this.registry.getNetwork(this.network);
     const kind = regNet?.finality.kind;
     const now = Date.now();
@@ -571,70 +801,96 @@ export class BlockFollowerWorker {
       return this.lastFinalRef;
     }
 
-    const ref = await this.adapter.finalHead(tipRef);
-    this.lastFinalRef = ref;
-    this.lastFinalReadMs = now;
-    return ref;
+    try {
+      this.lastFinalRef = await this.adapter.finalHead(tipRef, this.finalProgress.expected);
+      this.lastFinalReadMs = now;
+      this.finalProgress.record(this.network, this.lastFinalRef.number);
+      this.unknownFinalHead.clear();
+      return this.lastFinalRef;
+    } catch (err) {
+      this.unknownFinalHead.report({
+        network: this.network,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      const { height, hash } = position.final;
+      return this.lastFinalRef ?? { number: height, hash: hash ?? '' };
+    }
   }
 
+  /** Moves past a block that cannot be read, or leaves it for the next pass. */
   private async handleBlockFailure(
     lease: MonitorLease,
-    blockNumber: bigint,
-    reason: string,
+    position: ChainPosition,
+    failure: UnreadBlockError,
     tipHeight: bigint,
-    prevFinalHeight: bigint,
   ): Promise<'retry' | 'skipped'> {
     this.metrics.nullBlockRetries += 1;
-    const prev = this.failedBlockAttempts.get(blockNumber);
-    const count = (prev?.count ?? 0) + 1;
-    this.failedBlockAttempts.set(blockNumber, { count, lastError: reason });
-
-    if (count < this.maxBlockRetries || blockNumber >= tipHeight) {
-      return 'retry';
+    if (await this.shouldSkip(failure, tipHeight)) {
+      await this.skipBlock(lease, position, failure);
+      return 'skipped';
     }
-
-    let nextBlockReadable: boolean;
-    try {
-      const probe = await this.adapter.block(blockNumber + 1n);
-      nextBlockReadable = probe !== null;
-    } catch {
-      nextBlockReadable = false;
+    if (failure.blockNumber < tipHeight) {
+      this.unreadBlock.report({
+        network: this.network,
+        block: failure.blockNumber.toString(10),
+        error: failure.message,
+      });
     }
-
-    if (!nextBlockReadable) {
-      return 'retry';
-    }
-
-    await recordFailedBlock(this.ds, this.redis, {
-      lease,
-      blockNumber,
-      errorMessage: reason,
-      finalBlockNumber: prevFinalHeight,
-    });
-    this.failedBlockAttempts.delete(blockNumber);
-    this.blocksSinceCheckpoint = 0;
-    this.metrics.blocksFailed += 1;
-    return 'skipped';
+    return 'retry';
   }
 
-  private async fetchSingleFallback(height: bigint): Promise<ScannedBlock | null> {
-    if (this.adapter.fetchWindow !== undefined) {
-      const [frame] = await this.adapter.fetchWindow(height, height, this.watch);
-      return frame ?? null;
-    }
-    const header = await this.adapter.block(height);
-    if (header === null) return null;
-    const candidates =
-      this.adapter.scan !== undefined ? await this.adapter.scan(header, this.watch) : [];
-    const sweepFacts =
-      this.adapter.sweepFacts !== undefined ? await this.adapter.sweepFacts(header, this.watch) : [];
-    return { header, candidates, sweepFacts };
+  /** Only a block that keeps failing while a later one can be read is the problem itself. */
+  private async shouldSkip(failure: UnreadBlockError, tipHeight: bigint): Promise<boolean> {
+    const { blockNumber, readable, hasMoreToRead, laterBlockRead } = failure;
+    if (hasMoreToRead) return false;
+    const { attempts, firstFailedMs } = this.recordFailure(blockNumber);
+
+    const maxAttempts =
+      readable === null
+        ? this.maxBlockRetries
+        : Math.min(this.maxBlockRetries, MAX_PARTIAL_BLOCK_ATTEMPTS);
+    if (attempts < maxAttempts || blockNumber >= tipHeight) return false;
+    if (readable !== null && mayStillFillUp(readable.header, firstFailedMs)) return false;
+    return laterBlockRead || this.reader.canReadBlockAfter(blockNumber, tipHeight);
+  }
+
+  private recordFailure(blockNumber: bigint): FailedBlock {
+    const earlier = this.failedBlocks.get(blockNumber);
+    const failed = {
+      attempts: (earlier?.attempts ?? 0) + 1,
+      firstFailedMs: earlier?.firstFailedMs ?? Date.now(),
+    };
+    this.failedBlocks.set(blockNumber, failed);
+    return failed;
+  }
+
+  /**
+   * Nothing links a skipped block to the one below it. Without its entry in the ring, a reorg of that
+   * one goes unnoticed, so the log names all blocks since the last final one.
+   */
+  private async skipBlock(
+    lease: MonitorLease,
+    position: ChainPosition,
+    { blockNumber, readable, message }: UnreadBlockError,
+  ): Promise<void> {
+    const isLinked = position.hash === null || (await this.isInRing(position));
+    const lastRead = isLinked ? position.height : position.final.height;
+    this.logger.warn('monitor_block_skipped', {
+      network: this.network,
+      from_block: (lastRead + 1n).toString(10),
+      to_block: blockNumber.toString(10),
+      last_block_read_in_part: readable !== null,
+      reason: message,
+    });
+    if (readable === null) await this.skipThrough(lease, position, blockNumber, position.final);
+    else await this.ingestFrame(lease, position, readable);
+    this.failedBlocks.delete(blockNumber);
+    this.metrics.blocksFailed += 1;
   }
 
   /**
    * Executes one deterministic sync pass (acquires Redis lease, ingests available blocks in batched
-   * windows up to tip, handles reorgs via Redis 64-block ring & poison-pill blocks, and promotes
-   * canonical incoming + sweep transfers at finality with ZERO extra RPC calls).
+   * windows up to tip, handles reorgs & poison-pill blocks, and confirms what is proven final).
    */
   async stepOnce(maxBlocksPerStep = 50): Promise<{ readonly advanced: number }> {
     if (this.stopped || this.haltedReason !== null || this.stepping) {
@@ -647,324 +903,258 @@ export class BlockFollowerWorker {
         return { advanced: 0 };
       }
 
-      const tipRef = await this.adapter.tip();
-      const finalRef = await this.resolveFinalHead(tipRef);
-      const cursor = await this.readCursor(tipRef.number);
-
-      let cursorHeight = cursor.height;
-      let cursorHash = cursor.hash;
-      const prevFinalHeight = cursor.finalHeight;
-      let advanced = 0;
-
-      while (cursorHeight < tipRef.number && advanced < maxBlocksPerStep && this.haltedReason === null) {
-        const remainingBudget = BigInt(maxBlocksPerStep - advanced);
-        const maxWindow = BigInt(this.windowSize);
-        const span =
-          tipRef.number - cursorHeight < maxWindow ? tipRef.number - cursorHeight : maxWindow;
-        const cappedSpan = span < remainingBudget ? span : remainingBudget;
-        const windowStart = cursorHeight + 1n;
-        const windowEnd = cursorHeight + cappedSpan;
-
-        let frames: readonly (ScannedBlock | null)[];
-        if (this.adapter.fetchWindow !== undefined) {
-          try {
-            frames = await this.adapter.fetchWindow(windowStart, windowEnd, this.watch);
-          } catch (batchErr) {
-            try {
-              frames = [await this.fetchSingleFallback(windowStart)];
-            } catch (singleErr) {
-              const errMsg =
-                singleErr instanceof Error
-                  ? singleErr.message
-                  : batchErr instanceof Error
-                    ? batchErr.message
-                    : String(batchErr);
-              const outcome = await this.handleBlockFailure(
-                lease,
-                windowStart,
-                errMsg,
-                tipRef.number,
-                prevFinalHeight,
-              );
-              if (outcome === 'skipped') {
-                cursorHeight = windowStart;
-                cursorHash = null;
-                advanced += 1;
-                continue;
-              }
-              break;
-            }
-          }
-        } else {
-          try {
-            frames = [await this.fetchSingleFallback(windowStart)];
-          } catch (singleErr) {
-            const errMsg = singleErr instanceof Error ? singleErr.message : String(singleErr);
-            const outcome = await this.handleBlockFailure(
-              lease,
-              windowStart,
-              errMsg,
-              tipRef.number,
-              prevFinalHeight,
-            );
-            if (outcome === 'skipped') {
-              cursorHeight = windowStart;
-              cursorHash = null;
-              advanced += 1;
-              continue;
-            }
-            break;
-          }
-        }
-
-        let stopOuterLoop = false;
-        let windowInterrupted = false;
-        for (let i = 0; i < frames.length; i += 1) {
-          const frame = frames[i] ?? null;
-          const nextHeight = frame !== null ? frame.header.number : cursorHeight + 1n;
-
-          if (frame === null) {
-            const outcome = await this.handleBlockFailure(
-              lease,
-              nextHeight,
-              'null_block_response',
-              tipRef.number,
-              prevFinalHeight,
-            );
-            if (outcome === 'skipped') {
-              cursorHeight = nextHeight;
-              cursorHash = null;
-              advanced += 1;
-              windowInterrupted = true;
-              break;
-            }
-            windowInterrupted = true;
-            stopOuterLoop = true;
-            break;
-          }
-
-          if (
-            cursorHash !== null &&
-            frame.header.parentHash.length > 0 &&
-            frame.header.parentHash.toLowerCase() !== cursorHash.toLowerCase()
-          ) {
-            const rewound = await this.handleReorg(
-              lease,
-              cursorHeight,
-              prevFinalHeight,
-              frame.header,
-            );
-            if (!rewound.ok) {
-              this.haltedReason = rewound.reason;
-              this.metrics.reorgTooDeep = true;
-              windowInterrupted = true;
-              stopOuterLoop = true;
-              break;
-            }
-            if (rewound.ancestorHeight >= cursorHeight) {
-              // RPC returned an inconsistent parentHash for N+1 while block N still matches;
-              // stop this tick cleanly instead of spinning in a tight loop.
-              windowInterrupted = true;
-              stopOuterLoop = true;
-              break;
-            }
-            cursorHeight = rewound.ancestorHeight;
-            cursorHash = rewound.ancestorHash;
-            this.blocksSinceCheckpoint = 0;
-            this.metrics.reorgCount += 1;
-            windowInterrupted = true;
-            break;
-          }
-
-          this.blocksSinceCheckpoint += 1;
-          const checkpointNow = this.blocksSinceCheckpoint >= this.checkpointIntervalBlocks;
-
-          const { insertedTransfers, bufferedSweeps } = await ingestCanonicalBlock(
-            this.ds,
-            this.redis,
-            {
-              lease,
-              header: frame.header,
-              candidates: frame.candidates,
-              pendingSweepFacts: frame.sweepFacts,
-              watch: this.watch,
-              registry: this.registry,
-              ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-              finalBlockNumber: prevFinalHeight,
-              hasUnconfirmedTransfers: this.hasUnconfirmedTransfers,
-              checkpointCursor: checkpointNow,
-            },
-          );
-          if (checkpointNow || insertedTransfers > 0 || bufferedSweeps > 0) {
-            this.blocksSinceCheckpoint = 0;
-          }
-          if (insertedTransfers > 0 || bufferedSweeps > 0) {
-            this.hasUnconfirmedTransfers = true;
-          }
-
-          this.failedBlockAttempts.delete(nextHeight);
-          this.metrics.blocksIngested += 1;
-          this.metrics.transfersDetected += insertedTransfers;
-          cursorHeight = frame.header.number;
-          cursorHash = frame.header.hash;
-          advanced += 1;
-        }
-
-        if (this.adapter.sparseBlockHeights === true && !windowInterrupted && cursorHeight < windowEnd) {
-          cursorHeight = windowEnd;
-          if (frames.length === 0) {
-            advanced += 1;
-          }
-        }
-
-        if (stopOuterLoop) break;
+      const tipRef = await this.adapter.tip(this.tipProgress.expected);
+      this.tipProgress.record(this.network, tipRef.number);
+      const position = await this.openPosition(lease, tipRef.number);
+      if (this.isTooFarBehind(position.height, tipRef.number)) {
+        await this.jumpAhead(lease, position, tipRef.number);
       }
+      const finalRef = await this.resolveFinalHead(tipRef, position);
 
-      // Confirmation pass + canonical sweep promotion (`SWP-05`, ZERO extra RPC calls!)
-      const effectiveFinal = finalRef.number < cursorHeight ? finalRef.number : cursorHeight;
-      if (
-        effectiveFinal >= 0n &&
-        this.haltedReason === null &&
-        (this.hasUnconfirmedTransfers || effectiveFinal > prevFinalHeight)
-      ) {
-        const { confirmedTransfers, recordedSettlements, remainingUnconfirmed } =
-          await confirmUpToFinalHead(this.ds, this.redis, {
-            lease,
-            finalHeight: effectiveFinal,
-            tipHeight: tipRef.number,
-            finalizedSweepFacts: [],
-            watch: this.watch,
-            cursorTipHeight: cursorHeight >= 0n ? cursorHeight : 0n,
-            cursorTipHash: cursorHash ?? '',
-            writeFinalCursor: this.blocksSinceCheckpoint === 0 || effectiveFinal > prevFinalHeight,
-          });
-        this.hasUnconfirmedTransfers = remainingUnconfirmed > 0;
-        this.metrics.transfersConfirmed += confirmedTransfers;
-        this.metrics.settlementsRecorded += recordedSettlements;
-      }
+      const { advanced, chainInDoubt } = await this.followChain(
+        lease,
+        position,
+        tipRef.number,
+        maxBlocksPerStep,
+      );
+      if (chainInDoubt) await this.settleDoubt(lease, position, finalRef, tipRef.number);
+      else await this.confirmFinal(lease, position, finalRef, tipRef.number);
 
       this.metrics.tipLagBlocks = Number(
-        tipRef.number > cursorHeight ? tipRef.number - cursorHeight : 0n,
+        tipRef.number > position.height ? tipRef.number - position.height : 0n,
       );
-      this.metrics.finalLagBlocks = Number(
-        finalRef.number > effectiveFinal ? finalRef.number - effectiveFinal : 0n,
-      );
+      this.reportFinalLag(finalRef, position);
 
-      return { advanced };
+      const readsTheSameBlocksAgain = this.orphanRewinds > 1;
+      return { advanced: readsTheSameBlocksAgain ? 0 : advanced };
     } finally {
       this.stepping = false;
     }
   }
 
-  private async handleReorg(
+  /** Moves `position` towards the tip and tells how many blocks it dealt with. */
+  private async followChain(
     lease: MonitorLease,
-    cursorHeight: bigint,
-    finalHeight: bigint,
-    divergingHeader: BlockHeader,
-  ): Promise<
-    | { readonly ok: true; readonly ancestorHeight: bigint; readonly ancestorHash: string }
-    | { readonly ok: false; readonly reason: string }
-  > {
-    let checkHeight = cursorHeight;
-    let steps = 0;
+    position: ChainPosition,
+    tipHeight: bigint,
+    maxBlocks: number,
+  ): Promise<ChainProgress> {
+    const windowSize = BigInt(this.windowSize);
+    let span = windowSize;
+    let advanced = 0;
 
-    while (steps <= this.reorgWindow && checkHeight >= 0n) {
-      if (checkHeight < finalHeight) {
-        return {
-          ok: false,
-          reason: `Reorg crossed final_block_number (${finalHeight.toString(10)}) on ${this.network}`,
-        };
-      }
+    while (position.height < tipHeight && advanced < maxBlocks) {
+      const budget = BigInt(maxBlocks - advanced);
+      const reach = span > windowSize ? span : minHeight(span, budget);
+      const windowEnd = minHeight(position.height + reach, tipHeight);
 
-      const chainHeader =
-        checkHeight === divergingHeader.number
-          ? divergingHeader
-          : await this.adapter.block(checkHeight);
-      if (chainHeader === null) {
-        return {
-          ok: false,
-          reason: `Null block while walking back reorg at height ${checkHeight.toString(10)}`,
-        };
-      }
-
-      const stored = await getMonitorRingBlock(this.redis, this.network, checkHeight);
-      if (
-        stored !== null &&
-        stored.status === 'ingested' &&
-        stored.hash.toLowerCase() === chainHeader.hash.toLowerCase()
-      ) {
-        await rewindReorgToAncestor(this.ds, this.redis, {
-          lease,
-          ancestorHeight: checkHeight,
-          ancestorHash: stored.hash,
-          finalHeight,
+      let read: WindowRead;
+      try {
+        read = await this.reader.readWindow(position.height + 1n, windowEnd);
+      } catch (err) {
+        this.logger.warn('monitor_window_unread', {
+          network: this.network,
+          error: err instanceof Error ? err.message : String(err),
         });
-        return { ok: true, ancestorHeight: checkHeight, ancestorHash: stored.hash };
+        break;
       }
 
-      if (checkHeight === 0n) break;
-      checkHeight -= 1n;
-      steps += 1;
-    }
+      const { ingested, outcome } = await this.ingestFrames(
+        lease,
+        position,
+        read.frames,
+        tipHeight,
+      );
+      advanced += ingested;
+      if (ingested > 0) this.missingBlocks.clear();
+      if (outcome === 'stopped') return { advanced, chainInDoubt: true };
+      if (outcome === 'rewound') continue;
 
-    return {
-      ok: false,
-      reason: `Reorg exceeded reorgWindow (${String(this.reorgWindow)}) on ${this.network}`,
-    };
+      if (read.failure !== null) {
+        const { readable } = read.failure;
+        const replacesLast =
+          readable !== null &&
+          parentHeight(readable.header) <= position.height &&
+          !follows(readable.header, position.hash);
+        if (replacesLast) {
+          if (await this.resolveReorg(lease, position, readable.header, tipHeight)) continue;
+          return { advanced, chainInDoubt: true };
+        }
+        const decision = await this.handleBlockFailure(lease, position, read.failure, tipHeight);
+        if (decision === 'retry') break;
+        advanced += 1;
+      } else if (read.frames.length === 0) {
+        // Either every height so far was skipped or the node lags. Only a later block can tell.
+        if (windowEnd === tipHeight) {
+          this.warnAboutMissingBlocks(position, tipHeight);
+          break;
+        }
+        span *= 2n;
+        continue;
+      }
+      span = windowSize;
+    }
+    return { advanced, chainInDoubt: false };
   }
 
-  /** Audit-logged operator rescan (`MON-01`): rescans `[from, to]` idempotently in batched windows. */
+  private warnAboutMissingBlocks({ height }: ChainPosition, tipHeight: bigint): void {
+    if (tipHeight - height <= BigInt(this.windowSize)) return;
+    this.missingBlocks.report({
+      network: this.network,
+      from_block: (height + 1n).toString(10),
+      tip_block: tipHeight.toString(10),
+    });
+  }
+
+  private async ingestFrames(
+    lease: MonitorLease,
+    position: ChainPosition,
+    frames: readonly ScannedBlock[],
+    tipHeight: bigint,
+  ): Promise<{ readonly ingested: number; readonly outcome: 'done' | 'rewound' | 'stopped' }> {
+    let ingested = 0;
+    for (const frame of frames) {
+      if (!follows(frame.header, position.hash)) {
+        const rewound = await this.resolveReorg(lease, position, frame.header, tipHeight);
+        return { ingested, outcome: rewound ? 'rewound' : 'stopped' };
+      }
+
+      await this.ingestFrame(lease, position, frame);
+      this.metrics.blocksIngested += 1;
+      ingested += 1;
+    }
+    return { ingested, outcome: 'done' };
+  }
+
+  /**
+   * Handles a block that does not build on `position`. Returns whether `position` moved back to a
+   * block that is still on the chain.
+   */
+  private async resolveReorg(
+    lease: MonitorLease,
+    position: ChainPosition,
+    header: BlockHeader,
+    tipHeight: bigint,
+  ): Promise<boolean> {
+    const forkPoint = await this.findForkPoint(position);
+    if (forkPoint.kind === 'halt') this.halt(forkPoint.reason);
+    if (forkPoint.kind === 'unclear') this.warnParentMismatch(position, header);
+    if (forkPoint.kind === 'last-final') return this.rewindToFinal(lease, position, [], tipHeight);
+    if (forkPoint.kind !== 'found') return false;
+    await this.rewindTo(lease, position, forkPoint.block, []);
+    return true;
+  }
+
+  /**
+   * Returns whether it went back. From a final block too far behind the tip, the next pass would jump
+   * over payments that were already seen, so it goes back only as far as that jump leads.
+   */
+  private async rewindToFinal(
+    lease: MonitorLease,
+    position: ChainPosition,
+    orphaned: readonly StoredBlock[],
+    tipHeight: bigint,
+  ): Promise<boolean> {
+    const isTooFar = this.isTooFarBehind(position.final.height, tipHeight);
+    if (isTooFar && !(await this.jumpAhead(lease, position, tipHeight))) return false;
+    await this.rewindTo(lease, position, position.final, orphaned);
+    return true;
+  }
+
+  private async rewindTo(
+    lease: MonitorLease,
+    position: ChainPosition,
+    ancestor: KnownBlock,
+    orphaned: readonly StoredBlock[],
+  ): Promise<void> {
+    await rewindReorgToAncestor(this.ds, this.redis, { lease, ancestor, orphaned });
+    position.height = ancestor.height;
+    position.hash = ancestor.hash;
+    this.markSaved(position);
+    this.parentMismatch.clear();
+    this.metrics.reorgCount += 1;
+  }
+
+  private warnParentMismatch(position: ChainPosition, header: BlockHeader): void {
+    this.parentMismatch.report({
+      network: this.network,
+      block: header.number.toString(10),
+      parent_hash: header.parentHash,
+      last_hash: position.hash,
+    });
+  }
+
+  private halt(reason: string): void {
+    this.haltedReason = reason;
+    this.metrics.reorgTooDeep = true;
+    this.logger.error('monitor_halted', { network: this.network, reason });
+  }
+
+  /**
+   * Looks for the highest block we read that the node still has. When more than `reorgWindow` of them
+   * were replaced, or none is left, it is the last final block, which only a violation of finality can
+   * replace. While the node has our newest block, or answers for none, the sources disagree or lag,
+   * and the next pass tries again. A request that fails says nothing about the chain.
+   */
+  private async findForkPoint(position: ChainPosition): Promise<ForkPoint> {
+    const stored = await this.listStoredBlocks(position, position.final.height + 1n);
+    let replaced = 0;
+    let unanswered = 0;
+    for (const block of listAncestry(position, stored)) {
+      const current = await this.adapter.block(block.height).catch(() => null);
+      if (current?.hash === block.hash) {
+        return block.height === position.height ? { kind: 'unclear' } : { kind: 'found', block };
+      }
+      if (current === null) unanswered += 1;
+      else replaced += 1;
+      if (unanswered > this.reorgWindow) return { kind: 'unclear' };
+      if (replaced > this.reorgWindow) break;
+    }
+
+    const { final } = position;
+    if (final.hash !== null) {
+      const finalHash = await this.readFinalHash(final.height).catch(() => undefined);
+      if (finalHash === undefined) return { kind: 'unclear' };
+      if (finalHash !== final.hash) {
+        return {
+          kind: 'halt',
+          reason: `Reorg crossed final_block_number (${final.height.toString(10)}) on ${this.network}`,
+        };
+      }
+    }
+    const standsOnFinal = position.height === final.height && position.hash === final.hash;
+    return { kind: standsOnFinal ? 'unclear' : 'last-final' };
+  }
+
+  private async readFinalHash(height: bigint): Promise<string | null | undefined> {
+    if (this.adapter.finalBlockHash !== null) return this.adapter.finalBlockHash(height);
+    return (await this.adapter.block(height))?.hash;
+  }
+
+  /**
+   * Reads `[from, to]` for an operator (`MON-01`), as when a log says that they were skipped. Only
+   * final heights are allowed: the follower reads the others itself, and a row found above its position
+   * would hide the same transaction from it in the block a reorg moves that to.
+   */
   async rescanRange(from: bigint, to: bigint): Promise<{ readonly scannedBlocks: number }> {
-    let scanned = 0;
     const lease = await this.renewLease();
     if (lease === null) {
       throw new Error(`Unable to acquire monitor lease for rescan on ${this.network}`);
     }
-    const finalRef = await this.adapter.finalHead();
-    const span = BigInt(this.windowSize);
-
-    for (let cursor = from; cursor <= to; cursor += span) {
-      const end = cursor + span - 1n <= to ? cursor + span - 1n : to;
-      const frames =
-        this.adapter.fetchWindow !== undefined
-          ? await this.adapter.fetchWindow(cursor, end, this.watch)
-          : await Promise.all(
-              Array.from({ length: Number(end - cursor + 1n) }, (_, idx) =>
-                this.fetchSingleFallback(cursor + BigInt(idx)),
-              ),
-            );
-
-      for (const frame of frames) {
-        if (frame === null) continue;
-        const isFinal = frame.header.number <= finalRef.number;
-        await assertLeaseFence(this.redis, lease);
-        await this.ds.transaction(async (mgr) => {
-          for (const c of frame.candidates) {
-            const res = await upsertCandidateTransfer(mgr, {
-              candidate: c,
-              watch: this.watch,
-              registry: this.registry,
-              ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
-              initialStatus: isFinal ? 'confirmed' : 'detected',
-            });
-            if (res.changed && res.digest !== null) {
-              await applyTransition(mgr, res.digest, {
-                kind: 'transfer',
-                network: c.network,
-                txHash: c.txHash,
-                source: c.source,
-              });
-            }
-          }
-          if (isFinal && frame.sweepFacts.length > 0) {
-            await applyFinalizedSweepFacts(mgr, frame.sweepFacts, this.watch);
-          }
-        });
-        scanned += 1;
-      }
-    }
-
-    return { scannedBlocks: scanned };
+    return rescanFinalRange(
+      {
+        adapter: this.adapter,
+        reader: this.reader,
+        dataSource: this.ds,
+        redis: this.redis,
+        watch: this.watch,
+        registry: this.registry,
+        prefundSenders: this.prefundSenders,
+        windowSize: this.windowSize,
+      },
+      lease,
+      { from, to },
+    );
   }
 
   async stop(): Promise<void> {

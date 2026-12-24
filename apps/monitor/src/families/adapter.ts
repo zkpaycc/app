@@ -10,13 +10,10 @@ export interface BlockRef {
   readonly hash: string;
 }
 
-export interface BlockRange {
-  readonly from: bigint;
-  readonly to: bigint;
-}
-
 export interface BlockHeader extends BlockRef {
   readonly parentHash: string;
+  /** Height of the parent on chains that skip heights; elsewhere it is `number - 1`. */
+  readonly parentNumber?: bigint;
   readonly time: Date;
 }
 
@@ -58,8 +55,13 @@ export interface WatchSet {
    * in fixed memory with zero separate watch table.
    */
   resolve(address: string): Promise<WatchedDeposit | undefined>;
-  /** Authoritative digest lookup (used by Solana program-level sweep log decoding). */
+  /** Authoritative digest lookup (used to match Sui sweep events). */
   resolveByDigest?(digestHex: string): Promise<WatchedDeposit | undefined>;
+  /**
+   * Loads the deposits registered since the last call. Called before blocks are read, so a deposit
+   * is known before the block that can pay it is searched.
+   */
+  syncSinceLast?(): Promise<void>;
   /** Returns `true` when zero addresses are watched so adapters can skip heavy log/receipt reads. */
   isEmpty(): boolean;
   all(): readonly WatchedDeposit[];
@@ -85,14 +87,47 @@ export interface SweepFact {
 
 /**
  * Complete single-pass scan output for one block (header + transfers + sweep facts).
- * Inserting unfinalized sweep facts into unified `transfers (direction='sweep', status='detected')`
- * during tip ingestion eliminates 100% of finality-pass RPC calls while still promoting confirmed
- * settlements strictly at canonical finality (`SWP-05`, `D-173`).
+ * Unfinalized sweep facts go into `transfers (direction='sweep', status='detected')` during tip
+ * ingestion, so no sweep is read again at finality. They only count as settlements once their block
+ * is proven final (`SWP-05`, `D-173`).
  */
 export interface ScannedBlock {
   readonly header: BlockHeader;
   readonly candidates: readonly CandidateTransfer[];
   readonly sweepFacts: readonly SweepFact[];
+}
+
+/** Some transactions of a block could not be read; `readable` holds what the others contain. */
+export class IncompleteBlockError extends Error {
+  override readonly name = 'IncompleteBlockError';
+
+  constructor(
+    readonly readable: ScannedBlock,
+    /** The attempt reached its limit after making progress, so the next one gets further. */
+    readonly hasMoreToRead: boolean,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
+/** A block that exists but could not be read in full. */
+export class UnreadBlockError extends Error {
+  override readonly name = 'UnreadBlockError';
+  /** The part of the block that could be read, if any. */
+  readonly readable: ScannedBlock | null;
+  readonly hasMoreToRead: boolean;
+
+  constructor(
+    readonly blockNumber: bigint,
+    /** A later block was read in the same pass, so the providers are up and this block is the problem. */
+    readonly laterBlockRead: boolean,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.readable = cause instanceof IncompleteBlockError ? cause.readable : null;
+    this.hasMoreToRead = cause instanceof IncompleteBlockError && cause.hasMoreToRead;
+  }
 }
 
 export interface FamilyAdapter {
@@ -111,13 +146,26 @@ export interface FamilyAdapter {
    * transfers enter `detected` immediately and promote to `confirmed` as `finalHead()` advances).
    */
   readonly streamIsFinalized?: boolean;
-  tip(): Promise<BlockRef>;
-  /** Optional `knownTip` lets depth/checkpoint adapters compute finality with 0 extra RPC calls. */
-  finalHead(knownTip?: BlockRef): Promise<BlockRef>;
+  /** Asks the next node when one is below `expected`, and settles for less when they all are. */
+  tip(expected?: bigint): Promise<BlockRef>;
+  /**
+   * Optional `knownTip` lets depth/checkpoint adapters compute finality with 0 extra RPC calls.
+   * `expected` works as for `tip`.
+   */
+  finalHead(knownTip?: BlockRef, expected?: bigint): Promise<BlockRef>;
+  /**
+   * Reads the hash of the final chain's block at `height`, or `null` when it has none there, from a
+   * node that itself counts `height` as final. Throws when no node can tell. Nothing is confirmed
+   * without this answer. An adapter that only ever delivers final blocks has `null` here instead.
+   */
+  readonly finalBlockHash: ((height: bigint) => Promise<string | null>) | null;
   block(ref: bigint | BlockRef): Promise<BlockHeader | null>;
   /**
    * Batch single-pass block fetcher (header + transfers + sweep facts for `[fromHeight..toHeight]`).
-   * Returning `null` for an entry signals a missing/unavailable block at that height.
+   * Returning `null` for an entry signals a missing/unavailable block at that height. Chains with
+   * `sparseBlockHeights` leave out heights without a block. When the first block of the window could
+   * only be read in part, or not at all on a sparse chain, it throws `UnreadBlockError`. The result
+   * may end early.
    */
   fetchWindow?(
     fromHeight: bigint,
@@ -152,12 +200,17 @@ export function buildEvmTraceSource(pathIndices: readonly number[]): string {
   return `trace:${pathIndices.map(String).join('.')}`;
 }
 
-export function buildSolanaDeltaSource(account: string): string {
-  return `delta:${account}`;
+/** `ordinal` tells apart several sweeps of one deposit in the same transaction. */
+export function buildSolanaDeltaSource(account: string, ordinal = 1): string {
+  return withOrdinal(`delta:${account}`, ordinal);
 }
 
-export function buildSolanaDeferredSource(account: string): string {
-  return `deferred:${account}`;
+export function buildSolanaDeferredSource(account: string, ordinal = 1): string {
+  return withOrdinal(`deferred:${account}`, ordinal);
+}
+
+function withOrdinal(source: string, ordinal: number): string {
+  return ordinal === 1 ? source : `${source}:${String(ordinal)}`;
 }
 
 export function buildSuiBalanceSource(address: string, coinType: string): string {

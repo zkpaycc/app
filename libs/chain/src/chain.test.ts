@@ -7,6 +7,7 @@ import {
   RpcProviderPool,
   loadRpcConfig,
   resolveRpcConfigForNetworks,
+  type CallOptions,
 } from './index.js';
 
 describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
@@ -505,5 +506,50 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
       (provider) => Promise.resolve(provider.name),
     );
     expect(gqlHit.value).toBe('sui-graphql');
+  });
+
+  describe('circuit breaker', () => {
+    const failing = { methodClass: 'transaction' } as const;
+
+    function newPool(answer: () => unknown): RpcProviderPool {
+      return new RpcProviderPool({
+        network: 'solana:mainnet',
+        jitterMs: 0,
+        providers: [
+          {
+            name: 'node',
+            url: 'https://node.example.com',
+            capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
+          },
+        ],
+        fetchFn: () => Promise.resolve(Response.json({ jsonrpc: '2.0', id: 1, result: answer() })),
+      });
+    }
+
+    async function askInVain(pool: RpcProviderPool, options: CallOptions): Promise<void> {
+      for (let i = 0; i < 25; i += 1) {
+        const call = pool.jsonRpc('getTransaction', [], options, (value) => value === 'found');
+        await expect(call).rejects.toThrow();
+      }
+    }
+
+    it('opens for the failing kind of request only', async () => {
+      const pool = newPool(() => 'wrong');
+      await askInVain(pool, failing);
+      expect(pool.getMetrics()[0]?.openBreakers).toEqual(['transaction']);
+      expect((await pool.jsonRpc('getBlock', [], { methodClass: 'block' })).value).toBe('wrong');
+    });
+
+    it('stays closed when a provider does not know the answer yet', async () => {
+      const pool = newPool(() => null);
+      const patient: CallOptions = { ...failing, isInconclusive: (value) => value === null };
+      for (let i = 0; i < 25; i += 1) {
+        expect((await pool.jsonRpc('getTransaction', [], patient)).value).toBeNull();
+      }
+      expect(pool.getMetrics()[0]?.openBreakers).toEqual([]);
+
+      await askInVain(pool, failing);
+      expect(pool.getMetrics()[0]?.openBreakers).toEqual(['transaction']);
+    });
   });
 });

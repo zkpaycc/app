@@ -3,11 +3,12 @@ import {
   acquireOrRenewRedisLease,
   applyTransition,
   assertRedisLeaseFence,
+  getMonitorFinalBlock,
   invalidateCachedPayerProjection,
   pruneMonitorRingAbove,
   recordMonitorRingBlock,
   releaseRedisLease,
-  setMonitorCursorCache,
+  setMonitorFinalBlock,
   unwrapReturningRows,
   type RedisFencedLease,
 } from '@app/db';
@@ -19,10 +20,12 @@ import { LruCache, ScalableBloomFilter } from './bloom.js';
 import type {
   BlockHeader,
   CandidateTransfer,
+  ScannedBlock,
   SweepFact,
   WatchSet,
   WatchedDeposit,
 } from './families/adapter.js';
+import type { FinalBlock, StoredBlock } from './final-chain.js';
 
 const LEASE_TTL_MS = 30_000;
 const RELOAD_PAGE_SIZE = 50_000;
@@ -33,6 +36,23 @@ const SETTLE_MARGIN_MS = 60_000;
 
 export interface MonitorLease extends RedisFencedLease {
   readonly network: string;
+}
+
+/** A height the follower stands at, with the hash of its block unless that is unknown. */
+export interface KnownBlock {
+  readonly height: bigint;
+  readonly hash: string | null;
+}
+
+/** Where the follower stands. The hash is unknown right after a skipped block. */
+export interface MonitorCursor extends KnownBlock {
+  /** No rewind goes below this block. It is the highest one proven final, or where a jump ended. */
+  readonly final: KnownBlock;
+}
+
+/** The cursor as Postgres holds it. */
+export interface SavedCursor extends KnownBlock {
+  readonly finalHeight: bigint;
 }
 
 /**
@@ -56,6 +76,26 @@ export async function assertLeaseFence(redis: Redis, lease: MonitorLease): Promi
 
 export async function releaseMonitorLease(redis: Redis, lease: MonitorLease): Promise<void> {
   await releaseRedisLease(redis, lease);
+}
+
+/**
+ * The payments whose rows a transaction changed. Each goes through the state machine once, after all
+ * rows are written: every run reads all transfers of the payment, and anybody can send many.
+ */
+class ChangedPayments {
+  private readonly digests = new Set<string>();
+
+  add(digest: Buffer): void {
+    this.digests.add(digest.toString('hex'));
+  }
+
+  async applyTransitions(mgr: EntityManager): Promise<void> {
+    for (const digest of this.digests) await applyTransition(mgr, Buffer.from(digest, 'hex'));
+  }
+
+  async invalidateProjections(redis: Redis): Promise<void> {
+    for (const digest of this.digests) await invalidateCachedPayerProjection(redis, digest);
+  }
 }
 
 interface PaymentWatchRow {
@@ -112,7 +152,9 @@ export interface WatchSetManagerOptions {
  * 2. A bounded LRU cache (`10_000` newest payments) for zero-DB repeat lookups.
  * 3. Indexed Postgres fallback (`payments_watch_idx` / `payments_watch_network_idx`) on Bloom hits
  *    outside the LRU.
- * 4. Incremental `LISTEN zkpay_payments` (1 PK lookup per new payment — NEVER full-table reload).
+ * 4. Incremental `LISTEN zkpay_payments` (1 PK lookup per new payment, NEVER full-table reload),
+ *    which reconnects when it drops.
+ * 5. `syncSinceLast` before every read of blocks, so a missed notification never costs a payment.
  */
 export class WatchSetManager implements WatchSet {
   private readonly ds: DataSource;
@@ -472,9 +514,12 @@ function getEffectiveConfirmationsRequired(
 
 /**
  * Idempotently inserts (or revives from `'dropped'`) a matched incoming transfer (`direction = 'in'`)
- * inside `mgr` (`MON-02`). Returns the affected payment digest if `applyTransition` should run.
+ * inside `mgr` (`MON-02`). A dropped row, and a pending one whose transaction turns up in another or
+ * a final block, takes everything from that block: on another fork a transaction can pay another
+ * amount.
+ * Returns whether it wrote the row.
  */
-export async function upsertCandidateTransfer(
+async function upsertCandidateTransfer(
   mgr: EntityManager,
   params: {
     readonly candidate: CandidateTransfer;
@@ -482,18 +527,14 @@ export async function upsertCandidateTransfer(
     readonly registry: RegistryClient;
     readonly prefundSenders?: ReadonlySet<string>;
     readonly initialStatus: 'detected' | 'confirmed';
-    readonly confirmations?: number | null;
+    readonly changed: ChangedPayments;
   },
-): Promise<{ readonly changed: boolean; readonly digest: Buffer | null }> {
-  const { candidate, watch, registry, prefundSenders, initialStatus } = params;
-  if (!candidate.succeeded || candidate.amount <= 0n) {
-    return { changed: false, digest: null };
-  }
+): Promise<boolean> {
+  const { candidate, watch, registry, prefundSenders, initialStatus, changed } = params;
+  if (!candidate.succeeded || candidate.amount <= 0n) return false;
 
   const watched = await watch.resolve(candidate.deposit);
-  if (watched === undefined) {
-    return { changed: false, digest: null };
-  }
+  if (watched === undefined) return false;
 
   const decision = matchCandidateTransfer({
     candidate,
@@ -503,10 +544,9 @@ export async function upsertCandidateTransfer(
   });
 
   const confirmationsRequired = getEffectiveConfirmationsRequired(registry, candidate.network);
-  const confirmations =
-    params.confirmations ?? (initialStatus === 'confirmed' ? confirmationsRequired : 0);
+  const confirmations = initialStatus === 'confirmed' ? confirmationsRequired : 0;
 
-  const rows: Array<{ id: string }> = await mgr.query(
+  const rows: Array<{ previous_digest: Buffer | null }> = await mgr.query(
     `
     INSERT INTO transfers (
       network, tx_hash, direction, source, block_number, block_hash, block_time,
@@ -522,12 +562,21 @@ export async function upsertCandidateTransfer(
     SET block_number = EXCLUDED.block_number,
         block_hash = EXCLUDED.block_hash,
         block_time = EXCLUDED.block_time,
+        deposit_bytes = EXCLUDED.deposit_bytes,
+        from_address = EXCLUDED.from_address,
+        asset = EXCLUDED.asset,
+        amount = EXCLUDED.amount,
+        method = EXCLUDED.method,
         status = EXCLUDED.status,
         confirmations = EXCLUDED.confirmations,
+        role = EXCLUDED.role,
+        match = EXCLUDED.match,
+        digest = EXCLUDED.digest,
         confirmed_at = COALESCE(transfers.confirmed_at, EXCLUDED.confirmed_at)
     WHERE transfers.status = 'dropped'
-       OR (EXCLUDED.status = 'confirmed' AND transfers.status IN ('detected', 'confirming'))
-    RETURNING id::text AS id
+       OR (transfers.status IN ('detected', 'confirming')
+           AND (EXCLUDED.status = 'confirmed' OR EXCLUDED.block_hash <> transfers.block_hash))
+    RETURNING old.digest AS previous_digest
     `,
     [
       candidate.network,
@@ -551,14 +600,12 @@ export async function upsertCandidateTransfer(
     ],
   );
 
-  if (rows.length === 0) {
-    return { changed: false, digest: null };
-  }
+  const [row] = rows;
+  if (row === undefined) return false;
 
-  return {
-    changed: true,
-    digest: decision.role === 'payment' ? decision.digest : null,
-  };
+  if (row.previous_digest !== null) changed.add(row.previous_digest);
+  if (decision.role === 'payment' && decision.digest !== null) changed.add(decision.digest);
+  return true;
 }
 
 /**
@@ -566,13 +613,14 @@ export async function upsertCandidateTransfer(
  * - During tip ingestion (unfinalized block): inserted with `status = 'detected'` (zero impact on
  *   payment settlement until canonical finality, eliminating `monitor_pending_sweep_facts`!).
  * - At canonical finality (`initialStatus = 'confirmed'`): marks matching `operator_txs` as
- *   `'included'` and calls `applyTransition` in the same transaction (`SWP-05`, `D-173`).
+ *   `'included'` and adds the payment to `changed` (`SWP-05`, `D-173`).
  */
-export async function upsertSweepTransfer(
+async function upsertSweepTransfer(
   mgr: EntityManager,
   fact: SweepFact,
   watch: WatchSet,
   initialStatus: 'detected' | 'confirmed',
+  changed: ChangedPayments,
 ): Promise<boolean> {
   if (fact.kind !== 'swept' && fact.kind !== 'deferred') {
     return false;
@@ -597,13 +645,19 @@ export async function upsertSweepTransfer(
     SET block_number = EXCLUDED.block_number,
         block_hash = EXCLUDED.block_hash,
         block_time = EXCLUDED.block_time,
+        deposit_bytes = EXCLUDED.deposit_bytes,
+        from_address = EXCLUDED.from_address,
+        asset = EXCLUDED.asset,
         amount = EXCLUDED.amount,
         fee_amount = EXCLUDED.fee_amount,
         fee_to = EXCLUDED.fee_to,
+        match = EXCLUDED.match,
+        digest = EXCLUDED.digest,
         status = EXCLUDED.status,
         confirmed_at = COALESCE(transfers.confirmed_at, EXCLUDED.confirmed_at)
     WHERE transfers.status = 'dropped'
-       OR (EXCLUDED.status = 'confirmed' AND transfers.status IN ('detected', 'confirming'))
+       OR (transfers.status IN ('detected', 'confirming')
+           AND (EXCLUDED.status = 'confirmed' OR EXCLUDED.block_hash <> transfers.block_hash))
     RETURNING id::text AS id
     `,
     [
@@ -642,38 +696,15 @@ export async function upsertSweepTransfer(
       [fact.network, fact.txHash, fact.blockNumber.toString(10)],
     );
 
-    await applyTransition(mgr, watched.digest, {
-      kind: 'settlement',
-      network: fact.network,
-      txHash: fact.txHash,
-      source: fact.source,
-    });
+    changed.add(watched.digest);
   }
 
   return true;
 }
 
 /**
- * Inserts finalized `SweepFact`s directly as confirmed `direction = 'sweep'` transfers (`SWP-05`, `D-173`).
- * MUST ONLY BE CALLED FOR BLOCKS AT OR BEHIND THE NETWORK'S FINALITY HEAD.
- */
-export async function applyFinalizedSweepFacts(
-  mgr: EntityManager,
-  facts: readonly SweepFact[],
-  watch: WatchSet,
-): Promise<number> {
-  let count = 0;
-  for (const fact of facts) {
-    if (await upsertSweepTransfer(mgr, fact, watch, 'confirmed')) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-/**
  * Ingests a single canonical block under the Redis fenced lease (`MON-01`, `MON-02`):
- * - Always records the header in the Redis 64-block reorg ring & Redis cursor cache.
+ * - Always records the header in the Redis reorg ring.
  * - Writes to Postgres when there are transfers, sweep facts, unconfirmed confirmations to bump,
  *   or `checkpointCursor` is true (cuts empty-block WAL writes by 25x on 200ms chains!).
  */
@@ -688,11 +719,14 @@ export async function ingestCanonicalBlock(
     readonly watch: WatchSet;
     readonly registry: RegistryClient;
     readonly prefundSenders?: ReadonlySet<string>;
-    readonly finalBlockNumber: bigint;
     readonly hasUnconfirmedTransfers?: boolean;
     readonly checkpointCursor?: boolean;
   },
-): Promise<{ readonly insertedTransfers: number; readonly bufferedSweeps: number }> {
+): Promise<{
+  readonly insertedTransfers: number;
+  readonly bufferedSweeps: number;
+  readonly isCursorSaved: boolean;
+}> {
   await assertLeaseFence(redis, params.lease);
 
   const sweepFacts = params.pendingSweepFacts ?? [];
@@ -704,7 +738,7 @@ export async function ingestCanonicalBlock(
 
   let insertedTransfers = 0;
   let bufferedSweeps = 0;
-  const affectedDigests = new Set<string>();
+  const changed = new ChangedPayments();
 
   if (needsDbTx) {
     const result = await ds.transaction(async (mgr) => {
@@ -712,32 +746,23 @@ export async function ingestCanonicalBlock(
       let sweeps = 0;
 
       for (const candidate of params.candidates) {
-        const res = await upsertCandidateTransfer(mgr, {
+        const isWritten = await upsertCandidateTransfer(mgr, {
           candidate,
           watch: params.watch,
           registry: params.registry,
           ...(params.prefundSenders !== undefined ? { prefundSenders: params.prefundSenders } : {}),
           initialStatus: 'detected',
+          changed,
         });
-        if (res.changed) {
-          inserted += 1;
-          if (res.digest !== null) {
-            affectedDigests.add(res.digest.toString('hex'));
-            await applyTransition(mgr, res.digest, {
-              kind: 'transfer',
-              network: candidate.network,
-              txHash: candidate.txHash,
-              source: candidate.source,
-            });
-          }
-        }
+        if (isWritten) inserted += 1;
       }
 
       for (const fact of sweepFacts) {
-        if (await upsertSweepTransfer(mgr, fact, params.watch, 'detected')) {
+        if (await upsertSweepTransfer(mgr, fact, params.watch, 'detected', changed)) {
           sweeps += 1;
         }
       }
+      await changed.applyTransitions(mgr);
 
       if (params.hasUnconfirmedTransfers === true || inserted > 0) {
         await mgr.query(
@@ -756,20 +781,13 @@ export async function ingestCanonicalBlock(
 
       await mgr.query(
         `
-        INSERT INTO monitor_cursors (network, tip_block, tip_hash, final_block, updated_at)
-        VALUES ($1, $2, $3, $4, now())
-        ON CONFLICT (network) DO UPDATE
-        SET tip_block = EXCLUDED.tip_block,
-            tip_hash = EXCLUDED.tip_hash,
-            final_block = GREATEST(monitor_cursors.final_block, EXCLUDED.final_block),
+        UPDATE monitor_cursors
+        SET tip_block = $2::numeric,
+            tip_hash = $3,
             updated_at = now()
+        WHERE network = $1
         `,
-        [
-          params.lease.network,
-          params.header.number.toString(10),
-          params.header.hash,
-          params.finalBlockNumber.toString(10),
-        ],
+        [params.lease.network, params.header.number.toString(10), params.header.hash],
       );
 
       return { inserted, sweeps };
@@ -779,92 +797,150 @@ export async function ingestCanonicalBlock(
     bufferedSweeps = result.sweeps;
   }
 
-  for (const digestHex of affectedDigests) {
-    await invalidateCachedPayerProjection(redis, digestHex);
-  }
+  await changed.invalidateProjections(redis);
 
-  // Record header in Redis reorg ring + cursor cache AFTER durable Postgres commit (if any)
+  // Record header in Redis reorg ring AFTER durable Postgres commit (if any)
   await recordMonitorRingBlock(redis, params.lease.network, {
     number: params.header.number.toString(10),
     hash: params.header.hash,
     parentHash: params.header.parentHash,
-    time: params.header.time.toISOString(),
-    status: 'ingested',
-  });
-  await setMonitorCursorCache(redis, params.lease.network, {
-    tipBlock: params.header.number.toString(10),
-    tipHash: params.header.hash,
-    finalBlock: params.finalBlockNumber.toString(10),
   });
 
-  return { insertedTransfers, bufferedSweeps };
+  return { insertedTransfers, bufferedSweeps, isCursorSaved: needsDbTx };
+}
+
+/** Reads the cursor, or creates it right below `firstHeight`. */
+export async function openCursor(
+  ds: DataSource,
+  network: string,
+  firstHeight: bigint,
+): Promise<SavedCursor> {
+  const [row] = await ds.query<{ height: string; hash: string; final_height: string }[]>(
+    `SELECT tip_block::text AS height, tip_hash AS hash, final_block::text AS final_height
+     FROM monitor_cursors WHERE network = $1`,
+    [network],
+  );
+  if (row !== undefined) {
+    return {
+      height: BigInt(row.height),
+      hash: row.hash.length > 0 ? row.hash : null,
+      finalHeight: BigInt(row.final_height),
+    };
+  }
+
+  const height = firstHeight - 1n;
+  await ds.query(
+    `INSERT INTO monitor_cursors (network, tip_block, tip_hash, final_block)
+     VALUES ($1, $2::numeric, '', $2::numeric)`,
+    [network, height.toString(10)],
+  );
+  return { height, hash: null, finalHeight: height };
 }
 
 /**
- * Records a poison-pill block that kept failing after bounded retries (while `N+1` proved healthy),
- * advancing both Redis ring/cursor and Postgres `monitor_cursors` past it so the chain never stalls.
+ * Takes the position from what Postgres holds. Valkey may know blocks read after that, which are read
+ * again. An older release can leave its cursor below the final block, up to where nothing is read again.
  */
-export async function recordFailedBlock(
+export async function restorePosition(
+  redis: Redis,
+  network: string,
+  { height, hash, finalHeight }: SavedCursor,
+): Promise<MonitorCursor> {
+  await pruneMonitorRingAbove(redis, network, height);
+  const known = await getMonitorFinalBlock(redis, network);
+  const finalHash = known?.number === finalHeight.toString(10) ? known.hash : null;
+  const final = { height: finalHeight, hash: finalHash };
+  return height < finalHeight ? { ...final, final } : { height, hash, final };
+}
+
+/** Moves the cursor past blocks that are not read, and the final height to `finalHeight`. */
+export async function skipBlocks(
   ds: DataSource,
   redis: Redis,
   params: {
     readonly lease: MonitorLease;
-    readonly blockNumber: bigint;
-    readonly errorMessage: string;
-    readonly finalBlockNumber: bigint;
+    readonly through: bigint;
+    readonly finalHeight: bigint;
+  },
+): Promise<void> {
+  await assertLeaseFence(redis, params.lease);
+  await ds.query(
+    `
+    UPDATE monitor_cursors
+    SET tip_block = $2::numeric, tip_hash = '', final_block = $3::numeric, updated_at = now()
+    WHERE network = $1
+    `,
+    [params.lease.network, params.through.toString(10), params.finalHeight.toString(10)],
+  );
+}
+
+/** Lists the blocks up to `finalHeight` with rows that wait for the proof that they are final. */
+export async function listBlocksToProve(
+  ds: DataSource,
+  network: string,
+  finalHeight: bigint,
+): Promise<StoredBlock[]> {
+  const rows: Array<{ height: string; hash: string }> = await ds.query(
+    `
+    SELECT DISTINCT block_number::text AS height, block_hash AS hash
+    FROM transfers
+    WHERE network = $1 AND status IN ('detected', 'confirming') AND block_number <= $2::numeric
+    `,
+    [network, finalHeight.toString(10)],
+  );
+  return rows.map(({ height, hash }) => ({ height: BigInt(height), hash }));
+}
+
+/** Stores blocks proven to be final as confirmed, without moving the cursor. */
+export async function ingestFinalBlocks(
+  ds: DataSource,
+  redis: Redis,
+  params: {
+    readonly lease: MonitorLease;
+    readonly frames: readonly ScannedBlock[];
+    readonly watch: WatchSet;
+    readonly registry: RegistryClient;
+    readonly prefundSenders?: ReadonlySet<string>;
   },
 ): Promise<void> {
   await assertLeaseFence(redis, params.lease);
 
-  await ds.query(
-    `
-    INSERT INTO monitor_cursors (network, tip_block, tip_hash, final_block, updated_at)
-    VALUES ($1, $2, '', $3, now())
-    ON CONFLICT (network) DO UPDATE
-    SET tip_block = EXCLUDED.tip_block,
-        tip_hash = '',
-        final_block = GREATEST(monitor_cursors.final_block, EXCLUDED.final_block),
-        updated_at = now()
-    `,
-    [
-      params.lease.network,
-      params.blockNumber.toString(10),
-      params.finalBlockNumber.toString(10),
-    ],
-  );
+  const changed = new ChangedPayments();
+  await ds.transaction(async (mgr) => {
+    for (const { candidates, sweepFacts } of params.frames) {
+      for (const candidate of candidates) {
+        await upsertCandidateTransfer(mgr, {
+          candidate,
+          watch: params.watch,
+          registry: params.registry,
+          ...(params.prefundSenders !== undefined ? { prefundSenders: params.prefundSenders } : {}),
+          initialStatus: 'confirmed',
+          changed,
+        });
+      }
+      for (const fact of sweepFacts) {
+        await upsertSweepTransfer(mgr, fact, params.watch, 'confirmed', changed);
+      }
+    }
+    await changed.applyTransitions(mgr);
+  });
 
-  await recordMonitorRingBlock(redis, params.lease.network, {
-    number: params.blockNumber.toString(10),
-    hash: `failed:${params.blockNumber.toString(10)}`,
-    parentHash: '',
-    time: new Date().toISOString(),
-    status: 'failed',
-    errorMessage: params.errorMessage.slice(0, 1000),
-  });
-  await setMonitorCursorCache(redis, params.lease.network, {
-    tipBlock: params.blockNumber.toString(10),
-    tipHash: '',
-    finalBlock: params.finalBlockNumber.toString(10),
-  });
+  await changed.invalidateProjections(redis);
 }
 
 /**
- * Atomically promotes ALL canonical unconfirmed `transfers` (`direction = 'in'` AND `direction = 'sweep'`)
- * at or below `finalHeight` to `status = 'confirmed'` in one transaction with ZERO extra RPC calls
- * (`MON-01`, `MON-02`, `SWP-05`, `D-173`).
+ * Confirms the unconfirmed `transfers` (`direction = 'in'` and `'sweep'`) of `blocks`, and moves the
+ * final cursor to `final`, in one transaction (`MON-01`, `MON-02`, `SWP-05`, `D-173`).
  */
-export async function confirmUpToFinalHead(
+export async function confirmFinalBlocks(
   ds: DataSource,
   redis: Redis,
   params: {
     readonly lease: MonitorLease;
-    readonly finalHeight: bigint;
+    readonly blocks: readonly FinalBlock[];
+    readonly final: KnownBlock;
+    readonly position: KnownBlock;
     readonly tipHeight: bigint;
-    readonly finalizedSweepFacts: readonly SweepFact[];
-    readonly watch: WatchSet;
-    readonly cursorTipHeight?: bigint;
-    readonly cursorTipHash?: string;
-    readonly writeFinalCursor?: boolean;
   },
 ): Promise<{
   readonly confirmedTransfers: number;
@@ -873,28 +949,33 @@ export async function confirmUpToFinalHead(
 }> {
   await assertLeaseFence(redis, params.lease);
 
+  const changed = new ChangedPayments();
   const result = await ds.transaction(async (mgr) => {
     const rawConfirmed: unknown = await mgr.query(
       `
       UPDATE transfers
       SET status = 'confirmed',
           confirmations = CASE
-            WHEN direction = 'in' THEN GREATEST(1, ($3::numeric - block_number)::int)
+            WHEN direction = 'in' THEN GREATEST(1, ($4::numeric - block_number)::int)
             ELSE confirmations
           END,
           confirmed_at = COALESCE(confirmed_at, now())
       WHERE network = $1
         AND status IN ('detected', 'confirming')
-        AND block_number <= $2::numeric
-      RETURNING digest, network, tx_hash, source, direction, role, block_number::text AS block_number
+        AND (block_number, block_hash) IN (SELECT * FROM unnest($2::numeric[], $3::text[]))
+      RETURNING digest, network, tx_hash, direction, role, block_number::text AS block_number
       `,
-      [params.lease.network, params.finalHeight.toString(10), params.tipHeight.toString(10)],
+      [
+        params.lease.network,
+        params.blocks.map(({ height }) => height.toString(10)),
+        params.blocks.map(({ hash }) => hash),
+        params.tipHeight.toString(10),
+      ],
     );
     const rows = unwrapReturningRows<{
       digest: Buffer | null;
       network: string;
       tx_hash: string;
-      source: string;
       direction: 'in' | 'sweep';
       role: string;
       block_number: string;
@@ -902,20 +983,11 @@ export async function confirmUpToFinalHead(
 
     let confirmedIn = 0;
     let promotedSweeps = 0;
-    const confirmedDigests = new Set<string>();
 
     for (const r of rows) {
       if (r.direction === 'in') {
         confirmedIn += 1;
-        if (r.digest !== null && r.role === 'payment') {
-          confirmedDigests.add(r.digest.toString('hex'));
-          await applyTransition(mgr, r.digest, {
-            kind: 'transfer',
-            network: r.network,
-            txHash: r.tx_hash,
-            source: r.source,
-          });
-        }
+        if (r.digest !== null && r.role === 'payment') changed.add(r.digest);
       } else {
         promotedSweeps += 1;
         await mgr.query(
@@ -930,26 +1002,10 @@ export async function confirmUpToFinalHead(
           `,
           [r.network, r.tx_hash, r.block_number],
         );
-        if (r.digest !== null) {
-          confirmedDigests.add(r.digest.toString('hex'));
-          await applyTransition(mgr, r.digest, {
-            kind: 'settlement',
-            network: r.network,
-            txHash: r.tx_hash,
-            source: r.source,
-          });
-        }
+        if (r.digest !== null) changed.add(r.digest);
       }
     }
-
-    const extraSweeps =
-      params.finalizedSweepFacts.length > 0
-        ? await applyFinalizedSweepFacts(mgr, params.finalizedSweepFacts, params.watch)
-        : 0;
-    for (const fact of params.finalizedSweepFacts) {
-      const w = await params.watch.resolve(fact.deposit);
-      if (w !== undefined) confirmedDigests.add(w.digest.toString('hex'));
-    }
+    await changed.applyTransitions(mgr);
 
     const remRows: Array<{ cnt: string }> = await mgr.query(
       `SELECT count(*)::text AS cnt FROM transfers WHERE network = $1 AND status IN ('detected', 'confirming')`,
@@ -957,112 +1013,90 @@ export async function confirmUpToFinalHead(
     );
     const remainingUnconfirmed = Number(remRows[0]?.cnt ?? '0');
 
-    if (params.writeFinalCursor !== false || confirmedIn > 0 || promotedSweeps > 0 || extraSweeps > 0) {
-      if (params.cursorTipHeight !== undefined) {
-        await mgr.query(
-          `
-          INSERT INTO monitor_cursors (network, tip_block, tip_hash, final_block, updated_at)
-          VALUES ($1, $2, $3, $4, now())
-          ON CONFLICT (network) DO UPDATE
-          SET tip_block = GREATEST(monitor_cursors.tip_block, EXCLUDED.tip_block),
-              tip_hash = CASE WHEN EXCLUDED.tip_block >= monitor_cursors.tip_block THEN EXCLUDED.tip_hash ELSE monitor_cursors.tip_hash END,
-              final_block = GREATEST(monitor_cursors.final_block, EXCLUDED.final_block),
-              updated_at = now()
-          `,
-          [
-            params.lease.network,
-            params.cursorTipHeight.toString(10),
-            params.cursorTipHash ?? '',
-            params.finalHeight.toString(10),
-          ],
-        );
-      } else {
-        await mgr.query(
-          `
-          UPDATE monitor_cursors
-          SET final_block = GREATEST(final_block, $2::numeric),
-              updated_at = now()
-          WHERE network = $1
-          `,
-          [params.lease.network, params.finalHeight.toString(10)],
-        );
-      }
-    }
+    await mgr.query(
+      `
+      UPDATE monitor_cursors
+      SET tip_block = $2::numeric,
+          tip_hash = $3,
+          final_block = $4::numeric,
+          updated_at = now()
+      WHERE network = $1
+      `,
+      [
+        params.lease.network,
+        params.position.height.toString(10),
+        params.position.hash ?? '',
+        params.final.height.toString(10),
+      ],
+    );
 
     return {
       confirmedTransfers: confirmedIn,
-      recordedSettlements: promotedSweeps + extraSweeps,
+      recordedSettlements: promotedSweeps,
       remainingUnconfirmed,
-      confirmedDigests,
     };
   });
 
-  for (const digestHex of result.confirmedDigests) {
-    await invalidateCachedPayerProjection(redis, digestHex);
+  await changed.invalidateProjections(redis);
+
+  const { height, hash } = params.final;
+  if (hash !== null) {
+    await setMonitorFinalBlock(redis, params.lease.network, { number: height.toString(10), hash });
   }
 
-  if (params.cursorTipHeight !== undefined) {
-    await setMonitorCursorCache(redis, params.lease.network, {
-      tipBlock: params.cursorTipHeight.toString(10),
-      tipHash: params.cursorTipHash ?? '',
-      finalBlock: params.finalHeight.toString(10),
-    });
-  }
-
-  return {
-    confirmedTransfers: result.confirmedTransfers,
-    recordedSettlements: result.recordedSettlements,
-    remainingUnconfirmed: result.remainingUnconfirmed,
-  };
+  return result;
 }
 
 /**
- * Rewinds a reorg back to `ancestorHeight` in one atomic transaction (`MON-01`):
- * prunes orphaned headers from the Redis 64-block ring, marks all orphaned transfers (`in` & `sweep`)
- * above `ancestorHeight` as `'dropped'`, runs `applyTransition` for every affected payment, reverts
- * orphaned `operator_txs` back to `'broadcast'`, and rewinds `monitor_cursors`.
+ * Rewinds a reorg back to `ancestor` in one atomic transaction (`MON-01`): marks all transfers
+ * (`in` & `sweep`) above `ancestor`, and those of `orphaned` blocks below it, as `'dropped'`, runs
+ * `applyTransition` for every affected payment, reverts orphaned `operator_txs` back to
+ * `'broadcast'`, and rewinds `monitor_cursors`. Then prunes the replaced headers from the Redis ring.
  */
 export async function rewindReorgToAncestor(
   ds: DataSource,
   redis: Redis,
   params: {
     readonly lease: MonitorLease;
-    readonly ancestorHeight: bigint;
-    readonly ancestorHash: string;
-    readonly finalHeight?: bigint;
+    readonly ancestor: KnownBlock;
+    readonly orphaned: readonly StoredBlock[];
   },
-): Promise<{ readonly orphanedBlocks: number; readonly droppedTransfers: number }> {
+): Promise<void> {
   await assertLeaseFence(redis, params.lease);
 
-  const droppedTransfers = await ds.transaction(async (mgr) => {
+  const changed = new ChangedPayments();
+  await ds.transaction(async (mgr) => {
     const rawDropped: unknown = await mgr.query(
       `
       UPDATE transfers
       SET status = 'dropped'
-      WHERE network = $1 AND block_number > $2::numeric AND status IN ('detected', 'confirming')
-      RETURNING digest, network, tx_hash, source, direction, role
+      WHERE network = $1
+        AND status IN ('detected', 'confirming')
+        AND (
+          block_number > $2::numeric
+          OR (block_number, block_hash) IN (SELECT * FROM unnest($3::numeric[], $4::text[]))
+        )
+      RETURNING digest, direction, role
       `,
-      [params.lease.network, params.ancestorHeight.toString(10)],
+      [
+        params.lease.network,
+        params.ancestor.height.toString(10),
+        params.orphaned.map(({ height }) => height.toString(10)),
+        params.orphaned.map(({ hash }) => hash),
+      ],
     );
     const droppedRows = unwrapReturningRows<{
       digest: Buffer | null;
-      network: string;
-      tx_hash: string;
-      source: string;
       direction: 'in' | 'sweep';
       role: string;
     }>(rawDropped);
 
     for (const r of droppedRows) {
       if (r.digest !== null && r.direction === 'in' && r.role === 'payment') {
-        await applyTransition(mgr, r.digest, {
-          kind: 'transfer',
-          network: r.network,
-          txHash: r.tx_hash,
-          source: r.source,
-        });
+        changed.add(r.digest);
       }
     }
+    await changed.applyTransitions(mgr);
 
     await mgr.query(
       `
@@ -1074,33 +1108,19 @@ export async function rewindReorgToAncestor(
         AND included_block > $2::numeric
         AND status = 'included'
       `,
-      [params.lease.network, params.ancestorHeight.toString(10)],
+      [params.lease.network, params.ancestor.height.toString(10)],
     );
 
     await mgr.query(
       `
       UPDATE monitor_cursors
-      SET tip_block = $2::numeric,
-          tip_hash = $3,
-          updated_at = now()
+      SET tip_block = $2::numeric, tip_hash = $3, updated_at = now()
       WHERE network = $1
       `,
-      [params.lease.network, params.ancestorHeight.toString(10), params.ancestorHash],
+      [params.lease.network, params.ancestor.height.toString(10), params.ancestor.hash ?? ''],
     );
-
-    return droppedRows.length;
   });
 
-  const orphanedBlocks = await pruneMonitorRingAbove(
-    redis,
-    params.lease.network,
-    params.ancestorHeight,
-  );
-  await setMonitorCursorCache(redis, params.lease.network, {
-    tipBlock: params.ancestorHeight.toString(10),
-    tipHash: params.ancestorHash,
-    finalBlock: (params.finalHeight ?? params.ancestorHeight).toString(10),
-  });
-
-  return { orphanedBlocks, droppedTransfers };
+  await changed.invalidateProjections(redis);
+  await pruneMonitorRingAbove(redis, params.lease.network, params.ancestor.height);
 }

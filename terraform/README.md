@@ -166,7 +166,7 @@ After mutual TLS is first turned on or its certificate is replaced, requests can
 gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
 ```
 
-To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations. Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
+To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations. Images that keep the monitor's cursor in Valkey under `zkpay:mon:*` go on from where they stood before the upgrade, so new payments show up only once they have read every block since. Leave those keys in place: without them, a reorg right after the rollback can halt the monitor. These images also confirm by height alone. If a reorg replaced the last blocks before the rollback, check the payments in them by hand. A newer image deployed again goes on from the last block the older one read. When that is too far behind the tip, it leaves out the oldest blocks and names them in `monitor_jumped_ahead`. A payment missed on the way stays missed. Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
 
 ## RPC Providers and Their Keys
 
@@ -204,7 +204,7 @@ This permanently deletes every merchant, API key, webhook endpoint, order and pa
    done
    ```
 
-2. Empty Valkey. It holds the monitor's cursors, the queues and saved responses, and the monitor reads its cursor there before it looks in Postgres. Valkey has no public address, so a temporary job with the settings of `zkpay-check-readiness` does it. The job must print `valkey_flushed` with `after` at 0.
+2. Empty Valkey. It holds the queues, saved responses and the blocks the monitor read last, all from before the reset. Valkey has no public address, so a temporary job with the settings of `zkpay-check-readiness` does it. The job must print `valkey_flushed` with `after` at 0.
 
    ```bash
    gcloud run jobs describe zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --format=json \

@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "cpi-proxy"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Test program that calls another program with the accounts and data it was given"
+
+[lib]
+name = "cpi_proxy"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+pinocchio = { version = "=0.12.0", features = ["cpi"] }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

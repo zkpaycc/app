@@ -1,5 +1,6 @@
 import { encodeId } from '@zkpay/core';
 import {
+  INTERNAL_STATE_CHANGED_EVENT,
   buildPaymentEventData,
   canonicalTxHashForNetwork,
   computeState,
@@ -10,6 +11,7 @@ import {
   type PayerPaymentProjection,
   type PayerSettlementProjection,
   type PayerTransferProjection,
+  type StateEventSpec,
   type StateOutput,
   type StateSettlementRow,
   type StateTransferRow,
@@ -42,9 +44,7 @@ export function buildPayerProjectionFromEntities(
   const anchorCaip10 = `${payment.network}:${anchorDisplay}`;
 
   const incoming = allTransfers.filter((t) => t.direction === 'in');
-  const confirmedSweeps = allTransfers.filter(
-    (t) => t.direction === 'sweep' && t.status === 'confirmed',
-  );
+  const confirmedSweeps = allTransfers.filter(isConfirmedSweep);
 
   return serializePayerProjection(
     {
@@ -111,7 +111,7 @@ export function buildPayerProjectionFromEntities(
 export async function applyTransition(
   manager: EntityManager,
   digest: Buffer,
-  _change: TransitionFactChange,
+  _change?: TransitionFactChange,
 ): Promise<StateOutput> {
   const payment = await manager
     .getRepository(PaymentEntity)
@@ -140,9 +140,7 @@ export async function applyTransition(
     .getCount();
 
   const incomingRows = allTransfers.filter((t) => t.direction === 'in');
-  const confirmedSweepRows = allTransfers.filter(
-    (t) => t.direction === 'sweep' && t.status === 'confirmed',
-  );
+  const confirmedSweepRows = allTransfers.filter(isConfirmedSweep);
 
   const stateTransfers: StateTransferRow[] = incomingRows.map((t) => ({
     network: t.network,
@@ -193,118 +191,136 @@ export async function applyTransition(
     },
   );
 
-  const now = new Date();
-  const totalsChanged =
-    payment.receivedConfirmed !== output.receivedConfirmed.toString(10) ||
-    payment.receivedPending !== output.receivedPending.toString(10);
+  await savePaymentState(manager, payment, output);
 
-  if (output.changed || totalsChanged) {
-    payment.status = output.status;
-    payment.amountStatus = output.amountStatus;
-    payment.settlementStatus = output.settlementStatus;
-    payment.exceptions = [...output.exceptions];
-    payment.receivedConfirmed = output.receivedConfirmed.toString(10);
-    payment.receivedPending = output.receivedPending.toString(10);
-    payment.stateVersion = output.nextStateVersion;
-    payment.updatedAt = now;
-
-    if (payment.firstSeenAt === null && output.amountStatus !== 'waiting') {
-      payment.firstSeenAt = now;
-    }
-    if (payment.paidAt === null && PAID_STATUSES.has(output.amountStatus)) {
-      payment.paidAt = now;
-    }
-    if (output.changed) {
-      payment.statusChangedAt = now;
-    }
-
-    await manager.getRepository(PaymentEntity).save(payment);
+  let inserted = await insertEvents(manager, payment, allTransfers, output.events);
+  if (inserted === 0 && output.changed && output.events.length > 0) {
+    inserted = await insertEvents(manager, payment, allTransfers, [
+      {
+        type: INTERNAL_STATE_CHANGED_EVENT,
+        dedupeKey: `${INTERNAL_STATE_CHANGED_EVENT}:${digest.toString('hex')}:${String(payment.stateVersion)}`,
+      },
+    ]);
   }
-
-  if (output.events.length === 0) {
-    return output;
-  }
-
-  const projection = buildPayerProjectionFromEntities(payment, allTransfers, payment.orderHandle);
-
-  const transferByKey = new Map<string, PayerTransferProjection>();
-  for (const pt of projection.transfers) {
-    transferByKey.set(formatFactKey(pt.network, pt.tx_hash, pt.source), pt);
-  }
-
-  const settlementByKey = new Map<string, PayerSettlementProjection>();
-  for (const s of confirmedSweepRows) {
-    const key = formatFactKey(s.network, s.txHash, s.source);
-    const matchingProj = projection.settlements.find(
-      (ps) =>
-        ps.network === s.network &&
-        ps.tx_hash === canonicalTxHashForNetwork(s.network, s.txHash) &&
-        ps.asset.toLowerCase() === s.asset.toLowerCase() &&
-        ps.merchant_amount === s.amount &&
-        ps.fee_amount === s.feeAmount,
-    );
-    if (matchingProj !== undefined) {
-      settlementByKey.set(key, matchingProj);
-    }
-  }
-
-  let insertedAny = false;
-  for (const ev of output.events) {
-    const triggerTransfer =
-      ev.triggerTransferKey !== undefined ? transferByKey.get(ev.triggerTransferKey) : undefined;
-    const triggerSettlement =
-      ev.triggerSettlementKey !== undefined
-        ? settlementByKey.get(ev.triggerSettlementKey)
-        : undefined;
-
-    const eventData = buildPaymentEventData(projection, payment.stateVersion, {
-      ...(triggerTransfer !== undefined ? { transfer: triggerTransfer } : {}),
-      ...(triggerSettlement !== undefined ? { settlement: triggerSettlement } : {}),
-    });
-
-    const eventId = generateEventId();
-    const inserted: Array<{ seq: string }> = await manager.query(
-      `
-      INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-      VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-      ON CONFLICT (dedupe_key) DO NOTHING
-      RETURNING seq::text AS seq
-      `,
-      [
-        eventId,
-        ev.type,
-        payment.digest,
-        payment.merchantId,
-        JSON.stringify(eventData),
-        ev.dedupeKey,
-      ],
-    );
-    if (inserted.length > 0) {
-      insertedAny = true;
-    }
-  }
-
-  if (!insertedAny && output.changed) {
-    const fallbackData = buildPaymentEventData(projection, payment.stateVersion);
-    const fallbackId = generateEventId();
-    const fallbackDedupe = `payment.state_changed:${payment.digest.toString('hex')}:${String(payment.stateVersion)}`;
-    const inserted: Array<{ seq: string }> = await manager.query(
-      `
-      INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-      VALUES ($1, 'payment.state_changed', $2, $3, $4::jsonb, $5)
-      ON CONFLICT (dedupe_key) DO NOTHING
-      RETURNING seq::text AS seq
-      `,
-      [fallbackId, payment.digest, payment.merchantId, JSON.stringify(fallbackData), fallbackDedupe],
-    );
-    if (inserted.length > 0) {
-      insertedAny = true;
-    }
-  }
-
-  if (insertedAny) {
-    await manager.query(`NOTIFY zkpay_events`);
-  }
+  if (inserted > 0) await manager.query(`NOTIFY zkpay_events`);
 
   return output;
+}
+
+async function savePaymentState(
+  manager: EntityManager,
+  payment: PaymentEntity,
+  output: StateOutput,
+): Promise<void> {
+  const receivedConfirmed = output.receivedConfirmed.toString(10);
+  const receivedPending = output.receivedPending.toString(10);
+  const totalsChanged =
+    payment.receivedConfirmed !== receivedConfirmed || payment.receivedPending !== receivedPending;
+  if (!output.changed && !totalsChanged) return;
+
+  const now = new Date();
+  payment.status = output.status;
+  payment.amountStatus = output.amountStatus;
+  payment.settlementStatus = output.settlementStatus;
+  payment.exceptions = [...output.exceptions];
+  payment.receivedConfirmed = receivedConfirmed;
+  payment.receivedPending = receivedPending;
+  payment.stateVersion = output.nextStateVersion;
+  payment.updatedAt = now;
+  if (output.amountStatus !== 'waiting') payment.firstSeenAt ??= now;
+  if (PAID_STATUSES.has(output.amountStatus)) payment.paidAt ??= now;
+  if (output.changed) payment.statusChangedAt = now;
+
+  await manager.getRepository(PaymentEntity).save(payment);
+}
+
+/**
+ * Stores the events not stored before and returns how many that was. The state machine names every
+ * event of the payment's whole history each time, so the known ones are dropped in one query.
+ */
+async function insertEvents(
+  manager: EntityManager,
+  payment: PaymentEntity,
+  allTransfers: readonly TransferEntity[],
+  events: readonly StateEventSpec[],
+): Promise<number> {
+  if (events.length === 0) return 0;
+
+  const stored: Array<{ dedupe_key: string }> = await manager.query(
+    `SELECT dedupe_key FROM events WHERE dedupe_key = ANY($1::text[])`,
+    [events.map(({ dedupeKey }) => dedupeKey)],
+  );
+  const known = new Set(stored.map(({ dedupe_key }) => dedupe_key));
+  const fresh = events.filter(({ dedupeKey }) => !known.has(dedupeKey));
+  if (fresh.length === 0) return 0;
+
+  const projection = buildPayerProjectionFromEntities(payment, allTransfers);
+  const transfers = indexTransfers(projection);
+  const settlements = indexSettlements(projection, allTransfers);
+  const data = fresh.map(({ triggerTransferKey = '', triggerSettlementKey = '' }) => {
+    const transfer = transfers.get(triggerTransferKey);
+    const settlement = settlements.get(triggerSettlementKey);
+    return JSON.stringify(
+      buildPaymentEventData(projection, payment.stateVersion, {
+        ...(transfer !== undefined ? { transfer } : {}),
+        ...(settlement !== undefined ? { settlement } : {}),
+      }),
+    );
+  });
+
+  const inserted: unknown[] = await manager.query(
+    `
+    INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+    SELECT e.id, e.type, $1, $2, e.data, e.dedupe_key
+    FROM unnest($3::text[], $4::text[], $5::jsonb[], $6::text[])
+      WITH ORDINALITY AS e (id, type, data, dedupe_key, position)
+    ORDER BY e.position
+    ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING seq
+    `,
+    [
+      payment.digest,
+      payment.merchantId,
+      fresh.map(() => generateEventId()),
+      fresh.map(({ type }) => type),
+      data,
+      fresh.map(({ dedupeKey }) => dedupeKey),
+    ],
+  );
+  return inserted.length;
+}
+
+function isConfirmedSweep({ direction, status }: TransferEntity): boolean {
+  return direction === 'sweep' && status === 'confirmed';
+}
+
+function indexTransfers(projection: PayerPaymentProjection): Map<string, PayerTransferProjection> {
+  return new Map(
+    projection.transfers.map((t) => [formatFactKey(t.network, t.tx_hash, t.source), t]),
+  );
+}
+
+/** A projected settlement has no source, so it is paired with its sweep by its other fields. */
+function indexSettlements(
+  projection: PayerPaymentProjection,
+  allTransfers: readonly TransferEntity[],
+): Map<string, PayerSettlementProjection> {
+  const byContent = new Map(
+    projection.settlements.map((s) => [
+      JSON.stringify([s.network, s.tx_hash, s.asset.toLowerCase(), s.merchant_amount, s.fee_amount]),
+      s,
+    ]),
+  );
+  const byFactKey = new Map<string, PayerSettlementProjection>();
+  for (const sweep of allTransfers.filter(isConfirmedSweep)) {
+    const { network, txHash, source, asset, amount, feeAmount } = sweep;
+    const canonicalHash = canonicalTxHashForNetwork(network, txHash);
+    const settlement = byContent.get(
+      JSON.stringify([network, canonicalHash, asset.toLowerCase(), amount, feeAmount]),
+    );
+    if (settlement !== undefined) {
+      byFactKey.set(formatFactKey(network, txHash, source), settlement);
+    }
+  }
+  return byFactKey;
 }

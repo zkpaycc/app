@@ -58,7 +58,7 @@ forcing pull-based chains through push hacks:
 ```mermaid
 flowchart LR
   subgraph Pool["Generic Transport-Agnostic RpcProviderPool (@app/chain)"]
-    CORE["pool.read(label, opts, fn)\n- Per-class timeouts (head/block/trace)\n- Sliding-window circuit breakers\n- GCRA rate-limit pacing & 429 cooldown\n- Transport & capability filtering\n- Write-method blocking (MON-03)"]
+    CORE["pool.read(label, opts, fn)\n- Per-class timeouts (head/block/fullBlock/finality/transaction/trace)\n- Sliding-window circuit breakers\n- GCRA rate-limit pacing & 429 cooldown\n- Transport & capability filtering\n- Write-method blocking (MON-03)"]
   end
 
   subgraph Transports["Family Wire Codecs (Inside families/ Only)"]
@@ -95,6 +95,9 @@ flowchart LR
   - **Pull vs Push+Pull**: EVM implements `fetchWindow` only (`BlockFollowerWorker` runs its self-paced GCRA catch-up loop). Sui and Solana also implement `subscribeCheckpoints` (`BlockFollowerWorker` catches up to tip via `fetchWindow`, opens the live stream, auto-backfills any dropped frames via `fetchWindow`, and falls back to polling if streaming is unsupported).
   - **Sparse heights**: Solana sets `sparseBlockHeights: true` so `BlockFollowerWorker` verifies skipped slots cryptographically via `frame.parentHash === cursorHash` with 0 HTTP calls.
   - **Stream finality**: Sui checkpoints are irreversibly final (`streamIsFinalized: true` default → 0 finality calls); Solana `confirmed` frames set `streamIsFinalized: false` so `BlockFollowerWorker` promotes `detected → confirmed` as throttled `finalHead()` advances.
+  - **Proof of finality**: every adapter declares `finalBlockHash`. The worker confirms a transfer only after this answer, or a chain of parent hashes from one, names the transfer's block. An adapter that only ever delivers final blocks (Sui) sets it to `null`; one that cannot tell must throw, never guess. The worker halts (`monitor_halted`) when the final chain shows another block at the height it had proven last, since the node is wrong or lies. A restart halts again. To go on, follow the deep reorg steps in `operations/runbooks/rpc-outage-and-reorg.md` of the `docs` repo. When `finalHead()` returns a hash, that hash is the proof for its own height and saves the extra read.
+  - **Lagging nodes**: `tip(expected)` and `finalHead(knownTip, expected)` get the height the worker already knows of, or one more when the head has not moved for a minute (the tip) or ten minutes (the final head). An adapter with several nodes asks the next one when an answer is below it, and returns the lower answer when none knows better.
+  - **What is missed stays missed**: the worker never comes back to a block it moved past, so the logs are the only record. `monitor_block_skipped` names blocks that stayed unreadable while later ones could be read, `monitor_jumped_ahead` the blocks left out because the worker was too far behind the tip (more than 1,000 blocks), and `monitor_trace_unread` an EVM block stored without the payments that only its trace shows. `BlockFollowerWorker.rescanRange(from, to)` reads such a range once it is final.
   - **Resource teardown**: `close?()` closes persistent HTTP/2 gRPC sessions or WebSockets cleanly on worker stop.
 
 ---

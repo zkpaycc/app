@@ -742,6 +742,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
             mode: 'block_follower',
             tip: () => Promise.resolve({ number: 2n, hash: 'mc-blk-2' }),
             finalHead: () => Promise.resolve({ number: 2n, hash: 'mc-blk-2' }),
+            finalBlockHash: (height) => Promise.resolve(`mc-blk-${height.toString(10)}`),
             block: (ref) => {
               const n = typeof ref === 'bigint' ? ref : ref.number;
               return Promise.resolve({

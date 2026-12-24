@@ -54,6 +54,8 @@ pnpm build
 pnpm test
 ```
 
+`apps/monitor/src/worker-random.test.ts` plays random chains with the seeds 1 to 5. `MONITOR_RANDOM_SEEDS` picks others: `MONITOR_RANDOM_SEEDS=1-200 pnpm test worker-random` runs a range, and a single number repeats one seed.
+
 ## Deploy
 
 A push to `main` queues a Cloud Build that a maintainer approves in Google Cloud. It builds the image, runs the migrations, updates `api`, `monitor` and `worker`, and puts the previous `monitor` and `worker` images back if the new ones do not report ready. `pnpm rollback:live <tag>` goes back to an earlier version. Infrastructure, commands and the one-time move to the single `worker` pool are in [terraform/README.md](terraform/README.md). That move has not been run: the live stack still has separate `sweeper` and `relay` pools. The design and the reasons are in the `docs` repo (`02-architecture.md`, `09-operations.md`).

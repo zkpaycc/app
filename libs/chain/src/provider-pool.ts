@@ -3,11 +3,23 @@ import { PROVIDER_AUTH_VARIABLE, type AuthHeaders } from '@app/domain';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
 
-export type RpcMethodClass = 'head' | 'block' | 'trace';
+const RPC_METHOD_CLASSES = [
+  'head',
+  'block',
+  'fullBlock',
+  'finality',
+  'transaction',
+  'trace',
+] as const;
+
+export type RpcMethodClass = (typeof RPC_METHOD_CLASSES)[number];
 
 export const METHOD_TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   head: 2_000,
   block: 10_000,
+  fullBlock: 10_000,
+  finality: 5_000,
+  transaction: 10_000,
   trace: 30_000,
 };
 
@@ -255,6 +267,8 @@ export interface RpcProviderPoolOptions {
 
 export interface CallOptions {
   readonly methodClass: RpcMethodClass;
+  /** Per provider; the one of `methodClass` when left out. */
+  readonly timeoutMs?: number;
   readonly requireTrace?: boolean;
   readonly requireArchive?: boolean;
   readonly requireCapability?: string;
@@ -262,6 +276,11 @@ export interface CallOptions {
   readonly requireTransport?: ProviderTransport;
   /** Number of logical RPC calls charged to the provider's `rateLimitRps` token bucket (default `1`). */
   readonly rateLimitCost?: number;
+  /**
+   * Whether a value only shows that the provider does not know better yet. The next one is asked, the
+   * circuit breaker does not count it as a failure, and it is returned when no provider knows better.
+   */
+  readonly isInconclusive?: (value: unknown) => boolean;
 }
 
 export interface JsonRpcBatchCall {
@@ -280,7 +299,7 @@ export type JsonRpcBatchItemResult<T = unknown> =
 
 /**
  * Multi-provider read-only RPC pool (`MON-03`):
- * - Per-method-class timeouts (`head` 2 s, `block` 10 s, `trace` 30 s).
+ * - Per-method-class timeouts (`head` 2 s, `finality` 5 s, `trace` 30 s, others 10 s).
  * - Per-(provider, methodClass) sliding-window circuit breaker (10/20 failures -> open 30 s).
  * - Capability filtering (`trace`, `archive`, open family flags like `internalTx`).
  * - Automatic read failover with jittered backoff; STRICTLY refuses write/broadcast methods.
@@ -309,6 +328,9 @@ export class RpcProviderPool {
     this.timeouts = {
       head: options.timeoutsMs?.head ?? METHOD_TIMEOUT_MS.head,
       block: options.timeoutsMs?.block ?? METHOD_TIMEOUT_MS.block,
+      fullBlock: options.timeoutsMs?.fullBlock ?? METHOD_TIMEOUT_MS.fullBlock,
+      finality: options.timeoutsMs?.finality ?? METHOD_TIMEOUT_MS.finality,
+      transaction: options.timeoutsMs?.transaction ?? METHOD_TIMEOUT_MS.transaction,
       trace: options.timeoutsMs?.trace ?? METHOD_TIMEOUT_MS.trace,
     };
     this.breakerOpenDurationMs = options.breakerOpenDurationMs ?? 30_000;
@@ -460,7 +482,7 @@ export class RpcProviderPool {
     return this.providers.map((p) => {
       const m = this.metrics.get(p.name) ?? { calls: 0, errors: 0, strikes: 0 };
       const openBreakers: RpcMethodClass[] = [];
-      for (const mc of ['head', 'block', 'trace'] as const) {
+      for (const mc of RPC_METHOD_CLASSES) {
         const st = this.breakers.get(this.breakerKey(p.name, mc));
         if (st !== undefined && st.openUntilMs > now) {
           openBreakers.push(mc);
@@ -520,7 +542,8 @@ export class RpcProviderPool {
 
     const candidates = this.eligibleProviders(options);
     const errors: string[] = [];
-    const timeoutMs = this.timeouts[options.methodClass];
+    const timeoutMs = options.timeoutMs ?? this.timeouts[options.methodClass];
+    let inconclusive: { readonly value: T; readonly providerName: string } | undefined;
 
     for (let i = 0; i < candidates.length; i += 1) {
       const provider = candidates[i];
@@ -542,6 +565,11 @@ export class RpcProviderPool {
       try {
         await this.waitForRateLimit(provider, options.rateLimitCost ?? 1);
         const value = await fn(provider, controller.signal);
+        if (options.isInconclusive?.(value) === true) {
+          this.recordResult(provider.name, options.methodClass, true);
+          inconclusive ??= { value, providerName: provider.name };
+          continue;
+        }
         if (validate !== undefined && !validate(value)) {
           throw new Error(`Invalid RPC response from ${provider.name} for ${label}`);
         }
@@ -558,6 +586,7 @@ export class RpcProviderPool {
       }
     }
 
+    if (inconclusive !== undefined) return inconclusive;
     throw new AllProvidersFailedError(this.network, label, errors);
   }
 
@@ -630,6 +659,7 @@ export class RpcProviderPool {
   async jsonRpcBatch<T = unknown>(
     calls: readonly JsonRpcBatchCall[],
     options: CallOptions,
+    validate?: (results: readonly JsonRpcBatchItemResult<T>[]) => boolean,
   ): Promise<{ readonly results: readonly JsonRpcBatchItemResult<T>[]; readonly providerName: string }> {
     if (calls.length === 0) {
       return { results: [], providerName: this.providers[0]?.name ?? 'none' };
@@ -734,6 +764,7 @@ export class RpcProviderPool {
         }
         return out;
       },
+      validate,
     );
     return { results: value, providerName };
   }

@@ -23,6 +23,7 @@
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
     "@app/process-host": "workspace:*",
+    "@scure/base": "2.5.1",
     "@zkpay/core": "2.0.0",
     "@zkpay/family-evm": "2.0.0",
     "@zkpay/family-solana": "2.0.0",

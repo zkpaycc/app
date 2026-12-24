@@ -84,6 +84,8 @@ export class SuiMonitorAdapter implements FamilyAdapter {
   readonly family = 'sui';
   readonly network: string;
   readonly mode = 'block_follower' as const;
+  /** Checkpoints are final upon certification. */
+  readonly finalBlockHash = null;
 
   private readonly grpcClient: SuiCheckpointClient;
   private readonly packageIdLower: string | null;
@@ -336,19 +338,10 @@ export class SuiMonitorAdapter implements FamilyAdapter {
       return;
     }
     await this.grpcClient.subscribeCheckpoints(signal, async (cp) => {
+      await watch.syncSinceLast?.();
       const frame = await this.parseCheckpoint(cp, watch);
       await onFrame(frame);
     });
-  }
-
-  async scan(header: BlockHeader, watch: WatchSet): Promise<CandidateTransfer[]> {
-    const [scanned] = await this.fetchWindow(header.number, header.number, watch);
-    return scanned !== null && scanned !== undefined ? [...scanned.candidates] : [];
-  }
-
-  async sweepFacts(header: BlockHeader, watch: WatchSet): Promise<SweepFact[]> {
-    const [scanned] = await this.fetchWindow(header.number, header.number, watch);
-    return scanned !== null && scanned !== undefined ? [...scanned.sweepFacts] : [];
   }
 
   close(): void {
