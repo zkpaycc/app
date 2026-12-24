@@ -67,6 +67,14 @@ export interface WatchSet {
   all(): readonly WatchedDeposit[];
 }
 
+/** Lists what is watched, for a chain whose provider picks out the matching transactions. */
+export interface WatchedAddressFeed {
+  /** Every watched address, in pages. */
+  addressPages(): AsyncIterable<readonly string[]>;
+  /** Calls back with each address added until the returned function is called. */
+  onAddressAdded(listener: (address: string) => void): () => void;
+}
+
 export interface SweepFact {
   readonly network: string;
   readonly txHash: string;
@@ -95,6 +103,11 @@ export interface ScannedBlock {
   readonly header: BlockHeader;
   readonly candidates: readonly CandidateTransfer[];
   readonly sweepFacts: readonly SweepFact[];
+}
+
+export interface StreamedBlock extends ScannedBlock {
+  /** The provider chose the transactions before it knew every deposit, so the block is polled instead. */
+  readonly mayMissPayments?: true;
 }
 
 /** Some transactions of a block could not be read; `readable` holds what the others contain. */
@@ -130,6 +143,15 @@ export class UnreadBlockError extends Error {
   }
 }
 
+/** One live connection to a chain. It ends when `signal` aborts and throws when it breaks. */
+export interface BlockStream {
+  readonly signal: AbortSignal;
+  readonly watch: WatchSet & WatchedAddressFeed;
+  /** The height read last, for a provider that can send every block since. */
+  readonly resumeAfter: () => Promise<bigint | undefined>;
+  readonly onBlock: (block: StreamedBlock) => Promise<void>;
+}
+
 export interface FamilyAdapter {
   readonly family: Family;
   readonly network: string;
@@ -141,7 +163,7 @@ export interface FamilyAdapter {
    */
   readonly sparseBlockHeights?: boolean;
   /**
-   * Whether frames delivered by `subscribeCheckpoints` are already irreversibly finalized
+   * Whether frames delivered by `streamBlocks` are already irreversibly finalized
    * (default `true` for Sui checkpoints; `false` for Solana `confirmed` live streams where
    * transfers enter `detected` immediately and promote to `confirmed` as `finalHead()` advances).
    */
@@ -174,13 +196,12 @@ export interface FamilyAdapter {
   ): Promise<readonly (ScannedBlock | null)[]>;
   scan?(header: BlockHeader, watch: WatchSet): Promise<CandidateTransfer[]>;
   sweepFacts?(header: BlockHeader, watch: WatchSet): Promise<SweepFact[]>;
-  /** Live push-stream hook (`D-170`) for Sui gRPC `SubscribeCheckpoints` or Solana WS/Yellowstone. */
-  subscribeCheckpoints?(
-    signal: AbortSignal,
-    onFrame: (frame: ScannedBlock) => Promise<void>,
-    watch: WatchSet,
-  ): Promise<void>;
-  /** Optional teardown hook for closing persistent transports (HTTP/2 gRPC sessions, WebSockets). */
+  /**
+   * Pushes new blocks in order as the chain makes them. Blocks may be missing between two of them,
+   * or before the first one, so the caller checks each parent and reads what is missing.
+   */
+  streamBlocks?(stream: BlockStream): Promise<void>;
+  /** Optional teardown hook for closing persistent transports (HTTP/2 gRPC sessions). */
   close?(): Promise<void> | void;
 }
 

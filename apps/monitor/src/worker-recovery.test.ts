@@ -299,7 +299,7 @@ describe('BlockFollowerWorker recovery', () => {
       chain.addBlock(101, [paid, ...(await mentions(30))]);
       for (let slot = 102; slot <= 110; slot += 1) chain.addBlock(slot);
       chain.fails = ({ method }) => method === 'getTransaction';
-      const pool = chain.pool([], 30_000);
+      const pool = chain.pool({ breakerOpenDurationMs: 30_000 });
       const worker = await harness.startWorker(harness.solanaAdapter(chain, pool));
 
       await step(worker, 2);
@@ -344,7 +344,7 @@ describe('BlockFollowerWorker recovery', () => {
       const before = chain.snapshot();
       chain.addBlock(101, await mentions(30));
       chain.answersFrom = ({ method }) => (method === 'getTransaction' ? before : undefined);
-      const pool = chain.pool([], 30_000);
+      const pool = chain.pool({ breakerOpenDurationMs: 30_000 });
       const worker = await harness.startWorker(harness.solanaAdapter(chain, pool));
       await worker.stepOnce();
       expect(worker.metrics.blocksIngested).toBe(1);

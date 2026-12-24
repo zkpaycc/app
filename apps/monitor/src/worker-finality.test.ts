@@ -653,7 +653,7 @@ describe('BlockFollowerWorker finality', () => {
 
     it('goes on reading new blocks while the node refuses every proof', async () => {
       await worker.stop();
-      const adapter = harness.solanaAdapter(chain, chain.pool([], 30_000));
+      const adapter = harness.solanaAdapter(chain, chain.pool({ breakerOpenDurationMs: 30_000 }));
       worker = await harness.startWorker(adapter);
       chain.fails = ({ params }) =>
         (params.at(-1) as { commitment: string }).commitment === 'finalized' && params.length === 2;

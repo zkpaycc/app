@@ -315,7 +315,7 @@ describe('BlockFollowerWorker when nodes fall short', () => {
     for (const slot of [99, 100]) solana.addBlock(slot);
     solana.fails = ({ method, params }) =>
       method === 'getSlot' && (params[0] as { commitment: string }).commitment === 'finalized';
-    worker = await start(harness.solanaAdapter(solana, solana.pool([], 30_000)));
+    worker = await start(harness.solanaAdapter(solana, solana.pool({ breakerOpenDurationMs: 30_000 })));
     for (let slot = 101; slot <= 125; slot += 1) {
       solana.addBlock(slot);
       await worker.stepOnce();
@@ -786,26 +786,26 @@ describe('BlockFollowerWorker when nodes fall short', () => {
   describe('on Solana, when getBlocks of the first provider lags behind its getSlot', () => {
     let solana: SolanaChain;
 
-    async function startBehind(providers: string[]): Promise<void> {
+    async function startBehind(nodes: string[]): Promise<void> {
       solana = new SolanaChain(SOLANA);
       for (let slot = 99; slot <= 100; slot += 1) solana.addBlock(slot);
       const behind = solana.snapshot();
       for (let slot = 101; slot <= 140; slot += 1) solana.addBlock(slot);
       solana.answersFrom = ({ method, provider }) =>
         method === 'getBlocks' && provider === 'node-1' ? behind : undefined;
-      const pool = solana.pool(providers);
+      const pool = solana.pool({ nodes });
       worker = await start(harness.solanaAdapter(solana, pool));
       await step(worker, 2);
     }
 
     it('asks the next one', async () => {
-      await startBehind(['ws://first.invalid', 'ws://second.invalid']);
+      await startBehind(['node-1', 'node-2']);
       expect(worker.metrics.tipLagBlocks).toBe(0);
       expect(warnings('monitor_blocks_missing')).toEqual([]);
     });
 
     it('warns when there is no other', async () => {
-      await startBehind(['ws://first.invalid']);
+      await startBehind(['node-1']);
       expect(worker.metrics.tipLagBlocks).toBe(40);
       expect(warnings('monitor_blocks_missing')).toEqual([
         { network: SOLANA, from_block: '101', tip_block: '140', consecutive_passes: 1 },

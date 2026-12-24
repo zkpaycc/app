@@ -1,5 +1,5 @@
 import { SNAPSHOT_SHA256 } from '@zkpay/registry';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   HashDisagreementError,
   ReadOnlyProviderError,
@@ -9,6 +9,8 @@ import {
   resolveRpcConfigForNetworks,
   type CallOptions,
 } from './index.js';
+
+const CAPABILITIES = { trace: false, archive: false, maxLogRange: 2_000, maxOrList: 200 };
 
 describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
   it('loads and verifies the bundled hash-pinned registry snapshot and enforces prod override guard', () => {
@@ -550,6 +552,132 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
 
       await askInVain(pool, failing);
       expect(pool.getMetrics()[0]?.openBreakers).toEqual(['transaction']);
+    });
+  });
+
+  describe('RpcProviderPool rate-limit cooldown', () => {
+    let now: number;
+    let calls: string[];
+    let limitHeaders: Record<string, string>;
+    let pool: RpcProviderPool;
+
+    beforeEach(() => {
+      now = 1_000_000;
+      calls = [];
+      limitHeaders = {};
+      pool = new RpcProviderPool({
+        network: 'solana:devnet',
+        jitterMs: 0,
+        nowFn: () => now,
+        providers: [{ name: 'only', url: 'https://rpc.example.com', capabilities: CAPABILITIES }],
+        fetchFn: (_input, init) => {
+          const { method } = JSON.parse(init?.body as string) as { method: string };
+          calls.push(method);
+          return Promise.resolve(
+            method === 'getBlock'
+              ? new Response('', { status: 429, headers: limitHeaders })
+              : new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 7 })),
+          );
+        },
+      });
+    });
+
+    const getBlock = (): Promise<unknown> =>
+      pool.jsonRpc('getBlock', [1], { methodClass: 'block' });
+    const getSlot = (): Promise<unknown> => pool.jsonRpc('getSlot', [], { methodClass: 'head' });
+
+    it('holds back the whole provider', async () => {
+      await expect(getBlock()).rejects.toThrow('HTTP 429');
+
+      await expect(getSlot()).rejects.toThrow('no healthy providers');
+      expect(calls).toEqual(['getBlock']);
+    });
+
+    it('holds back one method when the provider says only that one is used up', async () => {
+      limitHeaders = { 'x-ratelimit-method-remaining': '-1', 'x-ratelimit-rps-remaining': '242' };
+
+      await expect(getBlock()).rejects.toThrow('HTTP 429');
+      await getSlot();
+
+      await expect(getBlock()).rejects.toThrow('no healthy providers');
+      expect(calls).toEqual(['getBlock', 'getSlot']);
+    });
+
+    it('counts calls limited at the same time as one limit', async () => {
+      await Promise.allSettled(Array.from({ length: 8 }, getBlock));
+      now += 1_500;
+
+      await getSlot();
+
+      expect(calls.at(-1)).toBe('getSlot');
+    });
+  });
+
+  it('never sends JSON-RPC to a gRPC provider', async () => {
+    const urls: string[] = [];
+    const pool = new RpcProviderPool({
+      network: 'solana:devnet',
+      jitterMs: 0,
+      providers: [
+        { name: 'push', url: 'https://grpc.example', transport: 'grpc', capabilities: CAPABILITIES },
+        { name: 'http', url: 'https://http.example', capabilities: CAPABILITIES },
+      ],
+      fetchFn: (input) => {
+        urls.push(input as string);
+        return Promise.resolve(new Response(JSON.stringify([{ id: 0, result: 1 }])));
+      },
+    });
+
+    await pool.jsonRpcBatch([{ method: 'getSlot', params: [] }], { methodClass: 'head' });
+    await pool.jsonRpc('getSlot', [], { methodClass: 'head' }).catch(() => undefined);
+
+    expect(urls).toEqual(['https://http.example', 'https://http.example']);
+  });
+
+  describe('RpcProviderPool.stream', () => {
+    let pool: RpcProviderPool;
+
+    beforeEach(() => {
+      pool = new RpcProviderPool({
+        network: 'sui:mainnet',
+        providers: [
+          { name: 'http', url: 'https://a.example', transport: 'json-rpc', capabilities: CAPABILITIES },
+          { name: 'first', url: 'https://b.example', transport: 'grpc', capabilities: CAPABILITIES },
+          { name: 'second', url: 'https://c.example', transport: 'grpc', capabilities: CAPABILITIES },
+        ],
+      });
+    });
+
+    const { signal } = new AbortController();
+
+    it('moves to the next provider of that transport when one drops', async () => {
+      const opened: string[] = [];
+
+      await pool.stream('grpc', signal, ({ name }) => {
+        opened.push(name);
+        return name === 'first' ? Promise.reject(new Error('dropped')) : Promise.resolve();
+      });
+
+      expect(opened).toEqual(['first', 'second']);
+    });
+
+    it('names what went wrong at every provider when all of them drop', async () => {
+      await expect(
+        pool.stream('grpc', signal, ({ name }) => Promise.reject(new Error(`${name} is down`))),
+      ).rejects.toThrow('first: first is down; second: second is down');
+    });
+
+    it('stops at an abort without trying another provider', async () => {
+      const controller = new AbortController();
+      const opened: string[] = [];
+
+      await pool.stream('grpc', controller.signal, ({ name }) => {
+        opened.push(name);
+        controller.abort();
+        return Promise.reject(new Error('cancelled'));
+      });
+
+      expect(opened).toEqual(['first']);
     });
   });
 });

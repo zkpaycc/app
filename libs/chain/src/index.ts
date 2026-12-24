@@ -4,6 +4,9 @@ import { loadRpcConfig, type RpcConfigFile } from './provider-pool.js';
 
 export * from './families/index.js';
 export * from './families/sui-grpc.js';
+export * from './families/yellowstone/account-filter.js';
+export * from './families/yellowstone/client.js';
+export type * from './families/yellowstone/transaction.js';
 export * from './provider-pool.js';
 export * from './registry.js';
 

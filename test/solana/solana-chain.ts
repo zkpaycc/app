@@ -23,6 +23,12 @@ export interface SolanaNodeState {
   readonly finalizedSlot: number;
 }
 
+interface SolanaPoolOptions {
+  readonly nodes?: readonly string[];
+  readonly grpcUrls?: readonly string[];
+  readonly breakerOpenDurationMs?: number;
+}
+
 const BLOCK_NOT_AVAILABLE = { code: -32004, message: 'Block not available for slot' };
 const SLOT_SKIPPED = { code: -32007, message: 'Slot was skipped, or missing' };
 
@@ -87,6 +93,24 @@ export class SolanaChain {
     return this.requests.filter((request) => request.method === method).length;
   }
 
+  blockAt(slot: number): ChainBlock & { readonly parentHash: string; readonly time: number } {
+    const block = this.blocks.get(slot);
+    if (block === undefined) throw new RangeError(`No block at slot ${String(slot)}`);
+    return { ...block, ...this.placeInChain(slot, block, this.blocks) };
+  }
+
+  private placeInChain(
+    slot: number,
+    { parentSlot }: ChainBlock,
+    blocks: SolanaNodeState['blocks'],
+  ): Pick<ChainBlock, 'parentSlot'> & { readonly parentHash: string; readonly time: number } {
+    return {
+      parentSlot: this.wrongParentSlots.get(slot) ?? parentSlot,
+      parentHash: blocks.get(parentSlot)?.hash ?? 'hash-before-the-first-block',
+      time: blockSeconds(slot),
+    };
+  }
+
   blockResponse(
     slot: number,
     transactionDetails = 'accounts',
@@ -94,12 +118,13 @@ export class SolanaChain {
   ): object | null {
     const block = blocks.get(slot);
     if (block === undefined) return null;
+    const { parentSlot, parentHash, time } = this.placeInChain(slot, block, blocks);
     return {
       blockhash: block.hash,
-      previousBlockhash: blocks.get(block.parentSlot)?.hash ?? 'hash-before-the-first-block',
-      parentSlot: this.wrongParentSlots.get(slot) ?? block.parentSlot,
+      previousBlockhash: parentHash,
+      parentSlot,
       blockHeight: slot,
-      blockTime: this.hasBlockTimes ? blockSeconds(slot) : null,
+      blockTime: this.hasBlockTimes ? time : null,
       ...(transactionDetails === 'none' || this.omitsTransactions
         ? {}
         : {
@@ -110,18 +135,31 @@ export class SolanaChain {
     };
   }
 
-  pool(wsUrls: readonly string[] = [], breakerOpenDurationMs = 0): RpcProviderPool {
-    const names = wsUrls.length === 0 ? ['node'] : wsUrls.map((_, i) => `node-${String(i + 1)}`);
+  /** `grpcUrls` are Yellowstone servers to put next to the RPC nodes. */
+  pool({
+    nodes = ['node'],
+    grpcUrls = [],
+    breakerOpenDurationMs = 0,
+  }: SolanaPoolOptions = {}): RpcProviderPool {
+    const capabilities = { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 };
     return new RpcProviderPool({
       network: this.network,
       jitterMs: 0,
       breakerOpenDurationMs,
-      providers: names.map((name, i) => ({
-        name,
-        url: `https://${name}.example.com`,
-        ...(wsUrls[i] !== undefined ? { wsUrl: wsUrls[i] } : {}),
-        capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-      })),
+      providers: [
+        ...nodes.map((name) => ({
+          name,
+          url: `https://${name}.example.com`,
+          transport: 'json-rpc' as const,
+          capabilities,
+        })),
+        ...grpcUrls.map((url, i) => ({
+          name: `grpc-${String(i + 1)}`,
+          url,
+          transport: 'grpc' as const,
+          capabilities,
+        })),
+      ],
       fetchFn: (input, init) => {
         const provider = new URL(input as string).hostname.split('.')[0] ?? '';
         const { method, params } = JSON.parse(init?.body as string) as Omit<RpcRequest, 'provider'>;

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { listMonitorRingBlocks } from '@app/db';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
@@ -9,8 +10,10 @@ import type {
   BlockRef,
   FamilyAdapter,
   ScannedBlock,
+  StreamedBlock,
   UnreadBlockError,
   WatchSet,
+  WatchedAddressFeed,
 } from './families/adapter.js';
 import {
   finalHashReader,
@@ -32,6 +35,7 @@ import {
   ingestCanonicalBlock,
   listBlocksToProve,
   openCursor,
+  readCursor,
   releaseMonitorLease,
   restorePosition,
   rewindReorgToAncestor,
@@ -52,6 +56,10 @@ const MIN_PARTIAL_BLOCK_AGE_MS = 15_000;
 /** A node can take a few passes to have a new block, and may refuse a single request for a proof. */
 const FIRST_REPORTED_PASS = 5;
 const MAX_BLOCKS_BEHIND = 1_000n;
+const MIN_STREAM_REST_MS = 1_000;
+const MAX_STREAM_REST_MS = 60_000;
+const CATCH_UP_PAUSE_MS = 50;
+const NEAR_TIP_BLOCKS = 4;
 
 export interface MonitorWorkerMetrics {
   tipLagBlocks: number;
@@ -70,7 +78,7 @@ export interface BlockFollowerWorkerOptions {
   readonly adapter: FamilyAdapter;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly watch: WatchSet;
+  readonly watch: WatchSet & WatchedAddressFeed;
   readonly registry: RegistryClient;
   readonly holderId: string;
   readonly reorgWindow?: number;
@@ -148,6 +156,8 @@ function isSameCursor(a: SavedCursor, b: SavedCursor): boolean {
   return a.height === b.height && a.hash === b.hash && a.finalHeight === b.finalHeight;
 }
 
+type StreamBlocks = NonNullable<FamilyAdapter['streamBlocks']>;
+
 /**
  * Industry-scale single-writer fenced block follower (`MON-01`, `MON-02`, `SWP-05`):
  * - Acquires & renews atomic fenced leases in Redis (30s expiry, renewed every 10s).
@@ -167,7 +177,7 @@ function isSameCursor(a: SavedCursor, b: SavedCursor): boolean {
  *   past it.
  * - Never reads blocks it moved past again. The logs `monitor_block_skipped` and
  *   `monitor_jumped_ahead`, written first, are the only record of them. `rescanRange` can read them.
- * - Supports native live streaming (Sui gRPC `SubscribeCheckpoints`, Solana WS `blockSubscribe`)
+ * - Supports native live streaming (Sui gRPC `SubscribeCheckpoints`, Solana Yellowstone gRPC)
  *   with automatic gap backfill.
  */
 export class BlockFollowerWorker {
@@ -189,7 +199,7 @@ export class BlockFollowerWorker {
   private readonly reader: BlockReader;
   private readonly ds: DataSource;
   private readonly redis: Redis;
-  private readonly watch: WatchSet;
+  private readonly watch: WatchSet & WatchedAddressFeed;
   private readonly registry: RegistryClient;
   private readonly holderId: string;
   private readonly reorgWindow: number;
@@ -218,8 +228,6 @@ export class BlockFollowerWorker {
   private loopTimer: ReturnType<typeof setTimeout> | undefined;
   private leaseTimer: ReturnType<typeof setInterval> | undefined;
   private streamAbort: AbortController | undefined;
-  private streamGapOverflow = false;
-  private hasSyncedTip = false;
   private stepping = false;
 
   private lastFinalRef: BlockRef | null = null;
@@ -293,15 +301,14 @@ export class BlockFollowerWorker {
 
     try {
       await this.stepOnce();
-      this.hasSyncedTip = true;
     } catch (err) {
       this.logger.warn('monitor_initial_sync_failed', {
         network: this.network,
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    if (this.useLiveStream && this.adapter.subscribeCheckpoints !== undefined) {
-      this.startLiveStreamLoop();
+    if (this.useLiveStream && this.adapter.streamBlocks !== undefined) {
+      void this.followStream(this.adapter.streamBlocks.bind(this.adapter));
     } else {
       this.startPollingLoop();
     }
@@ -320,7 +327,6 @@ export class BlockFollowerWorker {
           let nextDelayMs: number;
           try {
             const res = await this.stepOnce();
-            this.hasSyncedTip = true;
             if (res.advanced > 0) {
               consecutiveStalls = 0;
               nextDelayMs = this.metrics.tipLagBlocks > 0 ? 50 : this.pollIntervalMs;
@@ -360,137 +366,82 @@ export class BlockFollowerWorker {
     return !this.stopped && this.haltedReason === null;
   }
 
-  private hasStreamGapOverflow(): boolean {
-    return this.streamGapOverflow;
-  }
-
-  private consumeStreamGapOverflow(): boolean {
-    if (!this.streamGapOverflow) return false;
-    this.streamGapOverflow = false;
-    return true;
-  }
-
-  private async catchUpNearTip(): Promise<void> {
-    let consecutiveStalls = 0;
-    let totalAdvanced = 0;
-    while (this.isActive() && (!this.hasSyncedTip || this.metrics.tipLagBlocks > 4)) {
-      try {
-        const res = await this.stepOnce();
-        this.hasSyncedTip = true;
-        if (res.advanced > 0) {
-          consecutiveStalls = 0;
-          totalAdvanced += res.advanced;
-          if (totalAdvanced % 200 < res.advanced && this.metrics.tipLagBlocks > 4) {
-            this.logger.info('monitor_catchup_progress', {
-              network: this.network,
-              tip_lag_blocks: this.metrics.tipLagBlocks,
-              blocks_ingested: this.metrics.blocksIngested,
-            });
-          }
-          if (this.metrics.tipLagBlocks > 4) {
-            await new Promise<void>((resolve) => {
-              setTimeout(resolve, 50);
-            });
-          }
-        } else {
-          consecutiveStalls += 1;
-          const delayMs = Math.min(
-            this.pollIntervalMs,
-            500 * 2 ** Math.min(4, consecutiveStalls - 1),
-          );
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, delayMs);
-          });
-        }
-      } catch (err) {
-        consecutiveStalls += 1;
-        if (consecutiveStalls === 1 || consecutiveStalls % 10 === 0) {
-          this.logger.warn('monitor_catchup_error', {
-            network: this.network,
-            consecutive_stalls: consecutiveStalls,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-        const delayMs = Math.min(
-          this.pollIntervalMs,
-          500 * 2 ** Math.min(4, consecutiveStalls - 1),
-        );
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, delayMs);
-        });
-      }
+  /**
+   * Reads the stream first, because a provider that can resume sends missed blocks faster than
+   * polling reads them. Polling takes over whenever the stream ends, then the stream is tried again.
+   */
+  private async followStream(streamBlocks: StreamBlocks): Promise<void> {
+    let failures = 0;
+    while (this.isActive()) {
+      const readBefore = this.metrics.blocksIngested;
+      if (this.lease !== null) await this.readStream(streamBlocks);
+      failures = this.metrics.blocksIngested > readBefore ? 0 : failures + 1;
+      await this.pollBetweenStreams(Math.min(MAX_STREAM_REST_MS, MIN_STREAM_REST_MS * 2 ** failures));
     }
   }
 
-  private startLiveStreamLoop(): void {
-    if (this.adapter.subscribeCheckpoints === undefined) return;
-
-    const run = async (): Promise<void> => {
-      let emptyAttempts = 0;
-      while (this.isActive()) {
-        await this.catchUpNearTip();
-        if (!this.isActive()) break;
-
-        const controller = new AbortController();
-        this.streamAbort = controller;
-        this.streamGapOverflow = false;
-        const beforeFrames = this.metrics.blocksIngested;
-        try {
-          await this.adapter.subscribeCheckpoints?.(
-            controller.signal,
-            async (frame: ScannedBlock) => {
-              await this.ingestStreamedFrame(frame);
-            },
-            this.watch,
-          );
-        } catch (err) {
-          if (!this.hasStreamGapOverflow() && this.isActive()) {
-            this.logger.warn('monitor_stream_dropped', {
-              network: this.network,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        }
-        if (!this.isActive()) break;
-        if (this.consumeStreamGapOverflow()) {
-          emptyAttempts = 0;
-          continue;
-        }
-        if (this.metrics.blocksIngested > beforeFrames) {
-          emptyAttempts = 0;
-        } else {
-          emptyAttempts += 1;
-          if (emptyAttempts >= 3) {
-            this.logger.info('monitor_stream_fallback_to_polling', {
-              network: this.network,
-            });
-            this.startPollingLoop();
-            return;
-          }
-        }
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 2_000);
-        });
-        if (!this.isActive()) break;
-        try {
-          await this.stepOnce();
-        } catch (err) {
-          this.logger.warn('monitor_stream_backfill_error', {
-            network: this.network,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    };
-    void run();
+  private async readStream(streamBlocks: StreamBlocks): Promise<void> {
+    const controller = new AbortController();
+    this.streamAbort = controller;
+    try {
+      await streamBlocks({
+        signal: controller.signal,
+        watch: this.watch,
+        resumeAfter: async () => (await readCursor(this.ds, this.network))?.height,
+        onBlock: (block) => this.ingestOrLeaveStream(block),
+      });
+    } catch (err) {
+      if (!controller.signal.aborted) this.warnAboutStream('monitor_stream_dropped', err);
+    }
   }
 
-  /**
-   * Processes one live-streamed checkpoint/block frame (Sui gRPC `SubscribeCheckpoints` or
-   * Solana `blockSubscribe` / Yellowstone gRPC), automatically filling any gap between our cursor
-   * and `frame.header.number` first.
-   */
-  async ingestStreamedFrame(frame: ScannedBlock): Promise<void> {
+  /** Keeps a failure of ours from the stream, which would count it against the provider. */
+  private async ingestOrLeaveStream(block: StreamedBlock): Promise<void> {
+    try {
+      await this.ingestStreamedFrame(block);
+    } catch (err) {
+      this.warnAboutStream('monitor_stream_block_failed', err);
+      this.leaveStream();
+    }
+  }
+
+  /** Hands over to polling, which can read a long gap and replace blocks after a reorg. */
+  private leaveStream(): void {
+    this.streamAbort?.abort();
+  }
+
+  /** Polls for `restMs`, and longer while that brings a distant tip closer. */
+  private async pollBetweenStreams(restMs: number): Promise<void> {
+    const until = Date.now() + restMs;
+    while (this.isActive()) {
+      const isCatchingUp = await this.pollOnce();
+      const remainingMs = until - Date.now();
+      if (!isCatchingUp && remainingMs <= 0) return;
+      const waitMs = isCatchingUp ? CATCH_UP_PAUSE_MS : Math.min(this.pollIntervalMs, remainingMs);
+      await sleep(waitMs, undefined, { ref: false });
+    }
+  }
+
+  /** Returns whether it came closer to a tip that is still far away. */
+  private async pollOnce(): Promise<boolean> {
+    try {
+      const { advanced } = await this.stepOnce();
+      return advanced > 0 && this.metrics.tipLagBlocks > NEAR_TIP_BLOCKS;
+    } catch (err) {
+      this.warnAboutStream('monitor_stream_backfill_error', err);
+      return false;
+    }
+  }
+
+  private warnAboutStream(event: string, err: unknown): void {
+    this.logger.warn(event, {
+      network: this.network,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  /** Stores one streamed block after polling the ones missing below it. */
+  async ingestStreamedFrame(frame: StreamedBlock): Promise<void> {
     if (this.stopped || this.haltedReason !== null) return;
     while (this.stepping) {
       await new Promise<void>((resolve) => {
@@ -500,48 +451,73 @@ export class BlockFollowerWorker {
     this.stepping = true;
     try {
       const lease = this.lease ?? (await this.renewLease());
-      if (lease === null) return;
+      if (lease === null) {
+        this.leaveStream();
+        return;
+      }
 
+      this.tipProgress.record(this.network, frame.header.number);
       const position = await this.openPosition(lease, frame.header.number);
       if (frame.header.number <= position.height) return;
 
-      const extendsLastRead = (header: BlockHeader): boolean =>
-        parentHeight(header) <= position.height && follows(header, position.hash);
-
-      if (parentHeight(frame.header) > position.height) {
-        if (this.adapter.fetchWindow === undefined) return;
-        const gapStart = position.height + 1n;
-        const gapEnd = frame.header.number - 1n;
+      const isComplete = frame.mayMissPayments !== true;
+      const pollThrough = isComplete ? parentHeight(frame.header) : frame.header.number;
+      if (pollThrough > position.height) {
         const maxStreamGap = BigInt(Math.max(this.windowSize * 8, 128));
-        if (gapEnd - gapStart + 1n > maxStreamGap) {
+        if (pollThrough - position.height > maxStreamGap) {
           this.metrics.tipLagBlocks = Number(frame.header.number - position.height);
-          this.streamGapOverflow = true;
-          this.streamAbort?.abort();
+          this.leaveStream();
           return;
         }
-        await this.watch.syncSinceLast?.();
-        const chunkSpan = BigInt(this.windowSize);
-        for (let c = gapStart; c <= gapEnd; c += chunkSpan) {
-          const cEnd = minHeight(c + chunkSpan - 1n, gapEnd);
-          const gapFrames = await this.adapter.fetchWindow(c, cEnd, this.watch);
-          for (const gf of gapFrames) {
-            if (gf === null || !extendsLastRead(gf.header)) return;
-            await this.ingestFrame(lease, position, gf);
-            this.metrics.blocksIngested += 1;
-            this.metrics.tipLagBlocks = 0;
-          }
-        }
+        await this.fillStreamGap(lease, position, pollThrough);
       }
 
-      if (!extendsLastRead(frame.header)) return;
-
-      const isCursorSaved = await this.ingestFrame(lease, position, frame);
-      this.metrics.blocksIngested += 1;
-      this.metrics.tipLagBlocks = 0;
-      if (isCursorSaved) await this.confirmStreamed(lease, position);
+      let checkpointed = false;
+      if (isComplete) {
+        if (!this.extendsLastRead(position, frame.header)) return;
+        checkpointed = await this.ingestFrame(lease, position, frame);
+        this.metrics.blocksIngested += 1;
+      }
+      this.metrics.tipLagBlocks = this.lagBehindTip(position);
+      if (this.hasUnconfirmedTransfers || checkpointed) {
+        await this.confirmStreamed(lease, position);
+      }
     } finally {
       this.stepping = false;
     }
+  }
+
+  /** Stops early at a block that is not there yet, as the next streamed block fills the rest. */
+  private async fillStreamGap(
+    lease: MonitorLease,
+    position: ChainPosition,
+    gapEnd: bigint,
+  ): Promise<void> {
+    let from = position.height + 1n;
+    while (from <= gapEnd) {
+      const to = minHeight(from + BigInt(this.windowSize) - 1n, gapEnd);
+      const { frames, failure } = await this.reader.readWindow(from, to);
+      for (const frame of frames) {
+        if (!this.extendsLastRead(position, frame.header)) return;
+        await this.ingestFrame(lease, position, frame);
+        this.metrics.blocksIngested += 1;
+      }
+      if (failure !== null) throw failure;
+      from = frames.length > 0 ? position.height + 1n : to + 1n;
+    }
+  }
+
+  /** Leaves the stream when the block replaces the last one read, since only polling rewinds. */
+  private extendsLastRead(position: ChainPosition, header: BlockHeader): boolean {
+    if (parentHeight(header) > position.height) return false;
+    if (follows(header, position.hash)) return true;
+    this.leaveStream();
+    return false;
+  }
+
+  private lagBehindTip({ height }: ChainPosition): number {
+    const tip = this.tipProgress.highestSeen;
+    return Number(tip > height ? tip - height : 0n);
   }
 
   private async confirmStreamed(lease: MonitorLease, position: ChainPosition): Promise<void> {

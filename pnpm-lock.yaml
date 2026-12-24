@@ -594,6 +594,12 @@ importers:
       '@mysten/sui':
         specifier: 3.2.0
         version: 3.2.0(@typescript/typescript6@6.0.2)
+      '@protobuf-ts/runtime':
+        specifier: 2.11.1
+        version: 2.11.1
+      '@scure/base':
+        specifier: 2.5.1
+        version: 2.5.1
       '@zkpay/core':
         specifier: 2.0.1
         version: 2.0.1
@@ -609,6 +615,9 @@ importers:
       '@zkpay/registry':
         specifier: 2.0.1
         version: 2.0.1
+      siphash:
+        specifier: 1.2.0
+        version: 1.2.0
       viem:
         specifier: 2.58.14
         version: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
@@ -3538,6 +3547,9 @@ packages:
 
   signal-exit@3.0.7:
     resolution: {integrity: sha512-wnD2ZE+l+SPC/uoS0vXeE9L1+0wuaMqKlfz9AMUo38JsyLSBWSFcHR1Rri62LZc12vLr1gb3jl7iwQhgwpAbGQ==}
+
+  siphash@1.2.0:
+    resolution: {integrity: sha512-zGo/O5A0Nr4oSteEAMlhemqQpCBbVTRaTjUQdO+QFUqe1iofq/NNPe2W1RxJreh89fIk6NhQcNi41UeTGCvr+g==}
 
   sisteransi@1.0.5:
     resolution: {integrity: sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==}
@@ -6823,6 +6835,8 @@ snapshots:
       side-channel-weakmap: 1.0.2
 
   signal-exit@3.0.7: {}
+
+  siphash@1.2.0: {}
 
   sisteransi@1.0.5: {}
 

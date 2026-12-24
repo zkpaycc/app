@@ -5,6 +5,7 @@
     "composite": false
   },
   "include": [
+    "libs/*/src/**/*.d.ts",
     "libs/*/src/**/*.test.ts",
     "apps/*/src/**/*.test.ts",
     "src/**/*.test.ts",

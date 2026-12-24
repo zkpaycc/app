@@ -12,6 +12,7 @@ import {
   buildSuiFailedSweepSource,
   type BlockHeader,
   type BlockRef,
+  type BlockStream,
   type CandidateTransfer,
   type FamilyAdapter,
   type ScannedBlock,
@@ -77,7 +78,7 @@ export interface SuiMonitorAdapterOptions {
  *   with 0 extra RPC calls (certified Sui checkpoints are final).
  * - `fetchWindow()` multiplexes up to `fetchConcurrency` (4) `GetCheckpoint` calls over one HTTP/2
  *   connection (~25-35+ cp/sec vs Sui's ~3.5 cp/sec production rate) with automatic archive failover.
- * - `subscribeCheckpoints()` streams real-time checkpoints over HTTP/2 gRPC (`SubscriptionService`)
+ * - `streamBlocks()` streams real-time checkpoints over HTTP/2 gRPC (`SubscriptionService`)
  *   with ZERO polling calls and `O(1)` lookup across 10M+ permanent addresses via `WatchSet.mayContain()`.
  */
 export class SuiMonitorAdapter implements FamilyAdapter {
@@ -329,18 +330,13 @@ export class SuiMonitorAdapter implements FamilyAdapter {
     return out;
   }
 
-  async subscribeCheckpoints(
-    signal: AbortSignal,
-    onFrame: (frame: ScannedBlock) => Promise<void>,
-    watch: WatchSet,
-  ): Promise<void> {
+  async streamBlocks({ signal, watch, onBlock }: BlockStream): Promise<void> {
     if (this.grpcClient.subscribeCheckpoints === undefined) {
       return;
     }
     await this.grpcClient.subscribeCheckpoints(signal, async (cp) => {
       await watch.syncSinceLast?.();
-      const frame = await this.parseCheckpoint(cp, watch);
-      await onFrame(frame);
+      await onBlock(await this.parseCheckpoint(cp, watch));
     });
   }
 

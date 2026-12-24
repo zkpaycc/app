@@ -86,19 +86,35 @@ export function isRateLimitRpcError(
   return /rate.?limit|request limit|too many requests|throttle|compute units per second/i.test(msg);
 }
 
-class RateLimitedError extends Error {
+interface RateLimitDetails {
+  readonly retryAfterMs?: number | undefined;
+  /** The provider said only the called method is used up. */
+  readonly methodOnly?: boolean;
+}
+
+export class RateLimitedError extends Error {
   readonly providerName: string;
   readonly retryAfterMs: number | undefined;
+  readonly methodOnly: boolean;
 
-  constructor(providerName: string, detail: string, retryAfterMs?: number) {
+  constructor(providerName: string, detail: string, limit: RateLimitDetails = {}) {
     super(`Rate limited by ${providerName}: ${detail}`);
     this.name = 'RateLimitedError';
     this.providerName = providerName;
-    this.retryAfterMs = retryAfterMs;
+    this.retryAfterMs = limit.retryAfterMs;
+    this.methodOnly = limit.methodOnly ?? false;
   }
 }
 
-function parseRetryAfterMs(headerVal: string | null): number | undefined {
+function rateLimitedResponse(providerName: string, { headers }: Response): RateLimitedError {
+  const methodCallsLeft = headers.get('x-ratelimit-method-remaining');
+  return new RateLimitedError(providerName, 'HTTP 429', {
+    retryAfterMs: parseRetryAfterMs(headers.get('retry-after')),
+    methodOnly: methodCallsLeft !== null && Number(methodCallsLeft) <= 0,
+  });
+}
+
+export function parseRetryAfterMs(headerVal: string | null): number | undefined {
   if (headerVal === null || headerVal.trim().length === 0) return undefined;
   const trimmed = headerVal.trim();
   const seconds = Number(trimmed);
@@ -127,16 +143,14 @@ const ProviderCapabilitiesSchema = z
   })
   .loose();
 
-const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest', 'ws']);
+const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest']);
 export type ProviderTransport = z.infer<typeof ProviderTransportSchema>;
 
 const ProviderEntrySchema = z.object({
   name: z.string().min(1),
   url: z.url(),
-  /** Optional explicit wire transport (`'json-rpc'`, `'grpc'`, `'graphql'`, `'rest'`, `'ws'`). */
+  /** Optional explicit wire transport (`'json-rpc'`, `'grpc'`, `'graphql'`, `'rest'`). */
   transport: ProviderTransportSchema.optional(),
-  /** Optional explicit WebSocket URL for families using WS push streams alongside HTTP backfill. */
-  wsUrl: z.url().optional(),
   headers: z.record(z.string(), z.string()).optional(),
   /** Environment variable with the key as `<header>: <key>`, so the key stays out of this file. */
   auth: z.string().regex(PROVIDER_AUTH_VARIABLE).optional(),
@@ -272,7 +286,7 @@ export interface CallOptions {
   readonly requireTrace?: boolean;
   readonly requireArchive?: boolean;
   readonly requireCapability?: string;
-  /** Restricts provider selection to endpoints speaking this wire transport (or untagged endpoints). */
+  /** Restricts provider selection to endpoints speaking this wire transport (or untagged endpoints). JSON-RPC calls default to `json-rpc`. */
   readonly requireTransport?: ProviderTransport;
   /** Number of logical RPC calls charged to the provider's `rateLimitRps` token bucket (default `1`). */
   readonly rateLimitCost?: number;
@@ -316,7 +330,10 @@ export class RpcProviderPool {
   private readonly breakers = new Map<string, BreakerState>();
   private readonly metrics = new Map<string, { calls: number; errors: number; strikes: number }>();
   private readonly unsupportedCapabilities = new Map<string, Set<string>>();
+  /** Where the next stream starts among the providers of its transport. */
+  private firstForStream = 0;
   private readonly rateNextAllowedMs = new Map<string, number>();
+  /** Keyed by provider, or by provider and method when only that method is limited. */
   private readonly rateLimitState = new Map<string, { cooldownUntilMs: number; streak: number }>();
 
   constructor(options: RpcProviderPoolOptions) {
@@ -357,12 +374,18 @@ export class RpcProviderPool {
     return state;
   }
 
+  private methodLimitKey(providerName: string, method: string): string {
+    return `${providerName}\0${method}`;
+  }
+
+  private isCoolingDown(key: string): boolean {
+    const state = this.rateLimitState.get(key);
+    return state !== undefined && state.cooldownUntilMs > this.nowFn();
+  }
+
   private isProviderCallable(providerName: string, methodClass: RpcMethodClass): boolean {
+    if (this.isCoolingDown(providerName)) return false;
     const now = this.nowFn();
-    const rl = this.rateLimitState.get(providerName);
-    if (rl !== undefined && rl.cooldownUntilMs > now) {
-      return false;
-    }
     const st = this.getBreaker(providerName, methodClass);
     if (st.openUntilMs <= now) {
       if (st.openUntilMs > 0 && !st.halfOpenProbing) {
@@ -373,23 +396,21 @@ export class RpcProviderPool {
     return false;
   }
 
-  private recordRateLimit(providerName: string, retryAfterMs?: number): void {
-    const prev = this.rateLimitState.get(providerName);
+  private recordRateLimit(key: string, retryAfterMs: number | undefined): void {
+    if (this.isCoolingDown(key)) return;
+    const prev = this.rateLimitState.get(key);
     const streak = (prev?.streak ?? 0) + 1;
     const cooldownMs =
       retryAfterMs !== undefined
         ? retryAfterMs
         : Math.min(15_000, 1_500 * 2 ** Math.min(4, streak - 1));
-    this.rateLimitState.set(providerName, {
+    this.rateLimitState.set(key, {
       cooldownUntilMs: this.nowFn() + cooldownMs,
       streak,
     });
   }
 
   private recordResult(providerName: string, methodClass: RpcMethodClass, ok: boolean): void {
-    if (ok) {
-      this.rateLimitState.delete(providerName);
-    }
     const metric = this.metrics.get(providerName);
     if (metric !== undefined) {
       metric.calls += 1;
@@ -506,8 +527,11 @@ export class RpcProviderPool {
     );
   }
 
-  private eligibleProviders(options: CallOptions): ProviderEntry[] {
-    return this.providers.filter((p) => {
+  private eligibleProviders(
+    options: CallOptions,
+    providers: readonly ProviderEntry[] = this.providers,
+  ): ProviderEntry[] {
+    return providers.filter((p) => {
       if (
         options.requireTransport !== undefined &&
         p.transport !== undefined &&
@@ -540,7 +564,10 @@ export class RpcProviderPool {
       throw new ReadOnlyProviderError(label);
     }
 
-    const candidates = this.eligibleProviders(options);
+    const candidates = this.eligibleProviders(
+      options,
+      this.providers.filter((p) => !this.isCoolingDown(this.methodLimitKey(p.name, label))),
+    );
     const errors: string[] = [];
     const timeoutMs = options.timeoutMs ?? this.timeouts[options.methodClass];
     let inconclusive: { readonly value: T; readonly providerName: string } | undefined;
@@ -573,11 +600,16 @@ export class RpcProviderPool {
         if (validate !== undefined && !validate(value)) {
           throw new Error(`Invalid RPC response from ${provider.name} for ${label}`);
         }
+        this.rateLimitState.delete(provider.name);
+        this.rateLimitState.delete(this.methodLimitKey(provider.name, label));
         this.recordResult(provider.name, options.methodClass, true);
         return { value, providerName: provider.name };
       } catch (err) {
         if (err instanceof RateLimitedError) {
-          this.recordRateLimit(provider.name, err.retryAfterMs);
+          const limited = err.methodOnly
+            ? this.methodLimitKey(provider.name, label)
+            : provider.name;
+          this.recordRateLimit(limited, err.retryAfterMs);
         }
         this.recordResult(provider.name, options.methodClass, false);
         errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -588,6 +620,39 @@ export class RpcProviderPool {
 
     if (inconclusive !== undefined) return inconclusive;
     throw new AllProvidersFailedError(this.network, label, errors);
+  }
+
+  /**
+   * Holds a long-lived stream open, moving to the next provider when one drops. Only providers
+   * configured with this `transport` are used, because an unsuitable one may never answer.
+   * Resolves when a provider ends the stream or the caller aborts. After a provider ended one, the
+   * next stream starts at the provider behind it.
+   */
+  async stream(
+    transport: ProviderTransport,
+    signal: AbortSignal,
+    open: (provider: ProviderEntry) => Promise<void>,
+  ): Promise<void> {
+    const providers = this.providers.filter((provider) => provider.transport === transport);
+    if (providers.length === 0) {
+      throw new Error(`No ${transport} provider is configured for ${this.network}`);
+    }
+    const isAborted = (): boolean => signal.aborted;
+    const first = this.firstForStream % providers.length;
+    const errors: string[] = [];
+    for (const provider of [...providers.slice(first), ...providers.slice(0, first)]) {
+      if (isAborted()) return;
+      try {
+        await open(provider);
+        if (!isAborted()) this.firstForStream = providers.indexOf(provider) + 1;
+        return;
+      } catch (err) {
+        errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (!isAborted()) {
+      throw new AllProvidersFailedError(this.network, `${transport} stream`, errors);
+    }
   }
 
   /**
@@ -605,7 +670,7 @@ export class RpcProviderPool {
 
     return this.read<T>(
       method,
-      options,
+      { requireTransport: 'json-rpc', ...options },
       async (provider, signal) => {
         const response = await this.fetchFn(provider.url, {
           method: 'POST',
@@ -617,11 +682,7 @@ export class RpcProviderPool {
           signal,
         });
         if (response.status === 429) {
-          throw new RateLimitedError(
-            provider.name,
-            'HTTP 429',
-            parseRetryAfterMs(response.headers.get('retry-after')),
-          );
+          throw rateLimitedResponse(provider.name, response);
         }
         if (!response.ok) {
           throw new Error(`HTTP ${String(response.status)}`);
@@ -672,7 +733,7 @@ export class RpcProviderPool {
 
     const { value, providerName } = await this.read<readonly JsonRpcBatchItemResult<T>[]>(
       `batch(${calls.map((c) => c.method).slice(0, 3).join(',')})`,
-      { ...options, rateLimitCost: calls.length },
+      { requireTransport: 'json-rpc', ...options, rateLimitCost: calls.length },
       async (provider, signal) => {
         if (!this.isCapabilitySupported(provider.name, 'batch')) {
           return this.runIndividualCallsOnProvider<T>(provider, calls, signal);
@@ -696,11 +757,7 @@ export class RpcProviderPool {
         });
 
         if (response.status === 429) {
-          throw new RateLimitedError(
-            provider.name,
-            'HTTP 429',
-            parseRetryAfterMs(response.headers.get('retry-after')),
-          );
+          throw rateLimitedResponse(provider.name, response);
         }
         // Provider explicitly rejects batch payloads -> cache fallback and run individually
         if (response.status === 400 || response.status === 405) {
@@ -791,11 +848,7 @@ export class RpcProviderPool {
         signal,
       });
       if (response.status === 429) {
-        throw new RateLimitedError(
-          provider.name,
-          'HTTP 429',
-          parseRetryAfterMs(response.headers.get('retry-after')),
-        );
+        throw rateLimitedResponse(provider.name, response);
       }
       if (!response.ok) {
         throw new Error(`HTTP ${String(response.status)}`);

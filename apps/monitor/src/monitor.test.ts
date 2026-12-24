@@ -1060,6 +1060,10 @@ describe('apps/monitor framework, matcher, reorgs, fenced leases & SWP-05 ledger
         ),
       isEmpty: () => false,
       all: () => [],
+      addressPages: async function* () {
+        yield await Promise.resolve([solDeposit]);
+      },
+      onAddressAdded: () => () => undefined,
     };
 
     const headersRead: unknown[] = [];

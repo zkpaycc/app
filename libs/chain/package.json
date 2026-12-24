@@ -20,11 +20,14 @@
   "dependencies": {
     "@app/domain": "workspace:*",
     "@mysten/sui": "3.2.0",
+    "@protobuf-ts/runtime": "2.11.1",
+    "@scure/base": "2.5.1",
     "@zkpay/core": "2.0.1",
     "@zkpay/family-evm": "2.0.1",
     "@zkpay/family-solana": "2.0.1",
     "@zkpay/family-sui": "2.0.1",
     "@zkpay/registry": "2.0.1",
+    "siphash": "1.2.0",
     "viem": "2.58.14"
   }
 }

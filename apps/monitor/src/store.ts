@@ -23,6 +23,7 @@ import type {
   ScannedBlock,
   SweepFact,
   WatchSet,
+  WatchedAddressFeed,
   WatchedDeposit,
 } from './families/adapter.js';
 import type { FinalBlock, StoredBlock } from './final-chain.js';
@@ -156,7 +157,7 @@ export interface WatchSetManagerOptions {
  *    which reconnects when it drops.
  * 5. `syncSinceLast` before every read of blocks, so a missed notification never costs a payment.
  */
-export class WatchSetManager implements WatchSet {
+export class WatchSetManager implements WatchSet, WatchedAddressFeed {
   private readonly ds: DataSource;
   private readonly family: string;
   private readonly networkFilter: string | undefined;
@@ -172,6 +173,7 @@ export class WatchSetManager implements WatchSet {
   private syncTimer: ReturnType<typeof setInterval> | undefined;
   /** Every payment created before this time is in the set. */
   private syncedUntil = '-infinity';
+  private readonly addressListeners = new Set<(address: string) => void>();
 
   constructor(options: WatchSetManagerOptions) {
     this.ds = options.dataSource;
@@ -234,31 +236,8 @@ export class WatchSetManager implements WatchSet {
     this.negativeAddressLru.clear();
     const settled = await this.readSettledTime();
 
-    let lastAddress = '';
-
-    for (;;) {
-      const params: unknown[] = [this.family, lastAddress, RELOAD_PAGE_SIZE];
-      let sql = `
-        SELECT watch_address
-        FROM payments
-        WHERE family = $1 AND watch_address > $2
-      `;
-      if (this.networkFilter !== undefined) {
-        params.push(this.networkFilter);
-        sql += ` AND network = $4`;
-      }
-      sql += ` ORDER BY watch_address ASC LIMIT $3`;
-
-      const page: Array<{ watch_address: string }> = await this.ds.query(sql, params);
-      if (page.length === 0) break;
-
-      for (const row of page) {
-        this.bloom.add(row.watch_address);
-      }
-
-      const lastRow = page[page.length - 1];
-      if (lastRow === undefined || page.length < RELOAD_PAGE_SIZE) break;
-      lastAddress = lastRow.watch_address;
+    for await (const page of this.addressPages()) {
+      for (const address of page) this.bloom.add(address);
     }
 
     // Warm bounded LRU with newest payments
@@ -277,6 +256,38 @@ export class WatchSetManager implements WatchSet {
     const warmRows: PaymentWatchRow[] = await this.ds.query(warmSql, warmParams);
     for (const row of warmRows) this.cacheWatchedDeposit(rowToWatchedDeposit(row));
     this.syncedUntil = settled;
+  }
+
+  async *addressPages(): AsyncGenerator<readonly string[]> {
+    let lastAddress: string | undefined = '';
+    while (lastAddress !== undefined) {
+      const params: unknown[] = [this.family, lastAddress, RELOAD_PAGE_SIZE];
+      let sql = `
+        SELECT watch_address
+        FROM payments
+        WHERE family = $1 AND watch_address > $2
+      `;
+      if (this.networkFilter !== undefined) {
+        params.push(this.networkFilter);
+        sql += ` AND network = $4`;
+      }
+      sql += ` ORDER BY watch_address ASC LIMIT $3`;
+
+      const rows: Array<{ watch_address: string }> = await this.ds.query(sql, params);
+      yield rows.map((row) => row.watch_address);
+      lastAddress = rows.length < RELOAD_PAGE_SIZE ? undefined : rows.at(-1)?.watch_address;
+    }
+  }
+
+  onAddressAdded(listener: (address: string) => void): () => void {
+    this.addressListeners.add(listener);
+    return () => this.addressListeners.delete(listener);
+  }
+
+  private register(watched: WatchedDeposit): void {
+    this.cacheWatchedDeposit(watched);
+    const address = this.normalizeLookupKey(watched.deposit);
+    for (const listener of this.addressListeners) listener(address);
   }
 
   /**
@@ -301,7 +312,7 @@ export class WatchSetManager implements WatchSet {
     const row = rows[0];
     if (row === undefined) return;
 
-    this.cacheWatchedDeposit(rowToWatchedDeposit(row));
+    this.register(rowToWatchedDeposit(row));
   }
 
   /** Adds the payments saved since the last sync, in whatever order their transactions ended. */
@@ -313,7 +324,7 @@ export class WatchSetManager implements WatchSet {
     };
     for (;;) {
       const page = await this.readPaymentsAfter(after);
-      for (const row of page) this.cacheWatchedDeposit(rowToWatchedDeposit(row));
+      for (const row of page) this.register(rowToWatchedDeposit(row));
 
       const last = page.at(-1);
       if (last === undefined || page.length < this.syncPageSize) break;
@@ -809,24 +820,31 @@ export async function ingestCanonicalBlock(
   return { insertedTransfers, bufferedSweeps, isCursorSaved: needsDbTx };
 }
 
+export async function readCursor(
+  ds: DataSource,
+  network: string,
+): Promise<SavedCursor | undefined> {
+  const [row] = await ds.query<{ height: string; hash: string; final_height: string }[]>(
+    `SELECT tip_block::text AS height, tip_hash AS hash, final_block::text AS final_height
+     FROM monitor_cursors WHERE network = $1`,
+    [network],
+  );
+  if (row === undefined) return undefined;
+  return {
+    height: BigInt(row.height),
+    hash: row.hash.length > 0 ? row.hash : null,
+    finalHeight: BigInt(row.final_height),
+  };
+}
+
 /** Reads the cursor, or creates it right below `firstHeight`. */
 export async function openCursor(
   ds: DataSource,
   network: string,
   firstHeight: bigint,
 ): Promise<SavedCursor> {
-  const [row] = await ds.query<{ height: string; hash: string; final_height: string }[]>(
-    `SELECT tip_block::text AS height, tip_hash AS hash, final_block::text AS final_height
-     FROM monitor_cursors WHERE network = $1`,
-    [network],
-  );
-  if (row !== undefined) {
-    return {
-      height: BigInt(row.height),
-      hash: row.hash.length > 0 ? row.hash : null,
-      finalHeight: BigInt(row.final_height),
-    };
-  }
+  const saved = await readCursor(ds, network);
+  if (saved !== undefined) return saved;
 
   const height = firstHeight - 1n;
   await ds.query(

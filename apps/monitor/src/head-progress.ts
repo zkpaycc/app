@@ -22,6 +22,10 @@ export class HeadProgress {
     return standsStill ? this.highest + 1n : this.highest;
   }
 
+  get highestSeen(): bigint {
+    return this.highest;
+  }
+
   record(network: string, height: bigint): void {
     if (height > this.highest) {
       this.highest = height;

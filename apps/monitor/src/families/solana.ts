@@ -1,27 +1,33 @@
-import { setTimeout as sleep } from 'node:timers/promises';
-import type { ProviderEntry, RpcMethodClass, RpcProviderPool } from '@app/chain';
-import { createLogger, type StructuredLogger } from '@app/domain';
-import { decodeSolanaPubkeyRaw } from '@zkpay/family-solana';
+import {
+  AccountFilter,
+  YellowstoneClient,
+  type RpcMethodClass,
+  type RpcProviderPool,
+  type YellowstoneBlock,
+} from '@app/chain';
+import type { StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import { LruCache } from '../bloom.js';
 import {
   IncompleteBlockError,
   UnreadBlockError,
-  buildSolanaDeferredSource,
-  buildSolanaDeltaSource,
   type BlockHeader,
   type BlockRef,
+  type BlockStream,
   type CandidateTransfer,
   type FamilyAdapter,
   type ScannedBlock,
   type SweepFact,
+  type StreamedBlock,
   type WatchSet,
+  type WatchedAddressFeed,
 } from './adapter.js';
 import {
-  isPaymentAccount,
-  type SolanaHolding,
-  type SolanaToken,
-} from './solana-payment-account.js';
+  SolanaRecordReader,
+  type SolanaBalanceChanges,
+  type SolanaOwnedTokenBalance,
+  type SolanaTransactionContext,
+} from './solana-records.js';
 import { readSolanaSweeps, type SolanaSweep } from './solana-sweeps.js';
 import {
   hasSameBalances,
@@ -31,15 +37,6 @@ import {
   type RpcSolanaTransaction,
 } from './solana-transaction.js';
 
-const WS_SILENCE_TIMEOUT_MS = 45_000;
-/**
- * A node can stream a block before its `getTransaction` knows the transactions in it. Waiting is
- * cheaper than a new connection, and what was read of the block is kept.
- */
-const STREAMED_BLOCK_ATTEMPTS = 6;
-const STREAMED_BLOCK_RETRY_MS = 400;
-/** Caps in-flight buffered Solana WS block payloads (~2-3 MB each) to keep RAM strictly bounded during gap catch-up. */
-const MAX_PENDING_WS_BLOCKS = 4;
 /** Caps the blocks one `fetchWindow` call reads, however wide the window is. */
 const MAX_BLOCKS_PER_WINDOW = 100;
 /**
@@ -50,7 +47,6 @@ const MAX_SWEEP_READS_PER_WINDOW = 500;
 /** From this many on, one large request for the whole block is cheaper than one per transaction. */
 const MIN_SWEEP_READS_FOR_FULL_BLOCK = 13;
 const SWEEP_CACHE_SIZE = 50_000;
-const WARNED_ACCOUNTS_SIZE = 10_000;
 /** How far above a skipped slot to look for the next block. */
 const SKIPPED_SLOT_LOOKAHEAD = 100;
 
@@ -80,18 +76,6 @@ interface SolanaTransactionResponse extends RpcSolanaTransaction {
   readonly slot: number;
 }
 
-/** The parts of a transaction every record made from it shares. */
-interface TransactionContext {
-  readonly txHash: string;
-  readonly feePayer: string;
-  readonly header: BlockHeader;
-}
-
-interface StreamedBlock {
-  readonly slot: bigint;
-  readonly block: SolanaBlockResponse;
-}
-
 interface SweepReadBudget {
   remaining: number;
 }
@@ -104,17 +88,9 @@ interface SweepReads {
 }
 
 interface SuccessfulTransaction {
-  readonly context: TransactionContext;
-  readonly keys: readonly string[];
+  readonly context: SolanaTransactionContext;
+  readonly changes: SolanaBalanceChanges;
   readonly meta: NonNullable<SolanaBlockTransaction['meta']>;
-}
-
-interface AccountCredit {
-  readonly owner: string;
-  readonly account: string;
-  /** `null` for SOL. */
-  readonly tokenBalance: RpcSolanaTokenBalance | null;
-  readonly amount: bigint;
 }
 
 function hasEarlierParent(
@@ -124,12 +100,22 @@ function hasEarlierParent(
   return BigInt(parentSlot) < slot;
 }
 
-/** Refuses a balance without its token program: the associated account cannot be told without it. */
-function toToken({ mint, programId }: RpcSolanaTokenBalance): SolanaToken {
-  if (programId === undefined) {
-    throw new Error(`Solana balance of mint ${mint} does not name its token program`);
-  }
-  return { mint, program: programId };
+function toBalanceChanges(
+  accountKeys: readonly string[],
+  meta: NonNullable<SolanaBlockTransaction['meta']>,
+): SolanaBalanceChanges {
+  return {
+    accountKeys,
+    preBalances: meta.preBalances.map(BigInt),
+    postBalances: meta.postBalances.map(BigInt),
+    preTokenBalances: (meta.preTokenBalances ?? []).map(toOwnedTokenBalance),
+    postTokenBalances: (meta.postTokenBalances ?? []).map(toOwnedTokenBalance),
+  };
+}
+
+function toOwnedTokenBalance(balance: RpcSolanaTokenBalance): SolanaOwnedTokenBalance {
+  const { accountIndex, mint, owner, programId, uiTokenAmount } = balance;
+  return { accountIndex, mint, owner, program: programId, amount: BigInt(uiTokenAmount.amount) };
 }
 
 function toHeader(slot: bigint, blk: SolanaBlockResponse): BlockHeader {
@@ -146,43 +132,6 @@ function sweepCacheKey({ context }: SuccessfulTransaction): string {
   return `${context.header.hash}:${context.txHash}`;
 }
 
-function sweptOutOf(account: string, sweeps: readonly SolanaSweep[]): bigint {
-  return sweeps.reduce(
-    (total, sweep) =>
-      sweep.kind === 'swept' && sweep.account === account
-        ? total + sweep.merchantAmount + sweep.feeAmount
-        : total,
-    0n,
-  );
-}
-
-function deriveWsUrl(provider: ProviderEntry): string | null {
-  if (typeof provider.wsUrl === 'string' && /^wss?:\/\//i.test(provider.wsUrl)) {
-    return provider.wsUrl;
-  }
-  const explicit = (provider.capabilities as Record<string, unknown>)['wsUrl'];
-  if (typeof explicit === 'string' && /^wss?:\/\//i.test(explicit)) {
-    return explicit;
-  }
-  if (/^wss?:\/\//i.test(provider.url)) {
-    return provider.url;
-  }
-  if (/^https:\/\//i.test(provider.url)) {
-    return `wss://${provider.url.slice('https://'.length)}`;
-  }
-  if (/^http:\/\//i.test(provider.url)) {
-    return `ws://${provider.url.slice('http://'.length)}`;
-  }
-  return null;
-}
-
-function isBlockSubscribeUnsupported(err: { readonly code?: number; readonly message?: string } | undefined): boolean {
-  if (err === undefined) return false;
-  if (err.code === -32601) return true;
-  const msg = err.message ?? '';
-  return /method not found|not allowed|not supported|unsupported|disabled/i.test(msg);
-}
-
 type Commitment = 'finalized' | 'confirmed';
 
 interface ReadOptions {
@@ -190,6 +139,7 @@ interface ReadOptions {
   readonly methodClass: RpcMethodClass;
 }
 
+const LIVE_READ: ReadOptions = { commitment: 'confirmed', methodClass: 'block' };
 /** Proofs have their own circuit breaker, so a node that cannot give one still serves new blocks. */
 const PROOF_READ: ReadOptions = { commitment: 'finalized', methodClass: 'finality' };
 
@@ -197,8 +147,6 @@ export interface SolanaMonitorAdapterOptions {
   readonly network: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
-  /** Commitment used by the O(1) block follower (`'confirmed'` default -> <1s detection & WS streaming; finality promoted via `finalHead()`). */
-  readonly commitment?: Commitment;
   /**
    * Concurrent `getBlock` fetches during gap catch-up, and `getTransaction` fetches per block
    * (default `6`, >2x faster than Solana slot rate).
@@ -217,6 +165,8 @@ export interface SolanaMonitorAdapterOptions {
  *   sweeps are read from its instructions. A block with many of them is fetched once with all
  *   details, others take one `getTransaction` each. Results are kept, so reading a block again
  *   fetches only what failed before.
+ * - New blocks arrive over a filtered gRPC stream, which carries every header and only the
+ *   transactions that touch a watched deposit, a token account it owns or the sweep program.
  * - A block that cannot be read in full is an error, never an empty block.
  */
 export class SolanaMonitorAdapter implements FamilyAdapter {
@@ -224,31 +174,25 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
   readonly network: string;
   readonly mode = 'block_follower' as const;
   readonly sparseBlockHeights = true;
-  readonly streamIsFinalized: boolean;
-  readonly finalBlockHash: FamilyAdapter['finalBlockHash'];
+  readonly streamIsFinalized = false;
+  readonly finalBlockHash = (slot: bigint): Promise<string | null> => this.readFinalBlockHash(slot);
 
   private readonly pool: RpcProviderPool;
-  private readonly nativeAssetId: string;
-  private readonly commitment: Commitment;
-  private readonly liveRead: ReadOptions;
+  private readonly records: SolanaRecordReader;
+  private readonly yellowstone: YellowstoneClient;
+  private accounts: Promise<AccountFilter> | undefined;
+  private stopFollowingAccounts: (() => void) | undefined;
   private readonly fetchConcurrency: number;
   private readonly programIds: ReadonlySet<string>;
   /** Keeps what was read of a block when the rest of it has to be read again. */
   private readonly sweepCache = new LruCache<string, readonly SolanaSweep[]>(SWEEP_CACHE_SIZE);
-  private readonly warnedAccounts = new LruCache<string, true>(WARNED_ACCOUNTS_SIZE);
-  private readonly logger: StructuredLogger;
 
   constructor(options: SolanaMonitorAdapterOptions) {
     this.network = options.network;
     this.pool = options.pool;
-    this.nativeAssetId = `${options.network}/slip44:501`;
-    this.commitment = options.commitment ?? 'confirmed';
-    this.liveRead = { commitment: this.commitment, methodClass: 'block' };
-    this.streamIsFinalized = this.commitment === 'finalized';
-    this.finalBlockHash =
-      this.commitment === 'finalized' ? null : (slot) => this.readFinalBlockHash(slot);
+    this.records = new SolanaRecordReader(options.network, options.logger);
+    this.yellowstone = new YellowstoneClient(options.pool);
     this.fetchConcurrency = Math.max(1, options.fetchConcurrency ?? 6);
-    this.logger = options.logger ?? createLogger('monitor');
     this.programIds = new Set(
       options.registry
         .getSnapshot()
@@ -264,13 +208,10 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
   }
 
   tip(expected = 0n): Promise<BlockRef> {
-    return this.readSlot({ commitment: this.commitment, methodClass: 'head' }, expected);
+    return this.readSlot({ commitment: 'confirmed', methodClass: 'head' }, expected);
   }
 
-  async finalHead(knownTip?: BlockRef, expected = 0n): Promise<BlockRef> {
-    if (this.commitment === 'finalized' && knownTip !== undefined) {
-      return knownTip;
-    }
+  finalHead(_knownTip?: BlockRef, expected = 0n): Promise<BlockRef> {
     return this.readSlot(PROOF_READ, expected);
   }
 
@@ -339,7 +280,7 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
   ): Promise<readonly ScannedBlock[]> {
     if (toHeight < fromHeight) return [];
 
-    const listed = await this.listBlocks(Number(fromHeight), Number(toHeight), this.liveRead);
+    const listed = await this.listBlocks(Number(fromHeight), Number(toHeight), LIVE_READ);
     const budget: SweepReadBudget = { remaining: MAX_SWEEP_READS_PER_WINDOW };
     const frames: ScannedBlock[] = [];
     const slots = listed.slice(0, MAX_BLOCKS_PER_WINDOW).map(BigInt);
@@ -427,7 +368,7 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
   private async getBlock<T extends Omit<SolanaBlockResponse, 'transactions'> = SolanaBlockResponse>(
     slot: bigint,
     transactionDetails: 'none' | 'accounts' | 'full',
-    { commitment, methodClass } = this.liveRead,
+    { commitment, methodClass } = LIVE_READ,
   ): Promise<T> {
     const { value } = await this.pool.jsonRpc<T>(
       'getBlock',
@@ -467,13 +408,16 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     for (const tx of blk.transactions) {
       const keys = tx.transaction.accountKeys.map(({ pubkey }) => pubkey);
       const [txHash] = tx.transaction.signatures;
-      const [feePayer] = keys;
-      if (tx.meta === null || txHash === undefined || feePayer === undefined) {
+      if (tx.meta === null || txHash === undefined || keys.length === 0) {
         throw new Error(`Solana block ${String(slot)} has an incomplete transaction`);
       }
       if (tx.meta.err !== null) continue;
 
-      const successful = { context: { txHash, feePayer, header }, keys, meta: tx.meta };
+      const successful = {
+        context: { txHash, header },
+        changes: toBalanceChanges(keys, tx.meta),
+        meta: tx.meta,
+      };
       transactions.push(successful);
       if (await this.mayHoldWatchedSweep(keys, watch)) mentions.push(successful);
     }
@@ -483,11 +427,12 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     const candidates: CandidateTransfer[] = [];
     const sweepFacts: SweepFact[] = [];
     for (const transaction of transactions) {
-      const { context, keys, meta } = transaction;
+      const { context, changes } = transaction;
       const sweeps = mentioned.has(transaction) ? sweepsByTx.get(context.txHash) : [];
       if (sweeps === undefined) continue;
-      candidates.push(...(await this.readCredits(context, keys, meta, sweeps, watch)));
-      sweepFacts.push(...(await this.toSweepFacts(context, sweeps, watch)));
+      const records = await this.records.read(context, changes, sweeps, watch);
+      candidates.push(...records.candidates);
+      sweepFacts.push(...records.sweepFacts);
     }
     const frame = { header, candidates, sweepFacts };
     if (failure !== null) throw new IncompleteBlockError(frame, hasMoreToRead, failure);
@@ -560,7 +505,7 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     if (first === undefined) return [];
     const { header } = first.context;
     const block = await this.getBlock<SolanaFullBlockResponse>(header.number, 'full', {
-      commitment: this.commitment,
+      commitment: 'confirmed',
       methodClass: 'fullBlock',
     }).catch(() => null);
     if (block?.blockhash !== header.hash) return [...missing];
@@ -585,7 +530,7 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
       'getTransaction',
       [
         context.txHash,
-        { commitment: this.commitment, encoding: 'json', maxSupportedTransactionVersion: 1 },
+        { commitment: 'confirmed', encoding: 'json', maxSupportedTransactionVersion: 1 },
       ],
       { methodClass: 'transaction', isInconclusive: (result) => result === null },
       (result) =>
@@ -598,359 +543,66 @@ export class SolanaMonitorAdapter implements FamilyAdapter {
     return readSolanaSweeps(toSolanaTransaction(tx), this.programIds);
   }
 
-  /** A deposit gained what its balance grew by plus what the transaction swept out of it. */
-  private async readCredits(
-    { txHash, feePayer, header }: TransactionContext,
-    keys: readonly string[],
-    meta: NonNullable<SolanaBlockTransaction['meta']>,
-    sweeps: readonly SolanaSweep[],
+  async streamBlocks({ signal, watch, resumeAfter, onBlock }: BlockStream): Promise<void> {
+    this.accounts ??= this.followWatchedAccounts(watch);
+    await this.yellowstone.subscribe({
+      signal,
+      accounts: await this.accounts,
+      resumeAfter,
+      refreshAccounts: async () => watch.syncSinceLast?.(),
+      onBlock: async (block) => {
+        await onBlock(await this.scanStreamedBlock(block, watch));
+      },
+    });
+  }
+
+  close(): void {
+    this.stopFollowingAccounts?.();
+    this.accounts = undefined;
+    this.yellowstone.close();
+  }
+
+  private async followWatchedAccounts(feed: WatchedAddressFeed): Promise<AccountFilter> {
+    const accounts = new AccountFilter();
+    for (const programId of this.programIds) accounts.add(programId);
+
+    this.stopFollowingAccounts = feed.onAddressAdded((address) => {
+      accounts.add(address);
+    });
+    try {
+      for await (const page of feed.addressPages()) {
+        for (const address of page) accounts.add(address);
+      }
+    } catch (err) {
+      this.stopFollowingAccounts();
+      this.accounts = undefined;
+      throw err;
+    }
+    return accounts;
+  }
+
+  private async scanStreamedBlock(
+    block: YellowstoneBlock,
     watch: WatchSet,
-  ): Promise<CandidateTransfer[]> {
+  ): Promise<StreamedBlock> {
+    const header: BlockHeader = {
+      number: block.slot,
+      hash: block.blockhash,
+      parentHash: block.parentBlockhash,
+      parentNumber: block.parentSlot,
+      time: block.time ?? new Date(),
+    };
     const candidates: CandidateTransfer[] = [];
-    for (const credit of this.listCredits(keys, meta, sweeps)) {
-      if (!watch.mayContain(credit.owner)) continue;
-      const watched = await watch.resolve(credit.owner);
-      if (watched?.deposit !== credit.owner) continue;
-
-      const { account, amount, tokenBalance } = credit;
-      const token = tokenBalance === null ? null : toToken(tokenBalance);
-      const holding = { deposit: watched.deposit, account, token };
-      if (!isPaymentAccount(holding)) {
-        this.warnOnce(holding, txHash);
-        continue;
-      }
-
-      candidates.push({
-        network: this.network,
-        txHash,
-        source: buildSolanaDeltaSource(account),
-        blockNumber: header.number,
-        blockHash: header.hash,
-        blockTime: header.time,
-        deposit: watched.deposit,
-        depositBytes: watched.depositBytes,
-        from: `${this.network}:${feePayer}`,
-        asset: this.assetId(token),
-        amount,
-        succeeded: true,
-        internal: false,
-        method: 'delta',
-      });
+    const sweepFacts: SweepFact[] = [];
+    for (const tx of block.transactions) {
+      if (tx.failed) continue;
+      const context = { txHash: tx.signature, header };
+      const sweeps = readSolanaSweeps(tx, this.programIds);
+      const records = await this.records.read(context, tx, sweeps, watch);
+      candidates.push(...records.candidates);
+      sweepFacts.push(...records.sweepFacts);
     }
-    return candidates;
-  }
-
-  private warnOnce({ deposit, account, token }: SolanaHolding, txHash: string): void {
-    if (this.warnedAccounts.get(account) === true) return;
-    this.warnedAccounts.set(account, true);
-    this.logger.warn('monitor_other_token_account_paid', {
-      network: this.network,
-      deposit,
-      mint: token?.mint,
-      account,
-      tx_hash: txHash,
-    });
-  }
-
-  private *listCredits(
-    keys: readonly string[],
-    meta: NonNullable<SolanaBlockTransaction['meta']>,
-    sweeps: readonly SolanaSweep[],
-  ): Generator<AccountCredit> {
-    for (const [i, account] of keys.entries()) {
-      const amount =
-        BigInt(meta.postBalances[i] ?? 0) -
-        BigInt(meta.preBalances[i] ?? 0) +
-        sweptOutOf(account, sweeps);
-      if (amount > 0n) yield { owner: account, account, tokenBalance: null, amount };
-    }
-
-    const tokensBefore = new Map(
-      (meta.preTokenBalances ?? []).map((b) => [b.accountIndex, BigInt(b.uiTokenAmount.amount)]),
-    );
-    for (const tokenBalance of meta.postTokenBalances ?? []) {
-      const { accountIndex, owner, uiTokenAmount } = tokenBalance;
-      const account = keys[accountIndex];
-      if (owner === undefined || account === undefined) continue;
-      const amount =
-        BigInt(uiTokenAmount.amount) -
-        (tokensBefore.get(accountIndex) ?? 0n) +
-        sweptOutOf(account, sweeps);
-      if (amount > 0n) yield { owner, account, tokenBalance, amount };
-    }
-  }
-
-  private async toSweepFacts(
-    { txHash, feePayer, header }: TransactionContext,
-    sweeps: readonly SolanaSweep[],
-    watch: WatchSet,
-  ): Promise<SweepFact[]> {
-    const facts: SweepFact[] = [];
-    const seen = new Map<string, number>();
-    for (const sweep of sweeps) {
-      if ((await watch.resolve(sweep.deposit)) === undefined) continue;
-      if (!isPaymentAccount(sweep)) continue;
-
-      const { kind, deposit, token } = sweep;
-      const ordinal = (seen.get(`${kind}:${deposit}`) ?? 0) + 1;
-      seen.set(`${kind}:${deposit}`, ordinal);
-      const common = {
-        network: this.network,
-        txHash,
-        blockNumber: header.number,
-        blockHash: header.hash,
-        blockTime: header.time,
-        deposit,
-        depositBytes: decodeSolanaPubkeyRaw(deposit),
-        asset: this.assetId(token),
-        sweptBy: feePayer,
-      };
-      facts.push(
-        kind === 'swept'
-          ? {
-              ...common,
-              kind,
-              source: buildSolanaDeltaSource(deposit, ordinal),
-              merchantAmount: sweep.merchantAmount,
-              feeAmount: sweep.feeAmount,
-              feeTo: sweep.feeAmount > 0n ? 'treasury' : 'destination',
-            }
-          : {
-              ...common,
-              kind,
-              source: buildSolanaDeferredSource(deposit, ordinal),
-              merchantAmount: sweep.amountHeld,
-              feeAmount: 0n,
-            },
-      );
-    }
-    return facts;
-  }
-
-  private assetId(token: SolanaToken | null): string {
-    return token === null ? this.nativeAssetId : `${this.network}/token:${token.mint}`;
-  }
-
-  /**
-   * Live push stream via Solana WebSocket `blockSubscribe(["all", { transactionDetails: "accounts" }])`
-   * (0 HTTP RPC calls/sec at 10,000,000+ addresses!). Rotates across configured WS-capable providers
-   * and automatically caches `-32601` unsupported endpoints so they are skipped on reconnect.
-   */
-  async subscribeCheckpoints(
-    signal: AbortSignal,
-    onFrame: (frame: ScannedBlock) => Promise<void>,
-    watch: WatchSet,
-  ): Promise<void> {
-    const isAborted = (): boolean => signal.aborted;
-    const errors: string[] = [];
-
-    for (const provider of this.pool.providers) {
-      if (isAborted()) return;
-      if (!this.pool.isCapabilitySupported(provider.name, 'blockSubscribe')) continue;
-      const wsUrl = deriveWsUrl(provider);
-      if (wsUrl === null) continue;
-
-      try {
-        await this.subscribeViaWebSocket(provider, wsUrl, signal, onFrame, watch);
-        return;
-      } catch (err) {
-        if (isAborted()) return;
-        errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
-    if (errors.length > 0) {
-      throw new Error(`All Solana blockSubscribe WS providers failed: ${errors.join('; ')}`);
-    }
-    throw new Error(`No blockSubscribe-capable WS providers available for ${this.network}`);
-  }
-
-  private async readStreamedBlock(
-    { slot, block }: StreamedBlock,
-    watch: WatchSet,
-    isClosed: () => boolean,
-  ): Promise<ScannedBlock> {
-    if (!hasEarlierParent(slot, block)) {
-      throw new Error(
-        `Solana block ${String(slot)} names slot ${String(block.parentSlot)} as its parent`,
-      );
-    }
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        const budget = { remaining: MAX_SWEEP_READS_PER_WINDOW };
-        return await this.processBlock(slot, block, watch, budget);
-      } catch (err) {
-        const canRetry = err instanceof IncompleteBlockError && attempt < STREAMED_BLOCK_ATTEMPTS;
-        if (!canRetry || isClosed()) throw err;
-        await sleep(STREAMED_BLOCK_RETRY_MS);
-      }
-    }
-  }
-
-  private subscribeViaWebSocket(
-    provider: ProviderEntry,
-    wsUrl: string,
-    signal: AbortSignal,
-    onFrame: (frame: ScannedBlock) => Promise<void>,
-    watch: WatchSet,
-  ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      if (signal.aborted) {
-        resolve();
-        return;
-      }
-
-      const ws = new WebSocket(wsUrl, { headers: provider.headers ?? {} });
-      let settled = false;
-      let draining = false;
-      const pending: StreamedBlock[] = [];
-      let silenceTimer: ReturnType<typeof setTimeout> | undefined;
-
-      const isClosedOrAborted = (): boolean => settled || signal.aborted;
-
-      const drainQueue = async (): Promise<void> => {
-        if (draining) return;
-        draining = true;
-        try {
-          while (!isClosedOrAborted() && pending.length > 0) {
-            const next = pending.shift();
-            if (next === undefined) break;
-            await watch.syncSinceLast?.();
-            const scanned = await this.readStreamedBlock(next, watch, isClosedOrAborted);
-            if (!isClosedOrAborted()) {
-              await onFrame(scanned);
-            }
-          }
-        } catch (err: unknown) {
-          finish(err instanceof Error ? err : new Error(String(err)));
-        } finally {
-          draining = false;
-        }
-      };
-
-      const clearTimers = (): void => {
-        if (silenceTimer !== undefined) {
-          clearTimeout(silenceTimer);
-          silenceTimer = undefined;
-        }
-      };
-
-      const finish = (err?: Error): void => {
-        if (settled) return;
-        settled = true;
-        clearTimers();
-        signal.removeEventListener('abort', onAbort);
-        try {
-          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close();
-          }
-        } catch {
-          // Ignore close errors
-        }
-        if (err !== undefined) reject(err);
-        else resolve();
-      };
-
-      const resetSilenceWatchdog = (): void => {
-        clearTimers();
-        silenceTimer = setTimeout(() => {
-          finish(new Error(`Solana WS silent for ${String(WS_SILENCE_TIMEOUT_MS)}ms`));
-        }, WS_SILENCE_TIMEOUT_MS);
-        silenceTimer.unref();
-      };
-
-      const onAbort = (): void => {
-        finish();
-      };
-      signal.addEventListener('abort', onAbort, { once: true });
-
-      resetSilenceWatchdog();
-
-      ws.addEventListener('open', () => {
-        if (settled || signal.aborted) return;
-        ws.send(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'blockSubscribe',
-            params: [
-              'all',
-              {
-                commitment: this.commitment,
-                encoding: 'json',
-                transactionDetails: 'accounts',
-                showRewards: false,
-                maxSupportedTransactionVersion: 1,
-              },
-            ],
-          }),
-        );
-      });
-
-      ws.addEventListener('message', (event) => {
-        if (settled || signal.aborted) return;
-        const raw = typeof event.data === 'string' ? event.data : String(event.data);
-        let msg: {
-          readonly id?: number;
-          readonly error?: { readonly code?: number; readonly message?: string };
-          readonly method?: string;
-          readonly params?: {
-            readonly result?: {
-              readonly value?: {
-                readonly slot?: number;
-                readonly block?: SolanaBlockResponse | null;
-                readonly err?: unknown;
-              };
-            };
-          };
-        };
-        try {
-          msg = JSON.parse(raw) as typeof msg;
-        } catch {
-          return;
-        }
-
-        if (msg.id === 1 && msg.error !== undefined) {
-          if (isBlockSubscribeUnsupported(msg.error)) {
-            this.pool.markCapabilityUnsupported(provider.name, 'blockSubscribe');
-          }
-          finish(
-            new Error(
-              `blockSubscribe RPC ${String(msg.error.code ?? '')}: ${msg.error.message ?? 'rejected'}`,
-            ),
-          );
-          return;
-        }
-
-        if (msg.method !== 'blockNotification') return;
-        const val = msg.params?.result?.value;
-        if (val?.slot === undefined || val.block === undefined || val.block === null) return;
-
-        resetSilenceWatchdog();
-        const slot = BigInt(val.slot);
-        const block = val.block;
-
-        if (pending.length >= MAX_PENDING_WS_BLOCKS) {
-          pending.shift();
-        }
-        pending.push({ slot, block });
-        void drainQueue();
-      });
-
-      ws.addEventListener('error', () => {
-        if (!signal.aborted) {
-          finish(new Error(`Solana WS connection error on ${provider.name}`));
-        } else {
-          finish();
-        }
-      });
-
-      ws.addEventListener('close', () => {
-        if (!settled) {
-          if (signal.aborted) finish();
-          else finish(new Error(`Solana WS closed on ${provider.name}`));
-        }
-      });
-    });
+    const scanned = { header, candidates, sweepFacts };
+    return block.filterIsBehind ? { ...scanned, mayMissPayments: true } : scanned;
   }
 }

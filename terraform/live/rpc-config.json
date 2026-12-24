@@ -16,7 +16,8 @@
       {
         "name": "base",
         "url": "https://sepolia.base.org",
-        "transport": "json-rpc"
+        "transport": "json-rpc",
+        "capabilities": { "rateLimitRps": 15 }
       },
       {
         "name": "publicnode",
@@ -52,6 +53,12 @@
         "name": "onfinality",
         "url": "https://solana-devnet.api.onfinality.io/public",
         "transport": "json-rpc"
+      },
+      {
+        "name": "helius-laserstream",
+        "url": "https://laserstream-devnet-ewr.helius-rpc.com",
+        "transport": "grpc",
+        "auth": "SOLANA_GRPC_AUTH"
       }
     ],
     "sui:testnet": [
@@ -63,6 +70,11 @@
       {
         "name": "mysten",
         "url": "https://fullnode.testnet.sui.io:443",
+        "transport": "grpc"
+      },
+      {
+        "name": "publicnode",
+        "url": "https://sui-testnet-grpc.publicnode.com:443",
         "transport": "grpc"
       }
     ]

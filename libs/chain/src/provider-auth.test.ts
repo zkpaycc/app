@@ -116,13 +116,10 @@ describe('terraform/live/rpc-config.json', () => {
   );
 
   it.each(Object.values(networks).flat())('holds no key for $name at $url', (provider) => {
-    const urls = [provider.url, provider.wsUrl].filter((url) => url !== undefined);
+    const { search, username, password, pathname } = new URL(provider.url);
 
     expect(provider.headers).toBeUndefined();
-    for (const url of urls) {
-      const { search, username, password, pathname } = new URL(url);
-      expect([search, username, password]).toEqual(['', '', '']);
-      expect(pathname).not.toMatch(/[\w-]{20,}/);
-    }
+    expect([search, username, password]).toEqual(['', '', '']);
+    expect(pathname).not.toMatch(/[\w-]{20,}/);
   });
 });

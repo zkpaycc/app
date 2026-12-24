@@ -202,7 +202,7 @@ class RandomSolanaChain implements RandomChain {
   }
 
   createAdapter(): FamilyAdapter {
-    const pool = this.chain.pool(['wss://node-1.example.com', 'wss://node-2.example.com']);
+    const pool = this.chain.pool({ nodes: ['node-1', 'node-2'] });
     return this.harness.solanaAdapter(this.chain, pool);
   }
 
