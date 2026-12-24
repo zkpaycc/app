@@ -372,14 +372,11 @@ describe('@app/domain payment state machine (API-03)', () => {
     expect(recovered.events.map((e) => e.type)).toContain('payment.forwarded');
   });
 
-  it('ignores prefund and internal transfers completely', () => {
+  it('ignores internal transfers completely', () => {
     const out = computeState(
       {
         payment: basePayment,
-        transfers: [
-          mkTx({ role: 'prefund', source: 'tx:prefund' }),
-          mkTx({ role: 'internal', source: 'tx:internal' }),
-        ],
+        transfers: [mkTx({ role: 'internal', source: 'tx:internal' })],
         settlements: [],
         sweepsInFlight: 0,
       },

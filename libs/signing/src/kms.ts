@@ -160,7 +160,7 @@ export function extractRawPublicKeyFromPem(pem: string, expectedLen: 32 | 65): U
 /**
  * Production Cloud KMS backend (`SWP-03`, `D-137`, `D-167`):
  * - `EC_SIGN_SECP256K1_SHA256` (HSM) for EVM sweeps, EIP-712 webhooks, and Sui sweeps.
- * - `EC_SIGN_ED25519` (SOFTWARE) for Solana sweeps and deposit ATA pre-funding.
+ * - `EC_SIGN_ED25519` (SOFTWARE) for Solana sweeps.
  */
 export class CloudKmsKeyBackend implements KeyBackend {
   private readonly client: KeyManagementServiceClient;

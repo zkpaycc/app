@@ -2380,30 +2380,6 @@
         ]
       }
     },
-    "/v2/payments/{id}/prefund": {
-      "post": {
-        "operationId": "PaymentsController_requestPrefund",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "summary": "Request deposit pre-funding (e.g., Solana deposit ATA creation)",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      }
-    },
     "/v2/payments/{id}/recover": {
       "post": {
         "operationId": "PaymentsController_recoverWrongNetwork",

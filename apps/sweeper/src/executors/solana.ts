@@ -1,41 +1,26 @@
-import { randomUUID } from 'node:crypto';
 import type { RpcProviderPool } from '@app/chain';
 import {
   OperatorTxEntity,
-  PaymentEntity,
-  ZKPAY_QUEUES,
   applyTransition,
-  parseBullMqConnection,
-  refundPrefundBudget,
-  reservePrefundBudget,
-  setPrefundStatus,
-  type PrefundJobData,
 } from '@app/db';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { SigningService, SolanaInstructionSummary } from '@app/signing';
 import {
   AccountRole,
   address,
-  appendTransactionMessageInstructions,
   blockhash,
   compileTransaction,
-  createTransactionMessage,
   getBase58Decoder,
   getBase64EncodedWireTransaction,
   getTransactionEncoder,
-  pipe,
   setTransactionMessageComputeUnitLimit,
   setTransactionMessageComputeUnitPrice,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   signatureBytes,
   type Instruction,
 } from '@solana/kit';
 import { decodeId, encodeId, type AssetRef } from '@zkpay/core';
 import { issueVerifiedAnchor } from '@zkpay/core/adapter-internal';
 import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  SYSTEM_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   computeSolanaFee,
@@ -51,7 +36,6 @@ import {
   type SolanaUnsignedSweepPayload,
 } from '@zkpay/family-solana/sweep';
 import type { RegistryClient } from '@zkpay/registry';
-import { Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import {
@@ -82,15 +66,6 @@ const TOKEN_ACCOUNT_STATE_FROZEN = 2;
 
 const base58Decoder = getBase58Decoder();
 const txEncoder = getTransactionEncoder();
-
-export interface PrefundBudgetConfig {
-  readonly network: string;
-  readonly globalDailyCapLamports: bigint;
-  readonly perMerchantDailyCapLamports: bigint;
-  readonly estimatedAtaRentLamports?: bigint;
-}
-
-export type PrefundJobOutcome = 'done' | 'not_needed' | 'budget_exceeded' | 'failed';
 
 export type SolanaMintPolicyResult =
   | { readonly allowed: true }
@@ -261,284 +236,13 @@ export async function broadcastSolanaWireTx(
   return acceptedSignature;
 }
 
-function buildCreateIdempotentInstruction(params: {
-  readonly payer: string;
-  readonly ata: string;
-  readonly owner: string;
-  readonly mint: string;
-  readonly tokenProgram: string;
-}): Instruction {
-  return {
-    programAddress: address(ASSOCIATED_TOKEN_PROGRAM_ID),
-    accounts: [
-      { address: address(params.payer), role: AccountRole.WRITABLE_SIGNER },
-      { address: address(params.ata), role: AccountRole.WRITABLE },
-      { address: address(params.owner), role: AccountRole.READONLY },
-      { address: address(params.mint), role: AccountRole.READONLY },
-      { address: address(SYSTEM_PROGRAM_ID), role: AccountRole.READONLY },
-      { address: address(params.tokenProgram), role: AccountRole.READONLY },
-    ],
-    data: Uint8Array.from([1]),
-  };
-}
-
-export class SolanaPrefundExecutor {
-  readonly network: string;
-  private readonly ds: DataSource;
-  private readonly redis: Redis;
-  private readonly redisUrl: string | undefined;
-  private readonly pool: RpcProviderPool;
-  private readonly registry: RegistryClient;
-  private readonly signing: SigningService;
-  private readonly budget: PrefundBudgetConfig;
-  private readonly broadcastFn: (serializedTxBase64: string) => Promise<string>;
-  private worker: Worker<PrefundJobData> | undefined;
-
-  constructor(options: {
-    readonly dataSource: DataSource;
-    readonly redis: Redis;
-    readonly redisUrl?: string;
-    readonly pool: RpcProviderPool;
-    readonly registry: RegistryClient;
-    readonly signingService: SigningService;
-    readonly budget: PrefundBudgetConfig;
-    readonly broadcastFn?: (serializedTxBase64: string) => Promise<string>;
-  }) {
-    this.network = options.budget.network;
-    this.ds = options.dataSource;
-    this.redis = options.redis;
-    this.redisUrl = options.redisUrl;
-    this.pool = options.pool;
-    this.registry = options.registry;
-    this.signing = options.signingService;
-    this.budget = options.budget;
-    this.broadcastFn =
-      options.broadcastFn ??
-      ((b64) => broadcastSolanaWireTx(this.pool, b64));
-  }
-
-  async start(redisUrl = this.redisUrl): Promise<void> {
-    if (this.worker !== undefined || redisUrl === undefined) return;
-    this.worker = new Worker<PrefundJobData>(
-      ZKPAY_QUEUES.prefunds,
-      async (job) => {
-        if (job.data.network !== this.network) return;
-        await this.processPrefundJob(job.data);
-      },
-      {
-        connection: parseBullMqConnection(redisUrl),
-        concurrency: 4,
-      },
-    );
-    await this.worker.waitUntilReady();
-  }
-
-  async stop(): Promise<void> {
-    if (this.worker !== undefined) {
-      await this.worker.close();
-      this.worker = undefined;
-    }
-  }
-
-  async processPrefundJob(job: PrefundJobData): Promise<{
-    readonly outcome: PrefundJobOutcome;
-    readonly txHash?: string;
-  }> {
-    const estimatedCost = this.budget.estimatedAtaRentLamports ?? 2_039_280n;
-    const requestId = randomUUID();
-    const now = new Date();
-    const digestBuf = Buffer.from(job.digestHex, 'hex');
-
-    await setPrefundStatus(this.redis, job.digestHex, {
-      status: 'in_flight',
-      reason: job.reason,
-      requestId,
-      updatedAt: now.toISOString(),
-    });
-
-    const payment = await this.ds.getRepository(PaymentEntity).findOneBy({ digest: digestBuf });
-    if (payment === null || payment.merchantId === null || payment.status !== 'waiting') {
-      await setPrefundStatus(this.redis, job.digestHex, {
-        status: 'not_needed',
-        reason: job.reason,
-        requestId,
-        updatedAt: new Date().toISOString(),
-      });
-      return { outcome: 'not_needed' };
-    }
-
-    const regAsset = this.registry.getAsset(payment.asset);
-    if (regAsset === undefined || regAsset.contract === null) {
-      await setPrefundStatus(this.redis, job.digestHex, {
-        status: 'not_needed',
-        reason: job.reason,
-        requestId,
-        updatedAt: new Date().toISOString(),
-      });
-      return { outcome: 'not_needed' };
-    }
-
-    const tokenProgram = regAsset.tokenProgram ?? TOKEN_PROGRAM_ID;
-    const ata = deriveSolanaAta(
-      payment.depositBytes,
-      parseSolanaAddress(tokenProgram),
-      parseSolanaAddress(regAsset.contract),
-    );
-
-    const { value: accRes } = await this.pool.jsonRpc<{ value: unknown }>(
-      'getAccountInfo',
-      [ata.address, { encoding: 'base64', commitment: 'confirmed' }],
-      { methodClass: 'block' },
-    );
-    if (accRes.value !== null) {
-      await setPrefundStatus(this.redis, job.digestHex, {
-        status: 'not_needed',
-        reason: job.reason,
-        requestId,
-        updatedAt: new Date().toISOString(),
-      });
-      return { outcome: 'not_needed' };
-    }
-
-    const reserved = await reservePrefundBudget(this.redis, {
-      network: this.budget.network,
-      merchantId: payment.merchantId,
-      costLamports: estimatedCost,
-      globalDailyCapLamports: this.budget.globalDailyCapLamports,
-      perMerchantDailyCapLamports: this.budget.perMerchantDailyCapLamports,
-      now,
-    });
-    if (!reserved) {
-      await setPrefundStatus(this.redis, job.digestHex, {
-        status: 'budget_exceeded',
-        reason: job.reason,
-        requestId,
-        updatedAt: new Date().toISOString(),
-      });
-      return { outcome: 'budget_exceeded' };
-    }
-
-    let opTxId: string | null = null;
-    try {
-      const feePayerStr = await this.signing.getSolanaSignerAddress();
-      const feePayerAddr = address(feePayerStr);
-      const { value: bhResp } = await this.pool.jsonRpc<SolanaLatestBlockhashResp>(
-        'getLatestBlockhash',
-        [{ commitment: 'confirmed' }],
-        { methodClass: 'head' },
-      );
-
-      const createIx = buildCreateIdempotentInstruction({
-        payer: feePayerStr,
-        ata: ata.address,
-        owner: payment.depositAddress,
-        mint: regAsset.contract,
-        tokenProgram,
-      });
-
-      const txMessage = pipe(
-        createTransactionMessage({ version: 0 }),
-        (m) => setTransactionMessageFeePayer(feePayerAddr, m),
-        (m) =>
-          setTransactionMessageLifetimeUsingBlockhash(
-            {
-              blockhash: blockhash(bhResp.value.blockhash),
-              lastValidBlockHeight: BigInt(bhResp.value.lastValidBlockHeight),
-            },
-            m,
-          ),
-        (m) => appendTransactionMessageInstructions([createIx], m),
-      );
-      const compiled = compileTransaction(txMessage);
-
-      const sig = await this.signing.signSolanaSweep({
-        network: this.budget.network,
-        paymentIds: [encodeId(payment.idBytes)],
-        estimatedFeeLamports: estimatedCost,
-        instructions: summarizeInstructionsForSigning(txMessage.instructions),
-        serializedMessage: Uint8Array.from(compiled.messageBytes),
-      });
-
-      const signedTx = {
-        ...compiled,
-        signatures: {
-          ...compiled.signatures,
-          [feePayerAddr]: signatureBytes(sig.signature),
-        },
-      };
-      const rawWireBytes = Buffer.from(txEncoder.encode(signedTx));
-      const wireBase64 = getBase64EncodedWireTransaction(signedTx);
-      const preBroadcastTxHash = base58Decoder.decode(sig.signature);
-
-      const preTxRow = await this.ds.getRepository(OperatorTxEntity).save({
-        network: this.budget.network,
-        purpose: 'prefund',
-        signerAddress: formatSolanaAddress(sig.publicKey),
-        nonce: null,
-        unsigned: Buffer.from(compiled.messageBytes),
-        rawTx: rawWireBytes,
-        txHash: preBroadcastTxHash,
-        feeCap: estimatedCost.toString(10),
-        feeParams: {
-          ata: ata.address,
-          mint: regAsset.contract,
-          lastValidBlockHeight: bhResp.value.lastValidBlockHeight,
-        },
-        status: 'signed',
-        digests: [payment.digest],
-      });
-      opTxId = preTxRow.id;
-
-      const returnedHash = await this.broadcastFn(wireBase64);
-      const txHash = returnedHash.length > 0 ? returnedHash : preBroadcastTxHash;
-      await this.ds.query(
-        `UPDATE operator_txs SET tx_hash = $2, status = 'broadcast', broadcast_at = now(), updated_at = now() WHERE id = $1`,
-        [opTxId, txHash],
-      );
-
-      await setPrefundStatus(this.redis, job.digestHex, {
-        status: 'done',
-        reason: job.reason,
-        requestId,
-        txHash,
-        cost: estimatedCost.toString(10),
-        updatedAt: new Date().toISOString(),
-      });
-      return { outcome: 'done', txHash };
-    } catch {
-      await refundPrefundBudget(this.redis, {
-        network: this.budget.network,
-        merchantId: payment.merchantId,
-        costLamports: estimatedCost,
-        now,
-      });
-      if (opTxId !== null) {
-        await this.ds
-          .query(`UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`, [
-            opTxId,
-          ])
-          .catch(() => {});
-      }
-      await setPrefundStatus(this.redis, job.digestHex, {
-        status: 'failed',
-        reason: job.reason,
-        requestId,
-        updatedAt: new Date().toISOString(),
-      });
-      return { outcome: 'failed' };
-    }
-  }
-}
-
 export interface SolanaSweepExecutorOptions {
   readonly network: string;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly redisUrl?: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
   readonly signingService: SigningService;
-  readonly budget?: PrefundBudgetConfig;
   readonly margin?: number;
   readonly computeUnitPriceCapMicroLamports?: bigint;
   readonly priceReader?: DualSourcePriceReader;
@@ -550,7 +254,6 @@ export interface SolanaSweepExecutorOptions {
 export class SolanaSweepExecutor implements FamilySweepExecutor {
   readonly family = 'solana';
   readonly network: string;
-  readonly prefund: SolanaPrefundExecutor;
 
   private readonly ds: DataSource;
   private readonly redis: Redis;
@@ -580,21 +283,6 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
       ((b64) => broadcastSolanaWireTx(this.pool, b64));
     this.logger = options.logger ?? createLogger('sweeper', { minLevel: 'warn' });
     this.nowFn = options.nowFn ?? (() => new Date());
-
-    this.prefund = new SolanaPrefundExecutor({
-      dataSource: options.dataSource,
-      redis: options.redis,
-      ...(options.redisUrl !== undefined ? { redisUrl: options.redisUrl } : {}),
-      pool: options.pool,
-      registry: options.registry,
-      signingService: options.signingService,
-      budget: options.budget ?? {
-        network: options.network,
-        globalDailyCapLamports: 1_000_000_000n,
-        perMerchantDailyCapLamports: 100_000_000n,
-      },
-      ...(options.broadcastFn !== undefined ? { broadcastFn: options.broadcastFn } : {}),
-    });
   }
 
   private async hasInFlightSweepForDigest(digest: Buffer): Promise<boolean> {

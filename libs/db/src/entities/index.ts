@@ -446,7 +446,7 @@ export class MonitorCursorEntity {
 }
 
 /**
- * Pre-broadcast signed operator transaction ledger (sweeps, prefunds, evacuations).
+ * Pre-broadcast signed operator transaction ledger (sweeps, evacuations).
  * Persisted before broadcast so crashes never lose or reuse EVM nonces or RBF fee-bump history.
  */
 @Entity({ name: 'operator_txs' })

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import {
   Body,
   Controller,
@@ -23,12 +22,10 @@ import {
   getCachedAssetPolicy,
   getCachedPayerProjection,
   getOwnerPaymentByDigest,
-  getPrefundStatus,
   invalidateCachedPayerProjection,
   listOwnerForwards,
   listOwnerPayments,
   setCachedPayerProjection,
-  setPrefundStatus,
 } from '@app/db';
 import {
   API_ERROR_CODES,
@@ -1175,98 +1172,6 @@ export class PaymentsController {
     const saved = await this.runtime.dataSource.getRepository(PaymentEntity).save(payment);
     const [hydrated] = await this.hydratePayments([saved], true);
     return hydrated;
-  }
-
-  /**
-   * `POST /v2/payments/:key/prefund` — Request deposit ATA pre-funding via BullMQ 6 (`zkpay-prefunds`)
-   * + Redis status tracking (`API-10`, `SWP-12`, `D-156`). Fails closed with `503` if Redis is down.
-   */
-  @Public()
-  @Post('payments/:id/prefund')
-  @ApiOperation({ summary: 'Request deposit pre-funding (e.g., Solana deposit ATA creation)' })
-  async requestPrefund(
-    @Req() req: ZkpayRequest,
-    @Res({ passthrough: true }) res: Response,
-    @Param('id') id: string,
-  ) {
-    const digestBytes = parsePaymentIdToDigest(id);
-    const digestHex = digestBytes.toString('hex');
-
-    await this.runtime.enforceRateLimit({
-      key: `rl:prefund:ip:${req.clientIpHash.toString('hex')}`,
-      limit: 5,
-      windowSeconds: 3_600,
-      failClosed: true,
-    });
-
-    const payment = await this.runtime.dataSource
-      .getRepository(PaymentEntity)
-      .findOneBy({ digest: digestBytes });
-    if (payment === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
-    }
-
-    if (payment.merchantId === null) {
-      res.status(200);
-      return { status: 'not_eligible', why: 'anonymous' };
-    }
-    if (payment.kind !== 'single' || payment.amount === null || payment.status !== 'waiting') {
-      res.status(200);
-      return { status: 'not_eligible', why: 'not_waiting' };
-    }
-
-    const prefundReason =
-      getFamilySpec(payment.family)?.prefundReason?.({
-        asset: payment.asset,
-        network: payment.network,
-        registry: this.runtime.registry.client,
-      }) ?? null;
-    if (prefundReason === null) {
-      res.status(200);
-      return { status: 'not_needed' };
-    }
-
-    const existing = await getPrefundStatus(this.runtime.redis, digestHex, prefundReason);
-    if (existing !== null) {
-      res.status(200);
-      return {
-        status: existing.status,
-        reason: existing.reason,
-        request_id: existing.requestId,
-      };
-    }
-
-    const requestId = randomUUID();
-    await setPrefundStatus(this.runtime.redis, digestHex, {
-      status: 'queued',
-      reason: prefundReason,
-      requestId,
-      updatedAt: new Date().toISOString(),
-    });
-
-    await this.runtime.getPrefundQueue().add(
-      'prefund',
-      {
-        digestHex,
-        network: payment.network,
-        reason: prefundReason,
-        merchantId: payment.merchantId,
-      },
-      {
-        jobId: `prefund_${digestHex}_${prefundReason}`,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 2_000 },
-        removeOnComplete: { count: 1_000, age: 3_600 },
-        removeOnFail: { count: 2_000, age: 86_400 },
-      },
-    );
-
-    res.status(202);
-    return {
-      status: 'queued',
-      reason: prefundReason,
-      request_id: requestId,
-    };
   }
 
   /**

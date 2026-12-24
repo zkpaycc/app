@@ -29,7 +29,6 @@ export interface SweeperWorkerOptions {
   readonly network: string;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly redisUrl?: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
   readonly signingService: SigningService;
@@ -82,7 +81,6 @@ export class SweeperNetworkWorker {
           network: options.network,
           dataSource: options.dataSource,
           redis: options.redis,
-          ...(options.redisUrl !== undefined ? { redisUrl: options.redisUrl } : {}),
           pool: options.pool,
           providers: options.pool.providers,
           registry: options.registry,
@@ -98,9 +96,8 @@ export class SweeperNetworkWorker {
   }
 
   /** Does not wait for the first pass, which can take longer than the process may take to boot. */
-  async start(): Promise<void> {
+  start(): void {
     this.stopped = false;
-    await this.executor?.start?.();
 
     this.leaseTimer = setInterval(() => {
       void acquireOrRenewSweeperLease(this.redis, this.network, this.holderId)
@@ -177,7 +174,6 @@ export class SweeperNetworkWorker {
       this.leaseTimer = undefined;
     }
     await this.currentPass?.catch(() => {});
-    await this.executor?.stop?.();
     if (this.lease !== null) {
       await releaseSweeperLease(this.redis, this.lease);
       this.lease = null;

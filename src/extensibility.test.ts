@@ -651,7 +651,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       canonicalAccountAddress: (input) => formatMockAddr(parseMockAddr(input)),
       formatAccountDisplay: (stored) => stored.toUpperCase().replace(/^MC1/, 'mc1'),
       formatRawBytes: (raw) => formatMockAddr(raw),
-      prefundReason: () => 'mock_gas_topup',
       checkDestinationWarnings: () =>
         Promise.resolve([{ code: 'mock_new_account', message: 'Mockchain fresh destination notice.' }]),
     };

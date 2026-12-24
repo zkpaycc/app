@@ -4,7 +4,6 @@ import {
   OperatorTxEntity,
   PaymentEntity,
   createAppDataSource,
-  getPrefundStatus,
 } from '@app/db';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
@@ -44,7 +43,6 @@ import type { Hex } from 'viem';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DualSourcePriceReader } from './economics.js';
 import {
-  SolanaPrefundExecutor,
   SolanaSweepExecutor,
   evaluateSolanaMintPolicy,
 } from './executors/solana.js';
@@ -153,7 +151,7 @@ function makeSolanaSuiRegistry() {
   return createRegistryClient(custom);
 }
 
-describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', () => {
+describe('Solana & Sui Sweeper Executors (SWP-07, SWP-09)', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let merchantId: string;
@@ -234,154 +232,6 @@ describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', ()
         data: buildToken2022MintBytes([{ type: 14, data: activeHook }]),
       }),
     ).toEqual({ allowed: false, reason: 'active_transfer_hook' });
-  });
-
-  it('SWP-12: SolanaPrefundExecutor compiles real v0 CreateIdempotent wire tx, verifies Ed25519 signature, persists operator_txs before broadcast, and enforces daily budgets', async () => {
-    await resetDbAndRedis();
-    const registry = makeSolanaSuiRegistry();
-    const edSeed = new Uint8Array(32).fill(0x09);
-    const signing = new SigningService({
-      backend: new LocalDevKeyBackend({ ed25519Seeds: { sol: edSeed }, nodeEnv: 'test' }),
-      registry,
-      solanaKeyId: 'sol',
-    });
-
-    const programBytes = parseSolanaAddress(SOL_PROGRAM_ID);
-    const destBytes = new Uint8Array(32).fill(0x31);
-    const assetTerm = encodeSolanaAssetTerm('token', SOL_USDC_MINT);
-    const idText = encodeId({
-      family: FAMILY_CODES.solana,
-      scheme: 1,
-      networkRef: SOL_NET_REF,
-      anchor: programBytes,
-      destination: destBytes,
-      nonce: new Uint8Array(16).fill(0x11),
-      terms: [{ tag: CORE_TERM_TAGS.asset, value: assetTerm }],
-    });
-    const decoded = decodeId(idText);
-    const dig = Buffer.from(computeDigest(decoded.payload));
-    const pda = deriveSolanaDepositPda(programBytes, destBytes, dig);
-
-    await dataSource.getRepository(PaymentEntity).save({
-      digest: dig,
-      idBytes: Buffer.from(decoded.payload),
-      format: 2,
-      family: 'solana',
-      scheme: 1,
-      networkRef: Buffer.from(decoded.fields.networkRef),
-      network: SOL_NET,
-      anchor: Buffer.from(decoded.fields.anchor),
-      destination: Buffer.from(decoded.fields.destination),
-      destinationCaip10: `${SOL_NET}:${formatSolanaAddress(destBytes)}`,
-      nonce: Buffer.from(decoded.fields.nonce),
-      terms: Buffer.alloc(0),
-      asset: `${SOL_NET}/token:${SOL_USDC_MINT}`,
-      amount: '10000000',
-      quoteExpiry: null,
-      depositBytes: Buffer.from(pda.addressBytes),
-      depositAddress: pda.address,
-      watchAddress: pda.address,
-      ref: paymentRef(dig).replace(/-/g, ''),
-      kind: 'single',
-      livemode: true,
-      merchantId,
-      registeredVia: 'merchant',
-    });
-
-    const pool = new RpcProviderPool({
-      network: SOL_NET,
-      jitterMs: 0,
-      providers: [
-        {
-          name: 'sol-prefund',
-          url: 'https://sol-prefund.example.com',
-          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-        },
-      ],
-      fetchFn: (_input, init) => {
-        const req = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-          method: string;
-        };
-        if (req.method === 'getAccountInfo') {
-          return Promise.resolve(
-            new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { value: null } }), {
-              status: 200,
-            }),
-          );
-        }
-        if (req.method === 'getLatestBlockhash') {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: 1,
-                result: { value: { blockhash: SOL_RECENT_BLOCKHASH, lastValidBlockHeight: 9999 } },
-              }),
-              { status: 200 },
-            ),
-          );
-        }
-        return Promise.resolve(
-          new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 }),
-        );
-      },
-    });
-
-    let persistedBeforeBroadcast = false;
-    let capturedWireBase64 = '';
-    const executor = new SolanaPrefundExecutor({
-      dataSource,
-      redis,
-      pool,
-      registry,
-      signingService: signing,
-      budget: {
-        network: SOL_NET,
-        globalDailyCapLamports: 3_000_000n,
-        perMerchantDailyCapLamports: 3_000_000n,
-        estimatedAtaRentLamports: 2_039_280n,
-      },
-      broadcastFn: async (wireBase64) => {
-        capturedWireBase64 = wireBase64;
-        const rows = await dataSource.getRepository(OperatorTxEntity).find();
-        persistedBeforeBroadcast = rows.length === 1 && rows[0]?.status === 'signed';
-        return rows[0]?.txHash ?? '';
-      },
-    });
-
-    const res1 = await executor.processPrefundJob({
-      digestHex: dig.toString('hex'),
-      network: SOL_NET,
-      reason: 'solana_ata',
-      merchantId,
-    });
-    expect(res1.outcome).toBe('done');
-    expect(persistedBeforeBroadcast).toBe(true);
-    expect(capturedWireBase64.length).toBeGreaterThan(100);
-
-    const txRow = await dataSource.getRepository(OperatorTxEntity).findOneByOrFail({});
-    expect(txRow.status).toBe('broadcast');
-    expect(txRow.txHash).toBe(res1.txHash);
-    expect(txRow.txHash).not.toContain('pending-prefund');
-    const rawWire = Buffer.from(capturedWireBase64, 'base64');
-    expect(rawWire[0]).toBe(1); // compact-u16: 1 signature
-    const sig64 = rawWire.subarray(1, 65);
-    const msgBytes = rawWire.subarray(65);
-    expect(Buffer.compare(msgBytes, txRow.unsigned)).toBe(0);
-    expect(msgBytes[0]).toBe(0x80); // Solana v0 transaction message prefix!
-    expect(verifyEd25519Signature(parseSolanaAddress(txRow.signerAddress), msgBytes, sig64)).toBe(true);
-
-    const statusCache = await getPrefundStatus(redis, dig.toString('hex'), 'solana_ata');
-    expect(statusCache?.status).toBe('done');
-
-    // Second job exceeds the 3,000,000 lamport daily cap -> budget_exceeded
-    const res2 = await executor.processPrefundJob({
-      digestHex: dig.toString('hex'),
-      network: SOL_NET,
-      reason: 'solana_ata',
-      merchantId,
-    });
-    expect(res2.outcome).toBe('budget_exceeded');
   });
 
   it('SWP-07: SolanaSweepExecutor runs native rent check, Token-2022 mint policy rejection, treasury ATA warning, v0 simulation+signing+persist-before-broadcast, and status tracking', async () => {

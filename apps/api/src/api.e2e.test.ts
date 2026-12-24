@@ -1118,9 +1118,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   });
 
   // -------------------------------------------------------------------------
-  // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents + Prefund
+  // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents
   // -------------------------------------------------------------------------
-  it('API-06/08/10/12: public GET serves Redis cache with ETag/304, plus orders/redirects/quotes/risk/incidents/prefund', async () => {
+  it('API-06/08/10/12: public GET serves Redis cache with ETag/304, plus orders/redirects/quotes/risk/incidents', async () => {
     const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`);
     expect(firstGet.status).toBe(200);
     const etag = firstGet.headers.get('etag');
@@ -1161,7 +1161,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     const oRedirect = await request(app.getHttpServer()).get(`/o/${handle}`).expect(302);
     expect(oRedirect.headers['location']).toBe(`https://pay.zkpay.cc/o#${baseMainnetPaymentId}`);
 
-    // Quotes (1:1 USD USDC peg vs 503 ETH), Risk fail-open, Incidents, Prefund
+    // Quotes (1:1 USD USDC peg vs 503 ETH), Risk fail-open, Incidents
     const quoteOkRes = await request(app.getHttpServer())
       .get(
         `/v2/quotes?fiat=USD&amount=25.00&assets=${encodeURIComponent(`eip155:8453/erc20:${BASE_MAINNET_USDC_ADDR}`)}`,
@@ -1201,11 +1201,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .post('/v2/incidents/address-mismatch')
       .send({ family: 'solana', network: 'eip155:8453', source: 'factory' })
       .expect(400);
-
-    const prefundRes = await request(app.getHttpServer())
-      .post(`/v2/payments/${baseMainnetPaymentId}/prefund`)
-      .expect(200);
-    expect(bodyOf<{ status: string }>(prefundRes).status).toBe('not_needed');
   });
 
   describe('order customer', () => {
@@ -1819,29 +1814,26 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   });
 
   describe('client identity behind Cloudflare', () => {
-    const unregisteredId = mintTestEvmPaymentId({
-      chainIdHex: '0x2105',
-      destination: MERCHANT_A_PAYOUT_DEST,
-      tokenAddress: BASE_MAINNET_USDC_ADDR,
-      amount: 1n,
-      nonceByte: 0x77,
-    });
-    const requestPrefund = (headers: Record<string, string>): request.Test =>
-      request(app.getHttpServer()).post(`/v2/payments/${unregisteredId}/prefund`).set(headers);
-
-    const exhaustPrefundLimit = async (headers: Record<string, string>): Promise<void> => {
-      for (let i = 0; i < 5; i += 1) await requestPrefund(headers).expect(404);
-      await requestPrefund(headers).expect(429);
+    const isReplayed = async (key: string, headers: Record<string, string>): Promise<boolean> => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/orders')
+        .set({ 'Idempotency-Key': key, ...headers })
+        .send({})
+        .expect(400);
+      return res.headers['idempotent-replayed'] === 'true';
     };
 
-    it('limits each visitor by CF-Connecting-IP and ignores a forged X-Forwarded-For', async () => {
-      await exhaustPrefundLimit({ 'CF-Connecting-IP': '198.51.100.7' });
+    it('tells visitors apart by CF-Connecting-IP and ignores a forged X-Forwarded-For', async () => {
+      const key = 'visitor-ipv4';
+      expect(await isReplayed(key, { 'CF-Connecting-IP': '198.51.100.7' })).toBe(false);
 
-      await requestPrefund({
-        'CF-Connecting-IP': '198.51.100.7',
-        'X-Forwarded-For': '203.0.113.9',
-      }).expect(429);
-      await requestPrefund({ 'CF-Connecting-IP': '198.51.100.8' }).expect(404);
+      expect(
+        await isReplayed(key, {
+          'CF-Connecting-IP': '198.51.100.7',
+          'X-Forwarded-For': '203.0.113.9',
+        }),
+      ).toBe(true);
+      expect(await isReplayed(key, { 'CF-Connecting-IP': '198.51.100.8' })).toBe(false);
     });
 
     it('saves anonymous Idempotency-Key responses only on the routes Cloudflare limits', async () => {
@@ -1861,16 +1853,18 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     });
 
     it('counts every address of one IPv6 /64 as the same visitor', async () => {
-      await exhaustPrefundLimit({ 'CF-Connecting-IP': '2001:db8:1:2::1' });
+      const key = 'visitor-ipv6';
+      expect(await isReplayed(key, { 'CF-Connecting-IP': '2001:db8:1:2::1' })).toBe(false);
 
-      await requestPrefund({ 'CF-Connecting-IP': '2001:db8:1:2:ffff::9' }).expect(429);
-      await requestPrefund({ 'CF-Connecting-IP': '2001:db8:1:3::1' }).expect(404);
+      expect(await isReplayed(key, { 'CF-Connecting-IP': '2001:db8:1:2:ffff::9' })).toBe(true);
+      expect(await isReplayed(key, { 'CF-Connecting-IP': '2001:db8:1:3::1' })).toBe(false);
     });
 
     it('falls back to the connection address when the header is not an IP', async () => {
-      for (let i = 0; i < 5; i += 1) await requestPrefund({ 'CF-Connecting-IP': 'not-an-ip' });
+      const key = 'visitor-not-an-ip';
+      expect(await isReplayed(key, { 'CF-Connecting-IP': 'not-an-ip' })).toBe(false);
 
-      await requestPrefund({}).expect(429);
+      expect(await isReplayed(key, {})).toBe(true);
     });
   });
 });

@@ -13,7 +13,6 @@ export interface CreateSweepExecutorInput {
   readonly network: string;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly redisUrl?: string;
   readonly pool: RpcProviderPool;
   readonly providers: readonly ProviderEntry[];
   readonly registry: RegistryClient;
@@ -66,7 +65,6 @@ export const BUILTIN_SWEEPER_FAMILIES: PerFamily<
         network: input.network,
         dataSource: input.dataSource,
         redis: input.redis,
-        ...(input.redisUrl !== undefined ? { redisUrl: input.redisUrl } : {}),
         pool: input.pool,
         registry: input.registry,
         signingService: input.signingService,

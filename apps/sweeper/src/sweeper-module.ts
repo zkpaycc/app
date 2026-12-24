@@ -5,19 +5,14 @@ import {
   type ProviderEntry,
   type RpcConfigFile,
 } from '@app/chain';
-import { ZKPAY_QUEUES, parseBullMqConnection, type PrefundJobData } from '@app/db';
 import { parseSweeperConfig, type SweeperConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
 import { createSweeperSigningServiceFromEnv, type SigningService } from '@app/signing';
-import { Worker } from 'bullmq';
 import type { DualSourcePriceReader } from './economics.js';
 import type { FamilySweepExecutor } from './executors/contract.js';
 import type { EvmSweeperNetworkConfig } from './executors/evm.js';
-import { SolanaSweepExecutor, type SolanaPrefundExecutor } from './executors/solana-and-sui.js';
 import { createSweepExecutor } from './families/index.js';
 import { SweeperNetworkWorker } from './worker.js';
-
-const PREFUND_CONCURRENCY = 4;
 
 export interface SweeperModuleOverrides {
   readonly rpcConfig?: RpcConfigFile;
@@ -32,8 +27,6 @@ export class SweeperModule implements ProcessModule {
   private readonly config: SweeperConfig;
   private readonly rpcConfig: RpcConfigFile | undefined;
   private readonly workers = new Map<string, SweeperNetworkWorker>();
-  private readonly prefundExecutors = new Map<string, SolanaPrefundExecutor>();
-  private prefundWorker: Worker<PrefundJobData> | undefined;
 
   constructor(
     private readonly env: Readonly<Record<string, string | undefined>>,
@@ -46,7 +39,27 @@ export class SweeperModule implements ProcessModule {
     }
   }
 
-  async start(context: ModuleContext): Promise<void> {
+  start(context: ModuleContext): Promise<void> {
+    return new Promise((resolve) => {
+      this.startNetworks(context);
+      resolve();
+    });
+  }
+
+  isReady(): boolean {
+    return true;
+  }
+
+  async stop(): Promise<void> {
+    await stopAll(
+      [...this.workers].map(([network, worker]) => ({
+        name: `${network} worker`,
+        stop: () => worker.stop(),
+      })),
+    );
+  }
+
+  private startNetworks(context: ModuleContext): void {
     const signingService = this.overrides.signingService ?? this.createSigningService(context);
     if (signingService === undefined || this.rpcConfig === undefined) {
       context.logger.warn('sweeper_idle_without_signer_or_rpc', {
@@ -59,29 +72,12 @@ export class SweeperModule implements ProcessModule {
     for (const network of this.config.enabledNetworks) {
       const providers = this.rpcConfig.networks[network];
       if (providers === undefined || providers.length === 0) continue;
-      await this.startNetwork(network, providers, context, signingService);
-    }
-    if (this.prefundExecutors.size > 0) {
-      await this.startPrefundWorker();
+      this.startNetwork(network, providers, context, signingService);
     }
     context.logger.info('sweeper_started', {
       networks: [...this.workers.keys()],
       signer_backend: this.config.SIGNER_BACKEND,
     });
-  }
-
-  isReady(): boolean {
-    return this.prefundWorker?.isRunning() ?? true;
-  }
-
-  async stop(): Promise<void> {
-    await stopAll([
-      { name: 'prefund worker', stop: () => this.prefundWorker?.close() ?? Promise.resolve() },
-      ...[...this.workers].map(([network, worker]) => ({
-        name: `${network} worker`,
-        stop: () => worker.stop(),
-      })),
-    ]);
   }
 
   private createSigningService(context: ModuleContext): SigningService | undefined {
@@ -97,12 +93,12 @@ export class SweeperModule implements ProcessModule {
     });
   }
 
-  private async startNetwork(
+  private startNetwork(
     network: string,
     providers: readonly ProviderEntry[],
     context: ModuleContext,
     signingService: SigningService,
-  ): Promise<void> {
+  ): void {
     const { dataSource, redis } = context;
     const registry = context.registry.client;
     const registryNetwork = registry.getNetwork(network);
@@ -113,7 +109,6 @@ export class SweeperModule implements ProcessModule {
       network,
       dataSource,
       redis,
-      redisUrl: this.config.REDIS_URL,
       pool: new RpcProviderPool({ network, providers }),
       registry,
       signingService,
@@ -127,9 +122,6 @@ export class SweeperModule implements ProcessModule {
         margin: this.config.SWEEPER_MARGIN,
         ...(evmNetworkConfigs !== undefined ? { evmNetworkConfigs } : {}),
       });
-    if (executor instanceof SolanaSweepExecutor) {
-      this.prefundExecutors.set(network, executor.prefund);
-    }
 
     const worker = new SweeperNetworkWorker({
       ...shared,
@@ -138,25 +130,6 @@ export class SweeperModule implements ProcessModule {
       ...(executor !== undefined ? { executor } : {}),
     });
     this.workers.set(network, worker);
-    await worker.start();
-  }
-
-  /** One queue serves every Solana network; each job names the network it belongs to. */
-  private async startPrefundWorker(): Promise<void> {
-    this.prefundWorker = new Worker<PrefundJobData>(
-      ZKPAY_QUEUES.prefunds,
-      async (job) => {
-        await this.prefundExecutors.get(job.data.network)?.processPrefundJob(job.data);
-      },
-      {
-        connection: parseBullMqConnection(this.config.REDIS_URL, {
-          ...(this.config.REDIS_TLS_CA_CERT !== undefined
-            ? { caCertPem: this.config.REDIS_TLS_CA_CERT }
-            : {}),
-        }),
-        concurrency: PREFUND_CONCURRENCY,
-      },
-    );
-    await this.prefundWorker.waitUntilReady();
+    worker.start();
   }
 }

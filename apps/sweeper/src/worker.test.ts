@@ -68,7 +68,7 @@ describe('SweeperNetworkWorker', () => {
 
   it('has started while its first pass is still running', async () => {
     const worker = createWorker();
-    await worker.start();
+    worker.start();
     await trackingStarted.promise;
 
     tracking.resolve({ included: 0, bumped: 0 });
@@ -78,7 +78,7 @@ describe('SweeperNetworkWorker', () => {
 
   it('waits on stop for the first pass that start left running', async () => {
     const worker = createWorker();
-    await worker.start();
+    worker.start();
     await trackingStarted.promise;
 
     const stopped = worker.stop();

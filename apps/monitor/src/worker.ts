@@ -105,7 +105,6 @@ export interface BlockFollowerWorkerOptions {
   /** Blocks the follower may be behind the tip before it jumps ahead (default `1_000`). */
   readonly maxBlocksBehind?: bigint;
   readonly startBlockNumber?: bigint;
-  readonly prefundSenders?: ReadonlySet<string>;
   readonly useLiveStream?: boolean;
   readonly logger?: StructuredLogger;
 }
@@ -210,7 +209,6 @@ export class BlockFollowerWorker {
   private readonly maxBlockRetries: number;
   private readonly maxBlocksBehind: bigint;
   private readonly startBlockNumber: bigint | undefined;
-  private readonly prefundSenders: ReadonlySet<string> | undefined;
   private readonly useLiveStream: boolean;
   private readonly logger: StructuredLogger;
   private readonly parentMismatch: LastingWarning;
@@ -256,7 +254,6 @@ export class BlockFollowerWorker {
     this.maxBlockRetries = Math.max(1, options.maxBlockRetries ?? 5);
     this.maxBlocksBehind = options.maxBlocksBehind ?? MAX_BLOCKS_BEHIND;
     this.startBlockNumber = options.startBlockNumber;
-    this.prefundSenders = options.prefundSenders;
     this.useLiveStream = options.useLiveStream ?? true;
     this.logger = options.logger ?? createLogger('monitor');
     this.parentMismatch = new LastingWarning(this.logger, 'monitor_parent_mismatch');
@@ -552,7 +549,6 @@ export class BlockFollowerWorker {
         pendingSweepFacts: frame.sweepFacts,
         watch: this.watch,
         registry: this.registry,
-        ...(this.prefundSenders !== undefined ? { prefundSenders: this.prefundSenders } : {}),
         hasUnconfirmedTransfers: this.hasUnconfirmedTransfers,
         checkpointCursor: checkpointNow,
       },
@@ -1125,7 +1121,6 @@ export class BlockFollowerWorker {
         redis: this.redis,
         watch: this.watch,
         registry: this.registry,
-        prefundSenders: this.prefundSenders,
         windowSize: this.windowSize,
       },
       lease,

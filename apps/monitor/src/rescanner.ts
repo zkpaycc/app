@@ -18,7 +18,6 @@ export interface RescanOptions {
   readonly redis: Redis;
   readonly watch: WatchSet;
   readonly registry: RegistryClient;
-  readonly prefundSenders: ReadonlySet<string> | undefined;
   readonly windowSize: number;
 }
 
@@ -28,7 +27,7 @@ export async function rescanFinalRange(
   lease: MonitorLease,
   { from, to }: { readonly from: bigint; readonly to: bigint },
 ): Promise<{ readonly scannedBlocks: number }> {
-  const { adapter, reader, dataSource, redis, watch, registry, prefundSenders } = options;
+  const { adapter, reader, dataSource, redis, watch, registry } = options;
   const finalHead = await adapter.finalHead(await adapter.tip());
   if (to > finalHead.number) {
     throw new Error(`${adapter.network} is only final up to ${String(finalHead.number)}`);
@@ -51,7 +50,6 @@ export async function rescanFinalRange(
       frames: wanted,
       watch,
       registry,
-      ...(prefundSenders !== undefined ? { prefundSenders } : {}),
     });
     scannedBlocks += wanted.length;
     next = last.header.number + 1n;
