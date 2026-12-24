@@ -1205,25 +1205,6 @@
         ],
         "type": "object"
       },
-      "ValidateDestinationRequestDto": {
-        "properties": {
-          "assets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "destination": {
-            "example": "eip155:8453:0x1111111111111111111111111111111111111111",
-            "type": "string"
-          }
-        },
-        "required": [
-          "destination",
-          "assets"
-        ],
-        "type": "object"
-      },
       "WebhookPingEnvelopeDto": {
         "properties": {
           "created_at": {
@@ -1292,52 +1273,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/solana/tx/{id}": {
-      "get": {
-        "operationId": "OrdersAndPublicController_getSolanaTxMeta",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Solana Pay Transaction Request metadata by canonical payment ID (zkpay1...)",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      },
-      "post": {
-        "operationId": "OrdersAndPublicController_postSolanaTx",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Build Solana Pay Transaction Request response for registered Solana payment ID",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
     "/livez": {
       "get": {
         "operationId": "HealthController_livez",
@@ -1350,30 +1285,6 @@
         "summary": "Liveness probe",
         "tags": [
           "System"
-        ]
-      }
-    },
-    "/o/{handle}": {
-      "get": {
-        "operationId": "OrdersAndPublicController_redirectOrder",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "handle",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "302 redirect from short order handle to hosted /o#<id1>,<id2>,...",
-        "tags": [
-          "Orders, Validation & Public Utilities"
         ]
       }
     },
@@ -1614,31 +1525,6 @@
         "summary": "List append-only destination change audit history",
         "tags": [
           "Merchants & Auth Admin"
-        ]
-      }
-    },
-    "/v2/destinations/validate": {
-      "post": {
-        "operationId": "OrdersAndPublicController_validateDest",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ValidateDestinationRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Validate a payout destination and asset list per family",
-        "tags": [
-          "Orders, Validation & Public Utilities"
         ]
       }
     },
@@ -1905,21 +1791,6 @@
         ]
       }
     },
-    "/v2/incidents/address-mismatch": {
-      "post": {
-        "operationId": "OrdersAndPublicController_reportAddressMismatch",
-        "parameters": [],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "summary": "Report a checkout address cross-check mismatch (logged, not stored)",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
     "/v2/merchant/settings": {
       "get": {
         "operationId": "MerchantsController_getSettings",
@@ -2129,7 +2000,7 @@
         },
         "summary": "List caller merchant orders",
         "tags": [
-          "Orders, Validation & Public Utilities"
+          "Orders & Public Utilities"
         ]
       },
       "post": {
@@ -2159,7 +2030,7 @@
         },
         "summary": "Group 1 to 10 registered payment IDs under a 12-char Crockford handle",
         "tags": [
-          "Orders, Validation & Public Utilities"
+          "Orders & Public Utilities"
         ]
       }
     },
@@ -2190,7 +2061,7 @@
         },
         "summary": "Read public order view by handle (customer visible to owner only)",
         "tags": [
-          "Orders, Validation & Public Utilities"
+          "Orders & Public Utilities"
         ]
       }
     },
@@ -2475,7 +2346,7 @@
         },
         "summary": "Fiat-to-asset quotes (USD stablecoins 1:1 peg first; 503 rates_unavailable if oracle down)",
         "tags": [
-          "Orders, Validation & Public Utilities"
+          "Orders & Public Utilities"
         ]
       }
     },
@@ -2522,7 +2393,7 @@
         },
         "summary": "Look up a destination in public scam lists. Answers from a cache and never blocks a payment",
         "tags": [
-          "Orders, Validation & Public Utilities"
+          "Orders & Public Utilities"
         ]
       }
     },

@@ -58,6 +58,8 @@ const OWNER_B_KEY =
 
 const MERCHANT_A_PAYOUT_DEST = '0x1111111111111111111111111111111111111111';
 const MERCHANT_A_ALT_DEST = '0x2222222222222222222222222222222222222222';
+const REFUSING_DEST = `0x${'be'.repeat(20)}`;
+const UNREADABLE_DEST = `0x${'dd'.repeat(20)}`;
 const MERCHANT_B_PAYOUT_DEST = '0x3333333333333333333333333333333333333333';
 
 const BASE_MAINNET_USDC_ADDR = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
@@ -150,7 +152,12 @@ function createMockEoaEip155Reader(): Eip155Reader {
   return {
     getBalance: () => Promise.resolve(0n),
     getCode: () => Promise.resolve(new Uint8Array(0)),
-    call: () => Promise.resolve(Uint8Array.from([0x01])),
+    call: ({ stateOverride }) => {
+      const probe = Object.values(stateOverride ?? {})[0]?.code ?? new Uint8Array(0);
+      const probeHex = Buffer.from(probe).toString('hex');
+      if (probeHex.includes(UNREADABLE_DEST.slice(2))) return Promise.reject(new Error('RPC down'));
+      return Promise.resolve(Uint8Array.of(probeHex.includes(REFUSING_DEST.slice(2)) ? 0x00 : 0x01));
+    },
   };
 }
 
@@ -1140,9 +1147,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   });
 
   // -------------------------------------------------------------------------
-  // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents
+  // 7. Redis Payer Cache + ETag/304 + Orders + Quotes + Risk
   // -------------------------------------------------------------------------
-  it('API-06/08/10/12: public GET serves Redis cache with ETag/304, plus orders/redirects/quotes/risk/incidents', async () => {
+  it('API-06/08/12: public GET serves Redis cache with ETag/304, plus orders/quotes/risk', async () => {
     const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`);
     expect(firstGet.status).toBe(200);
     const etag = firstGet.headers.get('etag');
@@ -1180,10 +1187,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
     await request(app.getHttpServer()).get(`/r/${baseMainnetDigest}`).expect(404);
 
-    const oRedirect = await request(app.getHttpServer()).get(`/o/${handle}`).expect(302);
-    expect(oRedirect.headers['location']).toBe(`https://pay.zkpay.cc/o#${baseMainnetPaymentId}`);
-
-    // Quotes (1:1 USD USDC peg vs 503 ETH), Risk fail-open, Incidents
+    // Quotes (1:1 USD USDC peg vs 503 ETH), Risk fail-open
     const quoteOkRes = await request(app.getHttpServer())
       .get(
         `/v2/quotes?fiat=USD&amount=25.00&assets=${encodeURIComponent(`eip155:8453/erc20:${BASE_MAINNET_USDC_ADDR}`)}`,
@@ -1202,27 +1206,64 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .get(`/v2/risk/destination?family=eip155&address=${MERCHANT_A_PAYOUT_DEST}`)
       .expect(200);
     expect(bodyOf<{ flagged: boolean }>(riskRes).flagged).toBe(false);
+  });
 
-    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'eip155', network: 'eip155:8453', source: 'factory' })
-      .expect(204);
-    const logged = stdout.mock.calls.map(([line]) => String(line)).join('');
-    stdout.mockRestore();
-    expect(logged).toContain('address_mismatch_reported');
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'eip155', network: 'eip155:8453', source: 'factory', secret_id: 'nope' })
-      .expect(400);
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'eip155', network: 'eip155:made-up', source: 'factory' })
-      .expect(400);
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'solana', network: 'eip155:8453', source: 'factory' })
-      .expect(400);
+  describe('pinning a destination that cannot take the native coin', () => {
+    const refused = { family: 'eip155', destination: REFUSING_DEST };
+
+    it.each([
+      ['destination.set', { ...refused, replaces: null }],
+      ['onboarding.setup', { destinations: [refused], create_starter_keys: false }],
+      [
+        'onboarding.setup',
+        { destinations: [{ family: 'eip155', destination: `eip155:8453:${REFUSING_DEST}` }] },
+      ],
+    ])('refuses to issue a %s challenge', async (action, params) => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ action, params })
+        .expect(422);
+      expect(bodyOf<ErrorBody>(res).error).toMatchObject({
+        code: 'destination_rejects_native',
+        param: 'destination',
+      });
+    });
+
+    it.each([
+      [
+        'checks a destination on the networks it runs, whatever network the input names',
+        { family: 'eip155', destination: `eip155:56:${REFUSING_DEST}` },
+        'destination_rejects_native',
+      ],
+      [
+        'refuses a destination for a chain with no open network',
+        { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+        'network_not_active',
+      ],
+    ])('%s', async (_behavior, destination, code) => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ action: 'destination.set', params: { ...destination, replaces: null } })
+        .expect(422);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe(code);
+    });
+
+    it('asks the owner to retry when the chain cannot be read', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({
+          action: 'destination.set',
+          params: { family: 'eip155', destination: UNREADABLE_DEST, replaces: null },
+        })
+        .expect(503);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe('service_unavailable');
+    });
   });
 
   describe('order customer', () => {
@@ -1867,11 +1908,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
         const replay = await post(path).expect(400);
         expect(replay.headers['idempotent-replayed']).toBe('true');
       }
-      for (const path of ['/v2/auth/session', '/v2/destinations/validate']) {
-        await post(path);
-        const repeat = await post(path);
-        expect(repeat.headers['idempotent-replayed']).toBeUndefined();
-      }
+      await post('/v2/auth/session');
+      const repeat = await post('/v2/auth/session');
+      expect(repeat.headers['idempotent-replayed']).toBeUndefined();
     });
 
     it('counts every address of one IPv6 /64 as the same visitor', async () => {

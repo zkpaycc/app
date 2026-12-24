@@ -8,8 +8,6 @@ import {
   type SignInChallengeContext,
   type SolanaSignInInput,
   type StoredSignInNonce,
-  type TransactionRequestContext,
-  type TransactionRequestResult,
   type VerifiedSignInResult,
   type VerifySignInContext,
   type VerifyTextSignatureContext,
@@ -56,8 +54,6 @@ export {
   type SignInChallengeContext,
   type SolanaSignInInput,
   type StoredSignInNonce,
-  type TransactionRequestContext,
-  type TransactionRequestResult,
   type VerifiedSignInResult,
   type VerifySignInContext,
   type VerifyTextSignatureContext,
@@ -118,10 +114,4 @@ export function createPoolReaderForFamily(
   pool: RpcProviderPool,
 ): unknown {
   return getChainFamily(family)?.createReader(pool);
-}
-
-export function getChainFamilyByTxRequestChannel(
-  channel: string,
-): ChainFamilyDriver | undefined {
-  return listChainFamilies().find((d) => d.transactionRequestChannel === channel);
 }

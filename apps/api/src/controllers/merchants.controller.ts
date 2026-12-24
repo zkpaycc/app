@@ -41,6 +41,7 @@ import { generateSiweNonce } from 'viem/siwe';
 import { AuthService, generateApiKeyToken } from '../auth/auth.service.js';
 import { Owner, Session, requireOwnerScope } from '../auth/decorators.js';
 import { verifyFamilyTextSignature } from '../auth/verifiers.js';
+import { parseDestinationInput } from '../common/destination-input.js';
 import type { ApiKeyScope, ZkpayRequest } from '../common/http.types.js';
 import { CreateApiKeyRequestDto, CreateMerchantRequestDto } from '../openapi/dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
@@ -59,51 +60,6 @@ interface StoredWalletInvite {
   readonly text: string;
   readonly origin: string;
   readonly expiresAt: string;
-}
-
-function parseDestinationInput(
-  family: string,
-  destinationStr: string,
-  runtime: ApiRuntimeService,
-): { readonly rawBytes: Buffer; readonly caip10: string; readonly display: string } {
-  const adapter = runtime.registry.adapterSet.getByFamily(family);
-  if (adapter === undefined) {
-    throw new ApiDomainError(
-      422,
-      API_ERROR_CODES.unsupportedFamily,
-      `Unsupported destination family "${family}".`,
-      { param: 'family' },
-    );
-  }
-
-  // Strip optional CAIP-10 prefix `<family>:<chain>:` if caller passed full CAIP-10
-  let addrPart = destinationStr.trim();
-  let explicitNetwork: string | undefined;
-  const parts = addrPart.split(':');
-  if (parts.length === 3 && parts[0] === family) {
-    explicitNetwork = `${parts[0]}:${parts[1] ?? ''}`;
-    addrPart = parts[2] ?? '';
-  }
-
-  let raw: Uint8Array;
-  try {
-    raw = adapter.parseAddress(addrPart);
-  } catch (err) {
-    throw new ApiDomainError(
-      422,
-      API_ERROR_CODES.destinationInvalid,
-      err instanceof Error ? err.message : 'Invalid destination address.',
-      { param: 'destination' },
-    );
-  }
-
-  const defaultNet = runtime.registry.client.listNetworks({ family })[0];
-  const defaultNetwork = explicitNetwork ?? defaultNet?.caip2 ?? `${family}:mainnet`;
-  const netRefHex = (defaultNet?.networkRef ?? '0x01').replace(/^0x/i, '');
-  const netRefBytes = Uint8Array.from(Buffer.from(netRefHex, 'hex'));
-  const display = adapter.formatAddress(raw, netRefBytes);
-  const caip10 = `${defaultNetwork}:${display}`;
-  return { rawBytes: Buffer.from(raw), caip10, display };
 }
 
 @ApiTags('Merchants & Auth Admin')

@@ -112,21 +112,6 @@ export interface WrongNetworkRecoveryResult {
   readonly transfers: readonly WrongNetworkRecoveryTransfer[];
 }
 
-export interface TransactionRequestContext {
-  readonly payerAccount: string;
-  readonly network: string;
-  readonly depositAddress: string;
-  readonly asset: string;
-  readonly amount: string | null;
-  readonly digestBytes: Buffer;
-  readonly pool: RpcProviderPool;
-}
-
-export interface TransactionRequestResult {
-  readonly transaction: string;
-  readonly message: string;
-}
-
 /**
  * Read-only chain, wallet auth, and API helper driver for one blockchain family (`@app/chain`).
  * Holds ZERO signing keys and NEVER imports `@app/signing` (`D-167`).
@@ -139,8 +124,6 @@ export interface ChainFamilyDriver {
   recoverWrongNetworkTransfer?(
     ctx: WrongNetworkRecoveryContext,
   ): Promise<WrongNetworkRecoveryResult>;
-  readonly transactionRequestChannel?: string;
-  buildTransactionRequest?(ctx: TransactionRequestContext): Promise<TransactionRequestResult>;
 }
 
 /**

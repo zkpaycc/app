@@ -17,6 +17,7 @@ import {
 import jwt from 'jsonwebtoken';
 import { generateSiweNonce } from 'viem/siwe';
 import { bestEffort } from '../common/best-effort.js';
+import { assertDestinationInputAccepted } from '../common/destination-input.js';
 import type { ApiKeyScope, RequestAuth, Role, ZkpayRequest } from '../common/http.types.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import {
@@ -596,6 +597,7 @@ export class AuthService {
     }
 
     const normalizedParams = this.normalizeActionParams(action, rawParams);
+    await this.assertActionDestinationsAccepted(action, normalizedParams);
     const { hashHex } = hashCanonicalActionParams(normalizedParams);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + ACTION_NONCE_TTL_SECONDS * 1000);
@@ -641,6 +643,27 @@ export class AuthService {
     }
 
     return { nonce, text, expires_at: formatUtcSeconds(expiresAt) };
+  }
+
+  /**
+   * Pinning needs a signed challenge for these exact params, so refusing the challenge refuses the
+   * destination before the owner signs anything.
+   */
+  private async assertActionDestinationsAccepted(
+    action: string,
+    params: Record<string, unknown>,
+  ): Promise<void> {
+    const pinned =
+      action === 'destination.set'
+        ? [params]
+        : action === 'onboarding.setup'
+          ? (params['destinations'] as Array<Record<string, unknown>>)
+          : [];
+    await Promise.all(
+      pinned.map(({ family, destination }) =>
+        assertDestinationInputAccepted(asText(family), asText(destination), this.runtime),
+      ),
+    );
   }
 
   /**

@@ -9,10 +9,8 @@ import {
   Post,
   Query,
   Req,
-  Res,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
-import { getChainFamilyByTxRequestChannel } from '@app/chain';
 import {
   OrderEntity,
   PaymentEntity,
@@ -26,23 +24,17 @@ import {
 import {
   API_ERROR_CODES,
   ApiDomainError,
-  createLogger,
   formatUtcSeconds,
-  validateDestination,
 } from '@app/domain';
-import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
-import type { Response } from 'express';
+import { decodeId, digest as computeDigest } from '@zkpay/core';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import {
   CreateOrderRequestDto,
   OrderListResponseDto,
   OrderResponseDto,
-  ValidateDestinationRequestDto,
 } from '../openapi/dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
-
-const logger = createLogger('api');
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const HANDLE_RE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
@@ -58,7 +50,7 @@ function generateOrderHandle(): string {
   return out;
 }
 
-function parsePaymentIdToDigest(input: string, param = 'payments'): Buffer {
+function parsePaymentIdToDigest(input: string): Buffer {
   try {
     const decoded = decodeId(input);
     return Buffer.from(computeDigest(decoded.payload));
@@ -67,7 +59,7 @@ function parsePaymentIdToDigest(input: string, param = 'payments'): Buffer {
       400,
       API_ERROR_CODES.invalidKey,
       `Invalid payment ID "${input}". Must be a canonical bech32m payment ID (zkpay1...).`,
-      { param },
+      { param: 'payments' },
     );
   }
 }
@@ -91,7 +83,7 @@ function parseOrderCustomer(raw: unknown): { name: string } | null {
   return { name: trimmedName };
 }
 
-@ApiTags('Orders, Validation & Public Utilities')
+@ApiTags('Orders & Public Utilities')
 @Controller()
 export class OrdersAndPublicController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
@@ -201,7 +193,7 @@ export class OrdersAndPublicController {
           { param: 'payments' },
         );
       }
-      return parsePaymentIdToDigest(item, 'payments');
+      return parsePaymentIdToDigest(item);
     });
 
     if (ownerScope === null && body['customer'] !== undefined && body['customer'] !== null) {
@@ -400,117 +392,9 @@ export class OrdersAndPublicController {
     return hydrated;
   }
 
-  @Public()
-  @Get('o/:handle')
-  @ApiOperation({ summary: '302 redirect from short order handle to hosted /o#<id1>,<id2>,...' })
-  async redirectOrder(@Param('handle') handle: string, @Res() res: Response): Promise<void> {
-    if (!HANDLE_RE.test(handle)) {
-      res.status(404).send('Order handle not found.');
-      return;
-    }
-    const members = await this.runtime.dataSource
-      .getRepository(PaymentEntity)
-      .createQueryBuilder('p')
-      .select(['p.idBytes', 'p.orderPosition'])
-      .where('p.order_handle = :handle', { handle })
-      .orderBy('p.order_position', 'ASC')
-      .getMany();
-    if (members.length === 0) {
-      res.status(404).send('Order handle not found.');
-      return;
-    }
-    const ids = members.map((p) => encodeId(p.idBytes));
-    res.redirect(302, `${this.runtime.config.PAY_ORIGIN}/o#${ids.join(',')}`);
-  }
-
   // ------------------------------------------------------------------
-  // Destination validation (`API-04`), mismatch incident, risk, quotes, Solana tx
+  // Risk and quotes
   // ------------------------------------------------------------------
-
-  @Public()
-  @Post('v2/destinations/validate')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Validate a payout destination and asset list per family' })
-  @ApiBody({ type: ValidateDestinationRequestDto })
-  async validateDest(@Body() body: Record<string, unknown>) {
-    const dest = typeof body['destination'] === 'string' ? body['destination'].trim() : '';
-    if (dest.length === 0 || !Array.isArray(body['assets'])) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'Fields "destination" (CAIP-10 string) and "assets" (string[]) are required.',
-      );
-    }
-    const parts = dest.split(':');
-    if (parts.length < 3) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'destination must be a CAIP-10 string (<family>:<chain>:<address>).',
-        { param: 'destination' },
-      );
-    }
-    const network = `${parts[0] ?? ''}:${parts[1] ?? ''}`;
-    const assets = (body['assets'] as unknown[]).map(String);
-    const result = await validateDestination({
-      network,
-      destination: dest,
-      assets,
-      registry: this.runtime.registry.client,
-      reader: this.runtime.getReader(network),
-    });
-
-    if (result.readerFailed) {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        'Chain RPC unavailable for destination probe; please retry.',
-        { retryAfterSeconds: 5 },
-      );
-    }
-
-    return {
-      valid: result.valid,
-      errors: result.errors,
-      warnings: result.warnings,
-      payable_assets: result.payableAssets,
-    };
-  }
-
-  @Public()
-  @Post('v2/incidents/address-mismatch')
-  @HttpCode(204)
-  @ApiOperation({ summary: 'Report a checkout address cross-check mismatch (logged, not stored)' })
-  reportAddressMismatch(@Body() body: Record<string, unknown>): void {
-    const allowedKeys = new Set(['family', 'network', 'source']);
-    for (const k of Object.keys(body)) {
-      if (!allowedKeys.has(k)) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          `Unknown field "${k}" is not permitted on incident reports.`,
-          { param: k },
-        );
-      }
-    }
-    const family = body['family'];
-    const network = body['network'];
-    const source = body['source'];
-    const knownNetwork =
-      typeof network === 'string' ? this.runtime.registry.client.getNetwork(network) : undefined;
-    if (
-      knownNetwork === undefined ||
-      knownNetwork.family !== family ||
-      (source !== 'factory' && source !== 'api')
-    ) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'Fields family, network (one the registry lists) and source ("factory" | "api") are required.',
-      );
-    }
-    logger.warn('address_mismatch_reported', { family, network, source });
-  }
 
   @Public()
   @Get('v2/risk/destination')
@@ -652,72 +536,5 @@ export class OrdersAndPublicController {
     }
 
     return { fiat, amount: amountStr, quotes };
-  }
-
-  @Public()
-  @Get('api/solana/tx/:id')
-  @ApiOperation({ summary: 'Solana Pay Transaction Request metadata by canonical payment ID (zkpay1...)' })
-  async getSolanaTxMeta(@Param('id') idParam: string) {
-    const digestBytes = parsePaymentIdToDigest(idParam, 'id');
-    const txDriver = getChainFamilyByTxRequestChannel('solana');
-    const payment = await this.runtime.dataSource
-      .getRepository(PaymentEntity)
-      .findOneBy({ digest: digestBytes });
-    if (payment === null || txDriver === undefined || payment.family !== txDriver.family) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Solana payment not found.');
-    }
-    return {
-      label: 'zkpay',
-      icon: `${this.runtime.config.PAY_ORIGIN}/icon.png`,
-    };
-  }
-
-  @Public()
-  @Post('api/solana/tx/:id')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Build Solana Pay Transaction Request response for registered Solana payment ID' })
-  async postSolanaTx(
-    @Param('id') idParam: string,
-    @Body() body: Record<string, unknown>,
-  ) {
-    const digestBytes = parsePaymentIdToDigest(idParam, 'id');
-    const account = typeof body['account'] === 'string' ? body['account'].trim() : '';
-    if (account.length === 0) {
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, 'account pubkey is required.', {
-        param: 'account',
-      });
-    }
-    const txDriver = getChainFamilyByTxRequestChannel('solana');
-    const payment = await this.runtime.dataSource
-      .getRepository(PaymentEntity)
-      .findOneBy({ digest: digestBytes });
-    if (
-      payment === null ||
-      txDriver === undefined ||
-      payment.family !== txDriver.family ||
-      txDriver.buildTransactionRequest === undefined
-    ) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Solana payment not found.');
-    }
-
-    const pool = this.runtime.getPool(payment.network);
-    if (pool === undefined) {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        'Solana RPC unavailable for transaction request blockhash.',
-        { retryAfterSeconds: 5 },
-      );
-    }
-
-    return txDriver.buildTransactionRequest({
-      payerAccount: account,
-      network: payment.network,
-      depositAddress: payment.depositAddress,
-      asset: payment.asset,
-      amount: payment.amount,
-      digestBytes: payment.digest,
-      pool,
-    });
   }
 }

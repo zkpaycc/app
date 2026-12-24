@@ -60,6 +60,7 @@ import {
 import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import { bestEffort } from '../common/best-effort.js';
+import { assertDestinationAccepted } from '../common/destination-input.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import {
   ForwardListResponseDto,
@@ -708,34 +709,7 @@ export class PaymentsController {
       registry: this.runtime.registry.client,
       reader,
     });
-    if (destResult.readerFailed) {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        'Unable to verify destination against chain RPC; please retry.',
-        { retryAfterSeconds: 5 },
-      );
-    }
-    if (!destResult.valid) {
-      const firstErr = destResult.errors[0];
-      if (firstErr?.code === API_ERROR_CODES.destinationRejectsNative) {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.destinationRejectsNative,
-          firstErr.message,
-          { param: 'id' },
-        );
-      }
-      throw new ApiDomainError(
-        422,
-        firstErr?.code ?? API_ERROR_CODES.destinationInvalid,
-        firstErr?.message ?? 'Destination validation failed.',
-        {
-          param: 'id',
-          ...(firstErr?.reason !== undefined ? { details: { reason: firstErr.reason } } : {}),
-        },
-      );
-    }
+    assertDestinationAccepted(destResult, 'id');
 
     // Check 9: Pinned destination check for authenticated callers (when enabled)
     if (ownerScope !== null && this.runtime.config.REQUIRE_PINNED_DESTINATION) {

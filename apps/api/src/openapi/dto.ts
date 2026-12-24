@@ -486,14 +486,6 @@ export class ForwardListResponseDto {
   next_cursor!: string | null;
 }
 
-export class ValidateDestinationRequestDto {
-  @ApiProperty({ example: 'eip155:8453:0x1111111111111111111111111111111111111111' })
-  destination!: string;
-
-  @ApiProperty({ type: [String] })
-  assets!: string[];
-}
-
 export class ResolutionRequestDto {
   @ApiProperty({ type: String, nullable: true, enum: ['marked_paid', 'refunded', 'ignored', null] })
   resolution!: 'marked_paid' | 'refunded' | 'ignored' | null;
