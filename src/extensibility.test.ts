@@ -36,8 +36,7 @@ import {
 } from '@app/domain';
 import {
   BUILTIN_MONITOR_FAMILIES,
-  BlockFollowerWorker,
-  WatchSetManager,
+  ChainMonitor,
   createMonitorAdapter,
   registerMonitorFamily,
   type FamilyAdapter,
@@ -482,18 +481,14 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         });
         expect(monitorAdapter).toBeDefined();
 
-        const watch = new WatchSetManager({ dataSource, family: 'eip155' });
-        await watch.reload();
-        const monitorWorker = new BlockFollowerWorker({
+        const monitor = new ChainMonitor({
           adapter: monitorAdapter as FamilyAdapter,
           dataSource,
           redis,
-          watch,
           registry: registry.client,
-          holderId: 'ext-mon-777777',
-          startBlockNumber: BigInt(payReceipt.blockNumber) - 1n,
+          firstBlock: BigInt(payReceipt.blockNumber) - 1n,
         });
-        await monitorWorker.stepOnce();
+        await monitor.runOnce();
 
         const paidRow = await dataSource
           .getRepository(PaymentEntity)
@@ -539,7 +534,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
 
         // Mine one confirmation block and verify settlement recorded in unified `transfers` on chain 777777
         await anvilRpc<string>(anvilUrl, 'evm_mine');
-        await monitorWorker.stepOnce();
+        await monitor.runOnce();
 
         const destAfter = BigInt(await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']));
         expect(destAfter - destBefore).toBe(995_000_000_000_000_000n);
@@ -722,7 +717,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
 
     let mockDepositBlockData: {
       depositAddress: string;
-      depositBytes: Uint8Array;
       amount: bigint;
     } | null = null;
 
@@ -737,41 +731,40 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           const adapter: FamilyAdapter = {
             family: MOCK_FAMILY,
             network,
-            mode: 'block_follower',
-            tip: () => Promise.resolve({ number: 2n, hash: 'mc-blk-2' }),
-            finalHead: () => Promise.resolve({ number: 2n, hash: 'mc-blk-2' }),
+            tip: () => Promise.resolve(2n),
+            finalHeight: () => Promise.resolve(2n),
             finalBlockHash: (height) => Promise.resolve(`mc-blk-${height.toString(10)}`),
-            block: (ref) => {
-              const n = typeof ref === 'bigint' ? ref : ref.number;
-              return Promise.resolve({
-                number: n,
-                hash: `mc-blk-${n.toString(10)}`,
-                parentHash: `mc-blk-${(n - 1n).toString(10)}`,
-                time: new Date('2026-12-21T00:00:00Z'),
-              });
-            },
-            scan(header, watch) {
-              if (header.number !== 1n || mockDepositBlockData === null) return Promise.resolve([]);
-              if (!watch.mayContain(mockDepositBlockData.depositAddress)) return Promise.resolve([]);
-              return Promise.resolve([
-                {
-                  network,
-                  txHash: 'McTxCaseSensitive01',
-                  source: 'mc:0',
-                  blockNumber: header.number,
-                  blockHash: header.hash,
-                  blockTime: header.time,
-                  deposit: mockDepositBlockData.depositAddress,
-                  depositBytes: mockDepositBlockData.depositBytes,
-                  asset: MOCK_ASSET,
-                  amount: mockDepositBlockData.amount,
-                  succeeded: true,
-                  internal: false,
-                  method: 'mock-block',
+            async readBlock(height, payments) {
+              const block = {
+                header: {
+                  number: height,
+                  hash: `mc-blk-${height.toString(10)}`,
+                  parentHash: `mc-blk-${(height - 1n).toString(10)}`,
+                  parentNumber: height - 1n,
+                  time: new Date('2026-12-21T00:00:00Z'),
                 },
-              ]);
+                candidates: [],
+                sweepFacts: [],
+              };
+              if (height !== 1n || mockDepositBlockData === null) return block;
+              const { depositAddress, amount } = mockDepositBlockData;
+              const payment = (await payments.byAddress([depositAddress])).get(depositAddress);
+              if (payment === undefined) return block;
+              return {
+                ...block,
+                candidates: [
+                  {
+                    txHash: 'McTxCaseSensitive01',
+                    source: 'mc:0',
+                    payment,
+                    asset: MOCK_ASSET,
+                    amount,
+                    internal: false,
+                    method: 'mock-block',
+                  },
+                ],
+              };
             },
-            sweepFacts: () => Promise.resolve([]),
           };
           return adapter;
         },
@@ -926,10 +919,9 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           .findOneByOrFail({ digest: Buffer.from(payBody.digest, 'hex') });
         expect(storedMockPay.watchAddress).toBe(payBody.deposit_address.toLowerCase());
 
-        // D. Run generic Monitor BlockFollowerWorker + WatchSetManager on mockchain!
+        // D. Run the generic ChainMonitor on mockchain!
         mockDepositBlockData = {
           depositAddress: payBody.deposit_address,
-          depositBytes: parseMockAddr(payBody.deposit_address),
           amount,
         };
         const pool = new RpcProviderPool({ network: MOCK_CAIP2, providers });
@@ -941,22 +933,14 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         });
         expect(monitorAdapter).toBeDefined();
 
-        const watch = new WatchSetManager({
-          dataSource,
-          family: MOCK_FAMILY,
-          networkFilter: MOCK_CAIP2,
-        });
-        await watch.reload();
-        const worker = new BlockFollowerWorker({
+        const monitor = new ChainMonitor({
           adapter: monitorAdapter as FamilyAdapter,
           dataSource,
           redis,
-          watch,
           registry: registry.client,
-          holderId: 'ext-mon-mockchain',
-          startBlockNumber: 0n,
+          firstBlock: 0n,
         });
-        await worker.stepOnce();
+        await monitor.runOnce();
 
         const transfers = await dataSource.getRepository(TransferEntity).find({
           where: { network: MOCK_CAIP2 },

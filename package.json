@@ -88,6 +88,7 @@
     "litesvm": "1.6.4",
     "nx": "24.1.1",
     "supertest": "7.3.2",
+    "testcontainers": "12.2.3",
     "ts-node": "10.9.2",
     "tsx": "4.23.16",
     "typescript": "npm:@typescript/typescript6@6.0.2",

@@ -6,10 +6,10 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiRuntimeService, createApiNestApp } from '@app/api';
-import { RegistryProvider, RpcProviderPool, type ProviderEntry } from '@app/chain';
+import { RegistryProvider, RpcProviderPool } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { parseApiConfig } from '@app/domain';
-import { BlockFollowerWorker, EvmMonitorAdapter, WatchSetManager } from '@app/monitor';
+import { ChainMonitor, EvmMonitorAdapter } from '@app/monitor';
 import { RelayEngine } from '@app/relay';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
 import { EvmSweepExecutor } from '@app/sweeper';
@@ -241,8 +241,7 @@ export class EvmForkHarness {
   private baseAnvil: ChildProcess | undefined;
   private ethRawUrl = '';
   private baseRawUrl = '';
-  private ethProxyPrimary: RpcFaultProxy | undefined;
-  private ethProxySecondary: RpcFaultProxy | undefined;
+  private ethRpcProxy: RpcFaultProxy | undefined;
   private baseProxy: RpcFaultProxy | undefined;
   private tempDir = '';
 
@@ -273,13 +272,8 @@ export class EvmForkHarness {
   }
 
   get ethProxy(): RpcFaultProxy {
-    if (this.ethProxyPrimary === undefined) throw new Error('Harness not started');
-    return this.ethProxyPrimary;
-  }
-
-  get ethSecondaryProxy(): RpcFaultProxy {
-    if (this.ethProxySecondary === undefined) throw new Error('Harness not started');
-    return this.ethProxySecondary;
+    if (this.ethRpcProxy === undefined) throw new Error('Harness not started');
+    return this.ethRpcProxy;
   }
 
   get baseRpcProxy(): RpcFaultProxy {
@@ -361,12 +355,10 @@ export class EvmForkHarness {
     this.baseAnvil = spawn(anvilBin, baseArgs, { stdio: 'ignore' });
     await Promise.all([waitForAnvil(this.ethRawUrl), waitForAnvil(this.baseRawUrl)]);
 
-    this.ethProxyPrimary = new RpcFaultProxy(this.ethRawUrl);
-    this.ethProxySecondary = new RpcFaultProxy(this.ethRawUrl);
+    this.ethRpcProxy = new RpcFaultProxy(this.ethRawUrl);
     this.baseProxy = new RpcFaultProxy(this.baseRawUrl);
     await Promise.all([
-      this.ethProxyPrimary.start(),
-      this.ethProxySecondary.start(),
+      this.ethRpcProxy.start(),
       this.baseProxy.start(),
     ]);
 
@@ -523,7 +515,7 @@ export class EvmForkHarness {
       redis: this.redis,
       registry: this._registry,
       readerOverrides: {
-        [FORK_CHAIN_PINS.ethereum.caip2]: createEip155Reader(this.ethProxyPrimary.url),
+        [FORK_CHAIN_PINS.ethereum.caip2]: createEip155Reader(this.ethRpcProxy.url),
         [FORK_CHAIN_PINS.base.caip2]: createEip155Reader(this.baseProxy.url),
       },
       allowHttpWebhookLocalhost: true,
@@ -555,8 +547,7 @@ export class EvmForkHarness {
       await this._apiApp.close().catch(() => {});
     }
     await Promise.allSettled([
-      this.ethProxyPrimary?.stop(),
-      this.ethProxySecondary?.stop(),
+      this.ethRpcProxy?.stop(),
       this.baseProxy?.stop(),
       this.webhookReceiver.stop(),
       this.redis.quit(),
@@ -580,7 +571,6 @@ export class EvmForkHarness {
     `);
     await this.redis.flushdb();
     this.ethProxy.resetFaults();
-    this.ethSecondaryProxy.resetFaults();
     this.baseRpcProxy.resetFaults();
     this.webhookReceiver.reset();
     // Ensure automining is re-enabled after crash-recovery tests
@@ -750,32 +740,23 @@ export class EvmForkHarness {
     };
   }
 
-  createEthPool(options?: {
-    readonly useRangeLogsFallback?: boolean;
-    readonly secondaryProvider?: boolean;
-  }): RpcProviderPool {
-    const baseCaps = {
-      trace: this.profile === 'osaka',
-      archive: true,
-      blockReceipts: options?.useRangeLogsFallback !== true,
-      maxLogRange: 10_000,
-      maxOrList: 1_000,
-    };
-    const providers: ProviderEntry[] = [
-      {
-        name: 'anvil-eth-primary',
-        url: this.ethProxy.url,
-        capabilities: baseCaps,
-      },
-    ];
-    if (options?.secondaryProvider === true) {
-      providers.push({
-        name: 'anvil-eth-secondary',
-        url: this.ethSecondaryProxy.url,
-        capabilities: baseCaps,
-      });
-    }
-    return new RpcProviderPool({ network: FORK_CHAIN_PINS.ethereum.caip2, providers });
+  createEthPool(): RpcProviderPool {
+    return new RpcProviderPool({
+      network: FORK_CHAIN_PINS.ethereum.caip2,
+      providers: [
+        {
+          name: 'anvil-eth-primary',
+          url: this.ethProxy.url,
+          capabilities: {
+            trace: this.profile === 'osaka',
+            archive: true,
+            blockReceipts: true,
+            maxLogRange: 10_000,
+            maxOrList: 1_000,
+          },
+        },
+      ],
+    });
   }
 
   createBasePool(): RpcProviderPool {
@@ -797,74 +778,28 @@ export class EvmForkHarness {
     });
   }
 
-  async createEthMonitor(options: {
-    readonly startBlockNumber: bigint;
-    readonly useRangeLogsFallback?: boolean;
-    readonly secondaryProvider?: boolean;
-    readonly holderId?: string;
-    readonly pool?: RpcProviderPool;
-  }): Promise<{
-    readonly worker: BlockFollowerWorker;
-    readonly watch: WatchSetManager;
-    readonly pool: RpcProviderPool;
-  }> {
-    const pool =
-      options.pool ??
-      this.createEthPool({
-        ...(options.useRangeLogsFallback !== undefined
-          ? { useRangeLogsFallback: options.useRangeLogsFallback }
-          : {}),
-        ...(options.secondaryProvider !== undefined
-          ? { secondaryProvider: options.secondaryProvider }
-          : {}),
-      });
-    const watch = new WatchSetManager({ dataSource: this.dataSource, family: 'eip155' });
-    await watch.reload();
-    const adapter = new EvmMonitorAdapter({
-      network: FORK_CHAIN_PINS.ethereum.caip2,
-      pool,
-      registry: this.registry.client,
-      enableTraces: this.profile === 'osaka',
-    });
-    const worker = new BlockFollowerWorker({
-      adapter,
-      dataSource: this.dataSource,
-      redis: this.redis,
-      watch,
-      registry: this.registry.client,
-      holderId: options.holderId ?? `test02-eth-${this.profile}`,
-      startBlockNumber: options.startBlockNumber,
-      reorgWindow: 16,
-      maxBlockRetries: 10,
-    });
-    return { worker, watch, pool };
+  createEthMonitor(firstBlock: bigint): ChainMonitor {
+    return this.createMonitor(FORK_CHAIN_PINS.ethereum.caip2, this.createEthPool(), firstBlock);
   }
 
-  async createBaseMonitor(startBlockNumber: bigint): Promise<{
-    readonly worker: BlockFollowerWorker;
-    readonly watch: WatchSetManager;
-    readonly pool: RpcProviderPool;
-  }> {
-    const pool = this.createBasePool();
-    const watch = new WatchSetManager({ dataSource: this.dataSource, family: 'eip155' });
-    await watch.reload();
-    const adapter = new EvmMonitorAdapter({
-      network: FORK_CHAIN_PINS.base.caip2,
-      pool,
-      registry: this.registry.client,
-      enableTraces: false,
-    });
-    const worker = new BlockFollowerWorker({
-      adapter,
+  createBaseMonitor(firstBlock: bigint): ChainMonitor {
+    return this.createMonitor(FORK_CHAIN_PINS.base.caip2, this.createBasePool(), firstBlock);
+  }
+
+  private createMonitor(network: string, pool: RpcProviderPool, firstBlock: bigint): ChainMonitor {
+    const registry = this.registry.client;
+    return new ChainMonitor({
+      adapter: new EvmMonitorAdapter({
+        network,
+        pool,
+        registry,
+        enableTraces: pool.providers.some(({ capabilities }) => capabilities.trace),
+      }),
       dataSource: this.dataSource,
       redis: this.redis,
-      watch,
-      registry: this.registry.client,
-      holderId: `test02-base-${this.profile}`,
-      startBlockNumber,
-      reorgWindow: 16,
+      registry,
+      firstBlock,
     });
-    return { worker, watch, pool };
   }
 
   createEthSweeper(pool?: RpcProviderPool): EvmSweepExecutor {

@@ -25,7 +25,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
    - Set `ENABLED_NETWORKS` to a comma-separated list of CAIP-2 IDs from the bundled registry (for example `eip155:8453,eip155:1` or `eip155:11155111`).
    - Optionally point `WATCH_IDS_PATH` at a newline-separated file of `zkpay1...` IDs to seed on boot (blank lines and `#` comments are ignored).
 
-3. Edit `rpc.selfhost.json` with your own RPC endpoints for every network listed in `ENABLED_NETWORKS`. For EVM internal native transfers below EIP-7708 activation, provide at least one trace-capable RPC (`"trace": true`). If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor stops at boot if a named variable is empty.
+3. Edit `rpc.selfhost.json` with your own RPC endpoints for every network listed in `ENABLED_NETWORKS`. EVM endpoints must serve `eth_getBlockReceipts`. For EVM internal native transfers below EIP-7708 activation, provide at least one trace-capable RPC (`"trace": true`). If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor stops at boot if a named variable is empty.
 
 4. Create `watch-ids.txt` (or leave empty if your own application inserts rows directly into `payments`):
 
@@ -51,7 +51,7 @@ The monitor exposes local HTTP probes on `PROBE_PORT` (default `9101`):
 You have two options:
 
 1. **Static or boot-seeded IDs (`WATCH_IDS_PATH`)**: add one canonical `zkpay1...` ID per line in `watch-ids.txt` and restart the monitor. Each ID is decoded, anchor-checked, derived locally, and inserted idempotently (`ON CONFLICT (digest) DO NOTHING`, `registered_via = 'selfhost'`).
-2. **Dynamic registration from your own service**: insert into `payments` and run `SELECT pg_notify('zkpay_payments', encode(digest, 'hex'))`. Running monitor workers listen on `zkpay_payments` and immediately add new deposits to their in-memory Bloom filter and LRU watch cache without restarting. Insert with the monitor's own database role, or grant that role `pg_read_all_stats`. Otherwise a payment from a transaction open for over a minute can be missed until a restart if its notification is lost.
+2. **Dynamic registration from your own service**: insert into `payments`. The monitor looks the addresses of every block up in that table, so a new row counts from the next block on. On Solana it can take a block or two longer, and a payment inserted by a transaction that stays open for more than a minute is only seen after a restart, so keep those transactions short.
 
 ## Reading Transfers, Payment State, and Events
 
@@ -59,7 +59,7 @@ All outputs live in your PostgreSQL database:
 
 - `transfers` (`direction = 'in'`): every confirmed and pending credit keyed uniquely by `(network, tx_hash, direction, source)`.
 - `transfers` (`direction = 'sweep'`): every on-chain `Swept` or `PayoutDeferred` settlement (whether swept by your own wallet, `zkpay-recover`, or any third party).
-- `payments`: canonical status (`waiting`, `seen`, `confirming`, `partial`, `paid`, `overpaid`, `paid_late`, `wrong_asset`, `wrong_network`, `held`), `received_confirmed`, `received_pending`, and `settlement_status`.
+- `payments`: canonical status (`waiting`, `seen`, `partial`, `paid`, `overpaid`, `paid_late`, `wrong_asset`, `wrong_network`, `held`), `received_confirmed`, `received_pending`, and `settlement_status`.
 - `events`: append-only transactional outbox (`payment.seen`, `payment.partial`, `payment.confirmed`, `payment.forwarded`, `payment.deferred`, etc.) written in the exact same database transaction as each state transition.
 
 Example query for newly confirmed payments:

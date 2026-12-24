@@ -37,7 +37,6 @@ interface RawRpcReceipt {
 export interface RpcFaultProxyMetrics {
   requestsForwarded: number;
   nullBlocksInjected: number;
-  duplicateLogsInjected: number;
   leakedRevertedLogsInjected: number;
 }
 
@@ -51,7 +50,7 @@ function parseHexBlockNumber(param: unknown): bigint | null {
 /**
  * Real HTTP JSON-RPC fault-injection proxy placed directly in front of Anvil (`TEST-02`).
  * Never mocks the RPC client: every request travels over real HTTP/JSON-RPC and forwards to Anvil
- * unless an explicit wire fault (null block, duplicate log, or leaked reverted-receipt log) is armed.
+ * unless an explicit wire fault (null block or leaked reverted-receipt log) is armed.
  */
 export class RpcFaultProxy {
   private readonly upstreamUrl: string;
@@ -59,13 +58,11 @@ export class RpcFaultProxy {
   private boundUrl = '';
 
   private readonly remainingNullResponses = new Map<bigint, number>();
-  private duplicateLogPredicate: ((log: RawRpcLog) => boolean) | null = null;
   private readonly leakedLogsByRevertedTx = new Map<string, RawRpcLog>();
 
   readonly metrics: RpcFaultProxyMetrics = {
     requestsForwarded: 0,
     nullBlocksInjected: 0,
-    duplicateLogsInjected: 0,
     leakedRevertedLogsInjected: 0,
   };
 
@@ -79,7 +76,6 @@ export class RpcFaultProxy {
 
   resetFaults(): void {
     this.remainingNullResponses.clear();
-    this.duplicateLogPredicate = null;
     this.leakedLogsByRevertedTx.clear();
   }
 
@@ -87,10 +83,6 @@ export class RpcFaultProxy {
     for (const num of blockNumbers) {
       this.remainingNullResponses.set(num, failCount);
     }
-  }
-
-  enableDuplicateLogs(predicate: (log: RawRpcLog) => boolean): void {
-    this.duplicateLogPredicate = predicate;
   }
 
   injectLeakedLogOnRevertedTx(txHash: string, leakedLog: RawRpcLog): void {
@@ -183,28 +175,6 @@ export class RpcFaultProxy {
     const payload = (await upstreamRes.json()) as JsonRpcResponse;
 
     if (payload.error !== undefined) {
-      return payload;
-    }
-
-    if (method === 'eth_getLogs' && Array.isArray(payload.result)) {
-      const logs = [...(payload.result as RawRpcLog[])];
-      if (this.duplicateLogPredicate !== null) {
-        const extra: RawRpcLog[] = [];
-        for (const log of logs) {
-          if (this.duplicateLogPredicate(log)) {
-            extra.push({ ...log });
-            this.metrics.duplicateLogsInjected += 1;
-          }
-        }
-        logs.push(...extra);
-      }
-      if (this.leakedLogsByRevertedTx.size > 0) {
-        for (const leaked of this.leakedLogsByRevertedTx.values()) {
-          logs.push({ ...leaked });
-          this.metrics.leakedRevertedLogsInjected += 1;
-        }
-      }
-      payload.result = logs;
       return payload;
     }
 

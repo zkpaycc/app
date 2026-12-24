@@ -16,29 +16,6 @@ jobs:
   verify:
     name: Build, lint, typecheck, and test on Postgres 18.6 + Valkey 9.1.5
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18.6
-        env:
-          POSTGRES_USER: zkpay
-          POSTGRES_PASSWORD: zkpay_dev_password
-          POSTGRES_DB: zkpay
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U zkpay -d zkpay"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-      redis:
-        image: valkey/valkey:9.1.5
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd="valkey-cli ping"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
     steps:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
@@ -133,8 +110,6 @@ jobs:
 
       - name: Run full Vitest suite against Postgres 18.6 + Valkey 9.1.5 + Foundry Anvil
         env:
-          DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
-          REDIS_URL: redis://127.0.0.1:6379
           ZKPAY_REQUIRE_ANVIL: "1"
         run: pnpm test
 
@@ -158,29 +133,6 @@ jobs:
       fail-fast: false
       matrix:
         profile: [osaka, amsterdam]
-    services:
-      postgres:
-        image: postgres:18.6
-        env:
-          POSTGRES_USER: zkpay
-          POSTGRES_PASSWORD: zkpay_dev_password
-          POSTGRES_DB: zkpay
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U zkpay -d zkpay"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-      redis:
-        image: valkey/valkey:9.1.5
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd="valkey-cli ping"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
     steps:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
@@ -208,7 +160,5 @@ jobs:
 
       - name: Run TEST-02 EVM fork suite (${{ matrix.profile }})
         env:
-          DATABASE_URL: postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay
-          REDIS_URL: redis://127.0.0.1:6379
           ZKPAY_FORK_PROFILE: ${{ matrix.profile }}
         run: pnpm test:fork

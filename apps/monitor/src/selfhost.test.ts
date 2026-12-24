@@ -205,12 +205,7 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
       const readyRes = await fetch(`http://127.0.0.1:${String(host.probes.port)}/readyz`);
       expect(readyRes.status).toBe(200);
 
-      expect(monitor.workers.has('eip155:11155111')).toBe(true);
-      const wm = monitor.watchManagers.get('eip155');
-      expect(wm).toBeDefined();
-      expect(wm?.mayContain(derived.address)).toBe(true);
-      const resolved = await wm?.resolve(derived.address);
-      expect(resolved?.deposit.toLowerCase()).toBe(derived.address.toLowerCase());
+      expect(monitor.monitors.has('eip155:11155111')).toBe(true);
 
       const digestBuf = Buffer.from(computeDigest(decoded.payload));
       const stored = await host.dataSource

@@ -48,13 +48,11 @@ For local signing, `LOCAL_EVM_PRIVATE_KEY` is the sweeper's operator key and `LO
 
 ```bash
 pnpm install
-docker compose up -d postgres redis
-pnpm db:migrate
 pnpm build
 pnpm test
 ```
 
-`apps/monitor/src/worker-random.test.ts` plays random chains with the seeds 1 to 5. `MONITOR_RANDOM_SEEDS` picks others: `MONITOR_RANDOM_SEEDS=1-200 pnpm test worker-random` runs a range, and a single number repeats one seed.
+The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. Set `DATABASE_URL` and `REDIS_URL` to use others. For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
 
 ## Deploy
 

@@ -16,7 +16,7 @@ export type PerFamily<T extends Readonly<Record<BackendFamily, unknown>>> = T;
 
 export interface FamilyCapabilities {
   /**
-   * When `true`, all networks in this family share a single `WatchSetManager` so funds sent to
+   * When `true`, every network of this family is searched for the payments of all of them, so funds sent to
    * a deposit address on the wrong chain within the same family are automatically detected (`MON-05`).
    */
   readonly sharedWatchSetAcrossNetworks: boolean;

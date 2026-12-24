@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    globalSetup: './test/containers.ts',
     fileParallelism: false,
     include: [
       'libs/*/src/**/*.test.ts',

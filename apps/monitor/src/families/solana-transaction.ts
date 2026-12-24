@@ -51,7 +51,7 @@ interface RpcSolanaTransactionMeta extends RpcSolanaBalances {
   };
 }
 
-/** The fields read from `getTransaction`, or from `getBlock` with all details, with `encoding: 'json'`. */
+/** The fields read from `getBlock` with all details and `encoding: 'json'`. */
 export interface RpcSolanaTransaction {
   readonly transaction: {
     readonly signatures: readonly string[];
@@ -63,28 +63,7 @@ export interface RpcSolanaTransaction {
   readonly meta: RpcSolanaTransactionMeta | null;
 }
 
-/** Tells whether two records of a transaction describe the same execution. */
-export function hasSameBalances(a: RpcSolanaBalances, b: RpcSolanaBalances): boolean {
-  return balanceKey(a) === balanceKey(b);
-}
-
-function balanceKey(meta: RpcSolanaBalances): string {
-  return JSON.stringify([
-    meta.err === null,
-    meta.preBalances,
-    meta.postBalances,
-    tokenBalanceKeys(meta.preTokenBalances),
-    tokenBalanceKeys(meta.postTokenBalances),
-  ]);
-}
-
-function tokenBalanceKeys(balances: RpcSolanaBalances['preTokenBalances']): string[] {
-  return (balances ?? [])
-    .map(({ accountIndex, mint, uiTokenAmount }) => `${String(accountIndex)}:${mint}:${uiTokenAmount.amount}`)
-    .sort();
-}
-
-/** Converts a `getTransaction` result, throwing when the node left out data a sweep is read from. */
+/** Converts a transaction of a full block, throwing when the node left out data a sweep is read from. */
 export function toSolanaTransaction(tx: RpcSolanaTransaction): SolanaTransaction {
   const { meta } = tx;
   if (meta === null) throw new Error('Solana transaction has no metadata');
