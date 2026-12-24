@@ -8,7 +8,7 @@ import {
 } from '@app/db';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
-import { TransactionDataBuilder } from '@mysten/sui/transactions';
+import { TransactionDataBuilder, type Transaction } from '@mysten/sui/transactions';
 import {
   CORE_TERM_TAGS,
   FAMILY_CODES,
@@ -18,6 +18,7 @@ import {
   paymentRef,
   type SuiCoinObject,
 } from '@zkpay/core';
+import { issueVerifiedAnchor } from '@zkpay/core/adapter-internal';
 import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
@@ -32,6 +33,10 @@ import {
   deriveSuiDepositRaw,
   formatSuiAddress,
 } from '@zkpay/family-sui';
+import {
+  buildSweep as buildSuiSweep,
+  type SuiUnsignedSweepPayload,
+} from '@zkpay/family-sui/sweep';
 import { createRegistryClient, getSnapshot, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -572,12 +577,15 @@ describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', ()
           );
         }
         if (req.method === 'simulateTransaction') {
+          const { commitment } = req.params[1] as { commitment?: string };
+          // The deposit is confirmed but not finalized, and a node simulates on finalized state by default.
+          const err = commitment === 'confirmed' ? null : 'AccountNotFound';
           return Promise.resolve(
             new Response(
               JSON.stringify({
                 jsonrpc: '2.0',
                 id: 1,
-                result: { value: { err: null, logs: [], unitsConsumed: 80_000 } },
+                result: { value: { err, logs: [], unitsConsumed: 80_000 } },
               }),
               { status: 200 },
             ),
@@ -796,6 +804,7 @@ describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', ()
       [cDenied.depositAddress, 0n],
     ]);
 
+    let builtTx: ReturnType<Transaction['getData']> | undefined;
     let executedTxBytes: Uint8Array | null = null;
     let executedSig = '';
     let persistedBeforeExec = false;
@@ -816,6 +825,7 @@ describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', ()
       getReferenceGasPrice: () => Promise.resolve(1000n),
       buildTransaction: (tx) => {
         const data = tx.getData();
+        builtTx = data;
         // Produce deterministic BCS-like payload encoding commands count & sender for offline test verification
         return Promise.resolve(
           new TextEncoder().encode(
@@ -898,6 +908,30 @@ describe('Solana & Sui Sweeper Executors + Prefund (SWP-07, SWP-09, SWP-12)', ()
     expect(res.failedCount).toBe(1); // cDenied failed
     expect(persistedBeforeExec).toBe(true);
     expect(executedTxBytes).not.toBeNull();
+
+    const decodedGood = decodeId(encodeId(cGood.idBytes));
+    const sdkSweep = await buildSuiSweep(
+      decodedGood,
+      issueVerifiedAnchor({
+        family: 'sui',
+        scheme: 1,
+        anchor: registryBytes,
+        network: decodedGood.fields.networkRef,
+        source: 'chain',
+        constants: { packageId: SUI_PACKAGE_ID },
+      }),
+      [{ caip19: cGood.asset, decimals: 9, raw: null }],
+      {
+        sender: await signing.getSuiSignerAddress(),
+        coinsByAsset: { [cGood.asset]: coinsByOwner.get(cGood.depositAddress) ?? [] },
+        addressBalancesByAsset: {
+          [cGood.asset]: addrBalByOwner.get(cGood.depositAddress) ?? 0n,
+        },
+      },
+    );
+    const { transaction: sdkTx } = sdkSweep.payload as SuiUnsignedSweepPayload;
+    const { inputs, commands } = sdkTx.getData();
+    expect(builtTx).toMatchObject({ inputs, commands });
 
     const signedTxBytes = executedTxBytes as Uint8Array | null;
     if (signedTxBytes === null) {

@@ -3,7 +3,7 @@ import {
   releaseRedisLease,
   type RedisFencedLease,
 } from '@app/db';
-import { getFamilySpec } from '@app/domain';
+import { getFamilySpec, getFamilySpecForNetwork } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -147,11 +147,21 @@ export function isHeldByFirstSweepRule(params: {
   return false;
 }
 
+function deployedAnchors(registry: RegistryClient, network: string): readonly Buffer[] {
+  const adapter = getFamilySpecForNetwork(network)?.sdkAdapter;
+  if (adapter === undefined) return [];
+  return registry
+    .getSnapshot()
+    .schemeDeployments.filter(({ caip2, status }) => caip2 === network && status !== 'planned')
+    .map(({ anchor }) => Buffer.from(adapter.parseAddress(anchor)));
+}
+
 /**
  * Selects confirmed, unsettled `(deposit, asset)` candidates for `network` (`SWP-01`, `SWP-11`):
  * - Confirmed incoming transfers ONLY (`direction = 'in' AND status = 'confirmed'`, `D-40`).
  * - Subtracts confirmed sweeps (`direction = 'sweep' AND status = 'confirmed' AND match = 'swept'`).
  * - Home network ONLY (`t.network = p.network`, NEVER wrong-network funds, `D-126`).
+ * - Contracts in the registry ONLY: the sweep executors build calls to no other contract.
  * - Registry assets ONLY (`t.match IN ('expected', 'wrong_asset')`, never `unknown_asset`).
  * - Skips any digest with an active in-flight `operator_txs` (`purpose = 'sweep' AND status IN ('signed', 'broadcast')`).
  * - Hydrates `lastCheckoutActivityAt` & filters failure backoff via single batched Redis `MGET`s.
@@ -165,6 +175,9 @@ export async function selectSweepCandidates(
   limit = 50,
   now = new Date(),
 ): Promise<SweepCandidate[]> {
+  const anchors = deployedAnchors(registry, network);
+  if (anchors.length === 0) return [];
+
   const rows: Array<{
     digest: Buffer;
     id_bytes: Buffer;
@@ -195,6 +208,7 @@ export async function selectSweepCandidates(
       INNER JOIN payments p ON p.digest = t.digest
       WHERE t.network = $1
         AND p.network = $1
+        AND p.anchor = ANY($3::bytea[])
         AND t.direction = 'in'
         AND t.status = 'confirmed'
         AND t.role = 'payment'
@@ -247,7 +261,7 @@ export async function selectSweepCandidates(
     ORDER BY cs.oldest_confirmed_at ASC
     LIMIT $2
     `,
-    [network, limit * 2],
+    [network, limit * 2, anchors],
   );
 
   if (rows.length === 0) return [];

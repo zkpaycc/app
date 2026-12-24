@@ -13,7 +13,7 @@ import {
 } from '@zkpay/core';
 import { eip155Adapter } from '@zkpay/family-evm';
 import { deriveSolanaAta, parseSolanaAddress, solanaAdapter } from '@zkpay/family-solana';
-import { suiAdapter } from '@zkpay/family-sui';
+import { suiAdapter, type SuiObjectMetadata } from '@zkpay/family-sui';
 import { describe, expect, it } from 'vitest';
 import { canonicalWatchAddressForFamily, getFamilySpec } from './families/index.js';
 
@@ -95,7 +95,12 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
   const objects = (chainRead['getObject'] ?? {}) as Readonly<
     Record<
       string,
-      { readonly objectId: string; readonly type?: string; readonly ownerType?: string } | null
+      {
+        readonly objectId: string;
+        readonly type: string;
+        readonly ownerType: string;
+        readonly contentsBase64: string;
+      } | null
     >
   >;
   const packages = (chainRead['getPackage'] ?? {}) as Readonly<
@@ -103,7 +108,7 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
       string,
       {
         readonly packageId: string;
-        readonly upgradeCapId: string | null;
+        readonly immutable: boolean;
         readonly modulesBase64: Readonly<Record<string, string>>;
       } | null
     >
@@ -122,13 +127,11 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
       }
       const entry = objects[id];
       if (entry === null || entry === undefined) return Promise.resolve(null);
-      return Promise.resolve({
-        objectId: entry.objectId,
-        ...(entry.type !== undefined ? { type: entry.type } : {}),
-        content: {
-          ...(entry.ownerType !== undefined ? { ownerType: entry.ownerType } : {}),
-        },
-      });
+      const content: SuiObjectMetadata = {
+        ownerType: entry.ownerType,
+        contents: new Uint8Array(Buffer.from(entry.contentsBase64, 'base64')),
+      };
+      return Promise.resolve({ objectId: entry.objectId, type: entry.type, content });
     },
     getPackage(id: string): Promise<SuiPackageInfo | null> {
       if (!(id in packages)) {
@@ -143,7 +146,7 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
       return Promise.resolve({
         packageId: entry.packageId,
         modules,
-        upgradeCapId: entry.upgradeCapId,
+        immutable: entry.immutable,
       });
     },
     listCoins() {

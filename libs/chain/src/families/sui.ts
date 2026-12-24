@@ -13,6 +13,7 @@ import type {
 } from '@zkpay/core';
 import { createSuiGraphqlReader, parseSuiAddress } from '@zkpay/family-sui';
 import { createSuiGrpcReader } from '@zkpay/family-sui/grpc';
+import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
 import {
   resolvePrimaryFamilyNetwork,
@@ -91,15 +92,34 @@ export async function verifySuiSignIn(params: {
   };
 }
 
-function buildSuiReaderForProvider(provider: ProviderEntry, caip2: string): SuiReader {
-  const isGraphql =
-    provider.transport === 'graphql' ||
-    (provider.transport === undefined && /\/graphql(?:[/?#]|$)/i.test(provider.url));
-  if (isGraphql) {
+function isGraphqlUrl(url: string): boolean {
+  return /\/graphql(?:[/?#]|$)/i.test(url);
+}
+
+function isGraphqlProvider({ transport, url }: ProviderEntry): boolean {
+  return transport === undefined ? isGraphqlUrl(url) : transport === 'graphql';
+}
+
+/**
+ * GraphQL URL that still has the publish transaction of the `sui/1` package after a full node
+ * prunes it. The SDK sends no headers to it, so a provider with a key cannot serve here.
+ */
+function suiHistoryUrl({ network, providers }: RpcProviderPool): string | undefined {
+  const configured = providers.find(
+    (provider) => isGraphqlProvider(provider) && provider.headers === undefined,
+  );
+  return configured?.url ?? getPublicRpcs(network).find(isGraphqlUrl);
+}
+
+function buildSuiReader(pool: RpcProviderPool, provider: ProviderEntry): SuiReader {
+  if (isGraphqlProvider(provider)) {
     return createSuiGraphqlReader([provider.url]);
   }
-  const network = caip2.endsWith(':testnet') ? 'testnet' : 'mainnet';
-  return createSuiGrpcReader(provider.url, { network });
+  const historyUrl = suiHistoryUrl(pool);
+  return createSuiGrpcReader(provider.url, {
+    network: pool.network.endsWith(':testnet') ? 'testnet' : 'mainnet',
+    ...(historyUrl === undefined ? {} : { historyUrl }),
+  });
 }
 
 /**
@@ -113,7 +133,7 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
       const { value } = await pool.read(
         'sui_chainIdentifier',
         { methodClass: 'head' },
-        async (provider) => buildSuiReaderForProvider(provider, pool.network).chainIdentifier(),
+        async (provider) => buildSuiReader(pool, provider).chainIdentifier(),
       );
       return value;
     },
@@ -121,7 +141,7 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
       const { value } = await pool.read(
         'sui_getPackage',
         { methodClass: 'block' },
-        async (provider) => buildSuiReaderForProvider(provider, pool.network).getPackage(packageId),
+        async (provider) => buildSuiReader(pool, provider).getPackage(packageId),
       );
       return value;
     },
@@ -129,7 +149,7 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
       const { value } = await pool.read(
         'sui_getObject',
         { methodClass: 'block' },
-        async (provider) => buildSuiReaderForProvider(provider, pool.network).getObject(objectId),
+        async (provider) => buildSuiReader(pool, provider).getObject(objectId),
       );
       return value;
     },
@@ -138,7 +158,7 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
         'sui_getBalance',
         { methodClass: 'block' },
         async (provider) =>
-          buildSuiReaderForProvider(provider, pool.network).getBalance(owner, coinType),
+          buildSuiReader(pool, provider).getBalance(owner, coinType),
       );
       return value;
     },
@@ -147,7 +167,7 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
         'sui_listCoins',
         { methodClass: 'block' },
         async (provider) =>
-          buildSuiReaderForProvider(provider, pool.network).listCoins(owner, coinType),
+          buildSuiReader(pool, provider).listCoins(owner, coinType),
       );
       return value;
     },
@@ -162,7 +182,7 @@ export const suiChainFamily: ChainFamilyDriver = {
   },
 
   inferPublicRpcTransport(url: string) {
-    return /\/graphql(?:[/?#]|$)/i.test(url) ? 'graphql' : 'grpc';
+    return isGraphqlUrl(url) ? 'graphql' : 'grpc';
   },
 
   auth: {

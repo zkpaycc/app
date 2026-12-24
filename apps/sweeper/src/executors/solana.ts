@@ -44,7 +44,12 @@ import {
   formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/family-solana';
-import { buildSweep, type SolanaUnsignedSweepPayload } from '@zkpay/family-solana/sweep';
+import {
+  buildSweep,
+  simulateSweep,
+  type SolanaSimulationRpc,
+  type SolanaUnsignedSweepPayload,
+} from '@zkpay/family-solana/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import { Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -64,7 +69,7 @@ import type { BroadcastTrackOutcome, FamilySweepExecutor } from './contract.js';
 
 const SOLANA_BASE_SIGNATURE_FEE_LAMPORTS = 5_000n;
 const DEFAULT_SOLANA_CU_PRICE_CAP_MICRO_LAMPORTS = 100_000n;
-const DEFAULT_SIMULATED_CU_FALLBACK = 100_000;
+const DEFAULT_SIMULATED_CU_FALLBACK = 100_000n;
 const MIN_SOLANA_CU_LIMIT = 50_000;
 const MAX_SOLANA_CU_LIMIT = 1_400_000;
 const SPL_TOKEN_ACCOUNT_SIZE = 165;
@@ -104,13 +109,7 @@ interface SolanaLatestBlockhashResp {
   };
 }
 
-interface SolanaSimulateTxResp {
-  readonly value: {
-    readonly err: unknown;
-    readonly logs: readonly string[] | null;
-    readonly unitsConsumed?: number | bigint;
-  };
-}
+type SolanaSimulateTxResp = Awaited<ReturnType<SolanaSimulationRpc['simulateTransaction']>>;
 
 interface SolanaPriorityFeeSample {
   readonly slot: number;
@@ -869,27 +868,29 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
 
         const simCompiled = compileTransaction(payload.v0Message);
         const simBase64 = getBase64EncodedWireTransaction(simCompiled);
-        const { value: simResp } = await this.pool.jsonRpc<SolanaSimulateTxResp>(
-          'simulateTransaction',
-          [
-            simBase64,
-            { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true },
-          ],
-          { methodClass: 'block' },
-        );
-        if (simResp.value.err !== null) {
+        const simulation = await simulateSweep(simBase64, {
+          simulateTransaction: async (encodedTx, config) => {
+            const { value } = await this.pool.jsonRpc<SolanaSimulateTxResp>(
+              'simulateTransaction',
+              [encodedTx, config],
+              { methodClass: 'block' },
+            );
+            return value;
+          },
+        });
+        if (!simulation.ok) {
           failedCount += 1;
           await recordSweepDepositFailure(
             this.redis,
             this.network,
             candidate.depositBytes,
-            `solana_simulation_failed:${JSON.stringify(simResp.value.err)}`,
+            `solana_simulation_failed:${JSON.stringify(simulation.err)}`,
             now,
           );
           continue;
         }
 
-        const rawUnits = Number(simResp.value.unitsConsumed ?? DEFAULT_SIMULATED_CU_FALLBACK);
+        const rawUnits = Number(simulation.unitsConsumed ?? DEFAULT_SIMULATED_CU_FALLBACK);
         const cuLimit = Math.max(
           MIN_SOLANA_CU_LIMIT,
           Math.min(MAX_SOLANA_CU_LIMIT, Math.ceil(rawUnits * 1.1)),

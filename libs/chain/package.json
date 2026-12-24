@@ -20,11 +20,11 @@
   "dependencies": {
     "@app/domain": "workspace:*",
     "@mysten/sui": "3.2.0",
-    "@zkpay/core": "2.0.0",
-    "@zkpay/family-evm": "2.0.0",
-    "@zkpay/family-solana": "2.0.0",
-    "@zkpay/family-sui": "2.0.0",
-    "@zkpay/registry": "2.0.0",
+    "@zkpay/core": "2.0.1",
+    "@zkpay/family-evm": "2.0.1",
+    "@zkpay/family-solana": "2.0.1",
+    "@zkpay/family-sui": "2.0.1",
+    "@zkpay/registry": "2.0.1",
     "viem": "2.58.14"
   }
 }
