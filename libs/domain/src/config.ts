@@ -14,10 +14,6 @@ const OptionalNonEmptyString = z
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
-  STAGING_TESTNET_ONLY: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((v) => v === 'true'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   REDIS_TLS_CA_CERT: OptionalNonEmptyString,
@@ -71,8 +67,7 @@ const SweeperEnvSchema = WorkerEnvSchema.extend({
 const RelayEnvSchema = WorkerEnvSchema.extend({
   SIGNER_BACKEND: z.enum(['kms', 'local-dev']).default('local-dev'),
   LOCAL_WEBHOOK_PRIVATE_KEYS: z.string().default(''),
-  KMS_WEBHOOK_KEY_NAME: z.string().optional(),
-  KMS_WEBHOOK_KEY_NAMES: z.string().optional(),
+  KMS_WEBHOOK_KEY_NAMES: z.string().default(''),
   RELAY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
   RELAY_ALLOW_HTTP_LOCALHOST: z
@@ -174,7 +169,7 @@ function parseNetworkScope(
   return {
     providerAuth: parseProviderAuth(env),
     enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
-    testnetOnly: parsed.NETWORK_ENV === 'testnet' || parsed.STAGING_TESTNET_ONLY,
+    testnetOnly: parsed.NETWORK_ENV === 'testnet',
   };
 }
 
@@ -281,16 +276,10 @@ export function parseRelayConfig(
     })),
     extraBadHashes,
   );
-  const kmsKeys = uniqueOrdered([
-    ...(parsed.KMS_WEBHOOK_KEY_NAMES !== undefined ? parseCsv(parsed.KMS_WEBHOOK_KEY_NAMES) : []),
-    ...(parsed.KMS_WEBHOOK_KEY_NAME !== undefined && parsed.KMS_WEBHOOK_KEY_NAME.trim().length > 0
-      ? [parsed.KMS_WEBHOOK_KEY_NAME.trim()]
-      : []),
-  ]);
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
-    kmsWebhookKeyNames: kmsKeys,
+    kmsWebhookKeyNames: uniqueOrdered(parseCsv(parsed.KMS_WEBHOOK_KEY_NAMES)),
     localWebhookPrivateKeys: localKeys,
   };
 }

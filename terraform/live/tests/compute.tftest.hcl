@@ -109,7 +109,6 @@ run "worker_gets_the_settings_of_both_roles" {
       KMS_EVM_KEY_NAME        = "evm/cryptoKeyVersions/1"
       KMS_SUI_KEY_NAME        = "sui/cryptoKeyVersions/1"
       KMS_SOLANA_KEY_NAME     = "solana/cryptoKeyVersions/1"
-      KMS_WEBHOOK_KEY_NAME    = "evm/cryptoKeyVersions/1"
       KMS_WEBHOOK_KEY_NAMES   = "evm/cryptoKeyVersions/1"
       REALTIME_PUSH_URL       = "https://rt.example.test"
       REALTIME_PUSH_AUTH_MODE = "gcp_oidc"
