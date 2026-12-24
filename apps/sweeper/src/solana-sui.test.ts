@@ -26,16 +26,16 @@ import {
   encodeSolanaAssetTerm,
   formatSolanaAddress,
   parseSolanaAddress,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import {
   SUI_NATIVE_COIN_TYPE,
   deriveSuiDepositRaw,
   formatSuiAddress,
-} from '@zkpay/family-sui';
+} from '@zkpay/sdk/sui';
 import {
   buildSweep as buildSuiSweep,
   type SuiUnsignedSweepPayload,
-} from '@zkpay/family-sui/sweep';
+} from '@zkpay/sdk/sui/sweep';
 import { createRegistryClient, getSnapshot, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';

@@ -11,8 +11,8 @@ import type {
   SuiPackageInfo,
   SuiReader,
 } from '@zkpay/core';
-import { createSuiGraphqlReader, parseSuiAddress } from '@zkpay/family-sui';
-import { createSuiGrpcReader } from '@zkpay/family-sui/grpc';
+import { createSuiGraphqlReader, parseSuiAddress } from '@zkpay/sdk/sui';
+import { createSuiGrpcReader } from '@zkpay/sdk/sui/grpc';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
 import {

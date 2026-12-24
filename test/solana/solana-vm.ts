@@ -9,7 +9,7 @@ import {
   findProgramAddressSync,
   formatSolanaAddress,
   schemeConstants,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import {
   AccountRole,
   addSignersToInstruction,

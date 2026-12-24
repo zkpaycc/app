@@ -11,9 +11,9 @@ import {
   type SuiPackageInfo,
   type SuiReader,
 } from '@zkpay/core';
-import { eip155Adapter } from '@zkpay/family-evm';
-import { deriveSolanaAta, parseSolanaAddress, solanaAdapter } from '@zkpay/family-solana';
-import { suiAdapter, type SuiObjectMetadata } from '@zkpay/family-sui';
+import { eip155Adapter } from '@zkpay/sdk/evm';
+import { deriveSolanaAta, parseSolanaAddress, solanaAdapter } from '@zkpay/sdk/solana';
+import { suiAdapter, type SuiObjectMetadata } from '@zkpay/sdk/sui';
 import { describe, expect, it } from 'vitest';
 import { canonicalWatchAddressForFamily, getFamilySpec } from './families/index.js';
 

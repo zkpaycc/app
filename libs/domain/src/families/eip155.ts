@@ -2,7 +2,7 @@ import {
   eip155Adapter,
   formatEip55Address,
   parseEip55Address,
-} from '@zkpay/family-evm';
+} from '@zkpay/sdk/evm';
 import type { BackendFamilySpec } from './contract.js';
 
 const ZERO_EVM_ADDRESS = '0x0000000000000000000000000000000000000000';

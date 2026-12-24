@@ -9,7 +9,7 @@ import {
   createSolanaRpcReader,
   formatSolanaAddress,
   parseSolanaAddress,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
 import {
   resolvePrimaryFamilyNetwork,

@@ -6,7 +6,7 @@ import {
 import {
   formatSolanaAddress,
   parseSolanaAddress,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Ed25519SignatureResult } from '../kms.js';
 import { SigningPolicyError } from '../policy-error.js';

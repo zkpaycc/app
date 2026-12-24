@@ -3,7 +3,7 @@ import type {
   SuiNormalizedEvent,
   SuiNormalizedTransaction,
 } from '@app/chain';
-import { normalizeSuiAddress } from '@zkpay/family-sui';
+import { normalizeSuiAddress } from '@zkpay/sdk/sui';
 import type { RegistryClient } from '@zkpay/registry';
 import {
   buildSuiBalanceSource,

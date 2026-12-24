@@ -189,7 +189,8 @@ block/checkpoint workers, sweeper leases & executors, and webhook relay — work
 
 ## 2. Adding a Brand-New Blockchain Family
 
-1. Publish/link `@zkpay/family-<name>` implementing `@zkpay/core`'s `FamilyAdapter`.
+1. Add the adapter to `@zkpay/sdk` as `@zkpay/sdk/<name>`, implementing `@zkpay/core`'s `FamilyAdapter`, and
+   install that release.
 2. Add `'<name>'` to `BACKEND_FAMILIES` in `libs/domain/src/families/contract.ts`.
 3. Run `pnpm typecheck` — TypeScript's `PerFamily<T>` exhaustiveness guard immediately pinpoints
    the exact 5 registries to populate:
@@ -216,7 +217,7 @@ Each registry also exposes a runtime `register*Family(...)` helper for plugins a
 
 `eslint.config.mjs` enforces four structural invariants across all production code:
 
-- `families/no-family-sdk-import`: Core code outside `families/` and `executors/` cannot import `@zkpay/family-*`.
+- `families/no-family-sdk-import`: Core code outside `families/` and `executors/` cannot import `@zkpay/sdk`.
 - `families/no-family-branching`: Core code outside `families/` and `executors/` cannot compare/switch on family names or check family/token prefixes (`eip155:`, `/erc20:`, `/slip44:501`, etc.).
 - `families/no-hardcoded-network`: Production code (except OpenAPI Swagger examples in `apps/api/src/openapi/dto.ts`) cannot import `NETWORKS` from `@zkpay/registry` or hardcode CAIP-2 network IDs.
 - `D-167` (`@app/signing` isolation): `apps/api` and `apps/monitor` can never import `@app/signing`.

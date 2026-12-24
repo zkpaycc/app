@@ -14,7 +14,7 @@ import {
   digest as computeDigest,
   encodeId,
 } from '@zkpay/core';
-import { eip155Adapter, schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
+import { eip155Adapter, schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MonitorModule, parseWatchIdsText, seedWatchIdsFromFile } from './index.js';

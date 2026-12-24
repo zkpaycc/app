@@ -5,7 +5,7 @@ import {
   TOKEN_PROGRAM_ID,
   decodeSolanaPubkeyRaw,
   deriveSolanaDepositPda,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import type { SolanaHolding } from './solana-payment-account.js';
 
 const SWEEP_NATIVE = 0;

@@ -4,7 +4,7 @@ import {
   deriveSolanaDepositPda,
   formatSolanaAddress,
   parseSolanaAddress,
-} from '@zkpay/family-solana';
+} from '@zkpay/sdk/solana';
 import {
   createRegistryClient,
   getSnapshot,

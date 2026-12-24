@@ -10,7 +10,7 @@ import {
   formatSuiAddress,
   normalizeSuiAddress,
   schemeConstants as suiSchemeConstants,
-} from '@zkpay/family-sui';
+} from '@zkpay/sdk/sui';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';

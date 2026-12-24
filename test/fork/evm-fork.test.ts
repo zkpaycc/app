@@ -5,7 +5,7 @@ import {
   TransferEntity,
 } from '@app/db';
 import { selectSweepCandidates } from '@app/sweeper';
-import { schemeConstants as evmSchemeConstants } from '@zkpay/family-evm';
+import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
 import request from 'supertest';
 import {
   createPublicClient,

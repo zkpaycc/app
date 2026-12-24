@@ -1,6 +1,6 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
 import { TransactionDataBuilder } from '@mysten/sui/transactions';
-import { buildImmutablePublishTx } from '@zkpay/family-sui/sweep';
+import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcProviderPool, type ProviderEntry } from '../provider-pool.js';

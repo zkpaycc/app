@@ -4,7 +4,7 @@ import {
   digest as computeDigest,
   toCaip2,
 } from '@zkpay/core';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/family-evm/sweep';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import {
   decodeFunctionData,
