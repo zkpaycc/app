@@ -7,8 +7,8 @@
         "transport": "json-rpc"
       },
       {
-        "name": "1rpc",
-        "url": "https://1rpc.io/sepolia",
+        "name": "tenderly",
+        "url": "https://sepolia.gateway.tenderly.co",
         "transport": "json-rpc"
       }
     ],
@@ -37,6 +37,12 @@
       }
     ],
     "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1": [
+      {
+        "name": "helius",
+        "url": "https://devnet.helius-rpc.com",
+        "transport": "json-rpc",
+        "auth": "SOLANA_RPC_AUTH"
+      },
       {
         "name": "solana-foundation",
         "url": "https://api.devnet.solana.com",
