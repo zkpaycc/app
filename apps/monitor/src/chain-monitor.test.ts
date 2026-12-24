@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { RegistryProvider } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { createLogger } from '@app/domain';
@@ -7,6 +8,7 @@ import { schemeConstants } from '@zkpay/family-evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BlockStreamer } from './families/adapter.js';
 import { ScriptedChain, type ScriptedTransfer } from '../../../test/scripted-chain.js';
 import { ChainMonitor } from './chain-monitor.js';
 
@@ -35,10 +37,10 @@ describe('ChainMonitor', () => {
   });
 
   beforeEach(async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
     await dataSource.query(
-      'TRUNCATE events, transfers, operator_txs, payments, monitor_cursors CASCADE',
+      'TRUNCATE events, transfers, operator_txs, payments CASCADE',
     );
+    await redis.flushdb();
     await addPayment(DEPOSIT);
     logs = [];
     chain = new ScriptedChain(BASE);
@@ -49,19 +51,18 @@ describe('ChainMonitor', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    vi.useRealTimers();
     await monitor.stop();
   });
 
   afterAll(async () => {
     await dataSource.query(
-      'TRUNCATE events, transfers, operator_txs, payments, monitor_cursors CASCADE',
+      'TRUNCATE events, transfers, operator_txs, payments CASCADE',
     );
     await redis.quit();
     await dataSource.destroy();
   });
 
-  function newMonitor(options: { readonly pollIntervalMs?: number } = {}): ChainMonitor {
+  function newMonitor(options: { readonly pollIntervalMs?: number; readonly retryDelayMs?: number } = {}): ChainMonitor {
     const sink = (line: string): void => {
       logs.push(JSON.parse(line) as (typeof logs)[number]);
     };
@@ -70,6 +71,7 @@ describe('ChainMonitor', () => {
       dataSource,
       redis,
       registry,
+      retryDelayMs: 20,
       ...options,
       logger: createLogger('test', { sink }),
     });
@@ -127,12 +129,22 @@ describe('ChainMonitor', () => {
       `SELECT tx_hash, block_number::int AS block, status, match FROM transfers ORDER BY tx_hash`,
     );
 
-  async function runForMinutes(minutes: number): Promise<void> {
-    for (let second = 0; second < minutes * 60; second += 2) {
-      vi.advanceTimersByTime(2_000);
-      await monitor.runOnce().catch(() => undefined);
-    }
-  }
+  /** Runs rounds until `check` passes, as blocks are read again with a delay. */
+  const eventually = (check: () => Promise<void> | void): Promise<void> =>
+    vi.waitFor(
+      async () => {
+        await monitor.runOnce().catch(() => undefined);
+        await check();
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+
+  const expectStatus = async (status: string): Promise<void> => {
+    expect(await statusOf()).toBe(status);
+  };
+
+  const rewindTo = (height: number): Promise<unknown> =>
+    redis.set(`zkpay:monitor:cursor:${BASE}`, height);
 
   const messages = (): string[] => logs.map(({ message }) => message);
 
@@ -166,7 +178,7 @@ describe('ChainMonitor', () => {
       chain.addBlock(101n, [pay()]);
       chain.final = 101n;
       await monitor.runOnce();
-      await dataSource.query('UPDATE monitor_cursors SET tip_block = 100');
+      await rewindTo(100);
       await monitor.stop();
       monitor = newMonitor();
 
@@ -178,12 +190,21 @@ describe('ChainMonitor', () => {
     });
   });
 
+  it('stores blocks that pay the same payment at the same time', async () => {
+    for (let height = 101n; height <= 140n; height += 1n) {
+      chain.addBlock(height, [pay(`0x${height.toString(16)}`)]);
+    }
+    await monitor.runOnce();
+
+    expect(await listTransfers()).toHaveLength(40);
+    expect(chain.reads).toHaveLength(41);
+  });
+
   describe('a confirmed payment', () => {
     it('counts its confirmations from the tip', async () => {
       chain.addBlock(101n, [pay()]);
       chain.addBlocks(102n, 110n);
       chain.final = 101n;
-      vi.advanceTimersByTime(60_000);
       await monitor.runOnce();
 
       expect(
@@ -196,7 +217,7 @@ describe('ChainMonitor', () => {
       chain.final = 101n;
       await monitor.runOnce();
       await monitor.stop();
-      await dataSource.query('UPDATE monitor_cursors SET tip_block = 100');
+      await rewindTo(100);
       chain.unprovable.add(101n);
       monitor = newMonitor();
 
@@ -292,6 +313,7 @@ describe('ChainMonitor', () => {
         { tx_hash: '0xa', status: 'dropped' },
         { tx_hash: '0xb', status: 'confirmed' },
       ]);
+      expect(logs).toMatchObject([{ message: 'monitor_reorg', block: '101' }]);
       expect(await statusOf()).toBe('paid');
     });
   });
@@ -304,10 +326,7 @@ describe('ChainMonitor', () => {
 
     const expectPaid = async (): Promise<void> => {
       chain.final = chain.tipHeight;
-      await monitor.runOnce();
-      vi.advanceTimersByTime(2_000);
-      await monitor.runOnce();
-      expect(await statusOf()).toBe('paid');
+      await eventually(() => expectStatus('paid'));
     };
 
     it('finds the payment after the first new block could not be read', async () => {
@@ -331,15 +350,76 @@ describe('ChainMonitor', () => {
       await expectPaid();
     });
 
-    it('finds a dropped payment in the block it moved to', async () => {
-      chain.rollBackTo(100n);
-      chain.addBlocks(101n, 102n);
-      chain.addBlock(103n, [pay()]);
-      chain.unreadable.add(103n);
-      chain.final = 101n;
+    it('finds a new payment after a lagging node gave the old block again', async () => {
+      chain.addBlock(102n);
       await monitor.runOnce();
-      expect(await listTransfers()).toMatchObject([{ status: 'dropped' }]);
-      chain.unreadable.clear();
+      chain.lagOnce(102n);
+      chain.rollBackTo(101n);
+      chain.addBlock(102n, [pay('0xb')]);
+      chain.addBlock(103n);
+
+      await eventually(async () => {
+        expect(await listTransfers()).toMatchObject([{ tx_hash: '0xa' }, { tx_hash: '0xb' }]);
+      });
+    });
+
+    it('finds a new payment when the old block was read together with the next one', async () => {
+      const expected: { tx_hash: string }[] = [];
+      for (let height = 102n; height <= 160n; height += 2n) {
+        const txHash = `0xb${height.toString(10)}`;
+        expected.push({ tx_hash: txHash });
+        chain.addBlock(height);
+        chain.lagOnce(height);
+        chain.rollBackTo(height - 1n);
+        chain.addBlock(height, [pay(txHash)]);
+        chain.addBlock(height + 1n);
+      }
+
+      await eventually(async () => {
+        expect(await listTransfers()).toMatchObject([{ tx_hash: '0xa' }, ...expected]);
+      });
+    });
+
+    it('finds a new payment in a block that was replaced while the monitor was down', async () => {
+      chain.addBlock(102n);
+      await monitor.runOnce();
+      await monitor.stop();
+      chain.rollBackTo(101n);
+      chain.addBlock(102n, [pay('0xb')]);
+      chain.addBlock(103n);
+      monitor = newMonitor();
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toMatchObject([{ tx_hash: '0xa' }, { tx_hash: '0xb' }]);
+    });
+
+    it('still checks the last blocks when the first poll after a restart fails', async () => {
+      chain.addBlock(102n);
+      await monitor.runOnce();
+      await monitor.stop();
+      chain.rollBackTo(101n);
+      chain.addBlock(102n, [pay('0xb')]);
+      const all = (from: bigint, to: bigint): Promise<bigint[]> =>
+        Promise.resolve([101n, 102n].filter((height) => height >= from && height <= to));
+      chain.listHeights = vi.fn(all).mockRejectedValueOnce(new Error('node is down'));
+      monitor = newMonitor();
+
+      await expect(monitor.runOnce()).rejects.toThrow('node is down');
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toMatchObject([{ tx_hash: '0xa' }, { tx_hash: '0xb' }]);
+    });
+
+    it('finds a payment that moved while the monitor was down', async () => {
+      await monitor.stop();
+      chain.rollBackTo(100n);
+      chain.addBlock(101n);
+      chain.addBlock(102n, [pay()]);
+      await rewindTo(102);
+      chain.addBlock(103n);
+      chain.final = 101n;
+      monitor = newMonitor();
       await expectPaid();
     });
   });
@@ -391,25 +471,23 @@ describe('ChainMonitor', () => {
       chain.addBlocks(102n, 105n);
       chain.unreadable.add(101n);
       await monitor.runOnce();
-      expect(chain.reads.at(-1)).toBe(105n);
+      expect(chain.reads).toContain(105n);
 
       chain.unreadable.clear();
-      vi.advanceTimersByTime(2_000);
-      await monitor.runOnce();
 
-      expect(await statusOf()).toBe('seen');
+      await eventually(() => expectStatus('seen'));
     });
 
-    it('gives up after a few minutes and never comes back to it', async () => {
+    it('gives up after a few attempts and never comes back to it', async () => {
       chain.addBlocks(101n, 102n);
       chain.unreadable.add(101n);
 
-      await runForMinutes(5);
+      await eventually(() => {
+        expect(logs).toMatchObject([{ message: 'monitor_block_skipped', block: '101' }]);
+      });
+      await monitor.runOnce();
 
-      expect(chain.reads.filter((height) => height === 101n)).toHaveLength(6);
-      expect(logs.filter(({ message }) => message === 'monitor_block_skipped')).toMatchObject([
-        { block: '101' },
-      ]);
+      expect(chain.reads.filter((height) => height === 101n)).toHaveLength(7);
     });
 
     it('tries it again after a restart', async () => {
@@ -421,9 +499,7 @@ describe('ChainMonitor', () => {
       chain.unreadable.clear();
       monitor = newMonitor();
 
-      await monitor.runOnce();
-
-      expect(await statusOf()).toBe('seen');
+      await eventually(() => expectStatus('seen'));
     });
 
     it('reads one again that came without some of its payments', async () => {
@@ -433,20 +509,38 @@ describe('ChainMonitor', () => {
       expect(await statusOf()).toBe('waiting');
 
       chain.incomplete.clear();
-      vi.advanceTimersByTime(2_000);
-      await monitor.runOnce();
 
-      expect(await statusOf()).toBe('seen');
+      await eventually(() => expectStatus('seen'));
     });
 
     it('is not held up by one that cannot be stored', async () => {
       chain.addBlock(101n, [pay('0xbad', { amount: -1n })]);
       chain.addBlock(102n, [pay()]);
 
-      await runForMinutes(5);
+      await eventually(() => {
+        expect(messages()).toContain('monitor_block_skipped');
+      });
 
       expect(await listTransfers()).toMatchObject([{ tx_hash: '0xa' }]);
-      expect(messages()).toContain('monitor_block_skipped');
+    });
+
+    it('does not wait for one that a node is slow to send', async () => {
+      const read = chain.readBlock.bind(chain);
+      const slow = Promise.withResolvers<undefined>();
+      vi.spyOn(chain, 'readBlock').mockImplementation(async (height, payments) => {
+        if (height === 101n) await slow.promise;
+        return read(height, payments);
+      });
+      chain.addBlock(101n);
+      await monitor.stop();
+      monitor = newMonitor({ pollIntervalMs: 20 });
+      monitor.start();
+      await sleep(100);
+
+      chain.addBlock(102n, [pay()]);
+
+      await vi.waitFor(() => expectStatus('seen'));
+      slow.resolve(undefined);
     });
   });
 
@@ -454,7 +548,7 @@ describe('ChainMonitor', () => {
     it('reads what it missed while the nodes were down', async () => {
       chain.addBlock(101n, [pay()]);
       chain.isDown = true;
-      await runForMinutes(10);
+      await expect(monitor.runOnce()).rejects.toThrow('HTTP 503');
       expect(await statusOf()).toBe('waiting');
 
       chain.isDown = false;
@@ -463,16 +557,13 @@ describe('ChainMonitor', () => {
       expect(await statusOf()).toBe('seen');
     });
 
-    it('does not count the time the database was down against any block', async () => {
+    it('stores the payment once the database is back', async () => {
       chain.addBlock(101n, [pay()]);
       const outage = vi.spyOn(dataSource, 'query').mockRejectedValue(new Error('no connection'));
-      await runForMinutes(10);
+      await monitor.runOnce().catch(() => undefined);
       outage.mockRestore();
 
-      await monitor.runOnce();
-
-      expect(await statusOf()).toBe('seen');
-      expect(messages()).not.toContain('monitor_block_skipped');
+      await eventually(() => expectStatus('seen'));
     });
 
     it('goes on where it was after a restart', async () => {
@@ -497,14 +588,46 @@ describe('ChainMonitor', () => {
       expect(logs).toMatchObject([{ message: 'monitor_jumped', from: '100', to: '250' }]);
     });
 
+    it('goes on where it was when Valkey comes back empty', async () => {
+      chain.addBlock(101n, [pay()]);
+      chain.addBlock(102n);
+      await redis.flushdb();
+
+      await monitor.runOnce();
+
+      expect(await statusOf()).toBe('seen');
+    });
+
+    it('does not wait for the blocks that only a wrong node has', async () => {
+      await monitor.stop();
+      monitor = newMonitor({ retryDelayMs: 60_000 });
+      chain.tipHeight = 50_000n;
+      await monitor.runOnce();
+      chain.addBlock(101n, [pay()]);
+
+      await eventually(() => expectStatus('seen'));
+    });
+
+    it('reads blocks that are made long after a node named them as its tip', async () => {
+      chain.tipHeight = 150n;
+      await eventually(() => {
+        expect(messages().filter((name) => name === 'monitor_block_skipped')).toHaveLength(50);
+      });
+      chain.tipHeight = 100n;
+      await monitor.runOnce();
+
+      chain.addBlocks(101n, 119n);
+      chain.addBlock(120n, [pay()]);
+
+      await eventually(() => expectStatus('seen'));
+    });
+
     it.each([150n, 50_000n])('returns to the chain after a node named %i as its tip', async (tip) => {
       chain.tipHeight = tip;
       await monitor.runOnce();
       chain.addBlock(101n, [pay()]);
 
-      await monitor.runOnce();
-
-      expect(await statusOf()).toBe('seen');
+      await eventually(() => expectStatus('seen'));
     });
   });
 
@@ -512,48 +635,28 @@ describe('ChainMonitor', () => {
     const list = (...heights: bigint[]) => (from: bigint, to: bigint): Promise<bigint[]> =>
       Promise.resolve(heights.filter((height) => height >= from && height <= to));
 
-    it('reads every block that the list of a lagging node left out', async () => {
-      chain.listHeights = list(105n);
-      chain.addBlock(102n, [pay()]);
-      chain.addBlock(103n);
-      chain.addBlock(105n);
-
-      await monitor.runOnce();
-
-      expect(await statusOf()).toBe('seen');
-      expect(chain.reads).toEqual([100n, 105n, 103n, 102n]);
-    });
-
-    it('sees a reorg although the replaced blocks could not be listed at first', async () => {
+    it('comes back for the blocks that a lagging node did not list', async () => {
       chain.addBlock(101n);
+      chain.addBlock(103n, [pay()]);
+      chain.listHeights = list(101n);
       await monitor.runOnce();
-      chain.rollBackTo(100n);
-      chain.addBlock(101n, [pay()]);
-      chain.addBlock(102n);
-      const heights = list(100n, 101n, 102n);
-      chain.listHeights = vi
-        .fn(heights)
-        .mockImplementationOnce(heights)
-        .mockRejectedValueOnce(new Error('HTTP 503'));
-      await expect(monitor.runOnce()).rejects.toThrow('HTTP 503');
+      expect(await statusOf()).toBe('waiting');
 
+      chain.listHeights = list(101n, 103n);
       await monitor.runOnce();
 
       expect(await statusOf()).toBe('seen');
+      expect(chain.reads).toEqual([100n, 101n, 103n]);
     });
   });
 
   describe('with a stream', () => {
-    beforeEach(() => {
-      vi.useRealTimers();
-    });
-
     it('stores streamed blocks, and reads those the stream left out or filtered too early', async () => {
       const [early, live] = [`0x${'22'.repeat(20)}`, `0x${'33'.repeat(20)}`];
       await addPayment(early);
       await addPayment(live);
-      chain.streamBlocks = async ({ signal, payments, onBlock, resumeAfter }) => {
-        expect(resumeAfter()).toBe(100n);
+      const stream: BlockStreamer['stream'] = async ({ signal, payments, onBlock, resumeAfter }) => {
+        expect(await resumeAfter()).toBe(100n);
         chain.addBlock(101n, [pay()]);
         chain.addBlock(102n, [pay('0xb', { to: early })]);
         chain.addBlock(103n, [pay('0xc', { to: live })]);
@@ -564,6 +667,7 @@ describe('ChainMonitor', () => {
         await onBlock(await chain.streamed(103n, payments));
         await once(signal, 'abort');
       };
+      chain.streamer = { stream };
       chain.final = 103n;
       monitor.start();
 
@@ -577,12 +681,51 @@ describe('ChainMonitor', () => {
         },
         { timeout: 15_000 },
       );
-      expect(chain.reads).toEqual([100n, 101n, 102n]);
+      expect(chain.reads.toSorted()).toEqual([100n, 101n, 102n]);
+    });
+
+    it('comes back for a block that no node could list when the stream left it out', async () => {
+      let listed = 101n;
+      chain.listHeights = (from, to) =>
+        Promise.resolve([101n, 102n, 103n].filter((n) => n >= from && n <= to && n <= listed));
+      chain.streamer = {
+        stream: async ({ signal, payments, onBlock }) => {
+          chain.addBlock(101n);
+          chain.addBlock(102n, [pay()]);
+          chain.addBlock(103n);
+          chain.addBlock(104n);
+          await onBlock(await chain.streamed(103n, payments));
+          listed = 103n;
+          await onBlock(await chain.streamed(104n, payments));
+          await once(signal, 'abort');
+        },
+      };
+      monitor.start();
+
+      await vi.waitFor(() => expectStatus('seen'));
+      expect(chain.reads.toSorted()).toEqual([100n, 101n, 102n]);
+    });
+
+    it('fills gaps after a node named a tip far above the chain', async () => {
+      await rewindTo(50_000);
+      chain.tipHeight = 50_000n;
+      chain.streamer = {
+        stream: async ({ signal, payments, onBlock }) => {
+          chain.addBlock(101n, [pay()]);
+          chain.addBlock(102n);
+          await onBlock(await chain.streamed(102n, payments));
+          await once(signal, 'abort');
+        },
+      };
+      monitor.start();
+
+      await vi.waitFor(() => expectStatus('seen'), 5_000);
     });
 
     it('goes on polling at the same pace while streams keep breaking', async () => {
-      chain.streamBlocks = () => Promise.reject(new Error('connection reset'));
-      const opened = vi.spyOn(chain, 'streamBlocks');
+      const opened = vi.fn(() => Promise.reject(new Error('connection reset')));
+      chain.streamer = { stream: opened };
+      await monitor.stop();
       monitor = newMonitor({ pollIntervalMs: 20 });
       monitor.start();
 

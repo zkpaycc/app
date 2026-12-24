@@ -10,12 +10,6 @@ export interface BlockId {
   readonly hash: string;
 }
 
-/** Where the monitor stands. The hash is `null` when that block was not read. */
-export interface Cursor {
-  readonly number: bigint;
-  readonly hash: string | null;
-}
-
 export interface BlockStoreOptions {
   readonly network: string;
   readonly dataSource: DataSource;
@@ -42,6 +36,7 @@ interface TransferValues {
 
 interface Outcome {
   readonly status: 'confirmed' | 'dropped';
+  readonly confirmations: number;
   /** What becomes of our own transactions that made the sweeps in the block. */
   readonly operatorTxs: {
     readonly from: readonly string[];
@@ -59,24 +54,6 @@ export class BlockStore {
     const finality = options.registry.getNetwork(options.network)?.finality;
     this.confirmationsRequired =
       finality?.kind === 'depth' && typeof finality.value === 'number' ? finality.value : null;
-  }
-
-  async readCursor(): Promise<Cursor | undefined> {
-    const [row] = await this.options.dataSource.query<{ number: string; hash: string }[]>(
-      'SELECT tip_block::text AS number, tip_hash AS hash FROM monitor_cursors WHERE network = $1',
-      [this.options.network],
-    );
-    return row && { number: BigInt(row.number), hash: row.hash === '' ? null : row.hash };
-  }
-
-  async saveCursor({ number, hash }: Cursor): Promise<void> {
-    await this.options.dataSource.query(
-      `INSERT INTO monitor_cursors (network, tip_block, tip_hash, final_block)
-       VALUES ($1, $2::numeric, $3, $2::numeric)
-       ON CONFLICT (network) DO UPDATE
-       SET tip_block = EXCLUDED.tip_block, tip_hash = EXCLUDED.tip_hash, updated_at = now()`,
-      [this.options.network, number.toString(10), hash ?? ''],
-    );
   }
 
   /** Stores what a block holds as detected. It counts as paid once `confirm` proves the block final. */
@@ -115,10 +92,11 @@ export class BlockStore {
     return rows.map(({ number, hash }) => ({ number: BigInt(number), hash }));
   }
 
-  /** Counts the transfers of a block that is proven final. */
-  async confirm(block: BlockId): Promise<void> {
+  /** Counts the transfers of a block that is proven final, while the chain is at `tip`. */
+  async confirm(block: BlockId, tip: bigint): Promise<void> {
     await this.settle(block, {
       status: 'confirmed',
+      confirmations: tip > block.number ? Number(tip - block.number) + 1 : 1,
       operatorTxs: {
         from: ['signed', 'broadcast'],
         to: 'included',
@@ -131,12 +109,13 @@ export class BlockStore {
   async drop(block: BlockId): Promise<void> {
     await this.settle(block, {
       status: 'dropped',
+      confirmations: 0,
       operatorTxs: { from: ['included'], to: 'broadcast', includedBlock: null },
     });
   }
 
   private async settle(block: BlockId, outcome: Outcome): Promise<void> {
-    const { status, operatorTxs } = outcome;
+    const { status, confirmations, operatorTxs } = outcome;
     await this.change(async (manager) => {
       const rows = unwrapReturningRows<{
         digest: Buffer | null;
@@ -147,13 +126,11 @@ export class BlockStore {
           `UPDATE transfers
            SET status = $4,
                confirmed_at = CASE WHEN $4 = 'confirmed' THEN now() END,
-               confirmations = CASE WHEN $4 = 'confirmed' THEN GREATEST(1, 1 - block_number + (
-                 SELECT tip_block FROM monitor_cursors WHERE network = $1
-               ))::int ELSE 0 END
+               confirmations = $5
            WHERE network = $1 AND block_number = $2::numeric AND block_hash = $3
              AND status IN ('detected', 'confirming')
            RETURNING digest, direction, tx_hash`,
-          [this.options.network, block.number.toString(10), block.hash, status],
+          [this.options.network, block.number.toString(10), block.hash, status, confirmations],
         ),
       );
       const sweeps = rows.filter(({ direction }) => direction === 'sweep');

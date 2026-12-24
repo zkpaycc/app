@@ -174,8 +174,7 @@ describe('Solana & Sui Sweeper Executors (SWP-07, SWP-09)', () => {
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
         operator_txs, transfers, payments, orders,
-        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
-        monitor_cursors
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
     await redis.flushdb();

@@ -5,5 +5,5 @@
     "noEmit": true,
     "composite": false
   },
-  "include": ["tools/**/*.ts", "vitest.config.ts", "vitest.fork.config.ts"]
+  "include": ["tools/**/*.ts", "vitest.config.ts", "vitest.fork.config.ts", "vitest.live.config.ts"]
 }

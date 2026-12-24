@@ -9,7 +9,7 @@ import { ApiRuntimeService, createApiNestApp } from '@app/api';
 import { RegistryProvider, RpcProviderPool } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { parseApiConfig } from '@app/domain';
-import { ChainMonitor, EvmMonitorAdapter } from '@app/monitor';
+import { ChainMonitor, createEvmAdapter } from '@app/monitor';
 import { RelayEngine } from '@app/relay';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
 import { EvmSweepExecutor } from '@app/sweeper';
@@ -565,8 +565,7 @@ export class EvmForkHarness {
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
         operator_txs, transfers, payments, orders,
-        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
-        monitor_cursors
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
     await this.redis.flushdb();
@@ -778,6 +777,11 @@ export class EvmForkHarness {
     });
   }
 
+  async forgetMonitorCursors(): Promise<void> {
+    const keys = await this.redis.keys('zkpay:monitor:cursor:*');
+    if (keys.length > 0) await this.redis.del(...keys);
+  }
+
   createEthMonitor(firstBlock: bigint): ChainMonitor {
     return this.createMonitor(FORK_CHAIN_PINS.ethereum.caip2, this.createEthPool(), firstBlock);
   }
@@ -789,7 +793,7 @@ export class EvmForkHarness {
   private createMonitor(network: string, pool: RpcProviderPool, firstBlock: bigint): ChainMonitor {
     const registry = this.registry.client;
     return new ChainMonitor({
-      adapter: new EvmMonitorAdapter({
+      adapter: createEvmAdapter({
         network,
         pool,
         registry,

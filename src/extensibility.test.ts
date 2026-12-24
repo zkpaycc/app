@@ -189,8 +189,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
         operator_txs, transfers, payments, orders,
-        destinations, api_keys, merchant_wallets, merchant_actions, merchants,
-        monitor_cursors
+        destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
     await redis.flushdb();
@@ -731,39 +730,43 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           const adapter: FamilyAdapter = {
             family: MOCK_FAMILY,
             network,
-            tip: () => Promise.resolve(2n),
-            finalHeight: () => Promise.resolve(2n),
-            finalBlockHash: (height) => Promise.resolve(`mc-blk-${height.toString(10)}`),
-            async readBlock(height, payments) {
-              const block = {
-                header: {
-                  number: height,
-                  hash: `mc-blk-${height.toString(10)}`,
-                  parentHash: `mc-blk-${(height - 1n).toString(10)}`,
-                  parentNumber: height - 1n,
-                  time: new Date('2026-12-21T00:00:00Z'),
-                },
-                candidates: [],
-                sweepFacts: [],
-              };
-              if (height !== 1n || mockDepositBlockData === null) return block;
-              const { depositAddress, amount } = mockDepositBlockData;
-              const payment = (await payments.byAddress([depositAddress])).get(depositAddress);
-              if (payment === undefined) return block;
-              return {
-                ...block,
-                candidates: [
-                  {
-                    txHash: 'McTxCaseSensitive01',
-                    source: 'mc:0',
-                    payment,
-                    asset: MOCK_ASSET,
-                    amount,
-                    internal: false,
-                    method: 'mock-block',
+            finality: {
+              finalHeight: () => Promise.resolve(2n),
+              finalBlockHash: (height) => Promise.resolve(`mc-blk-${height.toString(10)}`),
+            },
+            scanner: {
+              tip: () => Promise.resolve(2n),
+              async readBlock(height, payments) {
+                const block = {
+                  header: {
+                    number: height,
+                    hash: `mc-blk-${height.toString(10)}`,
+                    parentHash: `mc-blk-${(height - 1n).toString(10)}`,
+                    parentNumber: height - 1n,
+                    time: new Date('2026-12-21T00:00:00Z'),
                   },
-                ],
-              };
+                  candidates: [],
+                  sweepFacts: [],
+                };
+                if (height !== 1n || mockDepositBlockData === null) return block;
+                const { depositAddress, amount } = mockDepositBlockData;
+                const payment = (await payments.byAddress([depositAddress])).get(depositAddress);
+                if (payment === undefined) return block;
+                return {
+                  ...block,
+                  candidates: [
+                    {
+                      txHash: 'McTxCaseSensitive01',
+                      source: 'mc:0',
+                      payment,
+                      asset: MOCK_ASSET,
+                      amount,
+                      internal: false,
+                      method: 'mock-block',
+                    },
+                  ],
+                };
+              },
             },
           };
           return adapter;

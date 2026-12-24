@@ -1,22 +1,21 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Clean 13-table v2.0 PostgreSQL 18 schema (`API-02`, `D-167`, `D-168`, `D-175`):
+ * Clean 12-table v2.0 PostgreSQL 18 schema (`API-02`, `D-167`, `D-168`, `D-175`):
  * 1.  `merchants`          — merchant profile & 1:1 settings (`tolerance_bps`, `fiat_currency`, `price_hold_seconds`)
  * 2.  `merchant_wallets`   — owner & staff operational wallets (CAIP-122 verified)
  * 3.  `api_keys`           — hashed `zk_live_`/`zk_test_` server keys + scopes
  * 4.  `destinations`       — owner-signed pinned payout allowlist (`D-101`)
  * 5.  `merchant_actions`   — unified signed audit log (destination changes, wallet/key ops)
  * 6.  `orders`             — multi-payment checkout handles (`/o/<handle>`)
- * 7.  `payments`           — core payment channel keyed by `digest`; includes `watch_address`
- *                            Index-Only Scan index and nullable `order_handle`/`order_position`
+ * 7.  `payments`           — core payment channel keyed by `digest`; includes the indexed
+ *                            `watch_address` the monitor looks blocks up by, and nullable `order_handle`/`order_position`
  * 8.  `transfers`          — unified on-chain ledger (`direction IN ('in', 'sweep')`, covers both
  *                            incoming deposits and finalized/pending sweep settlements)
- * 9.  `monitor_cursors`    — periodic durable backup of Redis monitor tip/final cursors
- * 10. `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & evacuations)
- * 11. `events`             — ACID transactional outbox (BullMQ 6 replays from here if Redis flushes)
- * 12. `webhook_endpoints`  — merchant endpoints + anonymous inline URLs
- * 13. `webhook_deliveries` — append-only attempt audit log (BullMQ 6 owns scheduling & 3-day backoff)
+ * 9.  `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & evacuations)
+ * 10. `events`             — ACID transactional outbox (BullMQ 6 replays from here if Redis flushes)
+ * 11. `webhook_endpoints`  — merchant endpoints + anonymous inline URLs
+ * 12. `webhook_deliveries` — append-only attempt audit log (BullMQ 6 owns scheduling & 3-day backoff)
  */
 export class CoreV2Schema1766200001000 implements MigrationInterface {
   name = 'CoreV2Schema1766200001000';
@@ -286,16 +285,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
 
     await queryRunner.query(`
-      CREATE TABLE monitor_cursors (
-        network     text          PRIMARY KEY,
-        tip_block   numeric(20,0) NOT NULL,
-        tip_hash    text          NOT NULL,
-        final_block numeric(20,0) NOT NULL,
-        updated_at  timestamptz   NOT NULL DEFAULT now()
-      )
-    `);
-
-    await queryRunner.query(`
       CREATE TABLE operator_txs (
         id             uuid          PRIMARY KEY DEFAULT gen_random_uuid(),
         network        text          NOT NULL,
@@ -413,7 +402,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_endpoints CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
-    await queryRunner.query(`DROP TABLE IF EXISTS monitor_cursors CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS transfers CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS payments CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS orders CASCADE`);

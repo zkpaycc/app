@@ -618,6 +618,10 @@ export class RpcProviderPool {
     throw new AllProvidersFailedError(this.network, label, errors);
   }
 
+  canStream(transport: ProviderTransport): boolean {
+    return this.providers.some((provider) => provider.transport === transport);
+  }
+
   /**
    * Holds a long-lived stream open, moving to the next provider when one drops. Only providers
    * configured with this `transport` are used, because an unsuitable one may never answer.

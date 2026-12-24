@@ -176,6 +176,7 @@ export default defineConfig(
             'eslint.config.mjs',
             'vitest.config.ts',
             'vitest.fork.config.ts',
+            'vitest.live.config.ts',
             'tools/*.ts',
           ],
         },

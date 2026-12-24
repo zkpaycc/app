@@ -3,9 +3,9 @@ import type { BackendFamily, PerFamily } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { FamilyAdapter } from './adapter.js';
 import { probeEvmChainCapabilities, type ChainWatchProbeReport } from './evm-probe.js';
-import { EvmMonitorAdapter } from './evm.js';
-import { SolanaMonitorAdapter } from './solana.js';
-import { SuiMonitorAdapter } from './sui.js';
+import { createEvmAdapter } from './evm.js';
+import { createSolanaAdapter } from './solana.js';
+import { createSuiAdapter } from './sui.js';
 
 export type { ChainWatchProbeReport };
 
@@ -38,7 +38,7 @@ export const BUILTIN_MONITOR_FAMILIES: PerFamily<
   eip155: {
     family: 'eip155',
     createAdapter({ network, pool, providers, registry }) {
-      return new EvmMonitorAdapter({
+      return createEvmAdapter({
         network,
         pool,
         registry,
@@ -51,23 +51,11 @@ export const BUILTIN_MONITOR_FAMILIES: PerFamily<
   },
   solana: {
     family: 'solana',
-    createAdapter({ network, pool, registry }) {
-      return new SolanaMonitorAdapter({
-        network,
-        pool,
-        registry,
-      });
-    },
+    createAdapter: createSolanaAdapter,
   },
   sui: {
     family: 'sui',
-    createAdapter({ network, pool, registry }) {
-      return new SuiMonitorAdapter({
-        network,
-        pool,
-        registry,
-      });
-    },
+    createAdapter: createSuiAdapter,
   },
 });
 

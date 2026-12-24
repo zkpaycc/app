@@ -62,32 +62,49 @@ export interface ScannedBlock {
   readonly mayMissPayments?: true;
 }
 
-export interface BlockStream {
+/** Reads the chain by height. */
+export interface BlockScanner {
+  /** The newest height. Asks the next node when one is below `atLeast`. */
+  tip(atLeast: bigint): Promise<bigint>;
+  readBlock(height: bigint, payments: PaymentLookup): Promise<ScannedBlock>;
+  /** Lists the heights that have a block, in order. Only for chains that skip heights. */
+  listHeights?(from: bigint, to: bigint): Promise<readonly bigint[]>;
+}
+
+/** Tells which blocks can no longer be replaced. */
+export interface FinalityProver {
+  /** The newest final height. Asks the next node when one is below `atLeast`. */
+  finalHeight(atLeast: bigint): Promise<bigint>;
+  /** The hash of the final chain's block at `height`, or `null` when it has none there. */
+  finalBlockHash(height: bigint): Promise<string | null>;
+}
+
+export interface StreamSession {
   readonly signal: AbortSignal;
   readonly payments: PaymentLookup;
-  /** The height read last, for a provider that can send every block since. */
-  readonly resumeAfter: () => bigint | undefined;
+  /** The height to go on after, for a provider that can send every block since. */
+  readonly resumeAfter: () => Promise<bigint | undefined>;
   readonly onBlock: (block: ScannedBlock) => Promise<void>;
 }
 
+/** Has a provider push new blocks, whole or with only the transactions that touch our deposits. */
+export interface BlockStreamer {
+  /** Runs until `signal` aborts or the connection ends. */
+  stream(session: StreamSession): Promise<void>;
+}
+
 /**
- * All the monitor needs to know about a chain. Adapters read, the monitor stores. A method that
- * cannot give a full and certain answer throws, and the monitor asks again later.
+ * All the monitor needs to know about a chain. Adapters read, the monitor queues, retries and
+ * stores. A method that cannot give a full and certain answer throws, and is asked again later.
  */
 export interface FamilyAdapter {
   readonly family: string;
   readonly network: string;
-  /** The newest height. Asks the next node when one is below `atLeast`. */
-  tip(atLeast: bigint): Promise<bigint>;
-  /** The newest height that can no longer be replaced. `atLeast` works as for `tip`. */
-  finalHeight(atLeast: bigint): Promise<bigint>;
-  /** The hash of the final chain's block at `height`, or `null` when it has none there. */
-  finalBlockHash(height: bigint): Promise<string | null>;
-  readBlock(height: bigint, payments: PaymentLookup): Promise<ScannedBlock>;
-  /** Lists the heights that have a block. Only for chains that skip heights. */
-  listHeights?(from: bigint, to: bigint): Promise<readonly bigint[]>;
-  /** Pushes new blocks until `signal` aborts or the connection ends. Without it, blocks are polled. */
-  streamBlocks?(stream: BlockStream): Promise<void>;
+  /** Every chain has one. With a stream, it reads the blocks that the stream left out. */
+  readonly scanner: BlockScanner;
+  readonly finality: FinalityProver;
+  /** Only when a configured provider can push blocks. Without it, the tip is polled. */
+  readonly streamer?: BlockStreamer;
   close?(): void;
 }
 
