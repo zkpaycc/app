@@ -81,6 +81,7 @@ export class ChainMonitor {
     const { signal } = this.stopping;
     let failures = 0;
     while (!signal.aborted) {
+      const startedAt = Date.now();
       try {
         await run();
         failures = 0;
@@ -89,8 +90,11 @@ export class ChainMonitor {
         failures += 1;
         this.logger.warn('monitor_loop_failed', { loop: name, failures, error });
       }
-      const backoffMs = Math.min(intervalMs * 2 ** failures, MAX_RETRY_DELAY_MS);
-      await sleep(Math.max(intervalMs, backoffMs), undefined, { signal }).catch(() => undefined);
+      const waitMs =
+        failures > 0
+          ? Math.min(intervalMs * 2 ** failures, MAX_RETRY_DELAY_MS)
+          : Math.max(0, startedAt + intervalMs - Date.now());
+      await sleep(waitMs, undefined, { signal }).catch(() => undefined);
     }
   }
 }
