@@ -19,6 +19,7 @@ locals {
   api_hostname       = "api.${var.root_domain}"
   pay_hostname       = "pay.${var.root_domain}"
   dashboard_hostname = "app.${var.root_domain}"
+  docs_hostname      = "docs.${var.root_domain}"
   realtime_hostname  = "rt.${var.root_domain}"
 
   sa_emails = { for role, account in google_service_account.runtime : role => account.email }
@@ -52,6 +53,7 @@ module "cloudflare_edge" {
   api_hostname            = local.api_hostname
   pay_hostname            = local.pay_hostname
   dashboard_hostname      = local.dashboard_hostname
+  docs_hostname           = local.docs_hostname
   realtime_hostname       = local.realtime_hostname
   pos_hostname            = var.pos_hostname
   manage_apex_homepage    = var.manage_apex_homepage

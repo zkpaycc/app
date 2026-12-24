@@ -455,6 +455,29 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     expect(violations.some((v) => v.path.includes('x-known-values'))).toBe(true);
   });
 
+  it('serves the committed OpenAPI document to any origin and mounts no docs page', async () => {
+    const committed = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../openapi.json'),
+      'utf8',
+    );
+    const res = await request(app.getHttpServer())
+      .get('/v2/openapi.json')
+      .set('Origin', 'https://docs.zkpay.cc')
+      .expect(200)
+      .expect('content-type', /^application\/json/)
+      .expect('access-control-allow-origin', '*');
+    expect(res.text).toBe(committed);
+
+    await request(app.getHttpServer())
+      .get('/v2/openapi.json')
+      .set('If-None-Match', must(res.headers['etag'], 'etag'))
+      .expect(304);
+
+    for (const path of ['/docs', '/api', '/swagger']) {
+      await request(app.getHttpServer()).get(path).expect(404);
+    }
+  });
+
   // -------------------------------------------------------------------------
   // 3. System Health, Registry, Minimums, Headers, 16 KiB Body Cap
   // -------------------------------------------------------------------------

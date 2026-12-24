@@ -8,6 +8,7 @@ variables {
   api_hostname            = "api.example.test"
   pay_hostname            = "pay.example.test"
   dashboard_hostname      = "app.example.test"
+  docs_hostname           = "docs.example.test"
   realtime_hostname       = "rt.example.test"
   api_origin_ip           = "192.0.2.1"
   pages_project_prefix    = "test"
@@ -31,6 +32,26 @@ run "one_rule_covers_every_unauthenticated_write" {
   assert {
     condition     = cloudflare_url_normalization_settings.edge[0].type == "cloudflare" && cloudflare_url_normalization_settings.edge[0].scope == "incoming"
     error_message = "Doubled slashes and backslashes must be merged before the exact-path rule runs."
+  }
+}
+
+run "each_pages_app_has_a_proxied_record_and_a_custom_domain" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  assert {
+    condition = { for app, domain in cloudflare_pages_domain.apps : app => domain.name } == {
+      pay       = "pay.example.test"
+      dashboard = "app.example.test"
+      docs      = "docs.example.test"
+    }
+    error_message = "The pay app, the dashboard and the docs each need their own hostname."
+  }
+  assert {
+    condition     = cloudflare_dns_record.pages["docs"].content == "test-docs.pages.dev" && cloudflare_dns_record.pages["docs"].proxied
+    error_message = "The docs hostname must be a proxied CNAME to its Pages project."
   }
 }
 

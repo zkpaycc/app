@@ -28,6 +28,10 @@ locals {
         name     = "${var.pages_project_prefix}-dashboard"
         hostname = var.dashboard_hostname
       }
+      docs = {
+        name     = "${var.pages_project_prefix}-docs"
+        hostname = var.docs_hostname
+      }
     },
     var.pos_hostname != null ? {
       pos = {

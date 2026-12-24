@@ -41,14 +41,15 @@ RUN pnpm prune --prod --ignore-scripts \
       fi; \
     done \
  && find /stage/srv/app/node_modules -type f \( \
-      -name '*.d.ts' -o -name '*.d.cts' -o -name '*.d.mts' \
+      -name '*.ts' -o -name '*.cts' -o -name '*.mts' -o -name '*.tsx' \
       -o -name '*.map' -o -name '*.md' -o -name '*.markdown' \
       -o -name '*.tsbuildinfo' \
     \) -delete \
  && find /stage/srv/app/dist /stage/srv/app/apps /stage/srv/app/libs -type f \( \
       -name '*.d.ts' -o -name '*.d.ts.map' -o -name '*.js.map' -o -name '*.tsbuildinfo' \
     \) -delete \
- && rm -rf /stage/srv/app/node_modules/.pnpm/swagger-ui-dist@* \
+ && rm -rf /stage/srv/app/node_modules/.pnpm/typescript@* /stage/srv/app/node_modules/.pnpm/@typescript+typescript6@* \
+ && cp /workspace/app/apps/api/openapi.json /stage/srv/app/apps/api/ \
  && mkdir -p /stage-monitor/srv/app/apps /stage-monitor/srv/app/libs \
  && cp /stage/srv/app/package.json /stage/srv/app/pnpm-workspace.yaml /stage-monitor/srv/app/ \
  && cp -a /stage/srv/app/dist /stage-monitor/srv/app/dist \

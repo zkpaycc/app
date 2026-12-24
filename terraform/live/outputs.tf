@@ -14,7 +14,7 @@ output "realtime_fqdn" {
 }
 
 output "pages_domains" {
-  description = "Cloudflare Pages custom hostnames (pay.zkpay.cc, app.zkpay.cc)."
+  description = "Cloudflare Pages custom hostnames (pay.zkpay.cc, app.zkpay.cc, docs.zkpay.cc)."
   value       = module.cloudflare_edge.pages_domains
 }
 

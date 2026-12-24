@@ -12,7 +12,7 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import { hasChainFamily } from '@app/chain';
 import {
   ApiKeyEntity,
@@ -939,7 +939,7 @@ export class MerchantsController {
   @Post('destinations')
   @HttpCode(201)
   @ApiOperation({
-    summary: 'Add or immediately replace a pinned payout destination (owner action signature required, D-171)',
+    summary: 'Add or immediately replace a pinned payout destination (owner action signature required)',
   })
   async setDestination(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const scope = requireOwnerScope(req);

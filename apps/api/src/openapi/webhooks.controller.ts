@@ -71,14 +71,14 @@ export class WebhooksDocsController {
 
   @ApiWebhook('destination.changed')
   @Post('destination.changed')
-  @ApiOperation({ summary: 'Owner signed an immediate payout destination add, change, or retire (D-171)' })
+  @ApiOperation({ summary: 'The owner signed an add, change or retire of a payout destination. It applies immediately' })
   @ApiBody({ type: DestinationChangedWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   destinationChanged(@Body() _body: DestinationChangedWebhookEnvelopeDto): void {}
 
   @ApiWebhook('webhook.ping')
   @Post('webhook.ping')
-  @ApiOperation({ summary: 'Endpoint verification or dashboard test ping signed and delivered by relay' })
+  @ApiOperation({ summary: 'Endpoint verification, or a test ping from the dashboard' })
   @ApiBody({ type: WebhookPingEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   webhookPing(@Body() _body: WebhookPingEnvelopeDto): void {}

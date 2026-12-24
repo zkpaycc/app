@@ -58,7 +58,7 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       .setOpenAPIVersion('3.1.0')
       .setTitle('zkpay API v2')
       .setDescription(
-        'zkpay v2 HTTP API and EIP-712 Webhook specification (clean-slate v2, open enums, CAIP-2/10/19).',
+        'The zkpay HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.',
       )
       .setVersion('2.0.0')
       .addServer('https://api.zkpay.cc', 'Production (live + testnet via strict key mode isolation)')
