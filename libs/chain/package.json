@@ -24,7 +24,7 @@
     "@scure/base": "2.5.1",
     "@zkpay/core": "2.0.2",
     "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.1.1",
+    "@zkpay/sdk": "2.1.2",
     "siphash": "1.2.0",
     "viem": "2.58.14"
   }
