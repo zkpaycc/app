@@ -11,22 +11,11 @@ const SEVERITY_MAP: Readonly<Record<LogLevel, string>> = {
   error: 'ERROR',
 };
 
-const SENSITIVE_KEY_EXACT = new Set([
-  'authorization',
-  'cookie',
-  'setcookie',
-  'xapikey',
+const HIDDEN_NAMES = new Set([
   'xtoken',
-  'apikey',
-  'webhookurl',
-  'webhookbody',
   'metadata',
-  'privatekey',
-  'secret',
-  'password',
   'passwd',
   'passphrase',
-  'mnemonic',
   'seed',
   'bearer',
   'accesstoken',
@@ -34,31 +23,25 @@ const SENSITIVE_KEY_EXACT = new Set([
   'jwttoken',
 ]);
 
-const SENSITIVE_KEY_SUBSTRINGS = [
+const HIDDEN_PARTS_OF_NAMES = [
   'authorization',
   'cookie',
   'apikey',
   'webhookurl',
   'webhookbody',
+  'redirecturl',
+  'signature',
   'privatekey',
   'secret',
   'password',
   'mnemonic',
-] as const;
+];
 
 const MAX_REDACT_DEPTH = 10;
 
-function normalizeLogKey(key: string): string {
-  return key.toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-export function isSensitiveLogKey(key: string): boolean {
-  const norm = normalizeLogKey(key);
-  if (SENSITIVE_KEY_EXACT.has(norm)) return true;
-  for (const sub of SENSITIVE_KEY_SUBSTRINGS) {
-    if (norm.includes(sub)) return true;
-  }
-  return false;
+function isHidden(field: string): boolean {
+  const name = field.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return HIDDEN_NAMES.has(name) || HIDDEN_PARTS_OF_NAMES.some((part) => name.includes(part));
 }
 
 export function redactLogString(value: string): string {
@@ -97,15 +80,12 @@ function redactRecursive(value: unknown, depth: number, seen: WeakSet<object>): 
     return value.map((item) => redactRecursive(item, depth + 1, seen));
   }
 
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (isSensitiveLogKey(k)) {
-      out[k] = REDACTED_VALUE;
-    } else {
-      out[k] = redactRecursive(v, depth + 1, seen);
-    }
-  }
-  return out;
+  return Object.fromEntries(
+    Object.entries(value).map(([field, held]) => [
+      field,
+      isHidden(field) ? REDACTED_VALUE : redactRecursive(held, depth + 1, seen),
+    ]),
+  );
 }
 
 function describeError(
