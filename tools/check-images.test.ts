@@ -6,6 +6,7 @@ const RUNTIME = 'gcr.io/distroless/nodejs26-debian13:nonroot';
 const DOCKERFILE = `# syntax=docker/dockerfile:1.7
 FROM node:26.15.1-bookworm-slim AS build
 RUN pnpm install --frozen-lockfile --ignore-scripts
+FROM build AS production
 FROM ${RUNTIME} AS self-hosted
 USER nonroot
 FROM ${RUNTIME} AS runtime
@@ -68,9 +69,10 @@ describe('the check of the images', () => {
   });
 
   it.each([
-    ['a stage that ships a whole system', `FROM ${RUNTIME} AS self-hosted`, 'FROM debian:13 AS self-hosted', 4],
-    ['a runtime with a shell', `FROM ${RUNTIME} AS runtime`, 'FROM gcr.io/distroless/nodejs26-debian13:debug', 6],
-    ['a process that runs as root', 'USER nonroot\nFROM', 'USER root\nFROM', 5],
+    ['a stage that ships a whole system', `FROM ${RUNTIME} AS self-hosted`, 'FROM debian:13 AS self-hosted', 5],
+    ['a runtime with a shell', `FROM ${RUNTIME} AS runtime`, 'FROM gcr.io/distroless/nodejs26-debian13:debug', 7],
+    ['what everything was built with', `FROM ${RUNTIME} AS runtime`, 'FROM production AS runtime', 7],
+    ['a process that runs as root', 'USER nonroot\nFROM', 'USER root\nFROM', 6],
     ['packages that nobody pinned', ' --frozen-lockfile', '', 3],
   ])('refuses %s', (_case, from, to, line) => {
     const root = repoWith({ Dockerfile: DOCKERFILE.replace(from, to) });
@@ -80,7 +82,7 @@ describe('the check of the images', () => {
     ]);
   });
 
-  it('refuses a build with one stage, because that ships what it was built with', () => {
+  it('refuses a build with one stage', () => {
     expect(findWeakImages(repoWith({ Dockerfile: 'FROM node:26.15.1\nUSER nonroot\n' }))).toEqual([
       expect.objectContaining({ file: 'Dockerfile', line: 1 }),
     ]);

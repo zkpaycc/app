@@ -23,52 +23,23 @@ COPY apps ./apps
 COPY libs ./libs
 RUN pnpm build
 
+FROM build AS production
+# @mysten/sui brings the compiler along, for the types of its GraphQL queries.
 RUN pnpm prune --prod --ignore-scripts \
- && mkdir -p /stage/srv/app \
- && cp /workspace/app/package.json /workspace/app/pnpm-workspace.yaml /stage/srv/app/ \
- && cp -a /workspace/app/dist /stage/srv/app/dist \
- && cp -a /workspace/app/node_modules /stage/srv/app/node_modules \
- && for dir in /workspace/app/apps/* /workspace/app/libs/*; do \
-      rel="${dir#/workspace/app/}"; \
-      mkdir -p "/stage/srv/app/${rel}"; \
-      cp "${dir}/package.json" "/stage/srv/app/${rel}/"; \
-      cp -a "${dir}/dist" "/stage/srv/app/${rel}/dist"; \
-      if [ -d "${dir}/node_modules" ]; then \
-        cp -a "${dir}/node_modules" "/stage/srv/app/${rel}/node_modules"; \
-      fi; \
-    done \
- && find /stage/srv/app/node_modules -type f \( \
-      -name '*.ts' -o -name '*.cts' -o -name '*.mts' -o -name '*.tsx' \
-      -o -name '*.map' -o -name '*.md' -o -name '*.markdown' \
-      -o -name '*.tsbuildinfo' \
-    \) -delete \
- && find /stage/srv/app/dist /stage/srv/app/apps /stage/srv/app/libs -type f \( \
-      -name '*.d.ts' -o -name '*.d.ts.map' -o -name '*.js.map' -o -name '*.tsbuildinfo' \
-    \) -delete \
- && rm -rf /stage/srv/app/node_modules/.pnpm/typescript@* /stage/srv/app/node_modules/.pnpm/@typescript+typescript6@* \
- && cp /workspace/app/apps/api/openapi.json /stage/srv/app/apps/api/ \
- && mkdir -p /stage-monitor/srv/app/apps /stage-monitor/srv/app/libs \
- && cp /stage/srv/app/package.json /stage/srv/app/pnpm-workspace.yaml /stage-monitor/srv/app/ \
- && cp -a /stage/srv/app/dist /stage-monitor/srv/app/dist \
- && cp -a /stage/srv/app/node_modules /stage-monitor/srv/app/node_modules \
- && cp -a /stage/srv/app/apps/monitor /stage-monitor/srv/app/apps/monitor \
- && for lib in chain db domain http process-host; do \
-      cp -a "/stage/srv/app/libs/${lib}" "/stage-monitor/srv/app/libs/${lib}"; \
-    done \
- && rm -rf \
-      /stage-monitor/srv/app/node_modules/@app/signing \
-      /stage-monitor/srv/app/node_modules/@app/api \
-      /stage-monitor/srv/app/node_modules/@app/sweeper \
-      /stage-monitor/srv/app/node_modules/@app/relay \
-      /stage-monitor/srv/app/node_modules/@google-cloud \
-      /stage-monitor/srv/app/node_modules/.pnpm/@google-cloud+kms@*
+ && rm -rf src apps/*/src libs/*/src node_modules/.pnpm/typescript@* node_modules/.pnpm/@typescript+* \
+ && find . -type f \( -name '*.ts' -o -name '*.cts' -o -name '*.mts' -o -name '*.map' -o -name '*.md' -o -name '*.tsbuildinfo' \) -delete
+
+FROM production AS monitor-only
+RUN rm -rf apps/api apps/relay apps/sweeper libs/signing \
+      node_modules/@app/api node_modules/@app/relay node_modules/@app/sweeper node_modules/@app/signing \
+      node_modules/.pnpm/@google-cloud+kms@*
 
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS monitor-selfhost
 ARG APP_IMAGE_TAG=selfhost-local
 WORKDIR /srv/app
 ENV NODE_ENV=production
 ENV IMAGE_TAG=${APP_IMAGE_TAG}
-COPY --from=build --chown=65532:65532 /stage-monitor/srv/app /srv/app
+COPY --from=monitor-only /workspace/app ./
 USER nonroot
 ENTRYPOINT ["/nodejs/bin/node", "dist/main.js", "monitor"]
 
@@ -77,6 +48,6 @@ ARG APP_IMAGE_TAG=dev-local
 WORKDIR /srv/app
 ENV NODE_ENV=production
 ENV IMAGE_TAG=${APP_IMAGE_TAG}
-COPY --from=build --chown=65532:65532 /stage/srv/app /srv/app
+COPY --from=production /workspace/app ./
 USER nonroot
 ENTRYPOINT ["/nodejs/bin/node", "dist/main.js"]
