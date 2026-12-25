@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "composite": false
   },
@@ -9,7 +10,8 @@
     "libs/*/src/**/*.test.ts",
     "apps/*/src/**/*.test.ts",
     "src/**/*.test.ts",
-    "tools/**/*.test.ts",
-    "test/**/*.ts"
+    "tools/**/*.ts",
+    "test/**/*.ts",
+    "vitest.*.ts"
   ]
 }

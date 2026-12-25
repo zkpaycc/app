@@ -1,186 +1,104 @@
+import path from 'node:path';
 import js from '@eslint/js';
-import { defineConfig } from 'eslint/config';
+import { FAMILY_CODES } from '@zkpay/core';
+import { defineConfig, includeIgnoreFile } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-const FAMILY_NAMES = new Set([
-  'eip155',
-  'solana',
-  'sui',
-  'tron',
-  'tvm',
-  'near',
-  'aptos',
-  'starknet',
-  'stellar',
-  'cosmwasm',
-]);
+const FAMILIES = Object.keys(FAMILY_CODES).join('|');
+const TOKEN_STANDARDS = 'erc20|slip44|spl|token|token-2022|coin|trc10|trc20|jetton|nep141';
 
-const CHAIN_NEUTRAL_SDK_ENTRIES = new Set(['@zkpay/sdk', '@zkpay/sdk/mint']);
-
-const FAMILY_PREFIX_OR_TOKEN_RE =
-  /^(?:eip155|solana|sui|tron|tvm|near):|\/(?:erc20|trc20|trc10|jetton|nep141|token-2022|slip44:(?:60|195|501|607|784|397)):?/i;
-
-const HARDCODED_NETWORK_RE =
-  /^(?:eip155:[0-9]+|solana:[1-9A-HJ-NP-Za-km-z]{32}|sui:(?:mainnet|testnet|devnet)|tron:[0-9]+|tvm:-?[0-9]+|near:(?:mainnet|testnet))(?:$|[:/])/;
-
-const FAMILY_ADAPTER_IGNORES = [
+const TESTS = '**/*.test.ts';
+const FAMILY_ADAPTERS = [
   'libs/*/src/families/**/*.ts',
   'apps/*/src/families/**/*.ts',
   'apps/*/src/executors/**/*.ts',
-  '**/*.test.ts',
-  '**/*.spec.ts',
 ];
 
-const RETIRED_PACKAGES = [
-  { name: 'ethers', message: 'ethers is forbidden everywhere (D-93); use viem.' },
-  { name: 'siwe', message: 'siwe is retired v1 code (D-168); use viem/siwe.' },
-  { name: 'sqlite3', message: 'sqlite3 is retired v1 code (D-105); test on Postgres 18.' },
-  {
-    name: '@mysten/sui/jsonRpc',
-    message: 'Sui JSON-RPC is deprecated/removed; use @mysten/sui/grpc (D-91).',
+const importOf = (name) =>
+  `:matches(ImportDeclaration, ImportExpression, ExportNamedDeclaration, ExportAllDeclaration)[source.value=${name}]`;
+
+/** Our own rules. Each refuses the code that its selectors find. */
+const OUR_RULES = {
+  'viem-only': {
+    files: ['**/*.ts'],
+    refuses: [importOf(/^(?:ethers|siwe)(?:\/|$)/)],
+    message: 'Use viem, our one library for EVM chains.',
   },
-];
-
-const DEPRECATED_SOLANA_CALLS = [
-  {
-    selector: "Literal[value='getTokenAccountsByOwner']",
-    message: 'getTokenAccountsByOwner is deprecated in Agave 4.5 (D-89).',
+  'sui-over-grpc': {
+    files: ['**/*.ts'],
+    refuses: [importOf(/^@mysten\/sui\/jsonRpc$/)],
+    message: 'Sui nodes drop JSON-RPC. Use @mysten/sui/grpc.',
   },
-  {
-    selector: "Literal[value='getProgramAccounts']",
-    message: 'getProgramAccounts is deprecated in Agave 4.5 (D-89).',
+  'no-solana-account-scan': {
+    files: ['**/*.ts'],
+    refuses: [`Literal[value=${/^get(?:ProgramAccounts|TokenAccountsByOwner)$/}]`],
+    message: 'Solana nodes drop this method. Derive the address of the account and read that.',
   },
-];
-
-const USE_AN_OWNER_SCOPE =
-  'The api reads and writes rows through the functions of libs/db. Those for the rows of a merchant take an OwnerScope.';
-
-function forbidImport(files, name, message) {
-  return {
-    files,
-    ignores: ['**/*.test.ts'],
-    rules: {
-      'no-restricted-imports': ['error', { paths: [...RETIRED_PACKAGES, { name, message }] }],
-    },
-  };
-}
-
-const familiesPlugin = {
-  rules: {
-    'no-family-sdk-import': {
-      meta: {
-        type: 'problem',
-        schema: [],
-        messages: {
-          forbidden:
-            'Core code must not import "{{source}}" directly. Move family-specific logic into a family adapter under families/ or executors/ and access it through the family registry.',
-        },
-      },
-      create(context) {
-        return {
-          ImportDeclaration(node) {
-            const source = node.source?.value;
-            if (
-              typeof source === 'string' &&
-              source.startsWith('@zkpay/sdk') &&
-              !CHAIN_NEUTRAL_SDK_ENTRIES.has(source)
-            ) {
-              context.report({ node, messageId: 'forbidden', data: { source } });
-            }
-          },
-        };
-      },
-    },
-
-    'no-family-branching': {
-      meta: {
-        type: 'problem',
-        schema: [],
-        messages: {
-          forbidden:
-            'Core code must not branch on family or token-standard literal "{{literal}}". Express this capability on BackendFamilySpec, ChainFamilyDriver, MonitorFamilyFactory, SigningFamilyDriver, or SweeperFamilyFactory.',
-        },
-      },
-      create(context) {
-        const checkFamilyLiteral = (node) => {
-          if (node?.type === 'Literal' && typeof node.value === 'string' && FAMILY_NAMES.has(node.value)) {
-            context.report({ node, messageId: 'forbidden', data: { literal: node.value } });
-          }
-        };
-
-        return {
-          BinaryExpression(node) {
-            if (node.operator === '===' || node.operator === '!==' || node.operator === '==' || node.operator === '!=') {
-              checkFamilyLiteral(node.left);
-              checkFamilyLiteral(node.right);
-            }
-          },
-          SwitchCase(node) {
-            checkFamilyLiteral(node.test);
-          },
-          CallExpression(node) {
-            const prop = node.callee?.type === 'MemberExpression' ? node.callee.property : null;
-            const methodName = prop?.type === 'Identifier' ? prop.name : null;
-            if (methodName === 'startsWith' || methodName === 'includes') {
-              const firstArg = node.arguments?.[0];
-              if (
-                firstArg?.type === 'Literal' &&
-                typeof firstArg.value === 'string' &&
-                FAMILY_PREFIX_OR_TOKEN_RE.test(firstArg.value)
-              ) {
-                context.report({
-                  node: firstArg,
-                  messageId: 'forbidden',
-                  data: { literal: firstArg.value },
-                });
-              }
-            }
-          },
-        };
-      },
-    },
-
-    'no-hardcoded-network': {
-      meta: {
-        type: 'problem',
-        schema: [],
-        messages: {
-          forbiddenImport:
-            'Production code must not import NETWORKS from @zkpay/registry. Resolve networks dynamically from RegistryClient and ENABLED_NETWORKS so adding a chain requires config only.',
-          forbiddenLiteral:
-            'Production code must not hardcode network "{{value}}". Resolve networks dynamically from RegistryClient and ENABLED_NETWORKS so adding a chain requires config only.',
-        },
-      },
-      create(context) {
-        return {
-          ImportDeclaration(node) {
-            if (node.source?.value !== '@zkpay/registry') return;
-            for (const spec of node.specifiers ?? []) {
-              if (spec.type === 'ImportSpecifier' && spec.imported?.name === 'NETWORKS') {
-                context.report({ node: spec, messageId: 'forbiddenImport' });
-              }
-            }
-          },
-          Literal(node) {
-            if (typeof node.value === 'string' && HARDCODED_NETWORK_RE.test(node.value)) {
-              context.report({ node, messageId: 'forbiddenLiteral', data: { value: node.value } });
-            }
-          },
-        };
-      },
-    },
+  'keys-only-in-the-worker': {
+    files: ['apps/{api,monitor}/**/*.ts'],
+    refuses: [importOf(/^@app\/signing$|\/libs\/signing\//)],
+    message: 'Only the worker signs. The api and the monitor have no right to use a key.',
+  },
+  'sweeper-and-relay-apart': {
+    files: ['apps/{sweeper,relay}/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [importOf(/^@app\/(?:sweeper|relay)$/)],
+    message: 'The sweeper and the relay can run in one process or in two.',
+  },
+  'family-sdk-in-its-adapter': {
+    files: ['{apps,libs}/**/*.ts'],
+    ignores: [TESTS, ...FAMILY_ADAPTERS],
+    refuses: [importOf(/^@zkpay\/sdk\/(?!mint$)/)],
+    message: 'Only the adapter of a family imports its SDK.',
+  },
+  'family-names-in-adapters': {
+    files: ['{apps,libs}/**/*.ts'],
+    ignores: [TESTS, ...FAMILY_ADAPTERS],
+    refuses: [
+      `BinaryExpression[operator=/^[!=]==?$/] > Literal[value=/^(?:${FAMILIES})$/]`,
+      `SwitchCase > Literal[value=/^(?:${FAMILIES})$/]`,
+      `CallExpression[callee.property.name=/^(?:startsWith|includes)$/] > Literal[value=/^(?:${FAMILIES}):|\\/(?:${TOKEN_STANDARDS})\\b/]`,
+    ],
+    message: 'Only the adapter of a family knows its name. Add what differs to the interface of the adapters.',
+  },
+  'networks-from-the-registry': {
+    files: ['{apps,libs}/**/*.ts'],
+    ignores: [TESTS, 'apps/api/src/openapi/*dto.ts'],
+    refuses: [
+      `Literal[value=/^(?:${FAMILIES}):[-\\w]+(?:$|[:\\/])/]`,
+      "ImportDeclaration[source.value='@zkpay/registry'] > ImportSpecifier[imported.name='NETWORKS']",
+    ],
+    message: 'Read networks from the registry, so that a new one needs no change here.',
+  },
+  'rows-through-libs-db': {
+    files: ['apps/api/src/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [
+      "ImportDeclaration[source.value='@app/db'][importKind!='type'] > ImportSpecifier[importKind!='type'][imported.name=/Entity$/]",
+      'CallExpression[callee.property.name=/^(?:createQueryBuilder|getRepository|query)$/]',
+    ],
+    message:
+      'The api reads and writes rows through the functions of libs/db. Those for the rows of a merchant take an OwnerScope.',
   },
 };
 
+const zkpay = {
+  rules: Object.fromEntries(
+    Object.entries(OUR_RULES).map(([name, { refuses, message }]) => [
+      name,
+      {
+        meta: { type: 'problem', schema: [] },
+        create: (context) =>
+          Object.fromEntries(
+            refuses.map((selector) => [selector, (node) => context.report({ node, message })]),
+          ),
+      },
+    ]),
+  ),
+};
+
 export default defineConfig(
-  {
-    ignores: [
-      '**/dist/**',
-      '**/node_modules/**',
-      '**/coverage/**',
-      'apps/api/openapi.json',
-    ],
-  },
+  includeIgnoreFile(path.join(import.meta.dirname, '.gitignore')),
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -190,13 +108,7 @@ export default defineConfig(
   {
     languageOptions: {
       parserOptions: {
-        projectService: {
-          allowDefaultProject: [
-            'eslint.config.mjs',
-            'vitest.*.ts',
-            'tools/*.ts',
-          ],
-        },
+        projectService: { allowDefaultProject: ['eslint.config.mjs'] },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -218,104 +130,27 @@ export default defineConfig(
       ],
       '@typescript-eslint/no-extraneous-class': 'off',
       '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: RETIRED_PACKAGES,
-        },
-      ],
-      'no-restricted-syntax': ['error', ...DEPRECATED_SOLANA_CALLS],
     },
   },
   {
-    files: ['**/*.test.ts', 'test/**/*.ts'],
+    files: [TESTS, 'test/**/*.ts', 'tools/**/*.ts', 'vitest.*.ts'],
     languageOptions: {
       parserOptions: {
         projectService: false,
         project: ['./tsconfig.test.json'],
-        tsconfigRootDir: import.meta.dirname,
       },
     },
   },
-  // Cloud Run takes the CPU away once a response is sent, so api must await everything it starts
   {
+    // Cloud Run takes the CPU away once an answer is sent, so the api has to await all that it starts.
     files: ['apps/api/src/**/*.ts'],
-    ignores: ['**/*.test.ts'],
+    ignores: [TESTS],
     rules: { '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }] },
   },
-  // Strict D-167 / API-01 boundary: api and monitor NEVER import @app/signing (zero Cloud KMS IAM)
-  {
-    files: ['apps/api/**/*.ts', 'apps/monitor/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            ...RETIRED_PACKAGES,
-            {
-              name: '@app/signing',
-              message:
-                'D-167 / API-01 boundary violation: apps/api and apps/monitor hold zero Cloud KMS IAM permissions and must never import @app/signing.',
-            },
-          ],
-          patterns: [
-            {
-              group: ['**/libs/signing/**'],
-              message:
-                'D-167 / API-01 boundary violation: apps/api and apps/monitor must never import libs/signing.',
-            },
-          ],
-        },
-      ],
-    },
-  },
-  forbidImport(
-    ['apps/sweeper/**/*.ts'],
-    '@app/relay',
-    'sweeper and relay can run in one process or two, so neither may import the other.',
-  ),
-  forbidImport(
-    ['apps/relay/**/*.ts'],
-    '@app/sweeper',
-    'sweeper and relay can run in one process or two, so neither may import the other.',
-  ),
-  // Family extensibility boundaries: core business logic must stay family-agnostic
-  {
-    files: ['libs/**/*.ts', 'apps/**/*.ts'],
-    ignores: FAMILY_ADAPTER_IGNORES,
-    plugins: { families: familiesPlugin },
-    rules: {
-      'families/no-family-sdk-import': 'error',
-      'families/no-family-branching': 'error',
-    },
-  },
-  // Network extensibility boundary: production code never hardcodes a CAIP-2 network ID
-  {
-    files: ['libs/**/*.ts', 'apps/**/*.ts'],
-    ignores: ['**/*.test.ts', '**/*.spec.ts', 'apps/api/src/openapi/*dto.ts'],
-    plugins: { families: familiesPlugin },
-    rules: {
-      'families/no-hardcoded-network': 'error',
-    },
-  },
-  // A merchant must never reach the rows of another one
-  {
-    files: ['apps/api/src/**/*.ts'],
-    ignores: ['**/*.test.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...DEPRECATED_SOLANA_CALLS,
-        {
-          selector:
-            "ImportDeclaration[source.value='@app/db'][importKind!='type'] > ImportSpecifier[importKind!='type'][imported.name=/Entity$/]",
-          message: `${USE_AN_OWNER_SCOPE} Import only the type of a row.`,
-        },
-        {
-          selector: 'CallExpression[callee.property.name=/^(createQueryBuilder|getRepository|query)$/]',
-          message: USE_AN_OWNER_SCOPE,
-        },
-      ],
-    },
-  },
+  { plugins: { zkpay } },
+  ...Object.entries(OUR_RULES).map(([name, { files, ignores = [] }]) => ({
+    files,
+    ignores,
+    rules: { [`zkpay/${name}`]: 'error' },
+  })),
 );

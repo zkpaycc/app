@@ -113,14 +113,16 @@ describe('a monitor that somebody else runs', () => {
 describe('the example that comes with it', () => {
   const PASSWORD = 'made-with-openssl';
   const SETTINGS = '.env.selfhost';
+  const PROVIDERS = 'rpc.selfhost.json';
+  const COMPOSE = 'docker-compose.selfhost.yml';
   const resources = new AsyncDisposableStack();
   let folder: string;
 
   beforeAll(async () => {
     folder = await openTemporaryFolder(resources);
-    await copyShipped('docker-compose.selfhost.yml', 'docker-compose.selfhost.yml');
+    await copyShipped(COMPOSE, COMPOSE);
     await copyShipped('.env.selfhost.example', SETTINGS);
-    await copyShipped('rpc.selfhost.example.json', 'rpc.selfhost.json');
+    await copyShipped('rpc.selfhost.example.json', PROVIDERS);
     await writeFile(join(folder, 'watch-ids.txt'), '');
   });
 
@@ -134,11 +136,15 @@ describe('the example that comes with it', () => {
   async function readProject(): Promise<ComposeProject> {
     const { stdout } = await promisify(execFile)(
       'docker',
-      ['compose', '-f', 'docker-compose.selfhost.yml', '--env-file', SETTINGS, 'config', '--format=json'],
+      ['compose', '-f', COMPOSE, '--env-file', SETTINGS, 'config', '--format=json'],
       { cwd: folder, env: { PATH: process.env['PATH'], HOME: process.env['HOME'] } },
     );
     return JSON.parse(stdout) as ComposeProject;
   }
+
+  it.each([COMPOSE, SETTINGS, PROVIDERS])('works without us: %s names no host of ours', async (file) => {
+    expect(await readFile(join(folder, file), 'utf8')).not.toContain('zkpay.cc');
+  });
 
   it('does not start until somebody chooses a password', async () => {
     await expect(readProject()).rejects.toThrow('POSTGRES_PASSWORD');
@@ -162,6 +168,18 @@ describe('the example that comes with it', () => {
       expect(new URL(monitor.environment['DATABASE_URL'] ?? '').password).toBe(PASSWORD);
     });
 
+    it('gives the monitor no setting of the services that sign or serve accounts', () => {
+      expect(Object.keys(project.services.monitor.environment).sort()).toEqual([
+        'DATABASE_URL',
+        'ENABLED_NETWORKS',
+        'POSTGRES_PASSWORD',
+        'PROBE_PORT',
+        'REDIS_URL',
+        'RPC_CONFIG_PATH',
+        'WATCH_IDS_PATH',
+      ]);
+    });
+
     it('gives the monitor settings that it takes', () => {
       const { environment, configs } = project.services.monitor;
       const onThisMachine = (path: string | undefined): string | undefined =>
@@ -179,7 +197,7 @@ describe('the example that comes with it', () => {
   });
 
   it('keeps what somebody fills in out of git', async () => {
-    const filledIn = [SETTINGS, 'rpc.selfhost.json', 'watch-ids.txt'];
+    const filledIn = [SETTINGS, PROVIDERS, 'watch-ids.txt'];
     const { stdout } = await promisify(execFile)('git', ['check-ignore', ...filledIn], {
       cwd: fileURLToPath(new URL('../', import.meta.url)),
     });

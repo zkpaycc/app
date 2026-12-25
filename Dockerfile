@@ -1,7 +1,4 @@
 # syntax=docker/dockerfile:1.7
-# Multi-stage production build for the zkpay v2 backend: one image runs api, monitor, worker (`sweeper relay`) and migrate.
-# Build standalone from `app/`:
-#   docker build -t zkpay-app:local .
 
 FROM node:26.15.1-bookworm-slim AS build
 WORKDIR /workspace/app
@@ -66,7 +63,6 @@ RUN pnpm prune --prod --ignore-scripts \
       /stage-monitor/srv/app/node_modules/@google-cloud \
       /stage-monitor/srv/app/node_modules/.pnpm/@google-cloud+kms@*
 
-# Self-hosted Apache-2.0 monitor image (`MON-11`: zero signing/KMS/API/sweeper/relay code or secrets)
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS monitor-selfhost
 ARG APP_IMAGE_TAG=selfhost-local
 WORKDIR /srv/app
@@ -76,7 +72,6 @@ COPY --from=build --chown=65532:65532 /stage-monitor/srv/app /srv/app
 USER nonroot
 ENTRYPOINT ["/nodejs/bin/node", "dist/main.js", "monitor"]
 
-# Minimal non-root distroless runtime image (no shell, no apt, no npm, no devDependencies)
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS runtime
 ARG APP_IMAGE_TAG=dev-local
 WORKDIR /srv/app

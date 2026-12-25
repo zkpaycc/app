@@ -111,9 +111,9 @@ A family can also list facts that the registry states and the chain can change (
 
 ESLint refuses these outside `families/` and `executors/`:
 
-- an import from a chain's own entry, such as `@zkpay/sdk/evm` (`families/no-family-sdk-import`)
-- a comparison with a family name, or with a prefix such as `eip155:` or `/erc20:` (`families/no-family-branching`)
+- an import from a chain's own entry, such as `@zkpay/sdk/evm` (`zkpay/family-sdk-in-its-adapter`)
+- a comparison with a family name, or with a prefix such as `eip155:` or `/erc20:` (`zkpay/family-names-in-adapters`)
 
-A CAIP-2 id written into production code is refused everywhere but in the examples of the API reference (`families/no-hardcoded-network`).
+A CAIP-2 id written into production code is refused everywhere but in the examples of the API reference (`zkpay/networks-from-the-registry`).
 
 `src/lint-rules.test.ts` checks that ESLint catches each breach. `src/unknown-chains.test.ts` starts the API, the monitor and the sweeper with two networks this code has never seen, an EVM chain that is only data and the invented one, and has a payment forwarded on each.
