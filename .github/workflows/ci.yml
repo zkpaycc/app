@@ -78,11 +78,17 @@ jobs:
       - name: Build workspace with tsc -b (TypeScript 7.1)
         run: pnpm build
 
-      - name: Verify OpenAPI 3.1.0 zero-drift and additive compatibility (API-07, WH-01)
+      - name: Verify OpenAPI 3.1.0 zero-drift (API-07, WH-01)
         run: |
           pnpm openapi:generate
           git diff --exit-code apps/api/openapi.json
-          node apps/api/dist/openapi/compat.js apps/api/openapi.json apps/api/openapi.json
+
+      - name: Verify that the OpenAPI document only adds to the one on the base branch (API-07, ARCH-05)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          git show "origin/${{ github.base_ref }}:apps/api/openapi.json" > "$RUNNER_TEMP/openapi-base.json"
+          node apps/api/dist/openapi/compat.js "$RUNNER_TEMP/openapi-base.json" apps/api/openapi.json
 
       - name: Typecheck (prod + tests)
         run: pnpm typecheck
