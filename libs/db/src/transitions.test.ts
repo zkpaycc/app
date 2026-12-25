@@ -6,6 +6,7 @@ import {
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
+  operatorTxOf,
   recordTransfers,
   sweepOf,
 } from '../../../test/payments.js';
@@ -14,6 +15,7 @@ import {
   OperatorTxEntity,
   PaymentEntity,
   TransferEntity,
+  UnsweptBalanceEntity,
   applyTransitions,
 } from './index.js';
 
@@ -165,22 +167,70 @@ describe('applyTransitions', () => {
       expect(await reload()).toMatchObject({ status: 'paid', settlementStatus: 'forwarded' });
     });
 
-    it('is pending while our own sweep is under way', async () => {
-      await arrive();
-      await dataSource.getRepository(OperatorTxEntity).insert({
-        network: payment.network,
-        signerAddress: '0x01',
-        purpose: 'sweep',
-        unsigned: Buffer.alloc(1),
-        rawTx: Buffer.alloc(1),
-        txHash: payment.depositAddress,
-        status: 'broadcast',
-        digests: [payment.digest],
+    describe('while the money is still in the deposit', () => {
+      beforeEach(async () => {
+        await arrive();
       });
 
-      await dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
+      async function changeBalance(change: Partial<UnsweptBalanceEntity>): Promise<void> {
+        const { digest } = payment;
+        await dataSource.getRepository(UnsweptBalanceEntity).update({ digest }, change);
+        await dataSource.transaction((manager) => applyTransitions(manager, [digest]));
+      }
 
-      expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      it('is pending once we signed a sweep of it', async () => {
+        const { id } = await dataSource
+          .getRepository(OperatorTxEntity)
+          .save(operatorTxOf(payment));
+
+        await changeBalance({ operatorTxId: id });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      });
+
+      it('is pending from the moment our sweep was mined until it is final', async () => {
+        await changeBalance({ attempts: 1 });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      });
+
+      it('is pending, not failed, while nobody recorded three sweeps that were mined', async () => {
+        await changeBalance({ attempts: 3, nextAttemptAt: null });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending', exceptions: [] });
+      });
+
+      it('is forwarded once the sweep is final, although our transaction is not settled', async () => {
+        const { id } = await dataSource
+          .getRepository(OperatorTxEntity)
+          .save(operatorTxOf(payment));
+        await changeBalance({ operatorTxId: id });
+
+        await sweep();
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
+      });
+
+      it('is pending when a sweep of somebody else is not final yet', async () => {
+        await sweep({ status: 'detected' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      });
+
+      it('is not pending when the destination has just refused it', async () => {
+        await sweep({ status: 'detected', match: 'deferred', amount: '100', feeAmount: '0' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'none' });
+      });
+
+      it.each([
+        ['is not pending after a sweep failed', 2, []],
+        ['shows when three in a row failed', 3, ['forward_failed']],
+      ])('%s', async (_, attempts, exceptions) => {
+        await changeBalance({ attempts, lastError: 'reverted' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'none', exceptions });
+      });
     });
   });
 

@@ -15,7 +15,7 @@ import type { EntityManager } from 'typeorm';
 import { PaymentEntity, type TransferEntity } from './entities/index.js';
 import { viewPayments, type ViewedPayment } from './payment-views.js';
 import { toByteaText } from './query-utils.js';
-import { updateUnsweptBalances } from './unswept-balances.js';
+import { FAILED_AFTER_TRIES, updateUnsweptBalances } from './unswept-balances.js';
 
 interface PaymentEvent extends TransferEvent {
   readonly cause: Omit<PaymentEventData, 'payment'>;
@@ -26,13 +26,30 @@ interface MovedPayment {
   readonly events: readonly PaymentEvent[];
 }
 
-interface FactsRow {
+interface UnconfirmedRow {
   readonly digest: Buffer;
   readonly pending: string;
+  readonly has_sweep: boolean;
+}
+
+interface BalancesRow {
+  readonly digest: Buffer;
   readonly is_unswept: boolean;
   readonly is_refused: boolean;
   readonly is_being_swept: boolean;
+  readonly has_forward_failed: boolean;
 }
+
+type Facts = Omit<UnconfirmedRow & BalancesRow, 'digest'>;
+
+const NO_FACTS: Facts = {
+  pending: '0',
+  has_sweep: false,
+  is_unswept: false,
+  is_refused: false,
+  is_being_swept: false,
+  has_forward_failed: false,
+};
 
 const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'overpaid', 'paid_late']);
 
@@ -53,12 +70,13 @@ export async function applyTransitions(
     manager,
     changed.filter(({ status }) => status === 'confirmed'),
   );
-  const facts = await readFacts(manager, digests);
+  const unconfirmed = await readUnconfirmed(manager, digests);
+  const balances = await readBalances(manager, digests);
   const transfers = Map.groupBy(changed, ({ digest }) => digest?.toString('hex'));
   const moved = payments.flatMap((payment) => {
     const key = payment.digest.toString('hex');
-    const known = facts.get(key);
-    return known === undefined ? [] : movePayment(payment, known, transfers.get(key) ?? []);
+    const facts = { ...NO_FACTS, ...unconfirmed.get(key), ...balances.get(key) };
+    return movePayment(payment, facts, transfers.get(key) ?? []);
   });
   if (moved.length === 0) return;
   await savePayments(manager, moved);
@@ -69,7 +87,7 @@ export async function applyTransitions(
  * Locks in one order, so that two transactions never wait for each other. `NO KEY` lets others insert
  * rows that point at the payments.
  */
-async function lockPayments(
+export async function lockPayments(
   manager: EntityManager,
   digests: readonly Buffer[],
 ): Promise<PaymentEntity[]> {
@@ -81,34 +99,47 @@ async function lockPayments(
     .getMany();
 }
 
-async function readFacts(
+/**
+ * Asks for all payments at once. Postgres does not know how many transfers are unconfirmed, and
+ * asked for one payment at a time it can read all of them each time.
+ */
+async function readUnconfirmed(
   manager: EntityManager,
   digests: readonly Buffer[],
-): Promise<ReadonlyMap<string, FactsRow>> {
-  const rows = await manager.query<FactsRow[]>(
-    `SELECT p.digest,
-            (SELECT coalesce(sum(t.amount), 0)::text FROM transfers t
-             WHERE t.digest = p.digest AND t.status = 'detected' AND t.match = 'expected'
-            ) AS pending,
-            EXISTS (SELECT FROM unswept_balances b
-                    WHERE b.digest = p.digest AND b.asset = p.asset AND b.amount > 0
-            ) AS is_unswept,
-            EXISTS (SELECT FROM unswept_balances b
-                    WHERE b.digest = p.digest AND b.refused_block IS NOT NULL
-            ) AS is_refused,
-            EXISTS (SELECT FROM operator_txs o
-                    WHERE o.network = p.network AND o.purpose = 'sweep'
-                      AND o.status IN ('signed', 'broadcast') AND p.digest = ANY(o.digests)
-            ) AS is_being_swept
-     FROM payments p WHERE p.digest = ANY($1::bytea[])`,
+): Promise<ReadonlyMap<string, UnconfirmedRow>> {
+  const rows = await manager.query<UnconfirmedRow[]>(
+    `SELECT digest, coalesce(sum(amount) FILTER (WHERE match = 'expected'), 0)::text AS pending,
+            bool_or(match = 'swept') AS has_sweep
+     FROM transfers
+     WHERE digest = ANY($1::bytea[]) AND status = 'detected'
+     GROUP BY digest`,
     [digests],
+  );
+  return new Map(rows.map((row) => [row.digest.toString('hex'), row]));
+}
+
+async function readBalances(
+  manager: EntityManager,
+  digests: readonly Buffer[],
+): Promise<ReadonlyMap<string, BalancesRow>> {
+  const rows = await manager.query<BalancesRow[]>(
+    `SELECT b.digest,
+            bool_or(b.asset = p.asset AND b.amount > 0) AS is_unswept,
+            bool_or(b.is_refused) AS is_refused,
+            bool_or(b.operator_tx_id IS NOT NULL OR b.attempts > 0 AND b.last_error IS NULL)
+              AS is_being_swept,
+            bool_or(b.attempts >= $2 AND b.last_error IS NOT NULL) AS has_forward_failed
+     FROM unswept_balances b JOIN payments p USING (digest)
+     WHERE b.digest = ANY($1::bytea[])
+     GROUP BY b.digest`,
+    [digests, FAILED_AFTER_TRIES],
   );
   return new Map(rows.map((row) => [row.digest.toString('hex'), row]));
 }
 
 function movePayment(
   payment: PaymentEntity,
-  facts: FactsRow,
+  facts: Facts,
   changed: readonly TransferEntity[],
 ): MovedPayment[] {
   const { received, paidAt, events } = countTransfers(payment, BigInt(facts.pending), changed);
@@ -120,8 +151,9 @@ function movePayment(
     hasWrongAsset: hasReceived('wrong_asset'),
     hasWrongNetwork: hasReceived('wrong_network'),
     isUnswept: facts.is_unswept,
-    isBeingSwept: facts.is_being_swept,
+    isBeingSwept: facts.is_being_swept || facts.has_sweep,
     isRefused: facts.is_refused,
+    hasForwardFailed: facts.has_forward_failed,
   });
 
   const isSame =

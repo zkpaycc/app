@@ -1,107 +1,40 @@
+import { bcs } from '@mysten/sui/bcs';
 import { messageWithIntent, toSerializedSignature } from '@mysten/sui/cryptography';
 import { Secp256k1PublicKey } from '@mysten/sui/keypairs/secp256k1';
+import { toBase64 } from '@mysten/sui/utils';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { normalizeSuiAddress } from '@zkpay/sdk/sui';
+import { digest as digestOf, type DecodedId } from '@zkpay/core';
 import type { RegistryClient } from '@zkpay/registry';
-import type { Secp256k1SignatureResult } from '../kms.js';
+import {
+  formatSuiAddress,
+  normalizeSuiAddress,
+  parseSuiAddress,
+  schemeConstants,
+} from '@zkpay/sdk/sui';
+import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
 import type { SigningFamilyDriver } from './contract.js';
 
-export interface SuiMoveCallSummary {
-  readonly packageId: string;
-  readonly module: string;
-  readonly functionName: string;
-}
-
-export interface SuiSweepSignRequest {
+export interface SuiSweepRequest {
   readonly network: string;
-  readonly calls: readonly SuiMoveCallSummary[];
-  readonly txBytes?: Uint8Array;
-  readonly intentDigest32?: Uint8Array;
-  readonly estimatedGasMist: bigint;
+  readonly paymentIds: readonly string[];
+  /** The BCS bytes of its `TransactionData`. */
+  readonly transaction: Uint8Array;
 }
 
-export interface SignedSuiTx extends Secp256k1SignatureResult {
-  readonly serializedSignature: string;
-  readonly suiAddress: string;
-}
+type Program = ReturnType<typeof readProgram>;
+type Command = Program['commands'][number];
+type MoveCall = NonNullable<Command['MoveCall']>;
 
-const ALLOWED_SUI_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
+/** Where each sweep function takes the registry, the destination and the digest. */
+const SWEEP_ARGUMENTS: Readonly<Partial<Record<string, readonly number[]>>> = {
+  sweep_coins: [0, 2, 3],
+  sweep_balance: [0, 3, 4],
+};
+const SEND_FUNDS = `${normalizeSuiAddress('0x2')}::coin::send_funds`;
 
-export function computeSuiSecp256k1Digest(txBytes: Uint8Array): Uint8Array {
-  const intentMessage = messageWithIntent('TransactionData', txBytes);
-  return sha256(blake2b(intentMessage, { dkLen: 32 }));
-}
-
-export function formatSuiSecp256k1SerializedSignature(sig: Secp256k1SignatureResult): string {
-  const compact = new Uint8Array(64);
-  compact.set(sig.r, 0);
-  compact.set(sig.s, 32);
-  return toSerializedSignature({
-    signatureScheme: 'Secp256k1',
-    signature: compact,
-    publicKey: new Secp256k1PublicKey(sig.compressedPublicKey),
-  });
-}
-
-export function validateSuiSweepCalls(
-  network: string,
-  calls: readonly SuiMoveCallSummary[],
-  registry: RegistryClient,
-): void {
-  const deployment = registry.getSchemeDeployment(network, 'sui/1');
-  if (deployment === undefined) {
-    throw new SigningPolicyError(
-      'unknown_deployment',
-      `No sui/1 deployment in pinned registry for ${network}`,
-    );
-  }
-  const rawPkg = deployment['packageId'];
-  if (typeof rawPkg !== 'string' || rawPkg.length === 0) {
-    throw new SigningPolicyError(
-      'missing_sui_package_id',
-      `sui/1 deployment for ${network} is missing required packageId (anchor is Registry object ID, not Move package ID)`,
-    );
-  }
-  let pinnedPkg: string;
-  try {
-    pinnedPkg = normalizeSuiAddress(rawPkg).toLowerCase();
-  } catch {
-    throw new SigningPolicyError(
-      'invalid_sui_package_id',
-      `Invalid sui/1 packageId "${rawPkg}" in pinned registry for ${network}`,
-    );
-  }
-  if (calls.length === 0) {
-    throw new SigningPolicyError('empty_ptb', 'Sui PTB has no Move calls');
-  }
-  for (const call of calls) {
-    let normCallPkg: string;
-    try {
-      normCallPkg = normalizeSuiAddress(call.packageId).toLowerCase();
-    } catch {
-      throw new SigningPolicyError(
-        'disallowed_sui_package',
-        `Invalid Sui MoveCall packageId "${call.packageId}"`,
-      );
-    }
-    if (normCallPkg !== pinnedPkg) {
-      throw new SigningPolicyError(
-        'disallowed_sui_package',
-        `Sui MoveCall package ${normCallPkg} does not match pinned ${pinnedPkg}`,
-      );
-    }
-    if (call.module !== 'deposit' || !ALLOWED_SUI_FUNCTIONS.has(call.functionName)) {
-      throw new SigningPolicyError(
-        'disallowed_sui_function',
-        `Sui MoveCall ${call.module}::${call.functionName} is not on the sweep allow-list`,
-      );
-    }
-  }
-}
-
-export const suiSigningDriver: SigningFamilyDriver<SuiSweepSignRequest, SignedSuiTx> = {
+export const suiSigningDriver: SigningFamilyDriver<SuiSweepRequest, string> = {
   family: 'sui',
   keyEnv: {
     curve: 'secp256k1',
@@ -110,46 +43,122 @@ export const suiSigningDriver: SigningFamilyDriver<SuiSweepSignRequest, SignedSu
     localKeyId: 'local-sui',
   },
 
-  async getAddress(ctx): Promise<string> {
-    const compressed = await ctx.backend.getSecp256k1PublicKey(ctx.keyId);
-    return new Secp256k1PublicKey(compressed).toSuiAddress();
+  async getAddress({ backend, keyId }): Promise<string> {
+    return new Secp256k1PublicKey(await backend.getSecp256k1PublicKey(keyId)).toSuiAddress();
   },
 
-  async signSweep(ctx, request): Promise<SignedSuiTx> {
-    validateSuiSweepCalls(request.network, request.calls, ctx.registry);
-    let digest32: Uint8Array;
-    if (request.txBytes !== undefined) {
-      digest32 = computeSuiSecp256k1Digest(request.txBytes);
-      if (
-        request.intentDigest32 !== undefined &&
-        (request.intentDigest32.length !== 32 ||
-          !request.intentDigest32.every((b, idx) => b === digest32[idx]))
-      ) {
-        throw new SigningPolicyError(
-          'sui_digest_mismatch',
-          'Provided Sui intentDigest32 does not match txBytes intent digest',
-        );
-      }
-    } else if (request.intentDigest32 !== undefined) {
-      if (request.intentDigest32.length !== 32) {
-        throw new SigningPolicyError(
-          'invalid_sui_digest',
-          'Sui intentDigest32 must be exactly 32 bytes',
-        );
-      }
-      digest32 = request.intentDigest32;
-    } else {
-      throw new SigningPolicyError(
-        'missing_sui_payload',
-        'Sui sweep signing requires txBytes or intentDigest32',
-      );
-    }
-    ctx.reserveGasCap(request.network, request.estimatedGasMist);
-    const sig = await ctx.backend.signSecp256k1Digest(ctx.keyId, digest32);
-    return {
-      ...sig,
-      serializedSignature: formatSuiSecp256k1SerializedSignature(sig),
-      suiAddress: new Secp256k1PublicKey(sig.compressedPublicKey).toSuiAddress(),
-    };
+  async signSweep({ backend, keyId, registry, reserveGasCap }, request): Promise<string> {
+    const { network, transaction } = request;
+    const publicKey = new Secp256k1PublicKey(await backend.getSecp256k1PublicKey(keyId));
+    const program = readProgram(transaction, publicKey.toSuiAddress());
+    assertSweepsOnly(program, request, registry);
+    reserveGasCap(network, program.budget);
+    const intent = blake2b(messageWithIntent('TransactionData', transaction), { dkLen: 32 });
+    const { r, s } = await backend.signSecp256k1Digest(keyId, sha256(intent));
+    return toSerializedSignature({
+      signatureScheme: 'Secp256k1',
+      signature: Uint8Array.from([...r, ...s]),
+      publicKey,
+    });
   },
 };
+
+function readProgram(bytes: Uint8Array, wallet: string) {
+  const data = decode(bytes);
+  const program = data?.kind.ProgrammableTransaction;
+  if (program === undefined || data?.sender !== wallet || data.gasData.owner !== wallet) {
+    throw new SigningPolicyError(
+      'not_our_sui_transaction',
+      'The bytes are no transaction that our wallet sends and pays for',
+    );
+  }
+  return { ...program, wallet, budget: BigInt(data.gasData.budget) };
+}
+
+function decode(bytes: Uint8Array) {
+  try {
+    return bcs.TransactionData.parse(bytes).V1;
+  } catch {
+    return undefined;
+  }
+}
+
+function assertSweepsOnly(
+  program: Program,
+  { network, paymentIds }: SuiSweepRequest,
+  registry: RegistryClient,
+): void {
+  const { anchor, packageId } = registry.getSchemeDeployment(network, 'sui/1') ?? {};
+  if (anchor === undefined || packageId === undefined) {
+    throw new SigningPolicyError('unknown_deployment', `No sui/1 package is known on ${network}`);
+  }
+  const contract = { family: 'sui', network, anchor: parseSuiAddress(anchor) };
+  const allowed = new Set(readPaymentIds(paymentIds, contract, registry).map(sweepOf));
+
+  const calls = program.commands.filter(
+    (command) => !isListOfCoins(command, program) && !paysOurWallet(command, program),
+  );
+  if (calls.length === 0) {
+    throw new SigningPolicyError('empty_sui_transaction', 'The transaction sweeps nothing');
+  }
+  for (const { $kind, MoveCall: call } of calls) {
+    if (call === undefined) {
+      throw new SigningPolicyError('disallowed_sui_command', `The transaction has a ${$kind}`);
+    }
+    if (!allowed.has(parseSweep(call, program, packageId))) {
+      throw new SigningPolicyError(
+        'payment_id_mismatch',
+        'A sweep of the transaction matches none of the payment ids',
+      );
+    }
+  }
+}
+
+function isListOfCoins({ MakeMoveVec: list }: Command, { inputs }: Program): boolean {
+  return (
+    list?.elements.every(
+      ({ Input: index = -1 }) => inputs[index]?.Object?.Receiving !== undefined,
+    ) ?? false
+  );
+}
+
+function paysOurWallet({ MoveCall: call }: Command, { inputs, wallet }: Program): boolean {
+  if (call === undefined || nameOf(call) !== SEND_FUNDS) return false;
+  const recipient = inputs[call.arguments[1]?.Input ?? -1]?.Pure?.bytes;
+  return recipient === toBase64(parseSuiAddress(wallet));
+}
+
+function parseSweep(call: MoveCall, { inputs }: Program, packageId: string): string {
+  const { package: called, module, function: name } = call;
+  const positions = SWEEP_ARGUMENTS[name];
+  const isOurs =
+    called === normalizeSuiAddress(packageId) && module === schemeConstants().registryModule;
+  if (!isOurs || positions === undefined) {
+    throw new SigningPolicyError(
+      'disallowed_sui_function',
+      `The transaction calls ${nameOf(call)}`,
+    );
+  }
+  return keyOf(
+    positions.map((position) => {
+      const input = inputs[call.arguments[position]?.Input ?? -1];
+      return input?.Object?.SharedObject?.objectId ?? input?.Pure?.bytes;
+    }),
+  );
+}
+
+function nameOf({ package: called, module, function: name }: MoveCall): string {
+  return `${called}::${module}::${name}`;
+}
+
+function sweepOf({ fields, payload }: DecodedId): string {
+  return keyOf([
+    formatSuiAddress(fields.anchor),
+    toBase64(fields.destination),
+    bcs.byteVector().serialize(digestOf(payload)).toBase64(),
+  ]);
+}
+
+function keyOf(parts: readonly (string | undefined)[]): string {
+  return parts.join(':');
+}

@@ -14,6 +14,8 @@ interface JsonRpcResponse {
   readonly error?: unknown;
 }
 
+type JsonRpcReply = Pick<JsonRpcResponse, 'result' | 'error'>;
+
 interface RawRpcLog {
   readonly address?: string;
   readonly topics?: readonly string[];
@@ -47,11 +49,6 @@ function parseHexBlockNumber(param: unknown): bigint | null {
   return BigInt(param);
 }
 
-/**
- * Real HTTP JSON-RPC fault-injection proxy placed directly in front of Anvil (`TEST-02`).
- * Never mocks the RPC client: every request travels over real HTTP/JSON-RPC and forwards to Anvil
- * unless an explicit wire fault (null block or leaked reverted-receipt log) is armed.
- */
 export class RpcFaultProxy {
   private readonly upstreamUrl: string;
   private server: Server | undefined;
@@ -59,6 +56,9 @@ export class RpcFaultProxy {
 
   private readonly remainingNullResponses = new Map<bigint, number>();
   private readonly leakedLogsByRevertedTx = new Map<string, RawRpcLog>();
+  private readonly failingMethods = new Set<string>();
+  private readonly replies = new Map<string, JsonRpcReply>();
+  private readonly interruptions = new Map<string, () => unknown>();
 
   readonly metrics: RpcFaultProxyMetrics = {
     requestsForwarded: 0,
@@ -77,6 +77,22 @@ export class RpcFaultProxy {
   resetFaults(): void {
     this.remainingNullResponses.clear();
     this.leakedLogsByRevertedTx.clear();
+    this.failingMethods.clear();
+    this.replies.clear();
+    this.interruptions.clear();
+  }
+
+  failMethods(...methods: readonly string[]): void {
+    for (const method of methods) this.failingMethods.add(method);
+  }
+
+  answer(method: string, reply: JsonRpcReply): void {
+    this.replies.set(method, reply);
+  }
+
+  /** Runs `act` before each of these calls reaches the node. */
+  interrupt(method: string, act: () => unknown): void {
+    this.interruptions.set(method, act);
   }
 
   injectNullBlocks(blockNumbers: readonly bigint[], failCount: number): void {
@@ -140,19 +156,24 @@ export class RpcFaultProxy {
   }
 
   private async handleHttpBody(rawBody: Buffer): Promise<string> {
-    const parsed: unknown = JSON.parse(rawBody.toString('utf8'));
+    const parsed = JSON.parse(rawBody.toString('utf8')) as JsonRpcRequest | JsonRpcRequest[];
+    const failing = [parsed].flat().find(({ method = '' }) => this.failingMethods.has(method));
+    if (failing !== undefined) throw new Error(`${failing.method ?? ''} is down`);
     if (Array.isArray(parsed)) {
-      const requests = parsed as JsonRpcRequest[];
-      const responses = await Promise.all(requests.map((r) => this.handleSingle(r)));
+      const responses = await Promise.all(parsed.map((r) => this.handleSingle(r)));
       return JSON.stringify(responses);
     }
-    const response = await this.handleSingle(parsed as JsonRpcRequest);
+    const response = await this.handleSingle(parsed);
     return JSON.stringify(response);
   }
 
   private async handleSingle(rpcReq: JsonRpcRequest): Promise<JsonRpcResponse> {
     const method = rpcReq.method ?? '';
     const params = rpcReq.params ?? [];
+
+    await this.interruptions.get(method)?.();
+    const reply = this.replies.get(method);
+    if (reply !== undefined) return { jsonrpc: '2.0', id: rpcReq.id, ...reply };
 
     if (method === 'eth_getBlockByNumber') {
       const targetHeight = parseHexBlockNumber(params[0]);

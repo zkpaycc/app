@@ -7,59 +7,33 @@ import type {
   SigningKeyCurve,
 } from './contract.js';
 import {
+  HIGHEST_FEE_PER_GAS,
   eip155SigningDriver,
   signEip155PlainTransfer,
-  validateEip155SweepTx,
   type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
-  type Eip155SweepTxRequest,
   type SignedEip155Tx,
   type UnsignedEip155SweepTxRequest,
 } from './eip155.js';
-import {
-  SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
-  solanaSigningDriver,
-  validateSolanaSweepInstructions,
-  type SolanaInstructionSummary,
-  type SolanaSweepAllowlistRequest,
-  type SolanaSweepSignRequest,
-} from './solana.js';
-import {
-  computeSuiSecp256k1Digest,
-  formatSuiSecp256k1SerializedSignature,
-  suiSigningDriver,
-  validateSuiSweepCalls,
-  type SignedSuiTx,
-  type SuiMoveCallSummary,
-  type SuiSweepSignRequest,
-} from './sui.js';
+import { solanaSigningDriver, type SolanaSweepRequest } from './solana.js';
+import { suiSigningDriver, type SuiSweepRequest } from './sui.js';
 
 export {
-  SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
-  computeSuiSecp256k1Digest,
+  HIGHEST_FEE_PER_GAS,
   eip155SigningDriver,
-  formatSuiSecp256k1SerializedSignature,
   signEip155PlainTransfer,
   solanaSigningDriver,
   suiSigningDriver,
-  validateEip155SweepTx,
-  validateSolanaSweepInstructions,
-  validateSuiSweepCalls,
   type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
-  type Eip155SweepTxRequest,
   type FamilyKeyContext,
   type FamilySigningContext,
   type FamilySigningKeyEnvSpec,
   type SignedEip155Tx,
-  type SignedSuiTx,
   type SigningFamilyDriver,
   type SigningKeyCurve,
-  type SolanaInstructionSummary,
-  type SolanaSweepAllowlistRequest,
-  type SolanaSweepSignRequest,
-  type SuiMoveCallSummary,
-  type SuiSweepSignRequest,
+  type SolanaSweepRequest,
+  type SuiSweepRequest,
   type UnsignedEip155SweepTxRequest,
 };
 

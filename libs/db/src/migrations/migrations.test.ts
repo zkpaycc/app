@@ -5,9 +5,11 @@ import {
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
+  operatorTxOf,
 } from '../../../../test/payments.js';
 import {
   ALL_V2_MIGRATIONS,
+  OperatorTxEntity,
   PaymentEntity,
   TransferEntity,
   checkDatabaseReadiness,
@@ -116,6 +118,38 @@ describe('the database schema', () => {
       await expect(
         insert({ ...arrival, source: 'log:1', digest: randomBytes(32) }),
       ).rejects.toThrow('transfers_digest_fkey');
+    });
+  });
+
+  describe('a transaction of ours that is under way', () => {
+    let payment: PaymentEntity;
+    let sent: OperatorTxEntity;
+
+    const save = (change: Partial<OperatorTxEntity>): Promise<OperatorTxEntity> =>
+      dataSource.getRepository(OperatorTxEntity).save(operatorTxOf(payment, change));
+
+    beforeEach(async () => {
+      payment = await insertPayment(dataSource);
+      sent = await save({ nonce: '7', signerAddress: payment.depositAddress });
+    });
+
+    it('has its nonce to itself', async () => {
+      const { nonce, signerAddress } = sent;
+      await expect(save({ nonce, signerAddress })).rejects.toThrow('operator_txs_one_per_nonce');
+      await expect(save({ nonce })).resolves.toBeDefined();
+
+      await dataSource.getRepository(OperatorTxEntity).update(sent.id, { status: 'expired' });
+
+      await expect(save({ nonce, signerAddress })).resolves.toBeDefined();
+    });
+
+    it('shares its nonce with one replacement', async () => {
+      const { nonce, signerAddress, id: replacesId } = sent;
+      await save({ nonce, signerAddress, replacesId });
+
+      await expect(save({ nonce, signerAddress, replacesId })).rejects.toThrow(
+        'operator_txs_one_replacement',
+      );
     });
   });
 });

@@ -7,7 +7,7 @@ import {
   type FamilyCapabilities,
   type PerFamily,
 } from './contract.js';
-import { eip155FamilySpec, normalizeEvmDisplayString } from './eip155.js';
+import { eip155FamilySpec } from './eip155.js';
 import { getProtocolFallback } from './fallbacks.js';
 import { solanaFamilySpec } from './solana.js';
 import { suiFamilySpec } from './sui.js';
@@ -15,7 +15,6 @@ import { suiFamilySpec } from './sui.js';
 export {
   BACKEND_FAMILIES,
   eip155FamilySpec,
-  normalizeEvmDisplayString,
   solanaFamilySpec,
   suiFamilySpec,
   type BackendFamily,

@@ -23,7 +23,6 @@ export interface Secp256k1SignatureResult {
   readonly s: Uint8Array; // 32 bytes (strictly low-s: s <= n/2)
   readonly recovery: 0 | 1;
   readonly address: Address;
-  readonly compressedPublicKey: Uint8Array; // 33 bytes
 }
 
 export interface Ed25519SignatureResult {
@@ -57,7 +56,7 @@ function bytesToBigInt(bytes: Uint8Array): bigint {
   return out;
 }
 
-export function uncompressedSecp256k1ToEvmAddress(uncompressed65: Uint8Array): Address {
+function uncompressedSecp256k1ToEvmAddress(uncompressed65: Uint8Array): Address {
   if (uncompressed65.length !== 65 || uncompressed65[0] !== 0x04) {
     throw new RangeError('Expected 65-byte uncompressed secp256k1 public key');
   }
@@ -83,7 +82,6 @@ export function formatEvmSignatureHex(sig: Pick<Secp256k1SignatureResult, 'r' | 
 export function decodeDerSecp256k1(der: Uint8Array): {
   readonly r: bigint;
   readonly s: bigint;
-  readonly normalizedFromHighS: boolean;
 } {
   let offset = 0;
   if (der[offset] !== 0x30) {
@@ -127,7 +125,7 @@ export function decodeDerSecp256k1(der: Uint8Array): {
   };
 
   const r = readInt();
-  let s = readInt();
+  const s = readInt();
   if (offset !== der.length) {
     throw new Error('Invalid DER signature: trailing bytes');
   }
@@ -135,20 +133,14 @@ export function decodeDerSecp256k1(der: Uint8Array): {
     throw new Error('Invalid DER signature: r or s out of curve range');
   }
 
-  let normalizedFromHighS = false;
-  if (s > SECP256K1_HALF_N) {
-    s = SECP256K1_N - s;
-    normalizedFromHighS = true;
-  }
-
-  return { r, s, normalizedFromHighS };
+  return { r, s: s > SECP256K1_HALF_N ? SECP256K1_N - s : s };
 }
 
 /**
  * Extracts raw uncompressed 65-byte secp256k1 or 32-byte Ed25519 public key bytes from a SPKI PEM
  * returned by Cloud KMS `GetPublicKey`.
  */
-export function extractRawPublicKeyFromPem(pem: string, expectedLen: 32 | 65): Uint8Array {
+function extractRawPublicKeyFromPem(pem: string, expectedLen: 32 | 65): Uint8Array {
   const spki = createPublicKey(pem).export({ type: 'spki', format: 'der' });
   const raw = spki.subarray(spki.length - expectedLen);
   if (raw.length !== expectedLen) {
@@ -246,7 +238,6 @@ export class CloudKmsKeyBackend implements KeyBackend {
       s: bigintToBytes32(s),
       recovery: matchedRecovery,
       address: meta.address,
-      compressedPublicKey: meta.compressed,
     };
   }
 
@@ -387,7 +378,6 @@ export class LocalDevKeyBackend implements KeyBackend {
       s: bigintToBytes32(sig.s),
       recovery: rec,
       address: entry.address,
-      compressedPublicKey: entry.compressed,
     };
   }
 

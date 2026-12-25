@@ -1,25 +1,22 @@
-import {
-  FAMILY_CODES,
-  decodeId,
-  digest as computeDigest,
-  toCaip2,
-} from '@zkpay/core';
+import { digest as digestOf, type DecodedId } from '@zkpay/core';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import {
+  bytesToHex,
   decodeFunctionData,
+  hexToBytes,
   keccak256,
   serializeTransaction,
   type Address,
   type Hex,
   type TransactionSerializableEIP1559,
 } from 'viem';
+import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
-import type { SigningFamilyDriver } from './contract.js';
+import type { FamilyKeyContext, FamilySigningContext, SigningFamilyDriver } from './contract.js';
 
-function eip155AddressToLower(address: string): string {
-  return address.toLowerCase();
-}
+const GWEI = 1_000_000_000n;
+export const HIGHEST_FEE_PER_GAS = 500n * GWEI;
 
 export interface Eip155ReplacementContext {
   readonly network: string;
@@ -30,9 +27,8 @@ export interface Eip155ReplacementContext {
   readonly maxPriorityFeePerGas: bigint;
 }
 
-export interface Eip155SweepTxRequest {
+export interface UnsignedEip155SweepTxRequest {
   readonly network: string;
-  readonly chainId: number;
   readonly to: Address;
   readonly value: bigint;
   readonly data: Hex;
@@ -41,180 +37,21 @@ export interface Eip155SweepTxRequest {
   readonly maxFeePerGas: bigint;
   readonly maxPriorityFeePerGas: bigint;
   readonly paymentIds: readonly string[];
-  readonly maxFeePerGasCapWei: bigint;
   readonly replaces?: Eip155ReplacementContext;
-  readonly signerAddress: Address;
 }
 
-export type UnsignedEip155SweepTxRequest = Omit<Eip155SweepTxRequest, 'signerAddress'>;
-
-export interface Eip155EvacuateTxRequest {
-  readonly network: string;
-  readonly chainId: number;
-  readonly to: Address;
-  readonly value: bigint;
-  readonly nonce: bigint;
-  readonly gas: bigint;
-  readonly maxFeePerGas: bigint;
-  readonly maxPriorityFeePerGas: bigint;
-  readonly maxFeePerGasCapWei: bigint;
-}
+export type Eip155EvacuateTxRequest = Omit<
+  UnsignedEip155SweepTxRequest,
+  'data' | 'paymentIds' | 'replaces'
+>;
 
 export interface SignedEip155Tx {
   readonly rawTxHex: Hex;
   readonly txHash: Hex;
   readonly signerAddress: Address;
-  readonly unsignedHex: Hex;
 }
 
-/**
- * Strictly validates an unsigned `eip155/1` sweep transaction (`SWP-03`):
- * - `to` matches the registry's `eip155/1` factory anchor for `network`.
- * - `value === 0n`.
- * - Calldata decodes strictly as `sweep` or `sweepMany` on `ZKPAY_DEPOSIT_FACTORY_ABI`.
- * - Every `(destination, digest)` in the calldata matches one of `paymentIds` decoded locally.
- * - `maxFeePerGas <= maxFeePerGasCapWei`.
- * - On fee-bump replacement: same key, same network, replaced tx is `broadcast`, same nonce,
- *   and both fee fields bumped by at least +12.5%.
- */
-export function validateEip155SweepTx(
-  req: Eip155SweepTxRequest,
-  registry: RegistryClient,
-): { readonly maxGasCostWei: bigint } {
-  const deployment = registry.getSchemeDeployment(req.network, 'eip155/1');
-  if (deployment === undefined) {
-    throw new SigningPolicyError(
-      'unknown_deployment',
-      `No eip155/1 deployment in pinned registry for ${req.network}`,
-    );
-  }
-  const pinnedFactoryLower = eip155AddressToLower(deployment.anchor);
-  if (eip155AddressToLower(req.to) !== pinnedFactoryLower) {
-    throw new SigningPolicyError(
-      'target_not_factory',
-      `Transaction target ${req.to} does not match pinned factory ${deployment.anchor}`,
-    );
-  }
-  if (req.value !== 0n) {
-    throw new SigningPolicyError('nonzero_value', 'EVM sweep transaction must have value = 0');
-  }
-  if (req.maxFeePerGas > req.maxFeePerGasCapWei) {
-    throw new SigningPolicyError(
-      'fee_cap_exceeded',
-      `maxFeePerGas ${req.maxFeePerGas.toString(10)} exceeds cap ${req.maxFeePerGasCapWei.toString(10)}`,
-    );
-  }
-
-  if (req.replaces !== undefined) {
-    const prev = req.replaces;
-    if (prev.status !== 'broadcast') {
-      throw new SigningPolicyError(
-        'replace_not_broadcast',
-        `Cannot replace tx in status "${prev.status}"`,
-      );
-    }
-    if (
-      prev.network !== req.network ||
-      eip155AddressToLower(prev.signerAddress) !== eip155AddressToLower(req.signerAddress)
-    ) {
-      throw new SigningPolicyError(
-        'replace_mismatch',
-        'Replacement tx must match replaced row network and signer',
-      );
-    }
-    if (req.nonce !== prev.nonce) {
-      throw new SigningPolicyError(
-        'replace_nonce_mismatch',
-        `Replacement nonce ${req.nonce.toString(10)} != previous ${prev.nonce.toString(10)}`,
-      );
-    }
-    const minMaxFee = (prev.maxFeePerGas * 1125n + 999n) / 1000n;
-    const minPriority = (prev.maxPriorityFeePerGas * 1125n + 999n) / 1000n;
-    if (req.maxFeePerGas < minMaxFee || req.maxPriorityFeePerGas < minPriority) {
-      throw new SigningPolicyError(
-        'replace_bump_too_small',
-        'Replacement fee bump must raise both maxFeePerGas and maxPriorityFeePerGas by >= 12.5%',
-      );
-    }
-  }
-
-  let decodedCall: ReturnType<typeof decodeFunctionData<typeof ZKPAY_DEPOSIT_FACTORY_ABI>>;
-  try {
-    decodedCall = decodeFunctionData({
-      abi: ZKPAY_DEPOSIT_FACTORY_ABI,
-      data: req.data,
-    });
-  } catch {
-    throw new SigningPolicyError('disallowed_selector', 'Calldata is not a valid factory sweep call');
-  }
-
-  if (decodedCall.functionName !== 'sweep' && decodedCall.functionName !== 'sweepMany') {
-    throw new SigningPolicyError(
-      'disallowed_selector',
-      `Factory function "${decodedCall.functionName}" is not on the sweep allow-list`,
-    );
-  }
-
-  const allowedPairs = new Set<string>();
-  for (const idText of req.paymentIds) {
-    let parsed: ReturnType<typeof decodeId>;
-    try {
-      parsed = decodeId(idText);
-    } catch {
-      throw new SigningPolicyError('invalid_payment_id', 'EVM sweep paymentId failed strict decodeId');
-    }
-    if (parsed.fields.family !== FAMILY_CODES.eip155 || parsed.fields.scheme !== 1) {
-      throw new SigningPolicyError(
-        'payment_id_family_mismatch',
-        `Expected eip155/1 paymentId, got family 0x${parsed.fields.family.toString(16)} scheme ${String(parsed.fields.scheme)}`,
-      );
-    }
-    const idNetwork = toCaip2('eip155', parsed.fields.networkRef);
-    if (idNetwork !== req.network) {
-      throw new SigningPolicyError(
-        'payment_id_network_mismatch',
-        `EVM paymentId network (${idNetwork ?? 'unknown'}) does not match ${req.network}`,
-      );
-    }
-    const idAnchorLower = `0x${Buffer.from(parsed.fields.anchor).toString('hex')}`;
-    if (idAnchorLower !== pinnedFactoryLower) {
-      throw new SigningPolicyError(
-        'payment_id_anchor_mismatch',
-        `EVM paymentId anchor ${idAnchorLower} does not match pinned factory ${pinnedFactoryLower}`,
-      );
-    }
-    const idDigest = `0x${Buffer.from(computeDigest(parsed.payload)).toString('hex')}`;
-    const destLower = `0x${Buffer.from(parsed.fields.destination).toString('hex')}`;
-    allowedPairs.add(`${destLower}:${idDigest}`);
-  }
-
-  if (decodedCall.functionName === 'sweep') {
-    const [dest, digestHex] = decodedCall.args;
-    const key = `${eip155AddressToLower(dest)}:${digestHex.toLowerCase()}`;
-    if (!allowedPairs.has(key)) {
-      throw new SigningPolicyError(
-        'payment_id_mismatch',
-        'sweep(destination, digest) does not match any provided payment ID',
-      );
-    }
-  } else {
-    const [items] = decodedCall.args;
-    if (items.length === 0) {
-      throw new SigningPolicyError('empty_batch', 'sweepMany items cannot be empty');
-    }
-    for (const item of items) {
-      const key = `${eip155AddressToLower(item.destination)}:${item.digest.toLowerCase()}`;
-      if (!allowedPairs.has(key)) {
-        throw new SigningPolicyError(
-          'payment_id_mismatch',
-          'sweepMany item does not match any provided payment ID',
-        );
-      }
-    }
-  }
-
-  return { maxGasCostWei: req.gas * req.maxFeePerGas };
-}
+type SweepTarget = Readonly<Record<'destination' | 'digest', Hex>>;
 
 export const eip155SigningDriver: SigningFamilyDriver<
   UnsignedEip155SweepTxRequest,
@@ -232,84 +69,164 @@ export const eip155SigningDriver: SigningFamilyDriver<
     return ctx.backend.getSecp256k1Address(ctx.keyId);
   },
 
+  /** Of a transaction and its replacement only one is mined, so the second adds only the difference. */
   async signSweep(ctx, request): Promise<SignedEip155Tx> {
+    const { network, gas, maxFeePerGas, replaces } = request;
     const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
-    const { maxGasCostWei } = validateEip155SweepTx(
-      { ...request, signerAddress },
-      ctx.registry,
-    );
-
-    ctx.reserveGasCap(request.network, maxGasCostWei);
-
-    const tx: TransactionSerializableEIP1559 = {
-      type: 'eip1559',
-      chainId: request.chainId,
-      nonce: Number(request.nonce),
-      to: request.to,
-      value: request.value,
-      data: request.data,
-      gas: request.gas,
-      maxFeePerGas: request.maxFeePerGas,
-      maxPriorityFeePerGas: request.maxPriorityFeePerGas,
-    };
-
-    const unsignedHex = serializeTransaction(tx);
-    const signingDigestHex = keccak256(unsignedHex);
-    const signingDigest32 = Uint8Array.from(Buffer.from(signingDigestHex.slice(2), 'hex'));
-
-    const sig = await ctx.backend.signSecp256k1Digest(ctx.keyId, signingDigest32);
-    const rawTxHex = serializeTransaction(tx, {
-      r: `0x${Buffer.from(sig.r).toString('hex')}`,
-      s: `0x${Buffer.from(sig.s).toString('hex')}`,
-      yParity: sig.recovery,
-    });
-    const txHash = keccak256(rawTxHex);
-
-    return { rawTxHex, txHash, signerAddress, unsignedHex };
+    assertSweepsOnly(request, ctx.registry);
+    assertFee(maxFeePerGas);
+    if (replaces !== undefined) assertReplaces(replaces, request, signerAddress);
+    ctx.reserveGasCap(network, gas * (maxFeePerGas - (replaces?.maxFeePerGas ?? 0n)));
+    return signTransaction(ctx, request, signerAddress);
   },
 };
 
-export async function signEip155PlainTransfer(
-  ctx: {
-    readonly backend: Parameters<typeof eip155SigningDriver.signSweep>[0]['backend'];
-    readonly keyId: string;
-    readonly reserveGasCap: (network: string, estimatedFee: bigint) => void;
-  },
-  request: Eip155EvacuateTxRequest,
-): Promise<SignedEip155Tx> {
-  if (request.value <= 0n) {
-    throw new SigningPolicyError('evacuate_zero_value', 'Evacuate transfer value must be positive');
+function assertSweepsOnly(
+  { network, to, value, data, paymentIds }: UnsignedEip155SweepTxRequest,
+  registry: RegistryClient,
+): void {
+  const factory = registry.getSchemeDeployment(network, 'eip155/1')?.anchor;
+  if (factory === undefined) {
+    throw new SigningPolicyError('unknown_deployment', `No eip155/1 factory is known on ${network}`);
   }
-  if (request.maxFeePerGas > request.maxFeePerGasCapWei) {
+  if (to.toLowerCase() !== factory.toLowerCase()) {
+    throw new SigningPolicyError('target_not_factory', `The transaction calls the contract ${to}`);
+  }
+  if (value !== 0n) {
+    throw new SigningPolicyError('nonzero_value', 'The transaction sends money along');
+  }
+
+  const contract = { family: 'eip155', network, anchor: hexToBytes(factory as Hex) };
+  const allowed = new Set(
+    readPaymentIds(paymentIds, contract, registry).map((id) => keyOf(sweepOf(id))),
+  );
+  const sweeps = decodeSweeps(data);
+  if (sweeps.length === 0) {
+    throw new SigningPolicyError('empty_batch', 'The transaction sweeps nothing');
+  }
+  for (const sweep of sweeps) {
+    if (!allowed.has(keyOf(sweep))) {
+      throw new SigningPolicyError(
+        'payment_id_mismatch',
+        `The sweep of ${sweep.digest} to ${sweep.destination} matches none of the payment ids`,
+      );
+    }
+  }
+}
+
+function decodeSweeps(data: Hex): readonly SweepTarget[] {
+  const call = decodeCall(data);
+  if (call?.functionName === 'sweepMany') return call.args[0];
+  if (call?.functionName === 'sweep') {
+    const [destination, digest] = call.args;
+    return [{ destination, digest }];
+  }
+  throw new SigningPolicyError('disallowed_selector', 'Our contract is asked for no sweep');
+}
+
+function decodeCall(data: Hex) {
+  try {
+    return decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data });
+  } catch {
+    return undefined;
+  }
+}
+
+function sweepOf({ fields, payload }: DecodedId): SweepTarget {
+  return { destination: bytesToHex(fields.destination), digest: bytesToHex(digestOf(payload)) };
+}
+
+function keyOf({ destination, digest }: SweepTarget): string {
+  return `${destination}:${digest}`.toLowerCase();
+}
+
+function assertFee(maxFeePerGas: bigint): void {
+  if (maxFeePerGas > HIGHEST_FEE_PER_GAS) {
     throw new SigningPolicyError(
       'fee_cap_exceeded',
-      `maxFeePerGas ${request.maxFeePerGas.toString(10)} exceeds cap ${request.maxFeePerGasCapWei.toString(10)}`,
+      `${maxFeePerGas.toString(10)} wei for a unit of gas is more than we pay`,
     );
   }
-  const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
-  ctx.reserveGasCap(request.network, request.gas * request.maxFeePerGas);
+}
 
-  const tx: TransactionSerializableEIP1559 = {
+function assertReplaces(
+  previous: Eip155ReplacementContext,
+  next: UnsignedEip155SweepTxRequest,
+  signerAddress: Address,
+): void {
+  const { network, signerAddress: signer, status, nonce } = previous;
+  if (status !== 'broadcast') {
+    throw new SigningPolicyError(
+      'replace_not_broadcast',
+      `The transaction to replace is ${status}, not broadcast`,
+    );
+  }
+  if (network !== next.network || signer.toLowerCase() !== signerAddress.toLowerCase()) {
+    throw new SigningPolicyError(
+      'replace_mismatch',
+      'The transaction to replace has another network or signer',
+    );
+  }
+  if (nonce !== next.nonce) {
+    throw new SigningPolicyError(
+      'replace_nonce_mismatch',
+      `The transaction to replace has nonce ${nonce.toString(10)}, not ${next.nonce.toString(10)}`,
+    );
+  }
+  if (
+    next.maxFeePerGas < raisedByAnEighth(previous.maxFeePerGas) ||
+    next.maxPriorityFeePerGas < raisedByAnEighth(previous.maxPriorityFeePerGas)
+  ) {
+    throw new SigningPolicyError(
+      'replace_bump_too_small',
+      'A replacement has to offer an eighth more, in the fee and in the tip',
+    );
+  }
+}
+
+function raisedByAnEighth(price: bigint): bigint {
+  return (price * 9n + 7n) / 8n;
+}
+
+export async function signEip155PlainTransfer(
+  ctx: FamilySigningContext,
+  request: Eip155EvacuateTxRequest,
+): Promise<SignedEip155Tx> {
+  const { network, value, gas, maxFeePerGas } = request;
+  if (value <= 0n) {
+    throw new SigningPolicyError('evacuate_zero_value', 'Evacuate transfer value must be positive');
+  }
+  assertFee(maxFeePerGas);
+  const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
+  ctx.reserveGasCap(network, gas * maxFeePerGas);
+  return signTransaction(ctx, { ...request, data: '0x' }, signerAddress);
+}
+
+async function signTransaction(
+  { backend, keyId }: FamilyKeyContext,
+  request: Omit<UnsignedEip155SweepTxRequest, 'paymentIds' | 'replaces'>,
+  signerAddress: Address,
+): Promise<SignedEip155Tx> {
+  const transaction: TransactionSerializableEIP1559 = {
     type: 'eip1559',
-    chainId: request.chainId,
+    chainId: Number(request.network.slice('eip155:'.length)),
     nonce: Number(request.nonce),
     to: request.to,
     value: request.value,
-    data: '0x',
+    data: request.data,
     gas: request.gas,
     maxFeePerGas: request.maxFeePerGas,
     maxPriorityFeePerGas: request.maxPriorityFeePerGas,
   };
-
-  const unsignedHex = serializeTransaction(tx);
-  const signingDigestHex = keccak256(unsignedHex);
-  const signingDigest32 = Uint8Array.from(Buffer.from(signingDigestHex.slice(2), 'hex'));
-  const sig = await ctx.backend.signSecp256k1Digest(ctx.keyId, signingDigest32);
-  const rawTxHex = serializeTransaction(tx, {
-    r: `0x${Buffer.from(sig.r).toString('hex')}`,
-    s: `0x${Buffer.from(sig.s).toString('hex')}`,
-    yParity: sig.recovery,
+  const unsignedHex = serializeTransaction(transaction);
+  const { r, s, recovery } = await backend.signSecp256k1Digest(
+    keyId,
+    keccak256(unsignedHex, 'bytes'),
+  );
+  const rawTxHex = serializeTransaction(transaction, {
+    r: bytesToHex(r),
+    s: bytesToHex(s),
+    yParity: recovery,
   });
-  const txHash = keccak256(rawTxHex);
-  return { rawTxHex, txHash, signerAddress, unsignedHex };
+  return { rawTxHex, txHash: keccak256(rawTxHex), signerAddress };
 }

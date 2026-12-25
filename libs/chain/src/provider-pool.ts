@@ -2,13 +2,12 @@ import { readFileSync } from 'node:fs';
 import { PROVIDER_AUTH_VARIABLE, type AuthHeaders } from '@app/domain';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
+import { askJsonRpc, callJsonRpc } from './json-rpc.js';
 import {
   AllProvidersFailedError,
   ContractCallError,
-  HashDisagreementError,
   RateLimitedError,
   ReadOnlyProviderError,
-  isContractFailure,
   isRateLimitRpcError,
   rateLimitedResponse,
   type RpcErrorObject,
@@ -25,7 +24,7 @@ const RPC_METHOD_CLASSES = [
 
 export type RpcMethodClass = (typeof RPC_METHOD_CLASSES)[number];
 
-export const METHOD_TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
+const METHOD_TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   head: 2_000,
   block: 10_000,
   fullBlock: 10_000,
@@ -81,7 +80,6 @@ const RpcConfigFileSchema = z.object({
   networks: z.record(z.string(), z.array(ProviderEntrySchema).min(1)),
 });
 
-export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 export type ProviderEntry = z.infer<typeof ProviderEntrySchema>;
 export type RpcConfigFile = z.infer<typeof RpcConfigFileSchema>;
 
@@ -89,7 +87,7 @@ export function parseRpcConfigJson(rawJson: string): RpcConfigFile {
   return RpcConfigFileSchema.parse(JSON.parse(rawJson));
 }
 
-export function parseRpcConfigFile(path: string): RpcConfigFile {
+function parseRpcConfigFile(path: string): RpcConfigFile {
   const raw = readFileSync(path, 'utf8');
   return parseRpcConfigJson(raw);
 }
@@ -227,7 +225,6 @@ export type JsonRpcBatchItemResult<T = unknown> =
  * - Per-(provider, methodClass) sliding-window circuit breaker (10/20 failures -> open 30 s).
  * - Capability filtering (`trace`, `archive`, open family flags like `internalTx`).
  * - Automatic read failover with jittered backoff; STRICTLY refuses write/broadcast methods.
- * - Head quorum (`quorumTip`, `quorumFinalHead`, `quorumBlockHash`).
  */
 export class RpcProviderPool {
   readonly network: string;
@@ -585,42 +582,7 @@ export class RpcProviderPool {
     return this.read<T>(
       method,
       { requireTransport: 'json-rpc', ...options },
-      async (provider, signal) => {
-        const response = await this.fetchFn(provider.url, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(provider.headers ?? {}),
-          },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-          signal,
-        });
-        if (response.status === 429) {
-          throw rateLimitedResponse(provider.name, response);
-        }
-        if (!response.ok) {
-          throw new Error(`HTTP ${String(response.status)}`);
-        }
-        const payload = (await response.json()) as { result?: T; error?: RpcErrorObject };
-        if (payload.error !== undefined) {
-          if (isContractFailure(payload.error)) {
-            throw new ContractCallError(payload.error.message ?? 'execution reverted');
-          }
-          if (isRateLimitRpcError(payload.error)) {
-            throw new RateLimitedError(
-              provider.name,
-              `RPC ${String(payload.error.code ?? '')}: ${payload.error.message ?? 'rate limited'}`,
-            );
-          }
-          throw new Error(
-            `RPC error ${String(payload.error.code ?? '')}: ${payload.error.message ?? 'unknown'}`,
-          );
-        }
-        if (payload.result === undefined) {
-          throw new Error('Missing JSON-RPC result');
-        }
-        return payload.result;
-      },
+      (provider, signal) => callJsonRpc<T>(provider, method, params, signal, this.fetchFn),
       validate,
     );
   }
@@ -650,7 +612,7 @@ export class RpcProviderPool {
       { requireTransport: 'json-rpc', ...options, rateLimitCost: calls.length },
       async (provider, signal) => {
         if (!this.isCapabilitySupported(provider.name, 'batch')) {
-          return this.runIndividualCallsOnProvider<T>(provider, calls, signal);
+          return this.callOneByOne<T>(provider, calls, signal);
         }
 
         const payload = calls.map((c, idx) => ({
@@ -676,7 +638,7 @@ export class RpcProviderPool {
         // Provider explicitly rejects batch payloads -> cache fallback and run individually
         if (response.status === 400 || response.status === 405) {
           this.markCapabilityUnsupported(provider.name, 'batch');
-          return this.runIndividualCallsOnProvider<T>(provider, calls, signal);
+          return this.callOneByOne<T>(provider, calls, signal);
         }
         if (!response.ok) {
           throw new Error(`HTTP ${String(response.status)}`);
@@ -697,7 +659,7 @@ export class RpcProviderPool {
             );
           }
           this.markCapabilityUnsupported(provider.name, 'batch');
-          return this.runIndividualCallsOnProvider<T>(provider, calls, signal);
+          return this.callOneByOne<T>(provider, calls, signal);
         }
 
         const byId = new Map<
@@ -740,149 +702,44 @@ export class RpcProviderPool {
     return { results: value, providerName };
   }
 
-  private async runIndividualCallsOnProvider<T>(
+  private async callOneByOne<T>(
     provider: ProviderEntry,
     calls: readonly JsonRpcBatchCall[],
     signal: AbortSignal,
-  ): Promise<readonly JsonRpcBatchItemResult<T>[]> {
-    const out: JsonRpcBatchItemResult<T>[] = [];
-    for (let i = 0; i < calls.length; i += 1) {
-      const c = calls[i];
-      if (c === undefined) continue;
-      if (i > 0) {
-        await this.waitForRateLimit(provider, 1);
-      }
-      const response = await this.fetchFn(provider.url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(provider.headers ?? {}),
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: i, method: c.method, params: c.params }),
-        signal,
-      });
-      if (response.status === 429) {
-        throw rateLimitedResponse(provider.name, response);
-      }
-      if (!response.ok) {
-        throw new Error(`HTTP ${String(response.status)}`);
-      }
-      const payload = (await response.json()) as { result?: T; error?: RpcErrorObject };
-      if (payload.error !== undefined) {
-        if (isRateLimitRpcError(payload.error)) {
-          throw new RateLimitedError(
-            provider.name,
-            `RPC ${String(payload.error.code ?? '')}: ${payload.error.message ?? 'rate limited'}`,
-          );
-        }
-        out.push({ ok: false, error: payload.error });
-      } else if (payload.result === undefined) {
-        out.push({ ok: false, error: { message: 'missing_result' } });
-      } else {
-        out.push({ ok: true, result: payload.result });
-      }
+  ): Promise<JsonRpcBatchItemResult<T>[]> {
+    const answers: JsonRpcBatchItemResult<T>[] = [];
+    for (const [index, call] of calls.entries()) {
+      if (index > 0) await this.waitForRateLimit(provider, 1);
+      answers.push(await askJsonRpc<T>(provider, call, signal, this.fetchFn));
     }
-    return out;
+    return answers;
   }
 
-  /**
-   * Head quorum: lowest tip reported across all healthy providers (`MON-03`).
-   */
-  async quorumTip(
-    fetchTip: (provider: ProviderEntry, signal: AbortSignal) => Promise<bigint>,
-  ): Promise<bigint> {
-    const results = await this.queryAllHealthy('head', fetchTip);
-    if (results.length === 0) {
-      throw new AllProvidersFailedError(this.network, 'quorumTip', ['no healthy providers']);
-    }
-    let min = results[0]?.value ?? 0n;
-    for (const r of results) {
-      if (r.value < min) min = r.value;
-    }
-    return min;
-  }
-
-  /**
-   * Final-head quorum: lowest final head across at least `minAgree` healthy providers
-   * (defaults to `min(2, providers.length)` so multi-provider production enforces >=2 while
-   * single-node local Anvil/Sui devnet works seamlessly).
-   */
-  async quorumFinalHead(
-    fetchFinal: (provider: ProviderEntry, signal: AbortSignal) => Promise<bigint>,
-    minAgree = Math.min(2, this.providers.length),
-  ): Promise<bigint> {
-    const results = await this.queryAllHealthy('head', fetchFinal);
-    if (results.length < minAgree) {
-      throw new AllProvidersFailedError(this.network, 'quorumFinalHead', [
-        `only ${String(results.length)} healthy provider(s), need ${String(minAgree)}`,
-      ]);
-    }
-    let min = results[0]?.value ?? 0n;
-    for (const r of results) {
-      if (r.value < min) min = r.value;
-    }
-    return min;
-  }
-
-  /**
-   * Requires `minAgree` healthy providers to return the EXACT same block hash at `height`
-   * before confirming transfers (`MON-03`). Throws `HashDisagreementError` on mismatch.
-   */
-  async quorumBlockHash(
-    height: bigint,
-    fetchHash: (provider: ProviderEntry, signal: AbortSignal) => Promise<string | null>,
-    minAgree = Math.min(2, this.providers.length),
-  ): Promise<string> {
-    const results = await this.queryAllHealthy('head', fetchHash);
-    const nonNull = results
-      .map((r) => r.value?.toLowerCase())
-      .filter((h): h is string => h !== undefined && h.length > 0);
-    if (nonNull.length < minAgree) {
-      throw new AllProvidersFailedError(this.network, 'quorumBlockHash', [
-        `only ${String(nonNull.length)} provider(s) returned hash, need ${String(minAgree)}`,
-      ]);
-    }
-    const unique = new Set(nonNull);
-    if (unique.size > 1) {
-      throw new HashDisagreementError(this.network, height, [...unique]);
-    }
-    const agreed = nonNull[0];
-    if (agreed === undefined) {
-      throw new AllProvidersFailedError(this.network, 'quorumBlockHash', ['empty hash']);
-    }
-    return agreed;
-  }
-
-  private async queryAllHealthy<T>(
-    methodClass: RpcMethodClass,
+  /** Leaves out the providers that do not answer. */
+  async readAll<T>(
+    label: string,
+    options: CallOptions,
     fn: (provider: ProviderEntry, signal: AbortSignal) => Promise<T>,
-  ): Promise<Array<{ readonly providerName: string; readonly value: T }>> {
-    const candidates = this.eligibleProviders({ methodClass });
-    const timeoutMs = this.timeouts[methodClass];
-    const settled = await Promise.all(
-      candidates.map(async (provider) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => {
-          controller.abort(new Error(`RPC timeout on ${provider.name}`));
-        }, timeoutMs);
-        try {
-          const value = await fn(provider, controller.signal);
-          this.recordResult(provider.name, methodClass, true);
-          return { providerName: provider.name, value };
-        } catch {
-          this.recordResult(provider.name, methodClass, false);
-          return null;
-        } finally {
-          clearTimeout(timer);
-        }
-      }),
-    );
-    const out: Array<{ readonly providerName: string; readonly value: T }> = [];
-    for (const item of settled) {
-      if (item !== null) {
-        out.push({ providerName: item.providerName, value: item.value });
+  ): Promise<T[]> {
+    const { methodClass } = options;
+    const errors: string[] = [];
+    const ask = async (provider: ProviderEntry): Promise<T[]> => {
+      try {
+        await this.waitForRateLimit(provider);
+        const signal = AbortSignal.timeout(options.timeoutMs ?? this.timeouts[methodClass]);
+        const value = await fn(provider, signal);
+        this.recordResult(provider.name, methodClass, true);
+        return [value];
+      } catch (error) {
+        this.recordResult(provider.name, methodClass, false);
+        errors.push(`${provider.name}: ${error instanceof Error ? error.message : String(error)}`);
+        return [];
       }
+    };
+    const answers = await Promise.all(this.eligibleProviders(options).map(ask));
+    if (answers.flat().length === 0) {
+      throw new AllProvidersFailedError(this.network, label, errors);
     }
-    return out;
+    return answers.flat();
   }
 }

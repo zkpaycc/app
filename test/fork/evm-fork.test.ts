@@ -4,7 +4,6 @@ import {
   PaymentEntity,
   TransferEntity,
 } from '@app/db';
-import { selectSweepCandidates } from '@app/sweeper';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
 import request from 'supertest';
 import {
@@ -58,6 +57,17 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
     beforeEach(async () => {
       await harness.resetCaseState();
     });
+
+    const listForwards = (): Promise<OperatorTxEntity[]> =>
+      harness.dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
+
+    /** The first pass sends what is due, the second one sees that it was mined. */
+    async function forwardDue(): Promise<OperatorTxEntity[]> {
+      const sweeper = harness.createEthSweeper();
+      await sweeper.runPassOnce();
+      await sweeper.runPassOnce();
+      return listForwards();
+    }
 
     it('1. USDC payment, exact amount -> Seen then Paid, verified webhooks, swept with ceil fee', async () => {
       const amount = 100_000_000n;
@@ -126,18 +136,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(inTransfers[0]?.match).toBe('expected');
 
         // Sweeper sweeps exact balance with ceil fee
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidates).toHaveLength(1);
-        const sweeper = harness.createEthSweeper();
-        const sweepRes = await sweeper.executeCandidates(candidates);
-        expect(sweepRes.sweptCount).toBe(1);
-        expect(sweepRes.txHash).toMatch(/^0x[0-9a-f]{64}$/);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
 
         // Confirm sweep block in monitor -> settlement row + payment.forwarded
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
@@ -481,16 +480,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         }
 
         // Sweep & verify settlement
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        const sweeper = harness.createEthSweeper();
-        const sweepRes = await sweeper.executeCandidates(candidates);
-        expect(sweepRes.sweptCount).toBe(1);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await monitor.runOnce();
@@ -648,18 +638,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(p1.status).toBe('paid');
         expect(p2.status).toBe('paid');
 
-        // Sweep both via sweepMany in a single transaction
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidates).toHaveLength(2);
-        const sweeper = harness.createEthSweeper();
-        const sweepRes = await sweeper.executeCandidates(candidates);
-        expect(sweepRes.sweptCount).toBe(2);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await monitor.runOnce();
@@ -786,17 +765,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(paidPay.receivedConfirmed).toBe(total.toString(10));
 
         // Sweeper sweeps the combined 100 USDC
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidates).toHaveLength(1);
-        const sweeper = harness.createEthSweeper();
-        const sweepRes = await sweeper.executeCandidates(candidates);
-        expect(sweepRes.sweptCount).toBe(1);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await monitor.runOnce();
@@ -856,21 +825,9 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect(storedPayment.status).toBe('wrong_network');
         expect(storedPayment.exceptions).toContain('wrong_network');
 
-        // D-126: bot NEVER selects or forwards wrong-network funds on either Base or Ethereum
-        const baseCandidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.base.caip2,
-        );
-        const ethCandidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(baseCandidates).toHaveLength(0);
-        expect(ethCandidates).toHaveLength(0);
+        await harness.createBaseSweeper().runPassOnce();
+        await harness.createEthSweeper().runPassOnce();
+        expect(await listForwards()).toEqual([]);
 
         const remainingBaseBal = await harness.readErc20Balance(
           harness.baseUrl,
@@ -952,17 +909,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         expect((await waitForReceipt(harness.ethUrl, upgHash)).status).toBe('0x1');
 
         // Sweeper executes sweep -> contract emits PayoutDeferred(address(0), amount), takes 0 fee
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidates).toHaveLength(1);
-        const sweeper = harness.createEthSweeper();
-        const sweepRes = await sweeper.executeCandidates(candidates);
-        expect(sweepRes.sweptCount).toBe(1);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await monitor.runOnce();
@@ -1042,18 +989,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         await harness.flushRelay();
         await harness.webhookReceiver.waitForEvent('payment.confirmed', payment.id);
 
-        // Sweeper selects BOTH assets for the deposit and sweeps them in one call
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidates).toHaveLength(2);
-        const sweeper = harness.createEthSweeper();
-        const sweepRes = await sweeper.executeCandidates(candidates);
-        expect(sweepRes.sweptCount).toBe(1);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
 
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await monitor.runOnce();
@@ -1140,53 +1076,21 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         // Pause automining so the broadcast sweep sits pending in the mempool (no receipt yet)
         await rawRpc(harness.ethUrl, 'evm_setAutomine', [false]);
 
-        const candidates1 = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidates1).toHaveLength(1);
+        await harness.createEthSweeper().runPassOnce();
+        const [sent] = await listForwards();
+        expect(sent?.status).toBe('broadcast');
 
-        // Sweeper #1 signs, persists operator_txs, broadcasts -> then simulate kill BEFORE receipt
-        const sweeper1 = harness.createEthSweeper();
-        const res1 = await sweeper1.executeCandidates(candidates1);
-        expect(res1.sweptCount).toBe(1);
-        expect(res1.txHash).toMatch(/^0x[0-9a-f]{64}$/);
-
-        // Simulate even harsher crash window: killed after broadcast before DB status updated to 'broadcast'
+        // The process died after the node took the transaction, before it could store that
         await harness.dataSource.query(
-          `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL WHERE tx_hash = $1`,
-          [res1.txHash],
+          `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL`,
         );
+        await harness.createEthSweeper().runPassOnce();
 
-        // Sweeper #2 restarts while tx is STILL pending in mempool -> finds tx by hash via eth_getTransactionByHash
-        const sweeper2 = harness.createEthSweeper();
-        const midTrack = await sweeper2.trackBroadcastTransactions();
-        expect(midTrack.included).toBe(0);
-        const candidatesWhilePending = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect(candidatesWhilePending).toHaveLength(0);
-        const secondAttemptWhilePending = await sweeper2.executeCandidates(candidates1);
-        expect(secondAttemptWhilePending.sweptCount).toBe(0);
-        expect(secondAttemptWhilePending.txHash).toBeNull();
-
-        // Now mine the pending block and re-enable automining; restart Sweeper #3 to resolve receipt by hash
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await rawRpc(harness.ethUrl, 'evm_setAutomine', [true]);
+        await harness.createEthSweeper().runPassOnce();
 
-        const sweeper3 = harness.createEthSweeper();
-        const finalTrack = await sweeper3.trackBroadcastTransactions();
-        expect(finalTrack.included).toBe(1);
-
-        const opTxs = await harness.dataSource.getRepository(OperatorTxEntity).find();
-        expect(opTxs).toHaveLength(1);
-        expect(opTxs[0]?.txHash).toBe(res1.txHash);
-        expect(opTxs[0]?.status).toBe('included');
+        expect(await listForwards()).toMatchObject([{ txHash: sent?.txHash, status: 'included' }]);
 
         const nonceAfter = BigInt(
           await rawRpc<Hex>(harness.ethUrl, 'eth_getTransactionCount', [
@@ -1206,7 +1110,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
           where: { direction: 'sweep', status: 'confirmed' },
         });
         expect(settlements).toHaveLength(1);
-        expect(settlements[0]?.txHash).toBe(res1.txHash?.toLowerCase());
+        expect(settlements[0]?.txHash).toBe(sent?.txHash);
         expect(harness.webhookReceiver.rejected).toEqual([]);
       } finally {
         await rawRpc(harness.ethUrl, 'evm_setAutomine', [true]).catch(() => {});
@@ -1223,7 +1127,6 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
       const monitor = harness.createEthMonitor(
         (await harness.currentBlockNumber(harness.ethUrl)) + 1n,
       );
-      const sweeper = harness.createEthSweeper();
 
       const payAndForward = async (amount: bigint): Promise<void> => {
         const hash = await rawRpc<Hex>(harness.ethUrl, 'eth_sendTransaction', [
@@ -1238,14 +1141,7 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         await monitor.runOnce();
         await harness.flushRelay();
 
-        const candidates = await selectSweepCandidates(
-          harness.dataSource,
-          harness.redis,
-          harness.registry.client,
-          FORK_CHAIN_PINS.ethereum.caip2,
-        );
-        expect((await sweeper.executeCandidates(candidates)).sweptCount).toBe(1);
-        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        expect((await forwardDue()).at(-1)?.status).toBe('included');
         await harness.mineEmptyBlocks(harness.ethUrl, 1);
         await monitor.runOnce();
         await harness.flushRelay();

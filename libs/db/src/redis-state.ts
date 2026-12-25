@@ -2,89 +2,6 @@ import type { WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 
 // -----------------------------------------------------------------------------
-// 1. Atomic Fenced Distributed Leases (replaces `sweeper_leases`)
-// -----------------------------------------------------------------------------
-
-export interface RedisFencedLease {
-  readonly key: string;
-  readonly holder: string;
-  readonly fence: bigint;
-}
-
-const ACQUIRE_LEASE_LUA = `
-local leaseKey = KEYS[1]
-local fenceKey = KEYS[2]
-local holder = ARGV[1]
-local ttlMs = tonumber(ARGV[2])
-
-local current = redis.call('GET', leaseKey)
-if not current then
-  local fence = redis.call('INCR', fenceKey)
-  redis.call('SET', leaseKey, holder .. ':' .. tostring(fence), 'PX', ttlMs)
-  return {1, tostring(fence)}
-end
-
-local sep = string.find(current, ':', 1, true)
-local curHolder = sep and string.sub(current, 1, sep - 1) or current
-local curFence = sep and string.sub(current, sep + 1) or '1'
-
-if curHolder == holder then
-  redis.call('PEXPIRE', leaseKey, ttlMs)
-  return {1, curFence}
-end
-
-return {0, curFence}
-`;
-
-const RELEASE_LEASE_LUA = `
-local leaseKey = KEYS[1]
-local expected = ARGV[1]
-if redis.call('GET', leaseKey) == expected then
-  redis.call('DEL', leaseKey)
-  return 1
-end
-return 0
-`;
-
-export async function acquireOrRenewRedisLease(
-  redis: Redis,
-  leaseScope: string,
-  holder: string,
-  ttlMs = 30_000,
-): Promise<RedisFencedLease | null> {
-  const leaseKey = `zkpay:lease:${leaseScope}`;
-  const fenceKey = `zkpay:lease:fence:${leaseScope}`;
-  const res = (await redis.eval(
-    ACQUIRE_LEASE_LUA,
-    2,
-    leaseKey,
-    fenceKey,
-    holder,
-    String(ttlMs),
-  )) as [number, string];
-  if (res[0] !== 1) return null;
-  return {
-    key: leaseScope,
-    holder,
-    fence: BigInt(res[1]),
-  };
-}
-
-export async function releaseRedisLease(
-  redis: Redis,
-  lease: RedisFencedLease,
-): Promise<void> {
-  await redis
-    .eval(
-      RELEASE_LEASE_LUA,
-      1,
-      `zkpay:lease:${lease.key}`,
-      `${lease.holder}:${lease.fence.toString(10)}`,
-    )
-    .catch(() => {});
-}
-
-// -----------------------------------------------------------------------------
 // 2. Process Heartbeats (replaces `process_heartbeats` 5s Postgres writes)
 // -----------------------------------------------------------------------------
 
@@ -194,49 +111,6 @@ export async function waitForWorkerHeartbeats(
       setTimeout(resolve, Math.min(pollIntervalMs, remaining));
     });
   }
-}
-
-// -----------------------------------------------------------------------------
-// 3. Asset Sweep Policy Cache (replaces `asset_policies` table)
-// -----------------------------------------------------------------------------
-
-export interface CachedAssetPolicy {
-  readonly network: string;
-  readonly asset: string;
-  readonly minAmount: string;
-  readonly sweepThreshold: string;
-  readonly inputs: Record<string, unknown>;
-  readonly computedAt: string;
-}
-
-export const ASSET_POLICY_TTL_SECONDS = 86_400; // 24 h
-
-export async function getCachedAssetPolicy(
-  redis: Redis | undefined,
-  network: string,
-  asset: string,
-): Promise<CachedAssetPolicy | null> {
-  if (redis === undefined) return null;
-  try {
-    const raw = await redis.get(`zkpay:policy:${network}:${asset}`);
-    if (raw === null) return null;
-    return JSON.parse(raw) as CachedAssetPolicy;
-  } catch {
-    return null;
-  }
-}
-
-export async function setCachedAssetPolicy(
-  redis: Redis,
-  policy: CachedAssetPolicy,
-  ttlSeconds = ASSET_POLICY_TTL_SECONDS,
-): Promise<void> {
-  await redis.set(
-    `zkpay:policy:${policy.network}:${policy.asset}`,
-    JSON.stringify(policy),
-    'EX',
-    ttlSeconds,
-  );
 }
 
 // -----------------------------------------------------------------------------

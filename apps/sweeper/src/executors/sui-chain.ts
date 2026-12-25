@@ -1,0 +1,142 @@
+import type { RpcProviderPool } from '@app/chain';
+import type { OperatorTxEntity } from '@app/db';
+import { bcs } from '@mysten/sui/bcs';
+import type { SuiClientTypes } from '@mysten/sui/client';
+import { schemeConstants } from '@zkpay/sdk/sui';
+import type { BroadcastResult } from '../broadcast.js';
+import { SuiNodes, type Refusal } from './sui-nodes.js';
+import { decodeSigned, type Coin, type SharedObject, type SuiContract } from './sui-transaction.js';
+
+const EXECUTION = { effects: true, events: true } as const;
+
+const SweptEvent = bcs.struct('Swept', {
+  registry: bcs.Address,
+  deposit: bcs.Address,
+  destination: bcs.Address,
+  digest: bcs.byteVector(),
+  coinType: bcs.string(),
+  merchantAmount: bcs.u64(),
+  feeAmount: bcs.u64(),
+});
+
+export interface Execution {
+  readonly error: string | null;
+  /** Before the rebate is taken off. */
+  readonly gasUsed: bigint;
+  readonly rebate: bigint;
+  readonly merchantAmount: bigint;
+  readonly feeAmount: bigint;
+}
+
+type ExecutionResult =
+  | SuiClientTypes.TransactionResult<typeof EXECUTION>
+  | SuiClientTypes.SimulateTransactionResult<typeof EXECUTION>;
+
+interface Deployment {
+  readonly chain: string;
+  readonly contract: SuiContract;
+}
+
+export class SuiChain {
+  private readonly nodes: SuiNodes;
+  private deployment: Deployment | undefined;
+
+  constructor(
+    pool: RpcProviderPool,
+    private readonly ids: { readonly packageId: string; readonly registryId: string },
+  ) {
+    this.nodes = new SuiNodes(pool);
+  }
+
+  async readDeployment(): Promise<Deployment> {
+    const { packageId, registryId } = this.ids;
+    const { freezeListObjectId, accumulatorRootObjectId } = schemeConstants();
+    this.deployment ??= await this.nodes.read('getObjects', async ({ core }, signal) => {
+      const { chainIdentifier } = await core.getChainIdentifier({ signal });
+      const { objects } = await core.getObjects({
+        objectIds: [registryId, freezeListObjectId, accumulatorRootObjectId],
+        signal,
+      });
+      const [registry, freezeList, accumulatorRoot] = objects.map(sharedObjectOf);
+      if (!registry || !freezeList || !accumulatorRoot) throw new Error('Objects are missing');
+      return {
+        chain: chainIdentifier,
+        contract: { packageId, registry, freezeList, accumulatorRoot },
+      };
+    });
+    return this.deployment;
+  }
+
+  readEpoch(): Promise<{ readonly epoch: bigint; readonly gasPrice: bigint }> {
+    return this.nodes.read('getEpoch', async ({ ledgerService }, signal) => {
+      const { response } = await ledgerService.getEpoch(
+        { readMask: { paths: ['epoch', 'reference_gas_price'] } },
+        { abort: signal },
+      );
+      const { epoch, referenceGasPrice } = response.epoch ?? {};
+      if (epoch === undefined || referenceGasPrice === undefined) {
+        throw new Error('The answer has no epoch or no gas price');
+      }
+      return { epoch, gasPrice: referenceGasPrice };
+    });
+  }
+
+  readFunds(owner: string): Promise<{ readonly coins: bigint; readonly balance: bigint }> {
+    return this.nodes.read('getBalance', async ({ core }, signal) => {
+      const { balance } = await core.getBalance({ owner, signal });
+      return { coins: BigInt(balance.coinBalance), balance: BigInt(balance.addressBalance) };
+    });
+  }
+
+  /** Nodes list the largest first. */
+  listCoins(owner: string, coinType: string, limit: number): Promise<Coin[]> {
+    return this.nodes.read('listCoins', async ({ core }, signal) => {
+      const { objects } = await core.listCoins({ owner, coinType, limit, signal });
+      return objects.map(({ objectId, version, digest, balance }) => ({
+        objectId,
+        version,
+        digest,
+        balance: BigInt(balance),
+      }));
+    });
+  }
+
+  simulate(transaction: Uint8Array): Promise<Execution | Refusal> {
+    return this.nodes.consult('simulateTransaction', async ({ core }, signal) =>
+      this.executionOf(
+        await core.simulateTransaction({ transaction, include: EXECUTION, signal }),
+      ),
+    );
+  }
+
+  /** The chain runs a transaction only once. Sent again, it answers with what came of it. */
+  send({ rawTx }: OperatorTxEntity): Promise<BroadcastResult<Execution>> {
+    const signed = decodeSigned(rawTx);
+    return this.nodes.broadcast(async ({ core }, signal) =>
+      this.executionOf(await core.executeTransaction({ ...signed, include: EXECUTION, signal })),
+    );
+  }
+
+  private executionOf(result: ExecutionResult): Execution {
+    const { status, effects, events } = result.Transaction ?? result.FailedTransaction;
+    const { computationCost, storageCost, storageRebate } = effects.gasUsed;
+    const sweptType = `${this.ids.packageId}::deposit::Swept`;
+    const swept = events
+      .filter(({ eventType }) => eventType === sweptType)
+      .map((event) => SweptEvent.parse(event.bcs));
+    return {
+      error: status.error?.message ?? null,
+      gasUsed: BigInt(computationCost) + BigInt(storageCost),
+      rebate: BigInt(storageRebate),
+      merchantAmount: swept.reduce((sum, event) => sum + BigInt(event.merchantAmount), 0n),
+      feeAmount: swept.reduce((sum, event) => sum + BigInt(event.feeAmount), 0n),
+    };
+  }
+}
+
+function sharedObjectOf(object: SuiClientTypes.Object | Error): SharedObject {
+  if (object instanceof Error) throw object;
+  const { objectId, owner } = object;
+  if (owner.$kind !== 'Shared') throw new Error(`${objectId} is no shared object`);
+  return { objectId, initialSharedVersion: owner.Shared.initialSharedVersion };
+}

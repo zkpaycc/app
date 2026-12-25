@@ -338,7 +338,7 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
 
   scaling {
     scaling_mode = "MANUAL"
-    # Never raise this: two sweepers running at once are not safe yet.
+    # A second sweeper would only wait for the leases of the first.
     manual_instance_count = 1
   }
 

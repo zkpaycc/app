@@ -22,6 +22,7 @@ export interface PaymentFacts {
   readonly isBeingSwept: boolean;
   /** The destination refused a payout, and no sweep of that asset has worked since. */
   readonly isRefused: boolean;
+  readonly hasForwardFailed: boolean;
 }
 
 export interface PaymentState {
@@ -80,6 +81,7 @@ function exceptionsOf(terms: PaymentTerms, facts: PaymentFacts): string[] {
   const isPaid = lowest !== undefined && confirmed >= lowest;
   const found = {
     below_minimum: confirmed > 0n && confirmed < terms.sweepThreshold && !isPaid,
+    forward_failed: facts.hasForwardFailed,
     held: facts.isRefused,
     late: isPaid && inTime < lowest,
     overpaid: isPaid && terms.amount !== null && confirmed > terms.amount,

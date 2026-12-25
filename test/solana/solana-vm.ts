@@ -170,7 +170,7 @@ function encodeTransferFeeConfig(basisPoints: number): Buffer {
  */
 export class SolanaVm {
   private constructor(
-    private readonly svm: LiteSVM,
+    readonly svm: LiteSVM,
     readonly programId: Address,
     private readonly payer: KeyPairSigner,
     readonly treasury: Address,
@@ -199,6 +199,22 @@ export class SolanaVm {
 
   fundWallet(wallet: Address, amount = 1_000_000_000n): void {
     this.svm.airdrop(wallet, lamports(amount));
+  }
+
+  setLamports(wallet: Address, amount: bigint): void {
+    this.svm.setAccount({
+      address: wallet,
+      programAddress: SYSTEM_PROGRAM,
+      data: new Uint8Array(),
+      executable: false,
+      lamports: lamports(amount),
+      space: 0n,
+    });
+  }
+
+  tokenBalance(owner: Address, mint: Mint): bigint {
+    const [balance] = this.tokenBalances([this.tokenAccount(owner, mint)]);
+    return BigInt(balance?.uiTokenAmount.amount ?? 0);
   }
 
   deposit(destination: Address, digest: Uint8Array): ZkpayDeposit {
@@ -236,12 +252,17 @@ export class SolanaVm {
   }
 
   async createTransferFeeMint(basisPoints: number): Promise<Mint> {
-    const data = withMintExtension(
-      encodeMint(this.payer.address),
+    const at = (await generateKeyPairSigner()).address;
+    return this.installExtendedMint(
+      at,
       TRANSFER_FEE_CONFIG_EXTENSION,
       encodeTransferFeeConfig(basisPoints),
     );
-    return this.installMint(TOKEN_2022_PROGRAM_ID, data);
+  }
+
+  installExtendedMint(at: Address, extension: number, value: Buffer): Mint {
+    const data = withMintExtension(encodeMint(this.payer.address), extension, value);
+    return this.installMintAt(at, TOKEN_2022_PROGRAM_ID, data);
   }
 
   /** Creates a mint whose transfers call the test hook, plus the hook accounts a sweep must pass. */

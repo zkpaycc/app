@@ -1,6 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { PaymentEntity, TransferEntity, applyTransitions, createAppDataSource } from '@app/db';
-import { decodeId, digest as digestOf, paymentRef } from '@zkpay/core';
+import {
+  PaymentEntity,
+  TransferEntity,
+  applyTransitions,
+  createAppDataSource,
+  type OperatorTxEntity,
+} from '@app/db';
+import { extractRawTermsBytes } from '@app/domain';
+import { decodeId, digest as digestOf, encodeId, paymentRef } from '@zkpay/core';
+import { createRegistryClient, getSnapshot, type Asset, type Snapshot } from '@zkpay/registry';
+import { mintId } from '@zkpay/sdk/mint';
 import type { DataSource } from 'typeorm';
 
 const SAMPLE_ID =
@@ -28,47 +37,75 @@ export async function insertPayment(
   dataSource: DataSource,
   change: Partial<PaymentEntity> = {},
 ): Promise<PaymentEntity> {
-  const { fields, payload: samplePayload } = decodeId(SAMPLE_ID);
-  const payload = Buffer.from(samplePayload);
+  const payload = Buffer.from(decodeId(SAMPLE_ID).payload);
   payload.set(randomBytes(NONCE_LENGTH), NONCE_OFFSET);
-  const digest = Buffer.from(digestOf(payload));
+  const fields = fieldsOf(encodeId(payload));
   const depositBytes = randomBytes(20);
   const depositAddress = `0x${depositBytes.toString('hex')}`;
-  const payments = dataSource.getRepository(PaymentEntity);
-  await payments.insert({
-    digest,
-    idBytes: payload,
-    family: 'eip155',
-    scheme: fields.scheme,
-    networkRef: Buffer.from(fields.networkRef),
+  const payment = {
+    ...fields,
     network: NETWORK,
-    anchor: Buffer.from(fields.anchor),
-    destination: Buffer.from(fields.destination),
-    destinationCaip10: `${NETWORK}:0x${Buffer.from(fields.destination).toString('hex')}`,
-    nonce: Buffer.from(fields.nonce),
-    terms: payload.subarray(NONCE_OFFSET + NONCE_LENGTH),
+    destinationCaip10: `${NETWORK}:0x${fields.destination.toString('hex')}`,
     asset: USDC,
     amount: '100',
     depositBytes,
     depositAddress,
     watchAddress: depositAddress,
-    ref: paymentRef(digest).replace('-', ''),
     kind: 'single',
     livemode: true,
     registeredVia: 'anonymous',
     sweepThreshold: '20',
     ...change,
-  });
-  return payments.findOneByOrFail({ digest });
+  };
+  const payments = dataSource.getRepository(PaymentEntity);
+  await payments.insert(payment);
+  return payments.findOneByOrFail({ digest: payment.digest });
+}
+
+export async function mintPayment(
+  { id: asset, network }: Asset,
+  destination: string,
+  snapshot: Snapshot = getSnapshot(),
+): Promise<Partial<PaymentEntity>> {
+  const { id, deposit } = await mintId({ network, asset }, { destination, snapshot });
+  return {
+    ...fieldsOf(id),
+    network,
+    destinationCaip10: `${network}:${destination}`,
+    asset,
+    amount: null,
+    kind: 'reusable',
+    livemode: createRegistryClient(snapshot).getNetwork(network)?.testnet === false,
+    depositBytes: Buffer.from(deposit.raw),
+    depositAddress: deposit.address,
+    watchAddress: deposit.address,
+  };
+}
+
+function fieldsOf(id: string) {
+  const { familyName = '', fields, payload } = decodeId(id);
+  const digest = Buffer.from(digestOf(payload));
+  return {
+    digest,
+    idBytes: Buffer.from(payload),
+    family: familyName,
+    scheme: fields.scheme,
+    networkRef: Buffer.from(fields.networkRef),
+    anchor: Buffer.from(fields.anchor),
+    destination: Buffer.from(fields.destination),
+    nonce: Buffer.from(fields.nonce),
+    terms: Buffer.from(extractRawTermsBytes(payload)),
+    ref: paymentRef(digest).replace('-', ''),
+  };
 }
 
 /** A final transfer of 100 to the payment's deposit. */
 export function arrivalAt(
-  { digest, depositBytes, asset }: PaymentEntity,
+  { digest, network, depositBytes, asset }: PaymentEntity,
   change: Partial<TransferEntity> = {},
 ): Partial<TransferEntity> {
   return {
-    network: NETWORK,
+    network,
     txHash: `0x${randomBytes(32).toString('hex')}`,
     source: 'log:0',
     direction: 'in',
@@ -99,6 +136,22 @@ export function sweepOf(
     blockNumber: '1001',
     ...change,
   });
+}
+
+export function operatorTxOf(
+  { network, digest }: PaymentEntity,
+  change: Partial<OperatorTxEntity> = {},
+): Partial<OperatorTxEntity> {
+  return {
+    network,
+    signerAddress: `0x${'0f'.repeat(20)}`,
+    purpose: 'sweep',
+    rawTx: Buffer.of(1),
+    txHash: `0x${randomBytes(32).toString('hex')}`,
+    status: 'signed',
+    digests: [digest],
+    ...change,
+  };
 }
 
 /** Saves transfers of one payment and moves the payment on, as the monitor does for a block. */

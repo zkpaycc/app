@@ -40,7 +40,7 @@ describe('process probes & Redis heartbeats (API-01)', () => {
       NODE_ENV: 'test',
       DATABASE_URL,
       REDIS_URL,
-      ENABLED_NETWORKS: 'eip155:8453',
+      ENABLED_NETWORKS: 'eip155:84532',
       IMAGE_DIGEST: imageDigest,
     };
 
@@ -50,7 +50,11 @@ describe('process probes & Redis heartbeats (API-01)', () => {
       JWT_SECRET: 'x'.repeat(48),
       IP_HASH_PEPPER: 'f'.repeat(64),
     });
-    const workerEnv = { ...baseEnv, PROBE_PORT: '0' };
+    const workerEnv = {
+      ...baseEnv,
+      PROBE_PORT: '0',
+      LOCAL_EVM_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
+    };
     const monitor = await startWorkerProcess(parseWorkerConfig(workerEnv), [
       new MonitorModule(workerEnv, { adapterOverrides: {} }),
     ]);

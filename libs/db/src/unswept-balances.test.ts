@@ -7,10 +7,16 @@ import {
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
+  operatorTxOf,
   recordTransfers,
   sweepOf,
 } from '../../../test/payments.js';
-import { UnsweptBalanceEntity, type PaymentEntity, type TransferEntity } from './index.js';
+import {
+  OperatorTxEntity,
+  UnsweptBalanceEntity,
+  type PaymentEntity,
+  type TransferEntity,
+} from './index.js';
 
 type Change = Partial<TransferEntity>;
 
@@ -109,6 +115,106 @@ describe('the balances that wait to be swept', () => {
     );
 
     expect(await balances()).toEqual({});
+  });
+
+  describe('when they are swept next', () => {
+    const IN_AN_HOUR = `now() + interval '1 hour'`;
+
+    const update = (values: string): Promise<unknown> =>
+      dataSource.query(`UPDATE unswept_balances SET ${values} WHERE digest = $1`, [payment.digest]);
+
+    const readSchedule = async (): Promise<unknown> => {
+      const [schedule] = await dataSource.query<unknown[]>(
+        `SELECT amount::int, attempts, last_error, next_attempt_at <= now() AS is_due,
+                waiting_since > now() - interval '1 minute' AS is_new
+         FROM unswept_balances WHERE digest = $1`,
+        [payment.digest],
+      );
+      return schedule;
+    };
+
+    it('is at once after money arrived', async () => {
+      await record(arrival());
+
+      expect(await readSchedule()).toEqual({
+        amount: 100,
+        attempts: 0,
+        last_error: null,
+        is_due: true,
+        is_new: true,
+      });
+    });
+
+    it('is at once when more money arrives before the first try', async () => {
+      await record(arrival());
+      await update(`next_attempt_at = ${IN_AN_HOUR}, waiting_since = now() - interval '1 day'`);
+
+      await record(arrival({ blockNumber: '1001' }));
+
+      expect(await readSchedule()).toMatchObject({ amount: 200, is_due: true, is_new: true });
+    });
+
+    it.each([
+      ['between two tries', IN_AN_HOUR, false],
+      ['after the last try', 'NULL', null],
+    ])('stays as it was when money arrives %s, as anyone can send dust', async (_, next, isDue) => {
+      await record(arrival());
+      await update(
+        `attempts = 1, last_error = 'reverted', next_attempt_at = ${next},
+         waiting_since = now() - interval '1 day'`,
+      );
+
+      await record(arrival({ blockNumber: '1001', amount: '1' }));
+
+      expect(await readSchedule()).toEqual({
+        amount: 101,
+        attempts: 1,
+        last_error: 'reverted',
+        is_due: isDue,
+        is_new: false,
+      });
+    });
+
+    it('starts over after a sweep that left something behind', async () => {
+      await record(arrival({ amount: '130' }));
+      await update(
+        `attempts = 3, last_error = 'reverted', next_attempt_at = NULL,
+         waiting_since = now() - interval '1 day'`,
+      );
+
+      await record(sweep());
+
+      expect(await readSchedule()).toEqual({
+        amount: 30,
+        attempts: 0,
+        last_error: null,
+        is_due: true,
+        is_new: true,
+      });
+    });
+
+    it('stays as it was when the destination refused the money', async () => {
+      await record(arrival());
+      await update(`attempts = 1, next_attempt_at = ${IN_AN_HOUR}`);
+
+      await record(sweep({ match: 'deferred', amount: '100', feeAmount: '0' }));
+
+      expect(await readSchedule()).toMatchObject({ amount: 100, attempts: 1, is_due: false });
+    });
+  });
+
+  it('stay until our transaction that emptied them is settled', async () => {
+    await record(arrival());
+    const operatorTx = await dataSource
+      .getRepository(OperatorTxEntity)
+      .save(operatorTxOf(payment, { status: 'broadcast' }));
+    await dataSource
+      .getRepository(UnsweptBalanceEntity)
+      .update({ digest: payment.digest }, { operatorTxId: operatorTx.id });
+
+    await record(sweep());
+
+    expect(await balances()).toEqual({ [USDC]: '0' });
   });
 
   it('are the same whatever order the blocks become final in', async () => {

@@ -3,7 +3,7 @@ import type { EntityManager } from 'typeorm';
 import { TransferEntity, type PaymentEntity } from './entities/index.js';
 
 /** Keeps the view of a busy payment small. All arrivals are in its events. */
-export const MAX_LISTED_TRANSFERS = 20;
+const MAX_LISTED_TRANSFERS = 20;
 
 export interface ViewedPayment {
   readonly payment: PaymentEntity;

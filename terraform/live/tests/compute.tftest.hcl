@@ -62,7 +62,7 @@ run "worker_runs_sweeper_and_relay_in_one_process" {
   }
 }
 
-run "worker_never_runs_two_sweepers" {
+run "one_worker_runs_all_the_time" {
   command = plan
   module {
     source = "../modules/gcp/compute"

@@ -1,4 +1,5 @@
 export * from './accounts.js';
+export * from './concurrency.js';
 export * from './config.js';
 export * from './destinations/index.js';
 export * from './errors.js';
@@ -9,5 +10,6 @@ export * from './logger.js';
 export * from './process-command.js';
 export * from './projection/index.js';
 export * from './provider-auth.js';
+export * from './repeat.js';
 export * from './secrets-guard.js';
 export * from './state/index.js';

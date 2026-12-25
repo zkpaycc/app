@@ -40,16 +40,6 @@ interface WrittenTransfer {
   readonly previous_digest?: Buffer | null;
 }
 
-interface Outcome {
-  readonly status: 'confirmed' | 'dropped';
-  /** What becomes of our own transactions that made the sweeps in the block. */
-  readonly operatorTxs: {
-    readonly from: readonly string[];
-    readonly to: string;
-    readonly includedBlock: string | null;
-  };
-}
-
 /** Everything one network's monitor writes. Storing the same block again changes nothing. */
 export class BlockStore {
   constructor(private readonly options: BlockStoreOptions) {}
@@ -86,55 +76,28 @@ export class BlockStore {
 
   /** Counts the transfers of a block that is proven final. */
   async confirm(block: BlockId): Promise<void> {
-    await this.settle(block, {
-      status: 'confirmed',
-      operatorTxs: {
-        from: ['signed', 'broadcast'],
-        to: 'included',
-        includedBlock: block.number.toString(10),
-      },
-    });
+    await this.settle(block, 'confirmed');
   }
 
   /** Takes back the transfers of a block that the final chain left out. */
   async drop(block: BlockId): Promise<void> {
-    await this.settle(block, {
-      status: 'dropped',
-      operatorTxs: { from: ['included'], to: 'broadcast', includedBlock: null },
-    });
+    await this.settle(block, 'dropped');
   }
 
-  private async settle(block: BlockId, outcome: Outcome): Promise<void> {
-    const { status, operatorTxs } = outcome;
-    await this.change(async (manager) => {
-      const rows = unwrapReturningRows<WrittenTransfer & { direction: string; tx_hash: string }>(
+  private async settle(block: BlockId, status: 'confirmed' | 'dropped'): Promise<void> {
+    await this.change(async (manager) =>
+      unwrapReturningRows<WrittenTransfer>(
         await manager.query(
           `UPDATE transfers
            SET status = $4,
                confirmed_at = CASE WHEN $4 = 'confirmed' THEN now() END
            WHERE network = $1 AND block_number = $2::numeric AND block_hash = $3
              AND status = 'detected'
-           RETURNING id, direction, tx_hash`,
+           RETURNING id`,
           [this.options.network, block.number.toString(10), block.hash, status],
         ),
-      );
-      const sweeps = rows.filter(({ direction }) => direction === 'sweep');
-      if (sweeps.length > 0) {
-        await manager.query(
-          `UPDATE operator_txs
-           SET status = $4, included_block = $5::numeric, updated_at = now()
-           WHERE network = $1 AND lower(tx_hash) = ANY($2::text[]) AND status = ANY($3::text[])`,
-          [
-            this.options.network,
-            sweeps.map((row) => row.tx_hash.toLowerCase()),
-            operatorTxs.from,
-            operatorTxs.to,
-            operatorTxs.includedBlock,
-          ],
-        );
-      }
-      return rows;
-    });
+      ),
+    );
   }
 
   private async change(

@@ -167,3 +167,39 @@ jobs:
         env:
           ZKPAY_FORK_PROFILE: ${{ matrix.profile }}
         run: pnpm test:fork
+
+  sui-suite:
+    name: Sweeps on a local Sui network (mainnet-v1.86.1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v7.0.1
+
+      - name: Install the Sui CLI mainnet-v1.86.1
+        env:
+          SUI_SHA256: 9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0
+        run: |
+          mkdir -p "$HOME/.local/bin" /tmp/sui-bin
+          curl -fsSL -o /tmp/sui-bin/sui.tgz \
+            https://github.com/MystenLabs/sui/releases/download/mainnet-v1.86.1/sui-mainnet-v1.86.1-ubuntu-x86_64.tgz
+          echo "$SUI_SHA256  /tmp/sui-bin/sui.tgz" | sha256sum -c -
+          tar -xzf /tmp/sui-bin/sui.tgz -C /tmp/sui-bin
+          find /tmp/sui-bin -type f -name sui -exec install -m 0755 {} "$HOME/.local/bin/sui" \;
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.30.1
+
+      - name: Setup Node 26
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install app dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the Sui suite
+        run: pnpm test:sui

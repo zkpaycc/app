@@ -1,0 +1,686 @@
+import { randomBytes } from 'node:crypto';
+import { RpcProviderPool, type ProviderEntry } from '@app/chain';
+import {
+  OperatorTxEntity,
+  UnsweptBalanceEntity,
+  createRedisClient,
+  type PaymentEntity,
+} from '@app/db';
+import { createLogger } from '@app/domain';
+import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import {
+  DualSourcePriceReader,
+  createNetworkSweeper,
+  type CreateSweeperOptions,
+  type NetworkSweeper,
+} from '@app/sweeper';
+import { decodeId, encodeId } from '@zkpay/core';
+import { createRegistryClient } from '@zkpay/registry';
+import { anchorFromRegistry } from '@zkpay/sdk/mint';
+import { formatSuiAddress } from '@zkpay/sdk/sui';
+import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/sdk/sui/sweep';
+import type { Redis } from 'ioredis';
+import type { DataSource } from 'typeorm';
+import { toHex } from 'viem';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  arrivalAt,
+  insertPayment,
+  mintPayment,
+  openEmptyDatabase,
+  recordTransfers,
+} from '../payments.js';
+import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
+import {
+  SuiProxy,
+  answeringHttp,
+  failing,
+  interrupting,
+  losingAnswers,
+  refusing,
+} from './sui-proxy.js';
+import { TestCoin } from './test-coin.js';
+
+const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
+const ONE_SUI = 1_000_000_000n;
+const HOUR_MS = 60 * 60 * 1_000;
+
+interface SweeperOptions extends Partial<CreateSweeperOptions> {
+  readonly providers?: readonly ProviderEntry[];
+}
+
+interface Paid extends Omit<Money, 'to' | 'coin'> {
+  readonly coin?: TestCoin;
+  readonly destination?: string;
+}
+
+const randomAddress = (): string => formatSuiAddress(randomBytes(32));
+
+describe('SuiSweepExecutor', () => {
+  let dataSource: DataSource;
+  let redis: Redis;
+  let sui: SuiNetwork;
+  let proxy: SuiProxy;
+  let signing: SigningService;
+  let wallet: string;
+  let sweeper: NetworkSweeper;
+  let logs: { readonly message: string; readonly level: string }[];
+
+  beforeAll(async () => {
+    dataSource = await openEmptyDatabase();
+    redis = createRedisClient(REDIS_URL);
+  });
+
+  beforeEach(async () => {
+    await redis.flushdb();
+    await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
+    logs = [];
+    proxy = await SuiProxy.start(sui.url);
+    await useWallet({ balance: ONE_SUI });
+  });
+
+  afterEach(() => {
+    proxy.stop();
+  });
+
+  afterAll(async () => {
+    await Promise.all([redis.quit(), dataSource.destroy()]);
+  });
+
+  async function useWallet(money: Omit<Money, 'to'>): Promise<void> {
+    signing = new SigningService({
+      backend: new LocalDevKeyBackend({
+        secp256k1Keys: { ours: toHex(randomBytes(32)) },
+        nodeEnv: 'test',
+      }),
+      registry: createRegistryClient(sui.snapshot),
+      suiKeyId: 'ours',
+    });
+    wallet = await signing.getSuiSignerAddress();
+    await sui.pay({ to: wallet, ...money });
+    sweeper = createSweeper();
+  }
+
+  function createSweeper({
+    providers = [providerAt(proxy.url)],
+    ...change
+  }: SweeperOptions = {}): NetworkSweeper {
+    return createNetworkSweeper({
+      network: NETWORK,
+      leaseHolder: 'ours',
+      dataSource,
+      redis,
+      registry: createRegistryClient(sui.snapshot),
+      pool: new RpcProviderPool({ network: NETWORK, providers, jitterMs: 0 }),
+      signing,
+      margin: 1.5,
+      pollMs: 5,
+      logger: createLogger('test', {
+        sink: (line) => logs.push(JSON.parse(line) as (typeof logs)[number]),
+      }),
+      ...change,
+    });
+  }
+
+  function providerAt(url: string, change: Partial<ProviderEntry> = {}): ProviderEntry {
+    return {
+      name: 'node',
+      url,
+      transport: 'grpc',
+      capabilities: {
+        trace: false,
+        archive: true,
+        blockReceipts: false,
+        maxLogRange: 0,
+        maxOrList: 0,
+      },
+      ...change,
+    };
+  }
+
+  async function pay<const Payments extends readonly Paid[]>(
+    ...payments: Payments
+  ): Promise<{ -readonly [Index in keyof Payments]: PaymentEntity }> {
+    const registered: PaymentEntity[] = [];
+    const moneys: Money[] = [];
+    for (const { destination = randomAddress(), coin, ...money } of payments) {
+      const minted = await mintPayment(coin?.asset ?? sui.nativeCoin, destination, sui.snapshot);
+      const payment = await insertPayment(dataSource, minted);
+      registered.push(payment);
+      moneys.push({ to: payment.depositAddress, coin, ...money });
+    }
+    await sui.pay(...moneys);
+    for (const [index, payment] of registered.entries()) {
+      const { coins = [], balance = 0n } = moneys[index] ?? {};
+      const amount = String(coins.reduce((sum, value) => sum + value, balance));
+      await recordTransfers(dataSource, payment, arrivalAt(payment, { amount }));
+    }
+    return registered as { -readonly [Index in keyof Payments]: PaymentEntity };
+  }
+
+  async function runPass(by = sweeper): Promise<void> {
+    await by.runPassOnce();
+    const mined = (await listTransactions()).filter(({ status }) =>
+      ['included', 'reverted'].includes(status),
+    );
+    await Promise.all(mined.map(({ txHash }) => sui.waitFor(txHash)));
+  }
+
+  async function skipWaiting(): Promise<void> {
+    await dataSource.query('UPDATE unswept_balances SET next_attempt_at = now()');
+  }
+
+  async function sweepAsStranger({ idBytes, depositAddress }: PaymentEntity): Promise<void> {
+    const { id: caip19, decimals } = sui.nativeCoin;
+    const { objects } = await sui.client.core.listCoins({ owner: depositAddress });
+    const coins = objects.map(({ objectId, balance, ...coin }) => ({
+      ...coin,
+      coinObjectId: objectId,
+      balance: BigInt(balance),
+    }));
+    const { payload } = await buildSweep(
+      decodeId(encodeId(idBytes)),
+      anchorFromRegistry(sui.snapshot, 'sui', 1, NETWORK),
+      [{ caip19, decimals, raw: null }],
+      {
+        sender: sui.bank.toSuiAddress(),
+        coinsByAsset: { [caip19]: coins },
+        includeEmptyBalanceCall: true,
+        packageId: sui.deployment.packageId ?? '',
+      },
+    );
+    await sui.run((payload as SuiUnsignedSweepPayload).transaction);
+  }
+
+  const destinationOf = ({ destination }: PaymentEntity): string => formatSuiAddress(destination);
+
+  const readReceived = async (payment: PaymentEntity, coin?: TestCoin): Promise<bigint> =>
+    (await sui.readBalance(destinationOf(payment), coin?.type)).inCoins;
+
+  const listTransactions = (): Promise<OperatorTxEntity[]> =>
+    dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
+
+  const listStatuses = async (): Promise<string[]> =>
+    (await listTransactions()).map(({ status }) => status);
+
+  const readBalance = ({ digest }: PaymentEntity): Promise<UnsweptBalanceEntity> =>
+    dataSource.getRepository(UnsweptBalanceEntity).findOneByOrFail({ digest });
+
+  const expectPostponed = async (payment: PaymentEntity): Promise<void> => {
+    const { attempts, nextAttemptAt } = await readBalance(payment);
+    expect(attempts).toBe(0);
+    expect(nextAttemptAt?.getTime()).toBeGreaterThan(Date.now());
+  };
+
+  describe('on a network that answers', () => {
+    let coin: TestCoin;
+
+    beforeAll(async () => {
+      sui = await SuiNetwork.start();
+      coin = await TestCoin.issueOn(sui);
+    });
+
+    afterAll(async () => {
+      await sui.stop();
+    });
+
+    describe('sends the merchant what was paid', () => {
+      it('in coin objects, into the address balance or both, each in its own transaction', async () => {
+        const payments = await pay(
+          { coins: [ONE_SUI, 2n * ONE_SUI] },
+          { balance: ONE_SUI },
+          { coins: [ONE_SUI], balance: ONE_SUI },
+        );
+
+        await runPass();
+
+        expect(await Promise.all(payments.map((payment) => readReceived(payment)))).toEqual([
+          2_985_000_000n,
+          995_000_000n,
+          1_990_000_000n,
+        ]);
+        const transactions = await listTransactions();
+        expect(transactions.map(({ status }) => status)).toEqual(['included', 'included', 'included']);
+        expect(transactions.map(({ digests }) => digests)).toEqual(
+          expect.arrayContaining(payments.map(({ digest }) => [digest])),
+        );
+      });
+
+      it('in a coin of somebody else, and the fee to the treasury', async () => {
+        const { treasury } = sui.deployment;
+        const before = await sui.readBalance(treasury, coin.type);
+        const [payment] = await pay({ coin, coins: [2_000_000n], balance: 1_000_001n });
+
+        await runPass();
+
+        expect(await readReceived(payment, coin)).toBe(2_985_000n);
+        const after = await sui.readBalance(treasury, coin.type);
+        expect(after.inBalance - before.inBalance).toBe(15_001n);
+      });
+
+      it('from 600 coin objects in two transactions, the largest first', async () => {
+        const [payment] = await pay({
+          coins: Array.from({ length: 600 }, (_, index) => (index < 100 ? 7_000_000n : 8_000_000n)),
+        });
+
+        await runPass();
+        expect(await sui.countCoins(payment.depositAddress)).toBe(100);
+        expect(await readReceived(payment)).toBe(3_980_000_000n);
+        await skipWaiting();
+        await runPass();
+
+        expect(await sui.countCoins(payment.depositAddress)).toBe(0);
+        expect(await readReceived(payment)).toBe(4_676_500_000n);
+        expect(await listStatuses()).toEqual(['included', 'included']);
+      });
+
+      it('of many payments in one pass', async () => {
+        const payments = await pay(...Array.from({ length: 50 }, () => ({ coins: [ONE_SUI] })));
+
+        await runPass();
+
+        expect(await Promise.all(payments.map((payment) => readReceived(payment)))).toEqual(
+          payments.map(() => 995_000_000n),
+        );
+      });
+
+      it('once more when the same is paid again', async () => {
+        const [payment] = await pay({ balance: ONE_SUI });
+        await runPass();
+        await sui.pay({ to: payment.depositAddress, balance: ONE_SUI });
+        await skipWaiting();
+
+        await runPass();
+
+        expect(await readReceived(payment)).toBe(1_990_000_000n);
+        expect(new Set((await listTransactions()).map(({ txHash }) => txHash)).size).toBe(2);
+      });
+
+      it('in full when the issuer froze our treasury, and says so', async () => {
+        const other = await TestCoin.issueOn(sui);
+        await other.freeze(sui.deployment.treasury);
+        sweeper = createSweeper();
+        const [payment] = await pay({ coin: other, coins: [2_000_000n] });
+
+        await runPass();
+
+        expect(await readReceived(payment, other)).toBe(2_000_000n);
+        expect(logs).toContainEqual(
+          expect.objectContaining({ level: 'warn', message: 'treasury_gets_no_fee' }),
+        );
+      });
+    });
+
+    describe('pays for the gas', () => {
+      it('no more than it booked for it', async () => {
+        await pay({ coins: [ONE_SUI] }, { coins: [ONE_SUI], balance: ONE_SUI });
+
+        await runPass();
+
+        const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap ?? 0));
+        const { inBalance } = await sui.readBalance(wallet);
+        expect(ONE_SUI - inBalance).toBeGreaterThan(0n);
+        expect(ONE_SUI - inBalance).toBeLessThanOrEqual(booked.reduce((sum, cap) => sum + cap));
+      });
+
+      it('with coins when the wallet has nothing else, and moves them into its balance', async () => {
+        await useWallet({ coins: [3n * ONE_SUI, ONE_SUI] });
+        const payments = await pay(
+          { coins: [ONE_SUI] },
+          { coins: [ONE_SUI] },
+          { coins: [ONE_SUI] },
+        );
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['included']);
+        const { inCoins, inBalance } = await sui.readBalance(wallet);
+        expect(inCoins).toBe(0n);
+        expect(inBalance).toBeGreaterThan(3n * ONE_SUI);
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['included', 'included', 'included']);
+        expect(await Promise.all(payments.map((payment) => readReceived(payment)))).toEqual(
+          payments.map(() => 995_000_000n),
+        );
+      });
+
+      it.each([
+        ['nothing', {}],
+        ['too little in its balance', { balance: 40_000_000n }],
+        ['too little in coins', { coins: [20_000_000n, 20_000_000n] }],
+      ])('and blames no payment when the wallet holds %s', async (_, money) => {
+        await useWallet(money);
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
+
+        expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
+        expect(await listTransactions()).toEqual([]);
+      });
+
+      it('of as many sweeps as the wallet can pay for', async () => {
+        await useWallet({ balance: 100_000_000n });
+        await pay(...Array.from({ length: 30 }, () => ({ coins: [ONE_SUI] })));
+
+        await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
+
+        const statuses = await listStatuses();
+        expect(statuses.length).toBeGreaterThan(5);
+        expect(statuses.length).toBeLessThan(30);
+        expect(new Set(statuses)).toEqual(new Set(['included']));
+      });
+    });
+
+    describe('leaves the money for what is under way', () => {
+      it.each([
+        ['balance', { balance: 100_000_000n }],
+        ['coins', { coins: [ONE_SUI] }],
+      ])('when the wallet pays with its %s', async (_, money) => {
+        await useWallet(money);
+        proxy.handle = failing('ExecuteTransaction');
+        await pay({ coins: [ONE_SUI] });
+        await runPass();
+        const [next] = await pay({ coins: [ONE_SUI] });
+
+        await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
+
+        expect(await readBalance(next)).toMatchObject({ attempts: 0, lastError: null });
+        expect(await listStatuses()).toEqual(['signed']);
+      });
+    });
+
+    describe('counts a try against the payment', () => {
+      it.each([
+        ['merchant', destinationOf],
+        ['deposit', ({ depositAddress }: PaymentEntity) => depositAddress],
+      ])('whose %s the issuer froze, and against no other', async (_, addressOf) => {
+        const [frozen, good] = await pay(
+          { coin, coins: [2_000_000n], balance: 2_000_000n },
+          { coin, coins: [2_000_000n] },
+        );
+        await coin.freeze(addressOf(frozen));
+
+        await runPass();
+
+        expect(await readBalance(frozen)).toMatchObject({
+          attempts: 1,
+          lastError: expect.stringContaining('The sweep would fail: ') as string,
+        });
+        expect(await readReceived(good, coin)).toBe(1_990_000n);
+        expect(await listStatuses()).toEqual(['included']);
+      });
+
+      it('whose coin the issuer paused', async () => {
+        const paused = await TestCoin.issueOn(sui);
+        sweeper = createSweeper();
+        const [payment] = await pay({ coin: paused, coins: [2_000_000n] });
+        await paused.pause();
+
+        await runPass();
+
+        expect(await readBalance(payment)).toMatchObject({
+          attempts: 1,
+          lastError: expect.stringContaining('CoinTypeGlobalPause') as string,
+        });
+      });
+
+      it.each([
+        ['before the simulation', 'SimulateTransaction', 'The sweep would fail: ', []],
+        ['after the simulation', 'ExecuteTransaction', 'The transaction failed: ', ['reverted']],
+      ])('that somebody else sweeps %s', async (_, method, reason, statuses) => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = interrupting(method, () => sweepAsStranger(payment));
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(statuses);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect(await readBalance(payment)).toMatchObject({
+          attempts: 1,
+          lastError: expect.stringContaining(reason) as string,
+        });
+      });
+    });
+
+    describe('looks again later', () => {
+      it('when the money is gone already', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI], balance: ONE_SUI });
+        await sweepAsStranger(payment);
+
+        await runPass();
+
+        await expectPostponed(payment);
+        expect(await listTransactions()).toEqual([]);
+      });
+
+      it('when the fee does not cover the gas', async () => {
+        const source = (symbol: string) =>
+          Promise.resolve({ priceUsd: symbol === 'SUI' ? 1_000 : 1, observedAtMs: Date.now() });
+        const prices = new DualSourcePriceReader({ primary: source, secondary: source });
+        sweeper = createSweeper({ prices });
+        const [small, large] = await pay(
+          { coin, coins: [5_000_000n] },
+          { coin, coins: [5_000_000_000n] },
+        );
+
+        await runPass();
+
+        await expectPostponed(small);
+        expect(await readReceived(small, coin)).toBe(0n);
+        expect(await readReceived(large, coin)).toBe(4_975_000_000n);
+      });
+
+      it.each([
+        'INVALID_ARGUMENT',
+        'NOT_FOUND',
+      ] as const)('when the nodes refuse the simulation with %s, and says so', async (status) => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = refusing('SimulateTransaction', status);
+
+        await runPass();
+
+        await expectPostponed(payment);
+        expect(await listTransactions()).toEqual([]);
+        expect(logs).toContainEqual(
+          expect.objectContaining({
+            level: 'warn',
+            message: 'sweep_simulation_refused',
+            reason: 'unknown object',
+          }),
+        );
+      });
+
+      it('when the nodes refuse the transaction, and goes on with the others', async () => {
+        const paused = await TestCoin.issueOn(sui);
+        sweeper = createSweeper();
+        const [refused, good] = await pay(
+          { coin: paused, coins: [2_000_000n] },
+          { coins: [ONE_SUI] },
+        );
+        await dataSource.query(
+          `UPDATE unswept_balances SET waiting_since = now() - interval '1 hour'`,
+        );
+        proxy.handle = interrupting('ExecuteTransaction', () => paused.pause());
+
+        await runPass();
+
+        expect((await listStatuses()).toSorted()).toEqual(['expired', 'included']);
+        expect(await readReceived(good)).toBe(995_000_000n);
+        const { attempts, nextAttemptAt } = await readBalance(refused);
+        expect(attempts).toBe(0);
+        expect(nextAttemptAt?.getTime()).toBeGreaterThan(Date.now() + HOUR_MS / 2);
+      });
+    });
+
+    describe('follows a transaction', () => {
+      it('that a crash kept from being sent', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = failing('ExecuteTransaction');
+        await runPass();
+        expect(await listStatuses()).toEqual(['signed']);
+        proxy.recover();
+
+        await runPass(createSweeper());
+
+        expect(await listStatuses()).toEqual(['included']);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+      });
+
+      it('whose answer got lost, without a second sweep', async () => {
+        const [payment] = await pay({ balance: ONE_SUI });
+        proxy.handle = losingAnswers('ExecuteTransaction');
+        await runPass();
+        expect(await listStatuses()).toEqual(['signed']);
+        proxy.recover();
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['included']);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect(await readBalance(payment)).toMatchObject({ lastError: null, operatorTxId: null });
+      });
+    });
+
+    describe('blames no payment', () => {
+      it.each([
+        'GetBalance',
+        'GetEpoch',
+        'GetServiceInfo',
+        'BatchGetObjects',
+        'ListOwnedObjects',
+        'SimulateTransaction',
+      ])('for nodes that cannot answer %s', async (method) => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = failing(method);
+
+        await expect(runPass()).rejects.toThrow('All RPC providers failed');
+
+        expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
+        expect(await listTransactions()).toEqual([]);
+      });
+
+      it.each([400, 404, 429, 502])('for a gateway that answers HTTP %i', async (status) => {
+        await pay({ coins: [ONE_SUI] });
+        proxy.handle = answeringHttp('ExecuteTransaction', status);
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['signed']);
+      });
+    });
+
+    describe('with several nodes', () => {
+      let other: SuiProxy;
+
+      beforeEach(async () => {
+        other = await SuiProxy.start(sui.url);
+      });
+
+      afterEach(() => {
+        other.stop();
+      });
+
+      const listCalls = ({ calls }: SuiProxy, name: string) =>
+        calls.filter(({ method }) => method === name);
+
+      it('sends a transaction to all of them, with the key of each', async () => {
+        const providers = [
+          providerAt('http://127.0.0.1:9', { name: 'graph', transport: 'graphql' }),
+          providerAt(proxy.url, { headers: { authorization: 'Bearer secret' } }),
+          providerAt(other.url, { name: 'other' }),
+        ];
+        sweeper = createSweeper({ providers });
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        await runPass();
+
+        const keys = [proxy, other].map((node) =>
+          listCalls(node, 'ExecuteTransaction').map(({ headers }) => headers.authorization),
+        );
+        expect(keys).toEqual([['Bearer secret'], [undefined]]);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+      });
+
+      it('believes no single one that refuses a simulation', async () => {
+        proxy.handle = refusing('SimulateTransaction');
+        const providers = [providerAt(proxy.url), providerAt(other.url, { name: 'other' })];
+        sweeper = createSweeper({ providers });
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        await runPass();
+
+        expect(await readReceived(payment)).toBe(995_000_000n);
+      });
+
+      it('leaves one alone that has had enough of our calls', async () => {
+        proxy.handle = answeringHttp('GetBalance', 429);
+        const providers = [providerAt(proxy.url), providerAt(other.url, { name: 'other' })];
+        sweeper = createSweeper({ providers });
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        await runPass();
+
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect(proxy.calls.map(({ method }) => method)).toEqual(['GetBalance', 'ExecuteTransaction']);
+      });
+    });
+
+    it('has at most 50 transactions under way', async () => {
+      await pay(...Array.from({ length: 51 }, () => ({ coins: [ONE_SUI] })));
+      proxy.handle = failing('ExecuteTransaction');
+
+      await runPass();
+      await runPass();
+
+      expect(await listTransactions()).toHaveLength(50);
+    });
+
+    it('asks the nodes nothing while there is nothing to do', async () => {
+      await runPass();
+
+      expect(proxy.calls).toEqual([]);
+    });
+
+    it('signs nothing more once it is told to stop', async () => {
+      await pay(...Array.from({ length: 20 }, () => ({ coins: [ONE_SUI] })));
+      sweeper.start();
+      await vi.waitFor(() => {
+        expect(proxy.calls.map(({ method }) => method)).toContain('ExecuteTransaction');
+      }, 20_000);
+
+      await sweeper.stop();
+
+      const statuses = await listStatuses();
+      expect(statuses.length).toBeLessThan(20);
+      expect(new Set(statuses)).toEqual(new Set(['included']));
+    });
+  });
+
+  describe('on a network with short epochs', () => {
+    beforeAll(async () => {
+      sui = await SuiNetwork.start({ epochMs: 2_000 });
+    });
+
+    afterAll(async () => {
+      await sui.stop();
+    });
+
+    it('gives a transaction up when its epochs are over, and signs a new one', async () => {
+      const [payment] = await pay({ coins: [ONE_SUI] });
+      proxy.handle = failing('ExecuteTransaction');
+      await runPass();
+      await sui.waitForEpoch((await sui.readEpoch()) + 2n);
+      proxy.recover();
+
+      await runPass();
+      expect(await listStatuses()).toEqual(['expired']);
+      await skipWaiting();
+      await runPass();
+
+      expect(await listStatuses()).toEqual(['expired', 'included']);
+      expect(await readReceived(payment)).toBe(995_000_000n);
+    });
+  });
+});

@@ -1,18 +1,21 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiRuntimeService, createApiNestApp } from '@app/api';
 import { RegistryProvider, RpcProviderPool } from '@app/chain';
 import { createAppDataSource } from '@app/db';
-import { parseApiConfig } from '@app/domain';
+import { createLogger, parseApiConfig } from '@app/domain';
 import { ChainMonitor, createEvmAdapter } from '@app/monitor';
 import { RelayEngine } from '@app/relay';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
-import { EvmSweepExecutor } from '@app/sweeper';
+import {
+  createNetworkSweeper,
+  type CreateSweeperOptions,
+  type NetworkSweeper,
+} from '@app/sweeper';
 import {
   CORE_TERM_TAGS,
   FAMILY_CODES,
@@ -44,11 +47,12 @@ import {
   FORK_TEST_ACCOUNTS,
   type ForkProfile,
 } from './config.js';
+import { findFreePort } from '../free-port.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
 import { RpcFaultProxy } from './rpc-fault-proxy.js';
 import { VerifiedWebhookReceiver } from './webhook-receiver.js';
 
-export const TEST_ERC20_ABI = parseAbi([
+const TEST_ERC20_ABI = parseAbi([
   'function mint(address to, uint256 amount) external',
   'function transfer(address to, uint256 amount) external returns (bool)',
   'function balanceOf(address account) external view returns (uint256)',
@@ -129,20 +133,6 @@ export function findAnvilBinary(): string {
     }
   }
   throw new Error('Foundry anvil binary not found. Set ANVIL_BIN or install Foundry v1.11.0.');
-}
-
-async function allocatePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createNetServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
-      srv.close(() => {
-        resolve(port);
-      });
-    });
-  });
 }
 
 export async function rawRpc<T>(
@@ -316,8 +306,8 @@ export class EvmForkHarness {
     await this.dataSource.runMigrations({ transaction: 'each' });
     await this.webhookReceiver.start();
 
-    const ethPort = await allocatePort();
-    const basePort = await allocatePort();
+    const ethPort = await findFreePort();
+    const basePort = await findFreePort();
     this.ethRawUrl = `http://127.0.0.1:${String(ethPort)}`;
     this.baseRawUrl = `http://127.0.0.1:${String(basePort)}`;
 
@@ -572,7 +562,7 @@ export class EvmForkHarness {
     this.ethProxy.resetFaults();
     this.baseRpcProxy.resetFaults();
     this.webhookReceiver.reset();
-    // Ensure automining is re-enabled after crash-recovery tests
+    await rawRpc(this.ethRawUrl, 'anvil_dropAllTransactions');
     await rawRpc(this.ethRawUrl, 'evm_setAutomine', [true]);
   }
 
@@ -806,22 +796,31 @@ export class EvmForkHarness {
     });
   }
 
-  createEthSweeper(pool?: RpcProviderPool): EvmSweepExecutor {
-    const effectivePool = pool ?? this.createEthPool();
-    return new EvmSweepExecutor({
+  createEthSweeper(change: Partial<CreateSweeperOptions> = {}): NetworkSweeper {
+    return this.createSweeper(FORK_CHAIN_PINS.ethereum.caip2, this.createEthPool(), change);
+  }
+
+  createBaseSweeper(): NetworkSweeper {
+    return this.createSweeper(FORK_CHAIN_PINS.base.caip2, this.createBasePool());
+  }
+
+  private createSweeper(
+    network: string,
+    pool: RpcProviderPool,
+    change: Partial<CreateSweeperOptions> = {},
+  ): NetworkSweeper {
+    return createNetworkSweeper({
+      network,
+      leaseHolder: 'fork-test',
       dataSource: this.dataSource,
       redis: this.redis,
-      pool: effectivePool,
       registry: this.registry.client,
-      signingService: this.signingService,
-      config: {
-        network: FORK_CHAIN_PINS.ethereum.caip2,
-        maxFeePerGasWei: 500_000_000_000n,
-        priorityFeeFloorWei: 1_000_000n,
-        priorityFeeCapWei: 50_000_000_000n,
-        bumpAfterMs: 30_000,
-        broadcastProviders: effectivePool.providers.filter(({ url }) => url === this.ethProxy.url),
-      },
+      pool,
+      signing: this.signingService,
+      margin: 1.5,
+      pollMs: 5_000,
+      logger: createLogger('fork-test', { sink: () => {} }),
+      ...change,
     });
   }
 

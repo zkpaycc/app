@@ -54,7 +54,7 @@ pnpm build
 pnpm test
 ```
 
-The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. Set `DATABASE_URL` and `REDIS_URL` to use others. `pnpm test:fork` runs the whole payment flow on Anvil forks of Ethereum and Base. `pnpm test:live` takes a recent transfer from each public testnet, watches its recipient, and checks that the monitor confirms the payment. It needs no key or funds, and CI leaves it out because public nodes can be down. For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
+The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. Set `DATABASE_URL` and `REDIS_URL` to use others. `pnpm test:fork` runs the whole payment flow on Anvil forks of Ethereum and Base. `pnpm test:sui` sweeps deposits on a Sui network that it starts on your machine, for which it needs the Sui CLI `mainnet-v1.86.1`. `pnpm test:live` takes a recent transfer from each public testnet, watches its recipient, and checks that the monitor confirms the payment. It needs no key or funds, and CI leaves it out because public nodes can be down. For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
 
 ## Deploy
 

@@ -3,27 +3,12 @@ import type { Hex } from 'viem';
 import { SigningPolicyError } from './policy-error.js';
 
 export { SigningPolicyError };
-export {
-  SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
-  validateEip155SweepTx,
-  validateSolanaSweepInstructions,
-  validateSuiSweepCalls,
-  type Eip155ReplacementContext,
-  type Eip155SweepTxRequest,
-  type SignedEip155Tx,
-  type SolanaInstructionSummary,
-  type SolanaSweepAllowlistRequest,
-  type SolanaSweepSignRequest,
-  type SuiMoveCallSummary,
-  type SuiSweepSignRequest,
-  type UnsignedEip155SweepTxRequest,
-} from './families/index.js';
 
 const TEXT_ENCODER = new TextEncoder();
 
-export const WEBHOOK_EVENT_ID_RE = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/;
-export const WEBHOOK_BODY_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
-export const WEBHOOK_SIGN_CLOCK_SKEW_SECONDS = 60;
+const WEBHOOK_EVENT_ID_RE = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/;
+const WEBHOOK_BODY_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+const WEBHOOK_SIGN_CLOCK_SKEW_SECONDS = 60;
 
 export const WEBHOOK_DOMAIN = Object.freeze({
   name: 'zkpay-webhook',
@@ -64,7 +49,7 @@ function encodeUint256Be(value: bigint): Uint8Array {
   return out;
 }
 
-export const WEBHOOK_DOMAIN_SEPARATOR: Uint8Array = keccak_256(
+const WEBHOOK_DOMAIN_SEPARATOR: Uint8Array = keccak_256(
   concatBytes(
     DOMAIN_TYPEHASH,
     keccak_256(TEXT_ENCODER.encode(WEBHOOK_DOMAIN.name)),
@@ -72,7 +57,7 @@ export const WEBHOOK_DOMAIN_SEPARATOR: Uint8Array = keccak_256(
   ),
 );
 
-export const WEBHOOK_TYPEHASH: Uint8Array = keccak_256(
+const WEBHOOK_TYPEHASH: Uint8Array = keccak_256(
   TEXT_ENCODER.encode('Webhook(string id,uint64 timestamp,bytes32 bodyHash)'),
 );
 

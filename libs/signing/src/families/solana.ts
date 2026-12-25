@@ -1,131 +1,146 @@
+import { digest as digestOf, type DecodedId } from '@zkpay/core';
+import type { RegistryClient } from '@zkpay/registry';
 import {
-  FAMILY_CODES,
-  decodeId,
-  toCaip2,
-} from '@zkpay/core';
-import {
+  deriveSolanaDepositPda,
   formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/sdk/solana';
-import type { RegistryClient } from '@zkpay/registry';
+import { parseZkpayInstruction, type ParsedZkpayInstruction } from '@zkpay/sdk/solana/sweep';
+import {
+  decompileTransactionMessage,
+  getCompiledTransactionMessageDecoder,
+  getTransactionMessageComputeUnitLimit,
+  getTransactionMessageComputeUnitPrice,
+  type Instruction,
+  type InstructionWithData,
+  type ReadonlyUint8Array,
+} from '@solana/kit';
 import type { Ed25519SignatureResult } from '../kms.js';
+import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
 import type { SigningFamilyDriver } from './contract.js';
 
-export const SOLANA_COMPUTE_BUDGET_PROGRAM_ID =
-  'ComputeBudget111111111111111111111111111111';
+const COMPUTE_BUDGET_PROGRAM = 'ComputeBudget111111111111111111111111111111';
+const LAMPORTS_PER_SIGNATURE = 5_000n;
+const MICRO_LAMPORTS = 1_000_000n;
+const MOST_COMPUTE_UNITS = 1_400_000;
 
-export interface SolanaInstructionSummary {
-  readonly programId: string;
-  readonly data: Uint8Array;
-  readonly accountAddresses: readonly string[];
-}
-
-export interface SolanaSweepAllowlistRequest {
+export interface SolanaSweepRequest {
   readonly network: string;
-  readonly instructions: readonly SolanaInstructionSummary[];
   readonly paymentIds: readonly string[];
-  readonly estimatedFeeLamports: bigint;
+  readonly message: Uint8Array;
+  /** With the rent of the accounts that it opens. */
+  readonly costLamports: bigint;
 }
 
-export type SolanaSweepSignRequest = SolanaSweepAllowlistRequest & {
-  readonly serializedMessage: Uint8Array;
-};
+type Message = ReturnType<typeof readMessage>;
 
-/**
- * Validates Solana sweep instructions against the `SWP-03` allow-list: only `solana/1` program
- * instructions (`sweep_native` tag `0` or `sweep_token` tag `1`) and `ComputeBudget` instructions.
- */
-export function validateSolanaSweepInstructions(
-  req: SolanaSweepAllowlistRequest,
-  registry: RegistryClient,
-): void {
-  const deployment = registry.getSchemeDeployment(req.network, 'solana/1');
-  if (deployment === undefined) {
-    throw new SigningPolicyError(
-      'unknown_deployment',
-      `No solana/1 deployment in pinned registry for ${req.network}`,
-    );
-  }
-  const programId = deployment.anchor;
-  const programBytes = parseSolanaAddress(programId);
+export const solanaSigningDriver: SigningFamilyDriver<SolanaSweepRequest, Ed25519SignatureResult> =
+  {
+    family: 'solana',
+    keyEnv: {
+      curve: 'ed25519',
+      kmsEnvVar: 'KMS_SOLANA_KEY_NAME',
+      localEnvVar: 'LOCAL_SOLANA_KEYPAIR_JSON',
+      localKeyId: 'local-solana',
+    },
 
-  for (const idText of req.paymentIds) {
-    let parsed: ReturnType<typeof decodeId>;
-    try {
-      parsed = decodeId(idText);
-    } catch {
-      throw new SigningPolicyError('invalid_payment_id', 'Solana sweep paymentId failed strict decodeId');
-    }
-    if (parsed.fields.family !== FAMILY_CODES.solana || parsed.fields.scheme !== 1) {
-      throw new SigningPolicyError(
-        'payment_id_family_mismatch',
-        `Expected solana/1 paymentId, got family 0x${parsed.fields.family.toString(16)} scheme ${String(parsed.fields.scheme)}`,
-      );
-    }
-    const idNetwork = toCaip2('solana', parsed.fields.networkRef);
-    if (idNetwork !== req.network) {
-      throw new SigningPolicyError(
-        'payment_id_network_mismatch',
-        `Solana paymentId network (${idNetwork ?? 'unknown'}) does not match ${req.network}`,
-      );
-    }
-    if (
-      parsed.fields.anchor.length !== programBytes.length ||
-      !parsed.fields.anchor.every((b, idx) => b === programBytes[idx])
-    ) {
-      throw new SigningPolicyError(
-        'payment_id_anchor_mismatch',
-        'Solana paymentId anchor does not match pinned solana/1 program ID',
-      );
-    }
-  }
+    async getAddress({ backend, keyId }): Promise<string> {
+      return formatSolanaAddress(await backend.getEd25519PublicKey(keyId));
+    },
 
-  if (req.instructions.length === 0) {
-    throw new SigningPolicyError('empty_instructions', 'Solana transaction has no instructions');
-  }
-
-  for (const ix of req.instructions) {
-    if (ix.programId === SOLANA_COMPUTE_BUDGET_PROGRAM_ID) {
-      continue;
-    }
-    if (ix.programId === programId) {
-      const tag = ix.data[0];
-      if (tag !== 0 && tag !== 1) {
+    async signSweep({ backend, keyId, registry, reserveGasCap }, request) {
+      const { network, message, costLamports } = request;
+      const wallet = formatSolanaAddress(await backend.getEd25519PublicKey(keyId));
+      const parsed = readMessage(message, wallet);
+      assertSweepsOnly(parsed, request, registry);
+      if (costLamports < feeOf(parsed)) {
         throw new SigningPolicyError(
-          'disallowed_solana_ix',
-          `Solana program instruction tag ${String(tag)} is not sweep_native (0) or sweep_token (1)`,
+          'solana_cost_understated',
+          `The transaction can cost more than ${costLamports.toString(10)} lamports`,
         );
       }
-      continue;
-    }
+      reserveGasCap(network, costLamports);
+      return backend.signEd25519Message(keyId, message);
+    },
+  };
+
+function readMessage(bytes: Uint8Array, wallet: string) {
+  const message = decode(bytes);
+  if (message?.version !== 0 || message.feePayer.address !== wallet) {
     throw new SigningPolicyError(
-      'disallowed_solana_program',
-      `Solana instruction targets disallowed program ${ix.programId}`,
+      'not_our_solana_message',
+      'The message is none that our wallet alone pays for and signs',
     );
+  }
+  return message;
+}
+
+function decode(bytes: Uint8Array) {
+  try {
+    const compiled = getCompiledTransactionMessageDecoder().decode(bytes);
+    return compiled.header.numSignerAccounts === 1 ? decompileTransactionMessage(compiled) : null;
+  } catch {
+    return null;
   }
 }
 
-export const solanaSigningDriver: SigningFamilyDriver<
-  SolanaSweepSignRequest,
-  Ed25519SignatureResult
-> = {
-  family: 'solana',
-  keyEnv: {
-    curve: 'ed25519',
-    kmsEnvVar: 'KMS_SOLANA_KEY_NAME',
-    localEnvVar: 'LOCAL_SOLANA_KEYPAIR_JSON',
-    localKeyId: 'local-solana',
-  },
+function assertSweepsOnly(
+  { instructions }: Message,
+  { network, paymentIds }: SolanaSweepRequest,
+  registry: RegistryClient,
+): void {
+  const programId = registry.getSchemeDeployment(network, 'solana/1')?.anchor;
+  if (programId === undefined) {
+    throw new SigningPolicyError('unknown_deployment', `No solana/1 program is known on ${network}`);
+  }
+  const contract = { family: 'solana', network, anchor: parseSolanaAddress(programId) };
+  const allowed = new Set(readPaymentIds(paymentIds, contract, registry).map(sweepOf));
 
-  async getAddress(ctx): Promise<string> {
-    const pubKey = await ctx.backend.getEd25519PublicKey(ctx.keyId);
-    return formatSolanaAddress(pubKey);
-  },
+  const calls = instructions.filter((call) => call.programAddress !== COMPUTE_BUDGET_PROGRAM);
+  if (calls.length === 0) {
+    throw new SigningPolicyError('empty_instructions', 'The transaction sweeps nothing');
+  }
+  for (const call of calls) {
+    if (call.programAddress !== programId) {
+      throw new SigningPolicyError(
+        'disallowed_solana_program',
+        `The transaction calls the program ${call.programAddress}`,
+      );
+    }
+    const { accounts, data } = parseSweep(call);
+    const sweep = keyOf(accounts.deposit.address, accounts.destination.address, data.digest);
+    if (!allowed.has(sweep)) {
+      throw new SigningPolicyError(
+        'payment_id_mismatch',
+        `The sweep to ${accounts.destination.address} matches none of the payment ids`,
+      );
+    }
+  }
+}
 
-  async signSweep(ctx, request): Promise<Ed25519SignatureResult> {
-    validateSolanaSweepInstructions(request, ctx.registry);
-    ctx.reserveGasCap(request.network, request.estimatedFeeLamports);
-    return ctx.backend.signEd25519Message(ctx.keyId, request.serializedMessage);
-  },
-};
+function parseSweep(call: Instruction): ParsedZkpayInstruction<string> {
+  try {
+    return parseZkpayInstruction(call as Instruction & InstructionWithData<ReadonlyUint8Array>);
+  } catch {
+    throw new SigningPolicyError('disallowed_solana_ix', 'Our program is asked for no sweep');
+  }
+}
+
+function sweepOf({ fields, payload }: DecodedId): string {
+  const { anchor, destination } = fields;
+  const digest = digestOf(payload);
+  const deposit = deriveSolanaDepositPda(anchor, destination, digest).address;
+  return keyOf(deposit, formatSolanaAddress(destination), digest);
+}
+
+function keyOf(deposit: string, destination: string, digest: ReadonlyUint8Array): string {
+  return `${deposit}:${destination}:${Buffer.from(digest).toString('hex')}`;
+}
+
+/** A price without a limit is paid for as many units as a transaction may use. */
+function feeOf(message: Message): bigint {
+  const price = getTransactionMessageComputeUnitPrice(message) ?? 0n;
+  const units = getTransactionMessageComputeUnitLimit(message) ?? MOST_COMPUTE_UNITS;
+  return LAMPORTS_PER_SIGNATURE + (price * BigInt(units) + MICRO_LAMPORTS - 1n) / MICRO_LAMPORTS;
+}

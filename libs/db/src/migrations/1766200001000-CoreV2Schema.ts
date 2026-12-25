@@ -229,33 +229,20 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
 
     await queryRunner.query(`
-      CREATE TABLE unswept_balances (
-        digest        bytea         NOT NULL REFERENCES payments(digest),
-        asset         text          NOT NULL,
-        network       text          NOT NULL,
-        amount        numeric       NOT NULL CHECK (amount >= 0),
-        refused_block numeric(20,0),
-        PRIMARY KEY (digest, asset)
-      )
-    `);
-
-    await queryRunner.query(`
       CREATE TABLE operator_txs (
         id             uuid          PRIMARY KEY DEFAULT gen_random_uuid(),
         network        text          NOT NULL,
         signer_address text          NOT NULL,
         nonce          numeric(20,0),
         purpose        text          NOT NULL CHECK (purpose IN ('sweep', 'evacuate')),
-        unsigned       bytea         NOT NULL,
         raw_tx         bytea         NOT NULL,
         tx_hash        text          NOT NULL,
         fee_cap        numeric(78,0),
-        fee_params     jsonb         NOT NULL DEFAULT '{}'::jsonb,
+        valid_until    numeric(20,0),
         status         text          NOT NULL CHECK (status IN ('signed', 'broadcast', 'included', 'reverted', 'replaced', 'expired')),
         digests        bytea[]       NOT NULL,
         replaces_id    uuid          REFERENCES operator_txs(id),
         broadcast_at   timestamptz,
-        included_block numeric(20,0),
         created_at     timestamptz   NOT NULL DEFAULT now(),
         updated_at     timestamptz   NOT NULL DEFAULT now()
       )
@@ -265,9 +252,50 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         ON operator_txs (network, tx_hash)
     `);
     await queryRunner.query(`
-      CREATE INDEX operator_txs_inflight
-        ON operator_txs (network, status, created_at)
+      CREATE INDEX operator_txs_in_flight
+        ON operator_txs (network, created_at)
         WHERE status IN ('signed', 'broadcast')
+    `);
+    await queryRunner.query(`
+      CREATE INDEX operator_txs_nonce
+        ON operator_txs (network, signer_address, nonce)
+        WHERE nonce IS NOT NULL
+    `);
+    await queryRunner.query(`
+      CREATE UNIQUE INDEX operator_txs_one_per_nonce
+        ON operator_txs (network, signer_address, nonce)
+        WHERE replaces_id IS NULL AND status IN ('signed', 'broadcast')
+    `);
+    await queryRunner.query(`
+      CREATE UNIQUE INDEX operator_txs_one_replacement
+        ON operator_txs (replaces_id)
+        WHERE status IN ('signed', 'broadcast')
+    `);
+
+    await queryRunner.query(`
+      CREATE TABLE unswept_balances (
+        digest          bytea       NOT NULL REFERENCES payments(digest),
+        asset           text        NOT NULL,
+        amount          numeric     NOT NULL CHECK (amount >= 0),
+        is_refused      boolean     NOT NULL DEFAULT false,
+        waiting_since   timestamptz NOT NULL DEFAULT now(),
+        attempts        integer     NOT NULL DEFAULT 0,
+        next_attempt_at timestamptz DEFAULT now(),
+        last_error      text,
+        operator_tx_id  uuid        REFERENCES operator_txs(id),
+        PRIMARY KEY (digest, asset)
+      )
+    `);
+    await queryRunner.query(`
+      CREATE INDEX unswept_balances_sweepable
+        ON unswept_balances (asset, amount)
+        INCLUDE (digest, next_attempt_at, waiting_since)
+        WHERE operator_tx_id IS NULL AND next_attempt_at IS NOT NULL
+    `);
+    await queryRunner.query(`
+      CREATE INDEX unswept_balances_in_flight
+        ON unswept_balances (operator_tx_id)
+        WHERE operator_tx_id IS NOT NULL
     `);
 
     await queryRunner.query(`
@@ -390,8 +418,8 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_deliveries CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_endpoints CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);
-    await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS unswept_balances CASCADE`);
+    await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS transfers CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS payments CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS destinations CASCADE`);

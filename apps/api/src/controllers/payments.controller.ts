@@ -15,10 +15,10 @@ import {
   MerchantEntity,
   PaymentEntity,
   TransferEntity,
-  getCachedAssetPolicy,
   getOwnerPaymentByDigest,
   listOwnerForwards,
   listOwnerPayments,
+  readSweepThreshold,
   viewPayments,
 } from '@app/db';
 import {
@@ -73,7 +73,6 @@ const VALID_KINDS = new Set(['single', 'reusable', 'per_customer']);
 const VALID_RESOLUTIONS = new Set(['marked_paid', 'refunded', 'ignored']);
 const CLOSED_SCHEME_STATUSES = new Set(['issuance-closed', 'recovery-only']);
 const SDK_UPGRADE_GUIDANCE = 'Update @zkpay/sdk to the latest version.';
-const POLICY_STALE_MS = 24 * 60 * 60 * 1000;
 
 function findActiveReplacementScheme(
   deployments: readonly {
@@ -190,24 +189,6 @@ export class PaymentsController {
     const [shown] = await this.showPayments([payment], audience);
     if (shown === undefined) throw new Error('A payment has no view');
     return shown;
-  }
-
-  private async resolveEffectiveSweepThreshold(network: string, assetId: string): Promise<bigint> {
-    const regAsset = this.runtime.registry.client.getAsset(assetId);
-    const regThreshold =
-      regAsset !== undefined && /^[0-9]+$/.test(regAsset.sweepThreshold)
-        ? BigInt(regAsset.sweepThreshold)
-        : 0n;
-    const policy = await getCachedAssetPolicy(this.runtime.redis, network, assetId);
-    if (
-      policy !== null &&
-      Date.now() - new Date(policy.computedAt).getTime() <= POLICY_STALE_MS &&
-      /^[0-9]+$/.test(policy.sweepThreshold) &&
-      BigInt(policy.sweepThreshold) > regThreshold
-    ) {
-      return BigInt(policy.sweepThreshold);
-    }
-    return regThreshold;
   }
 
   /**
@@ -652,7 +633,7 @@ export class PaymentsController {
 
     const digestBytes = Buffer.from(computeDigest(decoded.payload));
     const rawRef = paymentRef(digestBytes).replace(/-/g, '');
-    const sweepThreshold = await this.resolveEffectiveSweepThreshold(regNetwork.caip2, regAsset.id);
+    const sweepThreshold = (await readSweepThreshold(this.runtime.redis, regAsset)) ?? 0n;
     const rawTermsBytes = Buffer.from(extractRawTermsBytes(decoded.payload));
 
     let toleranceBps = 0;
