@@ -288,7 +288,6 @@ resource "cloudflare_email_routing_dns" "support" {
   count = var.manage_support_mail ? 1 : 0
 
   zone_id = var.cloudflare_zone_id
-  name    = var.root_domain
 
   lifecycle {
     precondition {
