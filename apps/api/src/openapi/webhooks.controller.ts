@@ -15,7 +15,7 @@ import {
 export class WebhooksDocsController {
   @ApiWebhook('payment.seen')
   @Post('payment.seen')
-  @ApiOperation({ summary: 'A transfer was detected but is not final' })
+  @ApiOperation({ summary: 'The first transfer was detected but is not final' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentSeen(@Body() _body: PaymentWebhookEnvelopeDto): void {}
@@ -29,7 +29,9 @@ export class WebhooksDocsController {
 
   @ApiWebhook('payment.confirmed')
   @Post('payment.confirmed')
-  @ApiOperation({ summary: 'The payment is paid and final. If it can be paid many times, every final transfer' })
+  @ApiOperation({
+    summary: 'The payment is paid and final. A payment that can be paid many times sends one for each final transfer',
+  })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentConfirmed(@Body() _body: PaymentWebhookEnvelopeDto): void {}
@@ -50,7 +52,7 @@ export class WebhooksDocsController {
 
   @ApiWebhook('payment.deferred')
   @Post('payment.deferred')
-  @ApiOperation({ summary: 'Your destination refused the money. It is still safe at the payment address' })
+  @ApiOperation({ summary: 'The money could not be forwarded. It is still at the payment address' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentDeferred(@Body() _body: PaymentWebhookEnvelopeDto): void {}
@@ -64,7 +66,9 @@ export class WebhooksDocsController {
 
   @ApiWebhook('payment.wrong_asset')
   @Post('payment.wrong_asset')
-  @ApiOperation({ summary: 'Another token arrived' })
+  @ApiOperation({
+    summary: 'Another coin from the registry arrived. A token that the registry does not list sends no event',
+  })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentWrongAsset(@Body() _body: PaymentWebhookEnvelopeDto): void {}

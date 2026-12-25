@@ -2040,7 +2040,7 @@
             "description": ""
           }
         },
-        "summary": "Add a destination or replace one. The owner signs it, and it applies immediately",
+        "summary": "Add or replace a destination. The owner signs it, and it applies immediately",
         "tags": [
           "Account"
         ]
@@ -2079,7 +2079,7 @@
             "description": ""
           }
         },
-        "summary": "Retire a destination immediately. Payments that pay it get destination_retired_at",
+        "summary": "Retire a destination immediately and set destination_retired_at on its existing payments",
         "tags": [
           "Account"
         ]
@@ -2308,7 +2308,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "The payment is paid and final. If it can be paid many times, every final transfer",
+        "summary": "The payment is paid and final. A payment that can be paid many times sends one for each final transfer",
         "tags": [
           "Webhooks"
         ]
@@ -2333,7 +2333,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Your destination refused the money. It is still safe at the payment address",
+        "summary": "The money could not be forwarded. It is still at the payment address",
         "tags": [
           "Webhooks"
         ]
@@ -2433,7 +2433,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "A transfer was detected but is not final",
+        "summary": "The first transfer was detected but is not final",
         "tags": [
           "Webhooks"
         ]
@@ -2458,7 +2458,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Another token arrived",
+        "summary": "Another coin from the registry arrived. A token that the registry does not list sends no event",
         "tags": [
           "Webhooks"
         ]

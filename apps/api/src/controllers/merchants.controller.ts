@@ -218,11 +218,6 @@ export class MerchantsController {
     };
   }
 
-  /**
-   * Streamlined 2-step merchant onboarding (`D-172`, `D-175`):
-   * atomically pins the first destinations across selected families AND optionally mints
-   * starter `zk_test_` + `zk_live_` API keys in a single owner action signature (`onboarding.setup`).
-   */
   @Owner('owner')
   @Post('merchants/me/onboarding')
   @HttpCode(201)
@@ -865,7 +860,7 @@ export class MerchantsController {
   @Post('destinations')
   @HttpCode(201)
   @ApiOperation({
-    summary: 'Add a destination or replace one. The owner signs it, and it applies immediately',
+    summary: 'Add or replace a destination. The owner signs it, and it applies immediately',
   })
   async setDestination(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const scope = requireOwnerScope(req);
@@ -968,7 +963,7 @@ export class MerchantsController {
   @Post('destinations/:id/retire')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Retire a destination immediately. Payments that pay it get destination_retired_at',
+    summary: 'Retire a destination immediately and set destination_retired_at on its existing payments',
   })
   async retireDestination(@Req() req: ZkpayRequest, @Param('id') destinationId: string) {
     const scope = requireOwnerScope(req);

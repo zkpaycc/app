@@ -7,7 +7,7 @@ This is the backend, built from one image and run as three processes (`api`, `mo
 ## Architecture
 
 - `apps/api`: HTTP API v2, payment reads with `ETag`/`304`, auth (CAIP-122 + HS256 JWT + scoped `zk_live_`/`zk_test_` API keys). Zero Cloud KMS permissions; ESLint bans importing `@app/signing`.
-- `apps/monitor`: Registry-driven chain workers (`eip155`, `solana`, `sui`), transfer store + matcher, settlement ledger from finalized sweep events. Zero Cloud KMS permissions; ESLint bans importing `@app/signing`.
+- `apps/monitor`: Registry-driven chain workers (`eip155`, `solana`, `sui`), transfer store + matcher, ledger of forwards from finalized sweep events. Zero Cloud KMS permissions; ESLint bans importing `@app/signing`.
 - `apps/sweeper`: Work selection, sweep economics, EVM/Solana/Sui sweep execution via `@app/signing`.
 - `apps/relay`: Postgres outbox poller, live updates pushed to the `zkpay-realtime` Cloudflare Worker (`apps/realtime` in the web repo), EIP-712 signed webhook delivery via `@app/signing` + `@app/http` SSRF-safe client.
 - `libs/domain`: Config schemas, known-example secret guard, IP HMAC, account canonicalization, payment state machine (`computeState` / `applyTransition`), payer projection, deterministic webhook renderer (`renderEvent`), destination validation.

@@ -19,7 +19,9 @@ describe('buildOpenApiDocument', () => {
   });
 
   it('says what zkpay is and where the guides are, for a reader who finds this document first', () => {
-    expect(document.info.description).toMatch(/^zkpay is software for taking crypto payments\. /);
+    expect(document.info.description).toMatch(
+      /^zkpay is software for taking crypto payments\. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money\. /,
+    );
     expect(document.externalDocs?.url).toBe('https://docs.zkpay.cc');
   });
 

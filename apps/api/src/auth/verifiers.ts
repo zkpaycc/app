@@ -210,7 +210,7 @@ export function buildActionSigningText(input: {
       break;
     }
     case 'onboarding.setup': {
-      title = 'set your destinations';
+      title = 'add your destinations';
       const dests = Array.isArray(p['destinations'])
         ? (p['destinations'] as Array<{ family?: string; destination?: string }>)
         : [];

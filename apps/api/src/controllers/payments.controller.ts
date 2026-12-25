@@ -349,7 +349,7 @@ export class PaymentsController {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.networkNotActive,
-        `Network "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
+        `Network "${regNetwork.caip2}" is closed for new payments. Payments you already created keep working.`,
         {
           param: paramFor('network'),
           details: { network: regNetwork.caip2, reason: 'issuance_closed' },
@@ -371,7 +371,7 @@ export class PaymentsController {
         throw new ApiDomainError(
           422,
           API_ERROR_CODES.schemeIssuanceClosed,
-          `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Existing registered payments remain active and sweepable.`,
+          `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Payments you already created keep working.`,
           {
             param: paramFor('network'),
             details: {
@@ -388,7 +388,7 @@ export class PaymentsController {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.schemeIssuanceClosed,
-        `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
+        `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Payments you already created keep working.`,
         {
           param: paramFor('network'),
           details: {
@@ -593,7 +593,7 @@ export class PaymentsController {
         throw new ApiDomainError(
           422,
           API_ERROR_CODES.destinationNotPinned,
-          'destination is not one of the active destinations of this merchant account.',
+          'The id pays a wallet that you did not sign for in the dashboard.',
           { param: paramFor('destination') },
         );
       }
@@ -1028,9 +1028,6 @@ export class PaymentsController {
     return this.withCheckoutUrl(hydrated);
   }
 
-  /**
-   * `GET /v2/forwards` — the forwards to the merchant's destinations (`API-06`, `D-172`).
-   */
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('forwards')
