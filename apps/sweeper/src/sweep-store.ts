@@ -53,6 +53,26 @@ interface ReleasedBalance extends BalanceKey {
   readonly isRecorded: boolean;
 }
 
+/** Counts the highest cost of each transaction. Of the versions of a nonce only one is mined. */
+export async function readSpentToday(
+  dataSource: DataSource,
+  network: string,
+  signerAddress: string,
+): Promise<bigint> {
+  const [row] = await dataSource.query<{ readonly spent: string }[]>(
+    `SELECT coalesce(sum(spent), 0)::text AS spent
+     FROM (
+       SELECT CASE WHEN nonce IS NULL THEN sum(fee_cap) ELSE max(fee_cap) END AS spent
+       FROM operator_txs
+       WHERE network = $1 AND signer_address = $2 AND status NOT IN ('expired', 'replaced')
+         AND created_at >= date_trunc('day', now(), 'UTC')
+       GROUP BY nonce
+     ) AS per_nonce`,
+    [network, signerAddress],
+  );
+  return BigInt(row?.spent ?? 0);
+}
+
 /**
  * A transaction is stored before it is sent, together with its claim on the balances it sweeps. So
  * a crash loses no transaction, and no balance is swept twice at the same time.
@@ -114,22 +134,6 @@ export class SweepStore {
     });
   }
 
-  /** Counts the highest cost of each transaction. Of the versions of a nonce only one is mined. */
-  async readSpentToday(signerAddress: string): Promise<bigint> {
-    const [row] = await this.dataSource.query<{ readonly spent: string }[]>(
-      `SELECT coalesce(sum(spent), 0)::text AS spent
-       FROM (
-         SELECT CASE WHEN nonce IS NULL THEN sum(fee_cap) ELSE max(fee_cap) END AS spent
-         FROM operator_txs
-         WHERE network = $1 AND signer_address = $2 AND status NOT IN ('expired', 'replaced')
-           AND created_at >= date_trunc('day', now(), 'UTC')
-         GROUP BY nonce
-       ) AS per_nonce`,
-      [this.network, signerAddress],
-    );
-    return BigInt(row?.spent ?? 0);
-  }
-
   listClaimed(versions: readonly OperatorTxEntity[]): Promise<ClaimedBalance[]> {
     return this.dataSource.query<ClaimedBalance[]>(
       `SELECT b.digest, b.asset, p.id_bytes AS "idBytes", p.deposit_address AS "depositAddress"
@@ -189,6 +193,8 @@ export class SweepStore {
   async settle(versions: readonly OperatorTxEntity[], inclusion: Inclusion): Promise<void> {
     const { txHash, revertReason, failures = [] } = inclusion;
     const status = revertReason === undefined ? 'included' : 'reverted';
+    const reasonFor = (balance: BalanceKey): string | null =>
+      revertReason ?? failures.find((failure) => isSame(failure, balance))?.reason ?? null;
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
         `UPDATE operator_txs
@@ -197,23 +203,16 @@ export class SweepStore {
         [idsOf(versions), txHash, status],
       );
       const released = await release(manager, versions);
-      await this.countAttempts(
-        manager,
-        released
-          .filter(({ isRecorded }) => !isRecorded)
-          .map((balance) => ({
-            ...balance,
-            reason: revertReason ?? failures.find((failure) => isSame(failure, balance))?.reason ?? null,
-          })),
-        SWEEP_AGAIN,
-      );
+      const unrecorded = released.filter(({ isRecorded }) => !isRecorded);
+      const outcomes = unrecorded.map((balance) => ({ ...balance, reason: reasonFor(balance) }));
+      await this.countAttempts(manager, outcomes, SWEEP_AGAIN);
       await deleteEmptyBalances(manager, digestsOf(released));
     });
     this.logger.info('sweep_mined', {
       network: this.network,
       tx_hash: txHash,
       status,
-      ...(revertReason === undefined ? {} : { reason: revertReason }),
+      reason: revertReason,
     });
   }
 
@@ -228,13 +227,15 @@ export class SweepStore {
         `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = ANY($1::uuid[])`,
         [idsOf(versions)],
       );
-      const released = await release(manager, versions);
-      await manager.query(
-        `UPDATE unswept_balances AS b
-         SET last_error = $3, next_attempt_at = now() + $4::int * interval '1 second'
-         FROM unnest($1::bytea[], $2::text[]) AS balance (digest, asset)
-         WHERE b.digest = balance.digest AND b.asset = balance.asset`,
-        [...keysOf(released), reason, retryInSeconds],
+      const released = unwrapReturningRows<BalanceKey>(
+        await manager.query(
+          `UPDATE unswept_balances
+           SET operator_tx_id = NULL, last_error = $2,
+               next_attempt_at = now() + $3::int * interval '1 second'
+           WHERE operator_tx_id = ANY($1::uuid[])
+           RETURNING digest, asset`,
+          [idsOf(versions), reason, retryInSeconds],
+        ),
       );
       await deleteEmptyBalances(manager, digestsOf(released));
     });
@@ -256,9 +257,10 @@ export class SweepStore {
     await this.reschedule(balances, 'now()');
   }
 
+  /** What a payment shows does not depend on when its balances are looked at next. */
   private async reschedule(balances: readonly BalanceKey[], nextAttemptAt: string): Promise<void> {
     if (balances.length === 0) return;
-    await this.change(digestsOf(balances), (manager) =>
+    await this.withPaymentsLocked(digestsOf(balances), (manager) =>
       manager.query(
         `UPDATE unswept_balances AS b SET next_attempt_at = ${nextAttemptAt}
          FROM unnest($1::bytea[], $2::text[]) AS balance (digest, asset)
@@ -268,16 +270,25 @@ export class SweepStore {
     );
   }
 
-  /** Takes the locks in the same order as the monitor. */
   private change<T>(
+    digests: readonly Buffer[],
+    write: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return this.withPaymentsLocked(digests, async (manager) => {
+      const result = await write(manager);
+      await applyTransitions(manager, digests);
+      return result;
+    });
+  }
+
+  /** Takes the locks in the same order as the monitor. */
+  private withPaymentsLocked<T>(
     digests: readonly Buffer[],
     write: (manager: EntityManager) => Promise<T>,
   ): Promise<T> {
     return this.dataSource.transaction(async (manager) => {
       await lockPayments(manager, digests);
-      const result = await write(manager);
-      await applyTransitions(manager, digests);
-      return result;
+      return write(manager);
     });
   }
 

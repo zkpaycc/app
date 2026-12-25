@@ -2,6 +2,7 @@ import { RpcProviderPool } from '@app/chain';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { EvmChain } from './evm-chain.js';
 
 const NETWORK = 'eip155:84532';
@@ -22,12 +23,12 @@ describe('EvmChain', () => {
   });
 
   function connectTo(...nodes: readonly JsonRpcTestServer[]): EvmChain {
-    const providers = nodes.map(({ url }, index) => ({
-      name: `node ${String(index)}`,
-      url,
-      headers: { 'x-api-key': `key ${String(index)}` },
-      capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
-    }));
+    const providers = nodes.map(({ url }, index) =>
+      providerAt(url, {
+        name: `node ${String(index)}`,
+        headers: { 'x-api-key': `key ${String(index)}` },
+      }),
+    );
     return new EvmChain(
       NETWORK,
       createRegistryClient(getSnapshot()),

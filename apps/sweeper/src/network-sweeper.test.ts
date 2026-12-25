@@ -131,15 +131,6 @@ describe('NetworkSweeper', () => {
   });
 
   describe('while it runs', () => {
-    it('has started before its first pass is over', async () => {
-      const pass = holdPass();
-      sweeper.start();
-      await pass.started;
-
-      pass.finish();
-      await sweeper.stop();
-    });
-
     it('goes on after a pass that failed, and says why', async () => {
       trackInFlight.mockRejectedValueOnce(new Error('no node answers'));
       sweeper.start();

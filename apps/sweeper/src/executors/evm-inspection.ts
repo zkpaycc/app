@@ -2,6 +2,7 @@ import {
   isContractFailure,
   type JsonRpcBatchCall,
   type JsonRpcBatchItemResult,
+  type RpcErrorObject,
 } from '@app/chain';
 import { encodeFunctionData, erc20Abi, numberToHex, zeroAddress, type Address, type Hex } from 'viem';
 import type { SweepEconomics } from '../economics.js';
@@ -9,63 +10,88 @@ import type { DueBalance } from '../sweep-store.js';
 import { MOST_GAS, usedGasOf, type SweepItem } from './evm-batch.js';
 import type { EvmChain } from './evm-chain.js';
 import { encodeSweep, toSweepCall } from './evm-factory.js';
-import { inspectEach, type Inspection } from './inspection.js';
+import { inspectEach, type Finding, type Inspection } from './inspection.js';
+
+interface Context {
+  readonly chain: EvmChain;
+  readonly economics: SweepEconomics;
+  readonly factory: Address;
+  readonly wallet: Address;
+  readonly gasPrice: bigint;
+}
+
+type Answer = JsonRpcBatchItemResult<Hex>;
+
+interface Answers {
+  readonly amount: Answer | undefined;
+  readonly estimate: Answer | undefined;
+  readonly payout: Answer | undefined;
+}
 
 export async function inspect(
   balances: readonly DueBalance[],
-  context: {
-    readonly chain: EvmChain;
-    readonly economics: SweepEconomics;
-    readonly factory: Address;
-    readonly wallet: Address;
-    readonly gasPrice: bigint;
-  },
+  context: Context,
 ): Promise<Inspection<SweepItem>> {
-  const { chain, economics, factory, wallet, gasPrice } = context;
-  const estimateSweep = (balance: DueBalance): JsonRpcBatchCall => ({
-    method: 'eth_estimateGas',
-    params: [{ from: wallet, to: factory, data: encodeSweep([toSweepCall(balance)]) }],
-  });
+  const { chain } = context;
   const failedBefore = balances.filter(({ attempts }) => attempts > 0);
   const [amounts, estimates, payouts, contracts] = await Promise.all([
     askAbout(balances, chain, readAmount),
-    askAbout(balances, chain, estimateSweep),
+    askAbout(balances, chain, (balance) => estimateSweep(balance, context)),
     askAbout(failedBefore, chain, tryPayout),
     listCalledContracts(balances, chain),
   ]);
-
-  return inspectEach<SweepItem>(balances, async (balance) => {
-    const { asset, threshold } = balance;
-    const amount = amounts.get(balance);
-    const payout = payouts.get(balance);
-    const estimate = estimates.get(balance);
-    if (!amount?.ok || !estimate || BigInt(amount.result) < threshold) return 'later';
-    if (payout && !payout.ok && isContractFailure(payout.error)) {
-      return { ...balance, reason: `The payout would be refused: ${payout.error.message ?? ''}` };
-    }
-    if (!estimate.ok) {
-      if (!isContractFailure(estimate.error)) return 'later';
-      return { ...balance, reason: estimate.error.message ?? 'The sweep would fail' };
-    }
-
-    const gasAlone = BigInt(estimate.result);
-    if (gasAlone > MOST_GAS) {
-      return { ...balance, reason: 'The sweep needs more gas than a transaction may use' };
-    }
-    const cost = usedGasOf(gasAlone) * gasPrice;
-    if (!(await economics.coversCost(asset, BigInt(amount.result), cost))) return 'later';
-    const call = toSweepCall(balance);
-    return { balance, call, gasAlone, runsCode: contracts.has(call.destination) };
+  return inspectEach(balances, (balance) => {
+    const answers = {
+      amount: amounts.get(balance),
+      estimate: estimates.get(balance),
+      payout: payouts.get(balance),
+    };
+    return inspectOne(balance, answers, contracts, context);
   });
+}
+
+async function inspectOne(
+  balance: DueBalance,
+  { amount, estimate, payout }: Answers,
+  contracts: ReadonlySet<Address>,
+  { economics, gasPrice }: Context,
+): Promise<Finding<SweepItem>> {
+  const { asset, threshold } = balance;
+  if (!amount?.ok || !estimate || BigInt(amount.result) < threshold) return 'later';
+  const refusal = contractFailureIn(payout);
+  if (refusal !== null) {
+    return { ...balance, reason: `The payout would be refused: ${refusal.message ?? ''}` };
+  }
+  const failure = contractFailureIn(estimate);
+  if (failure !== null) return { ...balance, reason: failure.message ?? 'The sweep would fail' };
+  if (!estimate.ok) return 'later';
+
+  const gasAlone = BigInt(estimate.result);
+  if (gasAlone > MOST_GAS) {
+    return { ...balance, reason: 'The sweep needs more gas than a transaction may use' };
+  }
+  const cost = usedGasOf(gasAlone) * gasPrice;
+  if (!(await economics.coversCost(asset, BigInt(amount.result), cost))) return 'later';
+  const call = toSweepCall(balance);
+  return { balance, call, gasAlone, runsCode: contracts.has(call.destination) };
+}
+
+function contractFailureIn(answer: Answer | undefined): RpcErrorObject | null {
+  return answer?.ok === false && isContractFailure(answer.error) ? answer.error : null;
 }
 
 async function askAbout(
   balances: readonly DueBalance[],
   chain: EvmChain,
   toCall: (balance: DueBalance) => JsonRpcBatchCall,
-): Promise<ReadonlyMap<DueBalance, JsonRpcBatchItemResult<Hex> | undefined>> {
+): Promise<ReadonlyMap<DueBalance, Answer | undefined>> {
   const answers = await chain.callEach(balances.map(toCall));
   return new Map(balances.map((balance, index) => [balance, answers[index]]));
+}
+
+function estimateSweep(balance: DueBalance, { wallet, factory }: Context): JsonRpcBatchCall {
+  const data = encodeSweep([toSweepCall(balance)]);
+  return { method: 'eth_estimateGas', params: [{ from: wallet, to: factory, data }] };
 }
 
 function readAmount(balance: DueBalance): JsonRpcBatchCall {

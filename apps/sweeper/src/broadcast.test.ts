@@ -1,5 +1,6 @@
-import { NodeRefusedError, type ProviderEntry } from '@app/chain';
+import { NodeRefusedError } from '@app/chain';
 import { describe, expect, it } from 'vitest';
+import { providerAt } from '../../../test/provider-at.js';
 import { broadcast } from './broadcast.js';
 
 type Node = () => Promise<string>;
@@ -11,12 +12,8 @@ const hangs: Node = () => new Promise(() => {});
 
 describe('broadcast', () => {
   function send(...nodes: readonly Node[]) {
-    const providers = nodes.map(
-      (_, index): ProviderEntry => ({
-        name: `node-${String(index)}`,
-        url: 'http://node.example',
-        capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
-      }),
+    const providers = nodes.map((_, index) =>
+      providerAt('http://node.example', { name: `node-${String(index)}` }),
     );
     return broadcast(
       providers,

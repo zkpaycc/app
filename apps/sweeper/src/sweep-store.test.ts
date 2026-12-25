@@ -10,14 +10,21 @@ import {
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
+  paymentOf,
   recordTransfers,
   sweepOf,
 } from '../../../test/payments.js';
-import { SweepStore, type DueBalance, type SignedTransaction } from './sweep-store.js';
+import {
+  SweepStore,
+  readSpentToday,
+  type DueBalance,
+  type SignedTransaction,
+} from './sweep-store.js';
 
 const SIGNER = `0x${'0f'.repeat(20)}`;
 
 describe('SweepStore', () => {
+  const { anchor } = paymentOf();
   let dataSource: DataSource;
   let store: SweepStore;
   let logs: { readonly message: string }[];
@@ -29,15 +36,19 @@ describe('SweepStore', () => {
   beforeEach(async () => {
     await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
     logs = [];
-    const sink = (line: string): void => {
-      logs.push(JSON.parse(line) as (typeof logs)[number]);
-    };
-    store = new SweepStore(dataSource, NETWORK, createLogger('test', { sink }));
+    store = createStore();
   });
 
   afterAll(async () => {
     await dataSource.destroy();
   });
+
+  function createStore(network = NETWORK): SweepStore {
+    const sink = (line: string): void => {
+      logs.push(JSON.parse(line) as (typeof logs)[number]);
+    };
+    return new SweepStore(dataSource, network, createLogger('test', { sink }));
+  }
 
   async function pay(
     arrival: Partial<TransferEntity> = {},
@@ -56,11 +67,6 @@ describe('SweepStore', () => {
       ...change,
     });
   }
-
-  let anchor: Buffer;
-  beforeAll(async () => {
-    ({ anchor } = await insertPayment(dataSource));
-  });
 
   const sign = (change: Partial<SignedTransaction> = {}): SignedTransaction => ({
     signerAddress: SIGNER,
@@ -90,6 +96,21 @@ describe('SweepStore', () => {
     dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
 
   describe('listing what is due', () => {
+    const listDueDigests = async (...query: Parameters<typeof listDue>): Promise<Buffer[]> =>
+      (await listDue(...query)).map(({ digest }) => digest);
+
+    async function payNewestFirst(column: 'next_attempt_at' | 'waiting_since'): Promise<Buffer[]> {
+      const payments = [await pay(), await pay(), await pay()];
+      for (const [minutes, { digest }] of payments.entries()) {
+        await dataSource.query(
+          `UPDATE unswept_balances SET ${column} = now() - $2::int * interval '1 minute'
+           WHERE digest = $1`,
+          [digest, minutes],
+        );
+      }
+      return payments.map(({ digest }) => digest);
+    }
+
     it('gives what a sweep of the balance needs', async () => {
       const { digest, idBytes, depositAddress, destination } = await pay();
 
@@ -140,34 +161,17 @@ describe('SweepStore', () => {
     });
 
     it('starts with those that are due the longest', async () => {
-      const payments = [await pay(), await pay(), await pay()];
-      for (const [index, { digest }] of payments.entries()) {
-        await dataSource.query(
-          `UPDATE unswept_balances SET next_attempt_at = now() - $2::int * interval '1 minute'
-           WHERE digest = $1`,
-          [digest, index],
-        );
-      }
+      const [, second, oldest] = await payNewestFirst('next_attempt_at');
 
-      const due = await listDue({ limit: 2 });
-
-      expect(due.map(({ digest }) => digest)).toEqual([payments[2]?.digest, payments[1]?.digest]);
+      expect(await listDueDigests({ limit: 2 })).toEqual([oldest, second]);
     });
 
     it('keeps those that are moved to the back in the order of how long they wait', async () => {
-      const payments = [await pay(), await pay(), await pay()];
-      for (const [index, { digest }] of payments.entries()) {
-        await dataSource.query(
-          `UPDATE unswept_balances SET waiting_since = now() - $2::int * interval '1 minute'
-           WHERE digest = $1`,
-          [digest, index],
-        );
-      }
+      const digests = await payNewestFirst('waiting_since');
 
       await store.moveToBack(await listDue());
 
-      const digests = (await listDue()).map(({ digest }) => digest);
-      expect(digests).toEqual(payments.map(({ digest }) => digest).toReversed());
+      expect(await listDueDigests()).toEqual(digests.toReversed());
     });
 
     it('lets others go first when a balance is moved to the back', async () => {
@@ -178,8 +182,7 @@ describe('SweepStore', () => {
 
       await store.moveToBack(due.filter(({ digest }) => digest.equals(first.digest)));
 
-      const digests = (await listDue()).map(({ digest }) => digest);
-      expect(digests).toEqual([second.digest, first.digest]);
+      expect(await listDueDigests()).toEqual([second.digest, first.digest]);
     });
   });
 
@@ -203,12 +206,11 @@ describe('SweepStore', () => {
 
     it('happens once, however many sweepers try', async () => {
       await pay();
-      const other = new SweepStore(dataSource, NETWORK, createLogger('test', { sink: () => {} }));
       const due = await listDue();
 
       const results = await Promise.allSettled([
         store.reserve(sign({ nonce: '7' }), due),
-        other.reserve(sign({ nonce: '8' }), due),
+        createStore().reserve(sign({ nonce: '8' }), due),
       ]);
 
       expect(results.map(({ status }) => status).toSorted()).toEqual(['fulfilled', 'rejected']);
@@ -227,19 +229,29 @@ describe('SweepStore', () => {
       expect(await store.listInFlight()).toMatchObject([{ digests: [first.digest] }]);
     });
 
-    it('stores a transaction again that is built the same after it expired', async () => {
-      await pay();
+    describe('that is built the same as an earlier one', () => {
       const signed = sign();
-      const { id } = await store.reserve(signed, await listDue());
       const again = { ...signed, rawTx: Buffer.of(3) };
-      await expect(store.reserve(again, [])).rejects.toThrow('already');
-      await store.expire(await store.listInFlight(), 'expired');
+      let earlier: OperatorTxEntity;
 
-      expect(await store.reserve(again, await listDue())).toMatchObject({
-        id,
-        status: 'signed',
-        rawTx: Buffer.of(3),
-        broadcastAt: null,
+      beforeEach(async () => {
+        await pay();
+        earlier = await store.reserve(signed, await listDue());
+      });
+
+      it('is refused while the earlier one is under way', async () => {
+        await expect(store.reserve(again, [])).rejects.toThrow('is already stored');
+      });
+
+      it('replaces the earlier one after that expired', async () => {
+        await store.expire([earlier], 'expired');
+
+        expect(await store.reserve(again, await listDue())).toMatchObject({
+          id: earlier.id,
+          status: 'signed',
+          rawTx: Buffer.of(3),
+          broadcastAt: null,
+        });
       });
     });
   });
@@ -248,31 +260,36 @@ describe('SweepStore', () => {
     const signFor = (feeCap: string, change?: Partial<SignedTransaction>): Promise<OperatorTxEntity> =>
       store.reserve(sign({ feeCap, ...change }), []);
 
-    it('adds up what each transaction can cost at most', async () => {
-      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+    const readSpent = (signer = SIGNER, network = NETWORK): Promise<bigint> =>
+      readSpentToday(dataSource, network, signer);
 
+    it('is nothing before the first transaction', async () => {
+      expect(await readSpent()).toBe(0n);
+    });
+
+    it('adds up what each transaction can cost at most', async () => {
       await signFor('5', { nonce: '7' });
       await signFor('10', { nonce: '8' });
       await signFor('100', { nonce: null });
       const failed = await signFor('1000', { nonce: null });
       await store.settle([failed], { txHash: failed.txHash, revertReason: 'out of gas' });
 
-      expect(await store.readSpentToday(SIGNER)).toBe(1115n);
+      expect(await readSpent()).toBe(1115n);
     });
 
     it('counts one version of a transaction, as only one is mined', async () => {
       const first = await signFor('100');
       const second = await store.reserveReplacement(sign({ feeCap: '113' }), first);
-      expect(await store.readSpentToday(SIGNER)).toBe(113n);
+      expect(await readSpent()).toBe(113n);
 
       await store.settle([first, second], { txHash: first.txHash });
-      expect(await store.readSpentToday(SIGNER)).toBe(100n);
+      expect(await readSpent()).toBe(100n);
     });
 
     it('leaves out a transaction that no block took', async () => {
       await store.expire([await signFor('100')], 'dropped');
 
-      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+      expect(await readSpent()).toBe(0n);
     });
 
     it('starts at zero at midnight UTC', async () => {
@@ -281,18 +298,17 @@ describe('SweepStore', () => {
       const operatorTxs = dataSource.getRepository(OperatorTxEntity);
 
       await operatorTxs.update({ id }, { createdAt: new Date(midnight) });
-      expect(await store.readSpentToday(SIGNER)).toBe(100n);
+      expect(await readSpent()).toBe(100n);
 
       await operatorTxs.update({ id }, { createdAt: new Date(midnight - 1) });
-      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+      expect(await readSpent()).toBe(0n);
     });
 
     it('leaves out other wallets and networks', async () => {
-      const other = new SweepStore(dataSource, 'eip155:1', createLogger('test', { sink: () => {} }));
-      await other.reserve(sign({ feeCap: '100' }), []);
+      await createStore('eip155:1').reserve(sign({ feeCap: '100' }), []);
 
-      expect(await other.readSpentToday('0x0b')).toBe(0n);
-      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+      expect(await readSpent('0x0b', 'eip155:1')).toBe(0n);
+      expect(await readSpent(SIGNER, NETWORK)).toBe(0n);
     });
   });
 
@@ -304,16 +320,21 @@ describe('SweepStore', () => {
       operatorTx = await store.reserve(sign(), await listDue());
     });
 
-    it('remembers when it was first accepted', async () => {
+    it('remembers when it was accepted', async () => {
       await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
 
       const [sent] = await store.listInFlight();
       expect(sent).toMatchObject({ status: 'broadcast' });
       expect(Date.now() - (sent?.broadcastAt?.getTime() ?? 0)).toBeLessThan(60_000);
+    });
 
+    it('keeps the time of the first when it is accepted again', async () => {
+      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
       const broadcastAt = new Date('2026-01-01T00:00:00Z');
       await dataSource.getRepository(OperatorTxEntity).update({ id: operatorTx.id }, { broadcastAt });
+
       await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+
       expect(await store.listInFlight()).toMatchObject([{ broadcastAt }]);
     });
 
@@ -336,17 +357,29 @@ describe('SweepStore', () => {
     });
   });
 
-  it('finds the newest transaction of a nonce that was not given up', async () => {
-    await pay();
-    const first = await store.reserve(sign(), await listDue());
-    const second = await store.reserveReplacement(sign(), first);
+  describe('the newest transaction of a nonce', () => {
+    let first: OperatorTxEntity;
+    let second: OperatorTxEntity;
 
-    expect(await store.findNewest(SIGNER, 7n)).toEqual(second);
-    expect(await store.findNewest(SIGNER, 8n)).toBeNull();
-    expect(await store.findNewest(`0x${'0e'.repeat(20)}`, 7n)).toBeNull();
+    beforeEach(async () => {
+      first = await store.reserve(sign(), []);
+      second = await store.reserveReplacement(sign(), first);
+    });
 
-    await store.expire([second], 'refused');
-    expect(await store.findNewest(SIGNER, 7n)).toEqual(first);
+    it('is its last replacement', async () => {
+      expect(await store.findNewest(SIGNER, 7n)).toEqual(second);
+    });
+
+    it('is the one before when the last one was given up', async () => {
+      await store.expire([second], 'refused');
+
+      expect(await store.findNewest(SIGNER, 7n)).toEqual(first);
+    });
+
+    it('is none for another nonce or another wallet', async () => {
+      expect(await store.findNewest(SIGNER, 8n)).toBeNull();
+      expect(await store.findNewest(`0x${'0e'.repeat(20)}`, 7n)).toBeNull();
+    });
   });
 
   it('lists the balances that a transaction or its replacement sweeps', async () => {

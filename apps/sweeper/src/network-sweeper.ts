@@ -40,7 +40,7 @@ export class NetworkSweeper {
     const { store, economics, lease, executor, anchors } = this.options;
     if (!(await lease.renew())) return;
     const limit = await executor.trackInFlight(this.canSign);
-    if (!this.canSign()) return;
+    if (limit === 0 || !this.canSign()) return;
     const thresholds = await economics.readThresholds();
     const balances = await store.listDue({ thresholds, anchors, limit });
     if (balances.length > 0) await executor.sweep(balances, this.canSign);

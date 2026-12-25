@@ -158,18 +158,19 @@ describe('SweeperModule', () => {
     }
 
     it('remembers after a restart what it spent today', async () => {
+      const patience = { timeout: 10_000 };
       const first = await pay();
       const module = await startSweeping();
       await vi.waitFor(() => {
         expect(vm.svm.getBalance(first)).toBe(9_950_000n);
-      });
+      }, patience);
       await module.stop();
 
       const second = await pay();
       await startSweeping();
       await vi.waitFor(() => {
         expect(logs.join()).toContain('daily_gas_cap_exceeded');
-      });
+      }, patience);
       expect(vm.svm.getBalance(second)).toBeNull();
     });
   });

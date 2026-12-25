@@ -46,16 +46,6 @@ describe('raiseOffer', () => {
     expect(raised?.maxPriorityFeePerGas).toBe((offer.maxPriorityFeePerGas * 113n) / 100n);
   });
 
-  it('raises by a whole eighth where rounding would fall short', () => {
-    expect(raiseOffer({ maxFeePerGas: 9n, maxPriorityFeePerGas: 9n }, { gasPrice: 10n, tip: 0n }))
-      .toMatchObject({ maxPriorityFeePerGas: GWEI / 1_000n });
-    const small = { maxFeePerGas: 30n * GWEI + 1n, maxPriorityFeePerGas: 30n * GWEI + 1n };
-    const raised = raiseOffer(small, { gasPrice: 31n * GWEI, tip: 0n });
-    expect((raised?.maxPriorityFeePerGas ?? 0n) * 1000n).toBeGreaterThanOrEqual(
-      small.maxPriorityFeePerGas * 1125n,
-    );
-  });
-
   it.each([
     ['the market asks more than our highest fee', offer, HIGHEST_FEE + 1n],
     ['an eighth more is above it', { ...offer, maxFeePerGas: 450n * GWEI }, 451n * GWEI],

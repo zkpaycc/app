@@ -11,11 +11,10 @@ import type { Network } from '@zkpay/registry';
 import { createNetworkSweeper } from './create-sweeper.js';
 import type { DualSourcePriceReader } from './economics.js';
 import type { NetworkSweeper } from './network-sweeper.js';
-import { SweepStore } from './sweep-store.js';
+import { readSpentToday } from './sweep-store.js';
 
 export interface SweeperModuleOverrides {
   readonly rpcConfig?: RpcConfigFile;
-  readonly signing?: SigningService;
   readonly prices?: DualSourcePriceReader;
 }
 
@@ -57,21 +56,16 @@ export class SweeperModule implements ProcessModule {
   }
 
   private startNetworks(context: ModuleContext): void {
-    const { config, env, overrides } = this;
+    const { config, env } = this;
     const registry = context.registry.client;
     const networks = config.enabledNetworks.flatMap((id) => registry.getNetwork(id) ?? []);
-    networks.forEach((network) => {
-      this.assertCostsAreLimited(network);
+    for (const network of networks) this.assertCostsAreLimited(network);
+    const signing = createSweeperSigningService({
+      config,
+      env,
+      registry,
+      readSpentToday: (network, wallet) => readSpentToday(context.dataSource, network, wallet),
     });
-    const signing =
-      overrides.signing ??
-      createSweeperSigningService({
-        config,
-        env,
-        registry,
-        readSpentToday: (network, wallet) =>
-          new SweepStore(context.dataSource, network, context.logger).readSpentToday(wallet),
-      });
     for (const network of networks) {
       if (signing.hasFamilyKey(network.family)) this.startNetwork(network, context, signing);
       else context.logger.error('sweeper_without_key', { network: network.caip2 });
