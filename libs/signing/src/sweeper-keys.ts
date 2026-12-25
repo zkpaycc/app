@@ -35,12 +35,9 @@ export function createSweeperSigningService(options: {
 function nameKmsKeys(env: Env): FamilyKeys {
   const keys = listSigningFamilies().flatMap(({ family, keyEnv }) => {
     const name = env[keyEnv.kmsEnvVar]?.trim() ?? '';
-    return name === '' ? [] : [[family, name]];
+    return name === '' ? [] : [[family, name] as const];
   });
-  return {
-    backend: new CloudKmsKeyBackend(),
-    familyKeyIds: Object.fromEntries(keys) as Record<string, string>,
-  };
+  return { backend: new CloudKmsKeyBackend(), familyKeyIds: Object.fromEntries(keys) };
 }
 
 function readLocalKeys(env: Env, nodeEnv: string): FamilyKeys {

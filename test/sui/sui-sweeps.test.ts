@@ -95,7 +95,7 @@ describe('SuiSweepExecutor', () => {
         nodeEnv: 'test',
       }),
       registry: createRegistryClient(sui.snapshot),
-      suiKeyId: 'ours',
+      familyKeyIds: { sui: 'ours' },
     });
     wallet = await signing.getSuiSignerAddress();
     await sui.pay({ to: wallet, ...money });

@@ -239,9 +239,6 @@ importers:
       '@noble/hashes':
         specifier: 2.5.1
         version: 2.5.1
-      '@noble/secp256k1':
-        specifier: 3.3.0
-        version: 3.3.0
       '@scure/base':
         specifier: 2.5.1
         version: 2.5.1
@@ -673,12 +670,12 @@ importers:
       '@mysten/sui':
         specifier: 3.2.0
         version: 3.2.0(@typescript/typescript6@6.0.2)
+      '@noble/curves':
+        specifier: 2.5.1
+        version: 2.5.1
       '@noble/hashes':
         specifier: 2.5.1
         version: 2.5.1
-      '@noble/secp256k1':
-        specifier: 3.3.0
-        version: 3.3.0
       '@solana/kit':
         specifier: 8.6.0
         version: 8.6.0(@typescript/typescript6@6.0.2)

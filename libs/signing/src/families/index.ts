@@ -9,7 +9,7 @@ import type {
 import {
   HIGHEST_FEE_PER_GAS,
   eip155SigningDriver,
-  signEip155PlainTransfer,
+  signEip155Evacuation,
   type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
   type SignedEip155Tx,
@@ -21,7 +21,7 @@ import { suiSigningDriver, type SuiSweepRequest } from './sui.js';
 export {
   HIGHEST_FEE_PER_GAS,
   eip155SigningDriver,
-  signEip155PlainTransfer,
+  signEip155Evacuation,
   solanaSigningDriver,
   suiSigningDriver,
   type Eip155EvacuateTxRequest,
@@ -37,10 +37,6 @@ export {
   type UnsignedEip155SweepTxRequest,
 };
 
-/**
- * Exhaustive compile-time registry of sweep signing drivers.
- * Adding a new entry to `BACKEND_FAMILIES` causes `tsc` to require its signing driver here.
- */
 export const BUILTIN_SIGNING_FAMILIES: PerFamily<
   Readonly<Record<BackendFamily, SigningFamilyDriver<never>>>
 > = Object.freeze({
@@ -51,10 +47,6 @@ export const BUILTIN_SIGNING_FAMILIES: PerFamily<
 
 const dynamicSigningFamilies = new Map<string, SigningFamilyDriver>();
 
-/**
- * Registers an extension `SigningFamilyDriver` at runtime (for plugin families and tests).
- * Returns a cleanup callback that restores prior state.
- */
 export function registerSigningFamily(driver: SigningFamilyDriver): () => void {
   if (driver.family in BUILTIN_SIGNING_FAMILIES) {
     throw new RangeError(`Cannot override built-in signing family "${driver.family}"`);

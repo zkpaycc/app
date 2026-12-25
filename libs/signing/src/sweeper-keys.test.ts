@@ -58,7 +58,11 @@ describe('createSweeperSigningService', () => {
     });
   }
 
-  it.each([KEY, KEY.slice(2), ` ${KEY}\n`])('reads a local key, however it is written', async (key) => {
+  it.each([
+    ['with 0x', KEY],
+    ['without 0x', KEY.slice(2)],
+    ['with blanks around it', ` ${KEY}\n`],
+  ])('reads a local key that is written %s', async (_, key) => {
     const service = create({ LOCAL_EVM_PRIVATE_KEY: key });
 
     expect(await service.getEvmSignerAddress()).toBe(ADDRESS);
@@ -77,9 +81,12 @@ describe('createSweeperSigningService', () => {
   });
 
   it.each([
-    { LOCAL_EVM_PRIVATE_KEY: KEY, LOCAL_SOLANA_KEYPAIR_JSON: ' ' },
-    { SIGNER_BACKEND: 'kms', KMS_EVM_KEY_NAME: 'projects/test/key', KMS_SOLANA_KEY_NAME: '' },
-  ])('knows which families have a key', (env) => {
+    ['here', { LOCAL_EVM_PRIVATE_KEY: KEY, LOCAL_SOLANA_KEYPAIR_JSON: ' ' }],
+    [
+      'in Cloud KMS',
+      { SIGNER_BACKEND: 'kms', KMS_EVM_KEY_NAME: 'projects/test/key', KMS_SOLANA_KEY_NAME: '' },
+    ],
+  ])('knows which families have a key %s', (_, env) => {
     const service = create(env);
 
     expect(['eip155', 'solana', 'sui'].filter((family) => service.hasFamilyKey(family))).toEqual([

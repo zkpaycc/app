@@ -190,16 +190,36 @@ function raisedByAnEighth(price: bigint): bigint {
 }
 
 /** The daily cap does not hold it back, as a rescue cannot wait for tomorrow. */
-export async function signEip155PlainTransfer(
+export async function signEip155Evacuation(
   ctx: FamilyKeyContext,
   request: Eip155EvacuateTxRequest,
+  evacuateTo: string | undefined,
 ): Promise<SignedEip155Tx> {
-  if (request.value <= 0n) {
-    throw new SigningPolicyError('evacuate_zero_value', 'Evacuate transfer value must be positive');
-  }
+  assertEvacuates(request, evacuateTo);
   assertFee(request.maxFeePerGas);
   const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
   return signTransaction(ctx, { ...request, data: '0x' }, signerAddress);
+}
+
+function assertEvacuates(
+  { to, value }: Eip155EvacuateTxRequest,
+  evacuateTo: string | undefined,
+): void {
+  if (evacuateTo === undefined) {
+    throw new SigningPolicyError(
+      'evacuate_disabled',
+      'SIGNER_EVACUATE_TO is unset; evacuate transfers are refused',
+    );
+  }
+  if (to.toLowerCase() !== evacuateTo.toLowerCase()) {
+    throw new SigningPolicyError(
+      'evacuate_target_mismatch',
+      'Evacuate destination does not match configured SIGNER_EVACUATE_TO',
+    );
+  }
+  if (value <= 0n) {
+    throw new SigningPolicyError('evacuate_zero_value', 'Evacuate transfer value must be positive');
+  }
 }
 
 async function signTransaction(

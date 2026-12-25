@@ -484,7 +484,7 @@ export class EvmForkHarness {
     this._signingService = new SigningService({
       backend: devBackend,
       registry: this._registry.client,
-      evmKeyId: 'op-0',
+      familyKeyIds: { eip155: 'op-0' },
       webhookKeyIds: ['op-0'],
     });
 

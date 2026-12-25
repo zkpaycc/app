@@ -73,7 +73,7 @@ describe('signing a Solana sweep', () => {
     new SigningService({
       backend,
       registry,
-      solanaKeyId: 'ours',
+      familyKeyIds: { solana: 'ours' },
       dailyGasCap: new DailyGasCap({
         caps: { [NETWORK]: DAILY_LIMIT },
         readSpent: (_, signer) => Promise.resolve(signer === wallet ? DAILY_LIMIT - leftToday : 0n),

@@ -83,7 +83,7 @@ describe('SolanaSweepExecutor', () => {
   const signing = new SigningService({
     backend: new LocalDevKeyBackend({ ed25519Seeds: { ours: randomBytes(32) }, nodeEnv: 'test' }),
     registry,
-    solanaKeyId: 'ours',
+    familyKeyIds: { solana: 'ours' },
   });
 
   beforeAll(async () => {

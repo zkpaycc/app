@@ -46,7 +46,7 @@ describe('signing a Sui sweep', () => {
         nodeEnv: 'test',
       }),
       registry,
-      suiKeyId: 'ours',
+      familyKeyIds: { sui: 'ours' },
       dailyGasCap: new DailyGasCap({
         caps: { [NETWORK]: DAILY_LIMIT },
         readSpent: (_, signer) => Promise.resolve(signer === wallet ? DAILY_LIMIT - leftToday : 0n),

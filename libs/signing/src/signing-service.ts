@@ -1,16 +1,10 @@
 import type { RegistryClient } from '@zkpay/registry';
-import type { Address, Hex } from 'viem';
-import {
-  SigningPolicyError,
-  computeValidatedWebhookDigest,
-  validateEvacuateRequest,
-  type WebhookSignFields,
-} from './allowlist.js';
+import { bytesToHex, serializeSignature, type Address, type Hex } from 'viem';
 import type { DailyGasCap } from './daily-gas-cap.js';
 import {
   eip155SigningDriver,
   getSigningFamily,
-  signEip155PlainTransfer,
+  signEip155Evacuation,
   solanaSigningDriver,
   suiSigningDriver,
   type Eip155EvacuateTxRequest,
@@ -21,7 +15,9 @@ import {
   type SuiSweepRequest,
   type UnsignedEip155SweepTxRequest,
 } from './families/index.js';
-import { formatEvmSignatureHex, type Ed25519SignatureResult, type KeyBackend } from './kms.js';
+import type { Ed25519SignatureResult, KeyBackend } from './kms.js';
+import { SigningPolicyError } from './policy-error.js';
+import { computeWebhookDigest, type WebhookSignFields } from './webhook.js';
 
 export interface SignedWebhookEntry {
   readonly signer: Address;
@@ -33,38 +29,15 @@ export interface SigningServiceOptions {
   readonly registry: RegistryClient;
   readonly webhookKeyIds?: readonly string[];
   readonly familyKeyIds?: Readonly<Record<string, string>>;
-  readonly evmKeyId?: string;
-  readonly solanaKeyId?: string;
-  readonly suiKeyId?: string;
   readonly dailyGasCap?: DailyGasCap;
   readonly evacuateTo?: string | undefined;
-  readonly nowSecondsFn?: () => number;
 }
 
 export class SigningService {
-  private readonly backend: KeyBackend;
-  private readonly registry: RegistryClient;
-  private readonly webhookKeyIds: readonly string[];
   private readonly familyKeyIds: ReadonlyMap<string, string>;
-  private readonly dailyGasCap: DailyGasCap | undefined;
-  private readonly evacuateTo: string | undefined;
-  private readonly nowSecondsFn: () => number;
 
-  constructor(options: SigningServiceOptions) {
-    this.backend = options.backend;
-    this.registry = options.registry;
-    this.webhookKeyIds = options.webhookKeyIds ?? [];
-    const keyMap = new Map<string, string>();
-    if (options.evmKeyId !== undefined) keyMap.set(eip155SigningDriver.family, options.evmKeyId);
-    if (options.solanaKeyId !== undefined) keyMap.set(solanaSigningDriver.family, options.solanaKeyId);
-    if (options.suiKeyId !== undefined) keyMap.set(suiSigningDriver.family, options.suiKeyId);
-    for (const [family, keyId] of Object.entries(options.familyKeyIds ?? {})) {
-      keyMap.set(family, keyId);
-    }
-    this.familyKeyIds = keyMap;
-    this.dailyGasCap = options.dailyGasCap;
-    this.evacuateTo = options.evacuateTo;
-    this.nowSecondsFn = options.nowSecondsFn ?? (() => Math.floor(Date.now() / 1000));
+  constructor(private readonly options: SigningServiceOptions) {
+    this.familyKeyIds = new Map(Object.entries(options.familyKeyIds ?? {}));
   }
 
   hasFamilyKey(family: string): boolean {
@@ -95,19 +68,22 @@ export class SigningService {
   }
 
   async signWebhook(fields: WebhookSignFields): Promise<SignedWebhookEntry[]> {
-    if (this.webhookKeyIds.length === 0) {
+    const { backend, webhookKeyIds = [] } = this.options;
+    if (webhookKeyIds.length === 0) {
       throw new SigningPolicyError('no_webhook_keys', 'No active webhook signing keys configured');
     }
-    const digest32 = computeValidatedWebhookDigest(fields, this.nowSecondsFn());
-    const entries: SignedWebhookEntry[] = [];
-    for (const keyId of this.webhookKeyIds) {
-      const res = await this.backend.signSecp256k1Digest(keyId, digest32);
-      entries.push({
-        signer: res.address,
-        signature: formatEvmSignatureHex(res),
-      });
-    }
-    return entries;
+    const digest32 = computeWebhookDigest(fields);
+    return Promise.all(
+      webhookKeyIds.map(async (keyId) => {
+        const { r, s, recovery, address } = await backend.signSecp256k1Digest(keyId, digest32);
+        const signature = serializeSignature({
+          r: bytesToHex(r),
+          s: bytesToHex(s),
+          yParity: recovery,
+        });
+        return { signer: address, signature };
+      }),
+    );
   }
 
   static formatWebhookSignatureHeader(entries: readonly SignedWebhookEntry[]): string {
@@ -118,8 +94,26 @@ export class SigningService {
     return (await driverOf(family).signSweep(this.contextOf(family), request)) as TRes;
   }
 
+  async signEip155Sweep(request: UnsignedEip155SweepTxRequest): Promise<SignedEip155Tx> {
+    return eip155SigningDriver.signSweep(this.contextOf(eip155SigningDriver.family), request);
+  }
+
+  async signSolanaSweep(request: SolanaSweepRequest): Promise<Ed25519SignatureResult> {
+    return solanaSigningDriver.signSweep(this.contextOf(solanaSigningDriver.family), request);
+  }
+
+  /** Returns the signature in base64, the way nodes take it. */
+  async signSuiSweep(request: SuiSweepRequest): Promise<string> {
+    return suiSigningDriver.signSweep(this.contextOf(suiSigningDriver.family), request);
+  }
+
+  async signEvacuate(request: Eip155EvacuateTxRequest): Promise<SignedEip155Tx> {
+    const context = this.contextOf(eip155SigningDriver.family);
+    return signEip155Evacuation(context, request, this.options.evacuateTo);
+  }
+
   private contextOf(family: string): FamilySigningContext {
-    const { backend, registry } = this;
+    const { backend, registry, dailyGasCap } = this.options;
     const keyId = this.familyKeyIds.get(family);
     if (keyId === undefined) {
       throw new SigningPolicyError(
@@ -132,31 +126,9 @@ export class SigningService {
       registry,
       keyId,
       takeFromDailyCap: async (network, wallet, cost) => {
-        await this.dailyGasCap?.take(network, wallet, cost);
+        await dailyGasCap?.take(network, wallet, cost);
       },
     };
-  }
-
-  async signEip155Sweep(request: UnsignedEip155SweepTxRequest): Promise<SignedEip155Tx> {
-    return this.signSweep<SignedEip155Tx>(eip155SigningDriver.family, request);
-  }
-
-  async signSolanaSweep(request: SolanaSweepRequest): Promise<Ed25519SignatureResult> {
-    return this.signSweep<Ed25519SignatureResult>(solanaSigningDriver.family, request);
-  }
-
-  /** Returns the signature in base64, the way nodes take it. */
-  async signSuiSweep(request: SuiSweepRequest): Promise<string> {
-    return this.signSweep<string>(suiSigningDriver.family, request);
-  }
-
-  async signEvacuate(request: Eip155EvacuateTxRequest): Promise<SignedEip155Tx> {
-    validateEvacuateRequest({
-      to: request.to,
-      data: new Uint8Array(),
-      evacuateTo: this.evacuateTo,
-    });
-    return signEip155PlainTransfer(this.contextOf(eip155SigningDriver.family), request);
   }
 }
 

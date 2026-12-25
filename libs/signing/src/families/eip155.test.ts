@@ -77,7 +77,7 @@ function createService(leftToday = DAILY_CAP): SigningService {
   return new SigningService({
     backend: new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { evm: OPERATOR_KEY } }),
     registry: createRegistryClient(getSnapshot()),
-    evmKeyId: 'evm',
+    familyKeyIds: { eip155: 'evm' },
     dailyGasCap: new DailyGasCap({
       caps: { [NETWORK]: DAILY_CAP },
       readSpent: (_, wallet) => Promise.resolve(wallet === OPERATOR ? DAILY_CAP - leftToday : 0n),

@@ -5,11 +5,8 @@ export type SigningKeyCurve = 'secp256k1' | 'ed25519';
 
 export interface FamilySigningKeyEnvSpec {
   readonly curve: SigningKeyCurve;
-  /** Cloud KMS key resource env var name (e.g. `KMS_EVM_KEY_NAME`). */
   readonly kmsEnvVar: string;
-  /** Local-dev key env var name (e.g. `LOCAL_EVM_PRIVATE_KEY`). */
   readonly localEnvVar: string;
-  /** Local-dev key id registered in `LocalDevKeyBackend`. */
   readonly localKeyId: string;
 }
 
