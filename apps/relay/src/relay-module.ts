@@ -1,18 +1,19 @@
 import { parseRelayConfig, type RelayConfig } from '@app/domain';
 import type { ModuleContext, ProcessModule } from '@app/process-host';
 import type { SigningService } from '@app/signing';
-import { createGcpMetadataOidcProvider, type RealtimeAuthTokenProvider } from './oidc-token.js';
-import { RelayEngine } from './relay-engine.js';
+import { createIdentityTokenSource } from './identity-token.js';
+import { LiveUpdates } from './live-updates.js';
+import { Relay } from './relay.js';
 import { createRelaySigningService } from './signing-service.js';
 
 export interface RelayModuleOverrides {
-  readonly signingService?: SigningService;
+  readonly signing?: SigningService;
 }
 
 export class RelayModule implements ProcessModule {
   readonly role = 'relay';
   private readonly config: RelayConfig;
-  private engine: RelayEngine | undefined;
+  private relay: Relay | undefined;
 
   constructor(
     env: Readonly<Record<string, string | undefined>>,
@@ -21,56 +22,60 @@ export class RelayModule implements ProcessModule {
     this.config = parseRelayConfig(env);
   }
 
-  async start(context: ModuleContext): Promise<void> {
-    const signingService =
-      this.overrides.signingService ?? createRelaySigningService(this.config, context.registry);
-    if (signingService === undefined) {
-      context.logger.warn('relay_idle_without_webhook_key', {
-        signer_backend: this.config.SIGNER_BACKEND,
-      });
-      return;
-    }
-    this.engine = this.createEngine(context, signingService);
-    await this.engine.start();
-    context.logger.info('relay_started', { signer_backend: this.config.SIGNER_BACKEND });
+  start(context: ModuleContext): Promise<void> {
+    return new Promise((resolve) => {
+      this.startRelay(context);
+      resolve();
+    });
   }
 
+  /** Never without a key, as webhooks would wait without anyone noticing. */
   isReady(): boolean {
-    return this.engine?.isRunning() ?? true;
+    return this.relay?.isReady() ?? false;
   }
 
   async stop(): Promise<void> {
-    await this.engine?.shutdown();
+    await this.relay?.stop();
   }
 
-  private createEngine(context: ModuleContext, signingService: SigningService): RelayEngine {
-    const { config } = this;
-    const realtimeAuthTokenProvider = createRealtimeAuthTokenProvider(config);
-    return new RelayEngine({
-      dataSource: context.dataSource,
-      redis: context.redis,
-      logger: context.logger,
-      redisUrl: config.REDIS_URL,
-      ...(config.REDIS_TLS_CA_CERT !== undefined ? { redisCaCertPem: config.REDIS_TLS_CA_CERT } : {}),
-      ...(config.REALTIME_PUSH_URL !== undefined ? { realtimePushUrl: config.REALTIME_PUSH_URL } : {}),
-      ...(realtimeAuthTokenProvider !== undefined ? { realtimeAuthTokenProvider } : {}),
-      signingService,
-      maxConcurrency: config.RELAY_MAX_CONCURRENCY,
-      pollIntervalMs: config.RELAY_POLL_MS,
+  private startRelay({ dataSource, redis, registry, logger }: ModuleContext): void {
+    const { config, overrides } = this;
+    const signing = overrides.signing ?? createRelaySigningService(config, registry);
+    if (signing === undefined) {
+      logger.error('relay_without_key', { signer_backend: config.SIGNER_BACKEND });
+      return;
+    }
+    this.relay = new Relay({
+      dataSource,
+      databaseUrl: config.DATABASE_URL,
+      redis,
+      signing,
+      signaturesPerSecond: config.RELAY_SIGNATURES_PER_SECOND,
+      pollMs: config.RELAY_POLL_MS,
       allowHttpLocalhost: config.RELAY_ALLOW_HTTP_LOCALHOST,
       nodeEnv: config.NODE_ENV,
-      databaseUrlForListen: config.DATABASE_URL,
+      liveUpdates: this.createLiveUpdates(dataSource, logger),
+      logger,
+    });
+    this.relay.start();
+    logger.info('relay_started', { signer_backend: config.SIGNER_BACKEND });
+  }
+
+  private createLiveUpdates(
+    dataSource: ModuleContext['dataSource'],
+    logger: ModuleContext['logger'],
+  ): LiveUpdates | undefined {
+    const { REALTIME_PUSH_URL, REALTIME_PUSH_AUTH_MODE, REALTIME_PUSH_AUDIENCE } = this.config;
+    if (REALTIME_PUSH_URL === undefined) return undefined;
+    const baseUrl = REALTIME_PUSH_URL.replace(/\/+$/, '');
+    return new LiveUpdates({
+      dataSource,
+      baseUrl,
+      getToken:
+        REALTIME_PUSH_AUTH_MODE === 'gcp_oidc'
+          ? createIdentityTokenSource(REALTIME_PUSH_AUDIENCE ?? baseUrl)
+          : undefined,
+      logger,
     });
   }
-}
-
-function createRealtimeAuthTokenProvider(
-  config: RelayConfig,
-): RealtimeAuthTokenProvider | undefined {
-  if (config.REALTIME_PUSH_URL === undefined || config.REALTIME_PUSH_AUTH_MODE !== 'gcp_oidc') {
-    return undefined;
-  }
-  return createGcpMetadataOidcProvider(
-    config.REALTIME_PUSH_AUDIENCE ?? config.REALTIME_PUSH_URL.replace(/\/+$/, ''),
-  );
 }

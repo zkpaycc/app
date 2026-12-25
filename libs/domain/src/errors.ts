@@ -2,12 +2,12 @@ import { monotonicFactory } from 'ulid';
 
 const nextUlid = monotonicFactory();
 
-/** Generates a `req_<ULID>` request identifier (`05-backend/README.md`). */
 export function generateRequestId(): string {
   return `req_${nextUlid()}`;
 }
 
-/** Generates an `evt_<ULID>` event identifier (`API-03`, `WH-01`). */
+export const EVENT_ID = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/;
+
 export function generateEventId(): string {
   return `evt_${nextUlid()}`;
 }
@@ -34,6 +34,7 @@ export const API_ERROR_CODES = Object.freeze({
   webhookUrlNotAllowed: 'webhook_url_not_allowed',
   webhookUrlRequiresEndpoint: 'webhook_url_requires_endpoint',
   endpointUnreachable: 'endpoint_unreachable',
+  tooManyEndpoints: 'too_many_endpoints',
   depositMismatch: 'deposit_mismatch',
   paymentAlreadyRegistered: 'payment_already_registered',
   idempotencyConflict: 'idempotency_conflict',
@@ -47,7 +48,6 @@ export const API_ERROR_CODES = Object.freeze({
   walletAlreadyLinked: 'wallet_already_linked',
   ownerNotRemovable: 'owner_not_removable',
   roleNotAllowed: 'role_not_allowed',
-  invalidEnvelopeVersion: 'invalid_envelope_version',
   deliveryInProgress: 'delivery_in_progress',
   endpointInactive: 'endpoint_inactive',
   notFound: 'not_found',

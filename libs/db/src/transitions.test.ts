@@ -1,4 +1,3 @@
-import { Client } from 'pg';
 import type { DataSource, EntityManager } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -11,6 +10,7 @@ import {
   refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
+import { countWakeUps } from '../../../test/webhooks.js';
 import {
   EventEntity,
   OperatorTxEntity,
@@ -271,6 +271,13 @@ describe('applyTransitions', () => {
       ]);
     });
 
+    it.each([true, false])('are live like their payment: %s', async (livemode) => {
+      payment = await insertPayment(dataSource, { livemode });
+      await arrive();
+
+      expect((await listEvents()).map((event) => event.livemode)).toEqual([livemode, livemode]);
+    });
+
     it('tells what a sweep paid out', async () => {
       await arrive();
       await sweep();
@@ -316,24 +323,17 @@ describe('applyTransitions', () => {
       await arrive({ amount: '1', status: 'detected' });
       await settle('confirmed');
 
-      expect(await listEventTypes()).toEqual(['payment.seen', 'payment.state_changed']);
+      const [, internal] = await listEvents();
+      expect(internal).toMatchObject({ type: 'payment.state_changed', digest: payment.digest });
+      expect(internal?.data).toEqual({});
     });
 
-    it('wakes up those who listen, but only when something changed', async () => {
-      const listener = new Client({ connectionString: process.env['DATABASE_URL'] });
-      await listener.connect();
-      const notified = vi.fn();
-      listener.on('notification', notified);
-      await listener.query('LISTEN zkpay_events');
+    it('wakes the relay, but only when something changed', async () => {
+      const applyAgain = () =>
+        dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
 
-      await arrive();
-      await listener.query('SELECT 1');
-      expect(notified).toHaveBeenCalledTimes(1);
-
-      await dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
-      await listener.query('SELECT 1');
-      expect(notified).toHaveBeenCalledTimes(1);
-      await listener.end();
+      expect(await countWakeUps(() => arrive())).toBe(1);
+      expect(await countWakeUps(applyAgain)).toBe(0);
     });
   });
 

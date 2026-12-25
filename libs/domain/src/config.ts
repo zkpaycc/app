@@ -68,7 +68,7 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   SIGNER_BACKEND: z.enum(['kms', 'local-dev']).default('local-dev'),
   LOCAL_WEBHOOK_PRIVATE_KEYS: z.string().default(''),
   KMS_WEBHOOK_KEY_NAMES: z.string().default(''),
-  RELAY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
+  RELAY_SIGNATURES_PER_SECOND: z.coerce.number().int().min(2).max(1000).default(30),
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
   RELAY_ALLOW_HTTP_LOCALHOST: z
     .enum(['true', 'false'])

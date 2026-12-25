@@ -2,7 +2,7 @@ import type { Asset } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { publishAssetPolicy, readSweepThreshold, type AssetPolicy } from './asset-policies.js';
-import { createRedisClient } from './queues.js';
+import { createRedisClient } from './redis-clients.js';
 
 const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const KEY = 'zkpay:policy:eip155:8453:eip155:8453/slip44:60';

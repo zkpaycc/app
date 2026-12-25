@@ -1,0 +1,354 @@
+import {
+  WebhookAttemptEntity,
+  WebhookEndpointEntity,
+  closeDeliveries,
+  openDeliveries,
+  openPing,
+  type DeliveryKey,
+  type WebhookDeliveryEntity,
+} from '@app/db';
+import type { DataSource } from 'typeorm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { waitForBlocked } from '../../../test/concurrent-writers.js';
+import { insertPayment, openEmptyDatabase } from '../../../test/payments.js';
+import {
+  insertDelivery,
+  insertEndpoint,
+  insertEvent,
+  readDelivery,
+} from '../../../test/webhooks.js';
+import { takeDelivery, type TakenDelivery } from './delivery-store.js';
+import type { Lane } from './lanes.js';
+import { recordAttempt, type Attempt } from './record-attempt.js';
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const SIGNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const ANSWERED: Attempt = { statusCode: 204, error: null, durationMs: 35, signerAddress: SIGNER };
+const REFUSED: Attempt = { ...ANSWERED, statusCode: 500, error: 'http_500' };
+
+describe('recordAttempt', () => {
+  let dataSource: DataSource;
+  let endpoint: WebhookEndpointEntity;
+  let key: DeliveryKey;
+
+  beforeAll(async () => {
+    dataSource = await openEmptyDatabase();
+  });
+
+  afterAll(async () => {
+    await dataSource.destroy();
+  });
+
+  const setUp = async (
+    change: Partial<WebhookEndpointEntity> = {},
+    delivery: Partial<WebhookDeliveryEntity> = {},
+  ): Promise<void> => {
+    endpoint = await insertEndpoint(dataSource, change);
+    const event = await insertEvent(dataSource, { merchantId: endpoint.merchantId });
+    key = await insertDelivery(dataSource, event, endpoint, delivery);
+  };
+
+  const take = async (lane: Lane = 'answering', receiver = endpoint.id): Promise<TakenDelivery> => {
+    const taken = await takeDelivery(dataSource.manager, lane, receiver);
+    if (taken === null) throw new Error('nothing is due');
+    return taken;
+  };
+
+  const record = (taken: TakenDelivery, attempt: Attempt): Promise<void> =>
+    recordAttempt(dataSource, taken, attempt);
+
+  const makeDue = (): Promise<unknown> =>
+    dataSource.query('UPDATE webhook_deliveries SET next_attempt_at = now() WHERE event_seq = $1', [
+      key.eventSeq,
+    ]);
+
+  const listAttempts = (): Promise<WebhookAttemptEntity[]> =>
+    dataSource.manager.find(WebhookAttemptEntity, { where: key, order: { attempt: 'ASC' } });
+
+  const reload = (): Promise<WebhookEndpointEntity> =>
+    dataSource.manager.findOneByOrFail(WebhookEndpointEntity, { id: endpoint.id });
+
+  describe('of an event', () => {
+    beforeEach(async () => {
+      await setUp();
+    });
+
+    it('ends the delivery once the receiver took it', async () => {
+      await record(await take(), ANSWERED);
+
+      expect(await readDelivery(dataSource, key)).toMatchObject({
+        status: 'delivered',
+        nextAttemptAt: null,
+      });
+      expect(await listAttempts()).toMatchObject([{ attempt: 1, ...ANSWERED }]);
+    });
+
+    it('leaves the delivery for its next attempt after a failure', async () => {
+      const taken = await take();
+      const before = await readDelivery(dataSource, key);
+      await record(taken, REFUSED);
+
+      expect(await readDelivery(dataSource, key)).toMatchObject({
+        status: 'retrying',
+        nextAttemptAt: before?.nextAttemptAt,
+      });
+      expect(await listAttempts()).toMatchObject([{ attempt: 1, ...REFUSED }]);
+    });
+
+    it('gives up after the last attempt', async () => {
+      await record({ ...(await take()), isLast: true }, REFUSED);
+
+      expect(await readDelivery(dataSource, key)).toMatchObject({
+        status: 'failed',
+        nextAttemptAt: null,
+      });
+    });
+
+    it('believes a late success, whatever the attempt after it says', async () => {
+      const slow = await take();
+      await makeDue();
+      const second = await take();
+
+      await record(slow, ANSWERED);
+      await record(second, REFUSED);
+
+      expect((await readDelivery(dataSource, key))?.status).toBe('delivered');
+      expect((await listAttempts()).map(({ attempt }) => attempt)).toEqual([1, 2]);
+    });
+
+    it('does not let a late failure end the attempt after it', async () => {
+      const slow = await take();
+      await makeDue();
+      await take();
+
+      await record({ ...slow, isLast: true }, REFUSED);
+
+      expect((await readDelivery(dataSource, key))?.nextAttemptAt).not.toBeNull();
+    });
+
+    it('does not count a success from before the event was sent again', async () => {
+      const slow = await take();
+      await closeDeliveries(dataSource.manager, [endpoint.id]);
+      await openDeliveries(dataSource.manager, [{ ...key, receiver: endpoint.id }]);
+
+      await record(slow, ANSWERED);
+
+      expect((await readDelivery(dataSource, key))?.status).toBe('pending');
+    });
+
+    it('keeps a delivery closed that failed while it was closed', async () => {
+      const taken = await take();
+      await closeDeliveries(dataSource.manager, [endpoint.id]);
+
+      await record(taken, REFUSED);
+
+      expect((await readDelivery(dataSource, key))?.status).toBe('failed');
+    });
+  });
+
+  describe('and the health of the endpoint', () => {
+    const since = (ms: number): Date => new Date(Date.now() - ms);
+
+    it('starts to count at the first failure', async () => {
+      await setUp();
+      await record(await take(), REFUSED);
+
+      const { failingSince, status } = await reload();
+      expect(status).toBe('active');
+      expect(Date.now() - Number(failingSince)).toBeLessThan(10_000);
+    });
+
+    it.each([
+      [23 * HOUR_MS, 'active'],
+      [25 * HOUR_MS, 'failing'],
+    ])('after %i ms of failures it is %s', async (ms, status) => {
+      const failingSince = since(ms);
+      await setUp({ failingSince });
+      await record(await take('failing'), REFUSED);
+
+      expect(await reload()).toMatchObject({ status, failingSince, disabledAt: null });
+    });
+
+    it.each([
+      ['a delivery fails for good', 8 * DAY_MS, true, 'disabled'],
+      ['a delivery will be tried again', 8 * DAY_MS, false, 'failing'],
+      ['it has failed for less than a week', 6 * DAY_MS, true, 'failing'],
+    ])('when %s after %i ms, last attempt %s: %s', async (_case, ms, isLast, status) => {
+      await setUp({ status: 'failing', failingSince: since(ms) });
+      await record({ ...(await take('failing')), isLast }, REFUSED);
+
+      expect((await reload()).status).toBe(status);
+    });
+
+    it('ends all of its deliveries when it is disabled', async () => {
+      await setUp({ status: 'failing', failingSince: since(8 * DAY_MS) });
+      const other = await insertDelivery(
+        dataSource,
+        await insertEvent(dataSource, { merchantId: endpoint.merchantId }),
+        endpoint,
+        { nextAttemptAt: new Date(Date.now() + HOUR_MS) },
+      );
+
+      await record({ ...(await take('failing')), isLast: true }, REFUSED);
+
+      expect((await reload()).disabledAt).not.toBeNull();
+      expect((await readDelivery(dataSource, other))?.status).toBe('failed');
+    });
+
+    it('is good again after one success', async () => {
+      await setUp({ status: 'failing', failingSince: since(2 * DAY_MS) });
+      await record(await take('failing'), ANSWERED);
+
+      expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
+    });
+
+    it('stays disabled when a webhook that was under way arrives', async () => {
+      const disabled = { status: 'disabled', disabledAt: new Date() } as const;
+      await setUp({ status: 'failing', failingSince: since(8 * DAY_MS) });
+      const taken = await take('failing');
+      await dataSource.manager.update(WebhookEndpointEntity, { id: endpoint.id }, disabled);
+
+      await record(taken, ANSWERED);
+
+      expect(await reload()).toMatchObject(disabled);
+    });
+
+    it('does not matter for the URL of a payment', async () => {
+      const { digest } = await insertPayment(dataSource);
+      await setUp({ merchantId: null, paymentDigest: digest });
+      await record(await take('inline', 'hooks.example.com'), REFUSED);
+
+      expect((await reload()).failingSince).toBeNull();
+    });
+
+    it('leaves alone what the merchant changed during the attempt', async () => {
+      await setUp();
+      const taken = await take();
+      const change = { types: ['payment.confirmed'], pendingUrl: 'https://new.example.com/' };
+      await dataSource.manager.update(WebhookEndpointEntity, { id: endpoint.id }, change);
+
+      await record(taken, REFUSED);
+
+      expect(await reload()).toMatchObject(change);
+    });
+
+    it('stays as it is once the endpoint is deleted', async () => {
+      await setUp();
+      const taken = await take();
+      await dataSource.manager.update(
+        WebhookEndpointEntity,
+        { id: endpoint.id },
+        { deletedAt: new Date() },
+      );
+
+      await record(taken, REFUSED);
+
+      expect((await reload()).failingSince).toBeNull();
+    });
+  });
+
+  it('does not hold up someone who is deleting the endpoint', async () => {
+    await setUp();
+    const taken = await take();
+
+    const { recording } = await dataSource.transaction(async (deletion) => {
+      await deletion.update(WebhookEndpointEntity, { id: endpoint.id }, { deletedAt: new Date() });
+      const recording = record(taken, REFUSED);
+      await waitForBlocked(dataSource, 1);
+      await closeDeliveries(deletion, [endpoint.id]);
+      return { recording };
+    });
+    await recording;
+
+    expect((await readDelivery(dataSource, key))?.status).toBe('failed');
+  });
+
+  describe('of a ping', () => {
+    const NEW_URL = 'https://new.example.com/';
+
+    const ping = async (url: string): Promise<TakenDelivery> => {
+      key = await openPing(dataSource.manager, endpoint, url);
+      return take('pings', `ping:${endpoint.id}`);
+    };
+
+    it('activates a new endpoint', async () => {
+      await setUp({ status: 'verifying' });
+      await record(await ping(endpoint.url), ANSWERED);
+
+      expect((await reload()).status).toBe('active');
+      expect((await readDelivery(dataSource, key))?.status).toBe('delivered');
+    });
+
+    it('moves the endpoint to the URL that answered', async () => {
+      await setUp({ pendingUrl: NEW_URL });
+      await record(await ping(NEW_URL), ANSWERED);
+
+      expect(await reload()).toMatchObject({ url: NEW_URL, pendingUrl: null });
+    });
+
+    it('brings a disabled endpoint back', async () => {
+      const [failingSince, disabledAt] = [new Date(0), new Date()];
+      await setUp({ status: 'disabled', failingSince, disabledAt });
+      await record(await ping(endpoint.url), ANSWERED);
+
+      expect(await reload()).toMatchObject({
+        status: 'active',
+        failingSince: null,
+        disabledAt: null,
+      });
+    });
+
+    it.each([
+      ['taken', ANSWERED],
+      ['refused', REFUSED],
+    ])('that is %s says nothing about a URL that the merchant set after it', async (_, attempt) => {
+      await setUp({ pendingUrl: NEW_URL });
+      const taken = await ping(NEW_URL);
+      const newest = 'https://newest.example.com/';
+      await dataSource.manager.update(
+        WebhookEndpointEntity,
+        { id: endpoint.id },
+        { pendingUrl: newest },
+      );
+
+      await record(taken, attempt);
+
+      expect(await reload()).toMatchObject({ url: endpoint.url, pendingUrl: newest });
+    });
+
+    it('to the URL in use leaves the new one waiting for its own', async () => {
+      await setUp({ pendingUrl: NEW_URL });
+      await record(await ping(endpoint.url), ANSWERED);
+
+      expect(await reload()).toMatchObject({ url: endpoint.url, pendingUrl: NEW_URL });
+    });
+
+    it('drops a new URL that does not answer, and does not try it again', async () => {
+      await setUp({ pendingUrl: NEW_URL });
+      await record(await ping(NEW_URL), REFUSED);
+
+      expect(await reload()).toMatchObject({
+        url: endpoint.url,
+        pendingUrl: null,
+        status: 'active',
+        failingSince: null,
+      });
+      expect((await readDelivery(dataSource, key))?.status).toBe('failed');
+    });
+
+    it('does not bring a deleted endpoint back', async () => {
+      await setUp({ status: 'disabled' });
+      const taken = await ping(endpoint.url);
+      await dataSource.manager.update(
+        WebhookEndpointEntity,
+        { id: endpoint.id },
+        { deletedAt: new Date() },
+      );
+
+      await record(taken, ANSWERED);
+
+      expect((await reload()).status).toBe('disabled');
+    });
+  });
+});

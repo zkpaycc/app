@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { checkDatabaseReadiness } from '@app/db';
+import { checkDatastores } from '@app/db';
 import { createLogger } from '@app/domain';
 import { Controller, Get, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
@@ -34,19 +34,15 @@ export class HealthController {
   @ApiResponse({ status: 200, type: ReadinessDto })
   @ApiResponse({ status: 503, type: ReadinessDto })
   async readyz(@Res({ passthrough: true }) res: Response): Promise<ReadinessDto> {
-    const { dataSource, shuttingDown } = this.runtime;
-    const [postgres, redis] = await Promise.all([
-      checkDatabaseReadiness(dataSource),
-      this.checkRedis(),
-    ]);
-    const isReady = !shuttingDown && postgres.ok && redis.ok;
-    if (!isReady) logger.warn('api_not_ready', { shutting_down: shuttingDown, postgres, redis });
+    const { dataSource, redis, shuttingDown, config } = this.runtime;
+    const datastores = await checkDatastores({ dataSource, redis, logger });
+    const isReady = datastores.ok && !shuttingDown;
     res.status(isReady ? 200 : 503);
     return {
       status: isReady ? 'ready' : 'not_ready',
       role: 'api',
-      version: this.runtime.config.IMAGE_DIGEST,
-      checks: { postgres: { ok: postgres.ok }, redis: { ok: redis.ok } },
+      version: config.IMAGE_DIGEST,
+      checks: datastores.checks,
     };
   }
 
@@ -74,14 +70,5 @@ export class HealthController {
     res
       .setHeader('cache-control', SHARED_CACHE)
       .sendFile(OPENAPI_DOCUMENT_PATH, { cacheControl: false });
-  }
-
-  private async checkRedis(): Promise<{ readonly ok: boolean; readonly reason?: unknown }> {
-    try {
-      await this.runtime.redis.ping();
-      return { ok: true };
-    } catch (reason) {
-      return { ok: false, reason };
-    }
   }
 }

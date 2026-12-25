@@ -40,6 +40,10 @@ export class SigningService {
     this.familyKeyIds = new Map(Object.entries(options.familyKeyIds ?? {}));
   }
 
+  get webhookKeyCount(): number {
+    return this.options.webhookKeyIds?.length ?? 0;
+  }
+
   hasFamilyKey(family: string): boolean {
     return this.familyKeyIds.has(family);
   }

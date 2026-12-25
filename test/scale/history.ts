@@ -185,9 +185,17 @@ async function record(
 
 async function writeDeliveries(dataSource: DataSource): Promise<void> {
   await dataSource.query(
-    `INSERT INTO webhook_deliveries (event_seq, endpoint_id, attempt, status, status_code, duration_ms)
-     SELECT e.seq, w.id, 1, 'succeeded', 200, 100
-     FROM events e JOIN webhook_endpoints w USING (merchant_id)`,
+    `INSERT INTO webhook_deliveries
+       (event_seq, endpoint_id, type, livemode, receiver, status, attempts, next_attempt_at,
+        gives_up_at)
+     SELECT e.seq, w.id, e.type, e.livemode, w.id::text, 'delivered', 1, NULL,
+            e.created_at + interval '72 hours'
+     FROM events e JOIN webhook_endpoints w USING (merchant_id)
+     WHERE e.type <> 'payment.state_changed'`,
+  );
+  await dataSource.query(
+    `INSERT INTO webhook_attempts (event_seq, endpoint_id, attempt, status_code, duration_ms)
+     SELECT event_seq, endpoint_id, 1, 200, 100 FROM webhook_deliveries`,
   );
 }
 

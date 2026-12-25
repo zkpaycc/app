@@ -284,9 +284,6 @@ importers:
       ulid:
         specifier: 3.0.2
         version: 3.0.2
-      undici:
-        specifier: 8.14.1
-        version: 8.14.1
       viem:
         specifier: 2.58.14
         version: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
@@ -390,9 +387,6 @@ importers:
       '@zkpay/sdk':
         specifier: 2.2.0
         version: 2.2.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
-      bullmq:
-        specifier: 6.9.0
-        version: 6.9.0(ioredis@6.2.0)(pg@8.23.1)
       express:
         specifier: 5.3.0
         version: 5.3.0
@@ -592,9 +586,6 @@ importers:
       '@zkpay/registry':
         specifier: 2.0.1
         version: 2.0.1
-      bullmq:
-        specifier: 6.9.0
-        version: 6.9.0(ioredis@6.2.0)(pg@8.23.1)
       ioredis:
         specifier: 6.2.0
         version: 6.2.0
@@ -629,11 +620,7 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
-  libs/http:
-    dependencies:
-      undici:
-        specifier: 8.14.1
-        version: 8.14.1
+  libs/http: {}
 
   libs/process-host:
     dependencies:

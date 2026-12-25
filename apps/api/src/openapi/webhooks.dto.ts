@@ -117,20 +117,3 @@ export class WebhookPingEnvelopeDto {
   @ApiProperty({ type: WebhookPingEventDataDto })
   data!: WebhookPingEventDataDto;
 }
-
-export class CreateWebhookEndpointRequestDto {
-  @ApiProperty()
-  url!: string;
-
-  @ApiPropertyOptional({ type: [String], nullable: true })
-  types?: string[] | null;
-
-  @ApiPropertyOptional({ example: 2 })
-  envelope_version?: number;
-
-  @ApiProperty()
-  action_nonce!: string;
-
-  @ApiProperty()
-  action_signature!: string;
-}

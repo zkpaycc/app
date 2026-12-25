@@ -1,19 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { checkDatabaseReadiness, writeRedisProcessHeartbeat } from '@app/db';
-import { createLogger, type StructuredLogger, type WorkerConfig } from '@app/domain';
+import { checkDatastores, writeRedisProcessHeartbeat, type DatastoreReadiness } from '@app/db';
+import { createLogger, repeat, type StructuredLogger, type WorkerConfig } from '@app/domain';
 import { startProbeServer, type ReadinessResult, type RunningProbeServer } from '@app/http';
-import type { Redis } from 'ioredis';
 import type { ProcessModule } from './process-module.js';
 import { openProcessResources, type ProcessResources } from './resources.js';
 import { reasonOf, stopAll, type StopTask } from './stop-all.js';
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
+/** Longer than any check takes that ends at all. */
+const HANGS_AFTER_MS = 120_000;
 // Together these stay inside the 10 s Cloud Run allows between SIGTERM and SIGKILL.
 const MODULE_STOP_TIMEOUT_MS = 8_000;
 const RESOURCE_CLOSE_TIMEOUT_MS = 1_000;
 
 export interface WorkerProcessOptions {
   readonly moduleStopTimeoutMs?: number;
+  readonly heartbeatMs?: number;
+  readonly hangsAfterMs?: number;
 }
 
 export interface RunningWorkerProcess extends ProcessResources {
@@ -40,7 +43,8 @@ class WorkerProcess {
   private readonly name: string;
   private readonly instanceSuffix = randomUUID().slice(0, 8);
   private readonly logger: StructuredLogger;
-  private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly heartbeats = new AbortController();
+  private checkedAt = performance.now();
   private probes: RunningProbeServer | undefined;
   private stopped: Promise<void> | undefined;
 
@@ -56,16 +60,15 @@ class WorkerProcess {
 
   async start(): Promise<RunningProbeServer> {
     await this.startModules();
-    await this.beat();
-    this.heartbeatTimer = setInterval(() => {
-      void this.beat();
-    }, HEARTBEAT_INTERVAL_MS);
-    this.heartbeatTimer.unref();
-
+    this.startHeartbeats();
     this.probes = await startProbeServer({
       role: this.name,
       port: this.config.PROBE_PORT,
+      isAlive: () => this.isAlive(),
       checkReady: () => this.checkReady(),
+      onError: (error) => {
+        this.logger.error('readiness_check_failed', { error });
+      },
     });
     this.logger.info('worker_process_started', {
       roles: this.modules.map((module) => module.role),
@@ -78,6 +81,22 @@ class WorkerProcess {
   shutdown(): Promise<void> {
     this.stopped ??= this.stop();
     return this.stopped;
+  }
+
+  private startHeartbeats(): void {
+    const everyMs = this.options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
+    void repeat(() => this.beat(), {
+      everyMs,
+      longestWaitMs: everyMs,
+      signal: this.heartbeats.signal,
+      onError: (error) => {
+        this.logger.error('heartbeat_failed', { error });
+      },
+    });
+  }
+
+  private isAlive(): boolean {
+    return performance.now() - this.checkedAt < (this.options.hangsAfterMs ?? HANGS_AFTER_MS);
   }
 
   /** Waits for every start to settle, so a failure never leaves another module half started. */
@@ -103,7 +122,7 @@ class WorkerProcess {
 
   private async stop(): Promise<void> {
     this.logger.info('worker_process_stopping');
-    clearInterval(this.heartbeatTimer);
+    this.heartbeats.abort();
     const { dataSource, redis } = this.resources;
     const failures = [
       await this.stopAndLog(
@@ -138,33 +157,21 @@ class WorkerProcess {
   }
 
   private async checkReady(): Promise<ReadinessResult> {
-    const shared = await this.checkSharedResources();
-    const checks: Record<string, { ok: boolean; detail?: string }> = { ...shared.checks };
-    for (const module of this.modules) {
-      checks[module.role] = { ok: module.isReady() };
-    }
-    return { ok: shared.ok && this.modules.every((module) => module.isReady()), checks };
-  }
-
-  private async checkSharedResources(): Promise<ReadinessResult> {
-    const [database, redis] = await Promise.all([
-      checkDatabaseReadiness(this.resources.dataSource),
-      checkRedisReadiness(this.resources.redis),
-    ]);
+    const datastores = await this.checkDatastores();
+    const roles = this.modules.map((module) => [module.role, { ok: module.isReady() }] as const);
     return {
-      ok: this.stopped === undefined && database.ok && redis.ok,
-      checks: {
-        postgres: {
-          ok: database.ok,
-          ...(database.reason !== undefined ? { detail: database.reason } : {}),
-        },
-        redis,
-      },
+      ok: this.stopped === undefined && datastores.ok && roles.every(([, { ok }]) => ok),
+      checks: { ...datastores.checks, ...Object.fromEntries(roles) },
     };
   }
 
+  private checkDatastores(): Promise<DatastoreReadiness> {
+    return checkDatastores({ ...this.resources, logger: this.logger });
+  }
+
   private async beat(): Promise<void> {
-    const shared = await this.checkSharedResources();
+    const datastores = await this.checkDatastores();
+    this.checkedAt = performance.now();
     // A missed heartbeat needs no handling here: it expires in Redis and /readyz reports the cause.
     await Promise.allSettled(
       this.modules.map((module) =>
@@ -172,7 +179,7 @@ class WorkerProcess {
           role: module.role,
           instanceId: this.instanceIdOf(module),
           imageDigest: this.config.IMAGE_DIGEST,
-          ready: shared.ok && module.isReady(),
+          ready: datastores.ok && module.isReady(),
         }),
       ),
     );
@@ -187,16 +194,5 @@ class WorkerProcess {
       minLevel: this.config.NODE_ENV === 'test' ? 'error' : 'info',
       ...(instanceId !== undefined ? { bindings: { instance_id: instanceId } } : {}),
     });
-  }
-}
-
-async function checkRedisReadiness(
-  redis: Redis,
-): Promise<{ readonly ok: boolean; readonly detail?: string }> {
-  try {
-    await redis.ping();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, detail: reasonOf(err) };
   }
 }

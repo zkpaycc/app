@@ -1,26 +1,27 @@
 import 'reflect-metadata';
-import pg from 'pg';
-import { DataSource, type DataSourceOptions } from 'typeorm';
+import pg, { type PoolConfig } from 'pg';
+import { DataSource } from 'typeorm';
+import { DATABASE_LIMITS, type DatabaseLimits } from './database-limits.js';
 import { ALL_V2_ENTITIES } from './entities/index.js';
 import { IdleCheckedPool } from './idle-checked-pool.js';
-import { ALL_V2_MIGRATIONS, LATEST_MIGRATION_NAME } from './migrations/index.js';
+import { ALL_V2_MIGRATIONS } from './migrations/index.js';
 
+const CONNECT_TIMEOUT_MS = 10_000;
+const KEEP_ALIVE_IDLE_MS = 10_000;
+const IDLE_TRANSACTION_TIMEOUT_MS = 60_000;
+/** Lets Postgres stop a slow statement itself, which keeps the connection usable. */
+const ANSWER_GRACE_MS = 1_000;
 /**
  * For an SSD and one CPU. By default Postgres plans for a spinning disk and spare CPUs, and then
  * reads whole tables instead of their indexes.
  */
 const PLANNER_OPTIONS = '-c random_page_cost=1.1 -c max_parallel_workers_per_gather=0';
 
-export interface CreateDataSourceOptions {
-  readonly logging?: boolean;
-  readonly poolMax?: number;
-}
-
 export function createAppDataSource(
   databaseUrl: string,
-  options: CreateDataSourceOptions = {},
+  limits: DatabaseLimits = DATABASE_LIMITS.worker,
 ): DataSource {
-  const dsOptions: DataSourceOptions = {
+  return new DataSource({
     type: 'postgres',
     driver: { ...pg, Pool: IdleCheckedPool },
     url: databaseUrl,
@@ -31,58 +32,25 @@ export function createAppDataSource(
     synchronize: false,
     uuidExtension: 'pgcrypto',
     installExtensions: false,
-    logging: options.logging ?? false,
-    extra: {
-      max: options.poolMax ?? 12,
-      options: PLANNER_OPTIONS,
-    },
+    extra: poolConfigOf(limits),
+  });
+}
+
+function poolConfigOf({
+  connections,
+  longestConnectMs = CONNECT_TIMEOUT_MS,
+  longestQueryMs,
+}: DatabaseLimits): PoolConfig {
+  return {
+    max: connections,
+    connectionTimeoutMillis: longestConnectMs,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: KEEP_ALIVE_IDLE_MS,
+    idle_in_transaction_session_timeout: IDLE_TRANSACTION_TIMEOUT_MS,
+    options: PLANNER_OPTIONS,
+    ...(longestQueryMs !== undefined && {
+      statement_timeout: longestQueryMs,
+      query_timeout: longestQueryMs + ANSWER_GRACE_MS,
+    }),
   };
-  return new DataSource(dsOptions);
 }
-
-/**
- * Checks whether Postgres is reachable AND the migration required by this image (`>=` semantics)
- * has been applied (`09-operations.md` "Readiness and rollback").
- * Checking existence of `LATEST_MIGRATION_NAME` rather than strict equality on the newest row ensures
- * rolling back an image after a newer expand-only migration ran still passes `/readyz`.
- */
-export async function checkDatabaseReadiness(
-  dataSource: DataSource,
-): Promise<{ readonly ok: boolean; readonly reason?: string; readonly latestMigration?: string }> {
-  if (!dataSource.isInitialized) {
-    return { ok: false, reason: 'datasource_not_initialized' };
-  }
-  try {
-    const applied: Array<{ name?: string }> = await dataSource.query(
-      `SELECT name FROM migrations WHERE name = $1 LIMIT 1`,
-      [LATEST_MIGRATION_NAME],
-    );
-    if (applied.length === 0) {
-      const newest = (await dataSource
-        .query(`SELECT name FROM migrations ORDER BY id DESC LIMIT 1`)
-        .catch(() => [])) as Array<{ name?: string }>;
-      const actual = newest[0]?.name;
-      return {
-        ok: false,
-        reason: `migrations_behind:expected=${LATEST_MIGRATION_NAME},actual=${actual ?? 'none'}`,
-        ...(actual !== undefined ? { latestMigration: actual } : {}),
-      };
-    }
-    const newest: Array<{ name?: string }> = await dataSource.query(
-      `SELECT name FROM migrations ORDER BY id DESC LIMIT 1`,
-    );
-    return {
-      ok: true,
-      latestMigration: newest[0]?.name ?? LATEST_MIGRATION_NAME,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      reason: err instanceof Error ? err.message : 'db_query_failed',
-    };
-  }
-}
-
-export default createAppDataSource(
-  process.env['DATABASE_URL'] ?? 'postgres://zkpay:zkpay@localhost:5432/zkpay',
-);

@@ -10,6 +10,7 @@ import type { AnyFamilyAdapter, DecodedId } from '@zkpay/core';
 import { assertOwnMode } from '../../common/refusals.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
 import type { PaymentRequest } from '../../schemas/create-payment.js';
+import { assertWebhookUrlAllowed } from '../../webhooks/webhook-url.js';
 import { blameFor } from '../blame.js';
 import type { Registrant } from '../registrant.js';
 import type { PaymentWarning } from '../warnings.js';
@@ -17,7 +18,6 @@ import { findContract, verifyAnchor } from './contract.js';
 import { assertSameDeposit } from './deposit.js';
 import { assertOwnerSignedFor, checkDestination } from './destination.js';
 import { assertTermsKnown, chooseKind, findListedAsset, readQuoteExpiry } from './terms.js';
-import { assertWebhookUrlAllowed } from './webhook-url.js';
 
 export interface IdToCheck {
   readonly decoded: DecodedId;
@@ -55,7 +55,7 @@ export async function checkNewPayment(
 
   const deposit = await adapter.deriveDeposit(decoded, anchor);
   assertSameDeposit(source, deposit.raw, adapter);
-  if (webhookUrl !== undefined) await assertWebhookUrlAllowed(webhookUrl, runtime);
+  if (webhookUrl !== undefined) await assertWebhookUrlAllowed(webhookUrl, 'webhook_url', runtime);
 
   const [sweepThreshold, toleranceBps] = await Promise.all([
     readSweepThreshold(runtime.redis, asset),

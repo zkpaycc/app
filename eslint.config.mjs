@@ -301,7 +301,7 @@ export default defineConfig(
   // A merchant must never reach the rows of another one
   {
     files: ['apps/api/src/**/*.ts'],
-    ignores: ['**/*.test.ts', 'apps/api/src/controllers/webhooks.controller.ts'],
+    ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',

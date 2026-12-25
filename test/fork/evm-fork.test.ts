@@ -30,7 +30,7 @@ const ETH_AMOUNT = 100_000_000_000_000_000n;
 const { delegatedEoaAddress, delegatedEoaKey, operatorAddress, payerAddress } = FORK_TEST_ACCOUNTS;
 const treasury = schemeConstants().treasury as Address;
 
-describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite [%s]', (profile) => {
+describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (profile) => {
   const harness = useForkHarness(profile);
   const { ethereum, base, webhookReceiver } = harness;
   const { usdc } = ethereum;
@@ -45,15 +45,10 @@ describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite
     expect(webhookReceiver.rejected).toEqual([]);
   });
 
-  async function readNewBlocks(): Promise<void> {
-    await monitor.runOnce();
-    await harness.relay.fanOutEvents();
-  }
-
   /** A block is final here once another one follows it. */
   async function confirmNewBlocks(): Promise<void> {
     await ethereum.mineBlock();
-    await readNewBlocks();
+    await monitor.runOnce();
   }
 
   /** The first pass sends what is due, the second one sees that it was mined. */
@@ -85,7 +80,7 @@ describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite
     const readPayouts = await watchPayouts(payment, usdc);
     const { transactionHash } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
 
-    await readNewBlocks();
+    await monitor.runOnce();
     await webhookReceiver.waitForEvent('payment.seen', payment.id);
     expect(await harness.readPayment(payment)).toMatchObject({
       status: 'seen',
@@ -176,7 +171,6 @@ describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite
     await harness.recordBlocksFrom(BigInt(blockNumber));
     await harness.recordBlocksFrom(BigInt(blockNumber));
 
-    await harness.relay.fanOutEvents();
     await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
     expect(await harness.listTransfers('in')).toMatchObject([
       {
@@ -207,7 +201,7 @@ describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite
 
     await vi.waitFor(
       async () => {
-        await readNewBlocks();
+        await monitor.runOnce();
         expect(await harness.listTransfers('in')).toMatchObject([
           { blockNumber: BigInt(blockNumber).toString(10), status: 'confirmed' },
         ]);
@@ -223,7 +217,7 @@ describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     await confirmNewBlocks();
     await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    await readNewBlocks();
+    await monitor.runOnce();
     await webhookReceiver.waitForEvent('payment.seen', payment.id);
     expect(await harness.readPayment(payment)).toMatchObject({ status: 'seen' });
 
@@ -418,7 +412,6 @@ describe.each(resolveSelectedForkProfiles())('TEST-02 EVM fork integration suite
     const { blockNumber } = await base.pay(payment.depositAddress, USDC_AMOUNT, base.usdc);
 
     await harness.recordBlocksFrom(BigInt(blockNumber), base);
-    await harness.relay.fanOutEvents();
     await webhookReceiver.waitForEvent('payment.wrong_network', payment.id);
     expect(await harness.listTransfers('in')).toMatchObject([
       {

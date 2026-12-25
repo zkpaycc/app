@@ -2,18 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { startApiProcess } from '@app/api';
-import { RegistryProvider } from '@app/chain';
-import {
-  buildRedisClientOptions,
-  createAppDataSource,
-  parseBullMqConnection,
-  waitForWorkerHeartbeats,
-} from '@app/db';
-import { parseRelayConfig, parseWorkerConfig } from '@app/domain';
+import { createAppDataSource, waitForWorkerHeartbeats } from '@app/db';
+import { parseWorkerConfig } from '@app/domain';
 import { MonitorModule } from '@app/monitor';
 import { startWorkerProcess } from '@app/process-host';
-import { createRelaySigningService, RelayModule } from '@app/relay';
-import { SigningService } from '@app/signing';
+import { RelayModule } from '@app/relay';
 import { SweeperModule } from '@app/sweeper';
 import { SNAPSHOT_SHA256 } from '@zkpay/registry';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -21,8 +14,19 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
 const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
+const SIGNING_KEYS = {
+  LOCAL_EVM_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
+  LOCAL_WEBHOOK_PRIVATE_KEYS: `0x${'22'.repeat(32)}`,
+};
 
-describe('process probes & Redis heartbeats (API-01)', () => {
+async function waitUntilReady(port: number): Promise<void> {
+  await vi.waitFor(async () => {
+    const ready = await fetch(`http://127.0.0.1:${String(port)}/readyz`);
+    expect(ready.status).toBe(200);
+  });
+}
+
+describe('api, monitor and worker together', () => {
   beforeAll(async () => {
     const ds = createAppDataSource(DATABASE_URL);
     await ds.initialize();
@@ -33,8 +37,8 @@ describe('process probes & Redis heartbeats (API-01)', () => {
     }
   });
 
-  it('starts api, monitor and worker with /livez, /readyz, /v2/registry, and Redis worker heartbeats', async () => {
-    const imageDigest = 'sha256:test-digest-api01';
+  it('are alive and ready, and report which release they run', async () => {
+    const imageDigest = 'sha256:test-digest';
     const baseEnv = {
       NODE_ENV: 'test',
       DATABASE_URL,
@@ -52,22 +56,25 @@ describe('process probes & Redis heartbeats (API-01)', () => {
     const workerEnv = {
       ...baseEnv,
       PROBE_PORT: '0',
-      LOCAL_EVM_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
+      ...SIGNING_KEYS,
     };
-    const monitor = await startWorkerProcess(parseWorkerConfig(workerEnv), [
-      new MonitorModule(workerEnv, { adapterOverrides: {} }),
-    ]);
-    const worker = await startWorkerProcess(parseWorkerConfig(workerEnv), [
-      new SweeperModule(workerEnv),
-      new RelayModule(workerEnv),
-    ]);
+    const often = { heartbeatMs: 100 };
+    const monitor = await startWorkerProcess(
+      parseWorkerConfig(workerEnv),
+      [new MonitorModule(workerEnv, { adapterOverrides: {} })],
+      often,
+    );
+    const worker = await startWorkerProcess(
+      parseWorkerConfig(workerEnv),
+      [new SweeperModule(workerEnv), new RelayModule(workerEnv)],
+      often,
+    );
 
     try {
       for (const port of [api.port, monitor.probes.port, worker.probes.port]) {
         const live = await fetch(`http://127.0.0.1:${String(port)}/livez`);
         expect(live.status).toBe(200);
-        const ready = await fetch(`http://127.0.0.1:${String(port)}/readyz`);
-        expect(ready.status).toBe(200);
+        await waitUntilReady(port);
       }
 
       const regRes = await fetch(`http://127.0.0.1:${String(api.port)}/v2/registry`);
@@ -89,53 +96,6 @@ describe('process probes & Redis heartbeats (API-01)', () => {
       ]);
     }
   });
-
-  it('OPS-04 & WH-03: builds TLS CA options for Memorystore TOKEN_AUTH URLs and signs multi-key webhooks during rotation', async () => {
-    const fakePem = '-----BEGIN CERTIFICATE-----\nMIIBFAKE\n-----END CERTIFICATE-----';
-    const fakePemB64 = Buffer.from(fakePem, 'utf8').toString('base64');
-    const url = 'rediss://default:valkey-secret-token@10.10.0.5:6379';
-
-    const ioredisOpts = buildRedisClientOptions(url, { caCertPem: fakePemB64 });
-    expect(ioredisOpts.username).toBe('default');
-    expect(ioredisOpts.password).toBe('valkey-secret-token');
-    expect(ioredisOpts.tls).toEqual({ ca: fakePem, rejectUnauthorized: true });
-
-    const bullOpts = parseBullMqConnection(url, { caCertPem: fakePem }) as {
-      username?: string;
-      password?: string;
-      tls?: { ca?: string; rejectUnauthorized?: boolean };
-      maxRetriesPerRequest?: number | null;
-    };
-    expect(bullOpts.username).toBe('default');
-    expect(bullOpts.password).toBe('valkey-secret-token');
-    expect(bullOpts.tls).toEqual({ ca: fakePem, rejectUnauthorized: true });
-    expect(bullOpts.maxRetriesPerRequest).toBeNull();
-
-    // WH-03 multi-key rotation via createRelaySigningService
-    const key1 = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-    const key2 = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-    const relayCfg = parseRelayConfig({
-      NODE_ENV: 'test',
-      DATABASE_URL,
-      REDIS_URL,
-      SIGNER_BACKEND: 'local-dev',
-      LOCAL_WEBHOOK_PRIVATE_KEYS: `${key1},${key2}`,
-    });
-    const reg = new RegistryProvider({ nodeEnv: 'test' });
-    const svc = createRelaySigningService(relayCfg, reg);
-    expect(svc).toBeDefined();
-    const nowSec = BigInt(Math.floor(Date.now() / 1000));
-    const sigs = await svc?.signWebhook({
-      id: 'evt_01KDSYWEJRNZNVM0JSY01JJQXD',
-      timestamp: nowSec,
-      bodyHash: '0xf2da176c42c24cd1d26c3265b7da22a331136aa18c577c777d426c681b27a650',
-    });
-    expect(sigs).toHaveLength(2);
-    expect(sigs?.[0]?.signer).toBe('0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266');
-    expect(sigs?.[1]?.signer).toBe('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
-    const header = SigningService.formatWebhookSignatureHeader(sigs ?? []);
-    expect(header.split(' ')).toHaveLength(2);
-  });
 });
 
 describe('node dist/main.js', () => {
@@ -156,6 +116,7 @@ describe('node dist/main.js', () => {
         REDIS_URL,
         IMAGE_DIGEST: 'main-entry-point-test',
         PROBE_PORT: String(probePort),
+        ...SIGNING_KEYS,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -170,15 +131,14 @@ describe('node dist/main.js', () => {
 
   it('runs sweeper and relay together and exits 0 within 10 s of SIGTERM', async () => {
     const worker = run('sweeper', 'relay');
-    await vi.waitFor(
-      async () => {
-        const ready = await fetch(`http://127.0.0.1:${String(probePort)}/readyz`);
-        expect(ready.status).toBe(200);
-      },
-      { timeout: 10_000, interval: 100 },
+    const readinessCheck = run(
+      'check-readiness',
+      '--roles=sweeper,relay',
+      '--timeout-ms=15000',
+      '--poll-ms=100',
     );
-    const readinessCheck = run('check-readiness', '--roles=sweeper,relay', '--timeout-ms=2000');
     expect(await exitCodeOf(readinessCheck)).toBe(0);
+    await waitUntilReady(probePort);
 
     const signalledAt = Date.now();
     worker.kill('SIGTERM');

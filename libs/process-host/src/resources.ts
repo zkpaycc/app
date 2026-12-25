@@ -1,5 +1,5 @@
 import { RegistryProvider } from '@app/chain';
-import { createAppDataSource, createRedisClient } from '@app/db';
+import { DATABASE_LIMITS, createAppDataSource, createRedisClient } from '@app/db';
 import type { WorkerConfig } from '@app/domain';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -20,7 +20,7 @@ export async function openProcessResources(config: WorkerConfig): Promise<Proces
     testnetOnly: config.testnetOnly,
   });
 
-  const dataSource = createAppDataSource(config.DATABASE_URL);
+  const dataSource = createAppDataSource(config.DATABASE_URL, DATABASE_LIMITS.worker);
   await dataSource.initialize();
 
   const redis = createRedisClient(config.REDIS_URL, {

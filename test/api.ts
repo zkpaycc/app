@@ -252,7 +252,6 @@ export async function startApi(
     openMerchant,
     addStaff,
     close: async () => {
-      await runtime.closeQueues();
       await app.close();
       await Promise.allSettled([redis.quit(), dataSource.destroy()]);
       for (const [, node] of nodes) node.close();

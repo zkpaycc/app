@@ -1,7 +1,7 @@
+import { EVENT_ID } from '@app/domain';
 import { hashTypedData, hexToBytes, type Hex } from 'viem';
 import { SigningPolicyError } from './policy-error.js';
 
-const WEBHOOK_EVENT_ID_RE = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/;
 const WEBHOOK_BODY_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const WEBHOOK_SIGN_CLOCK_SKEW_SECONDS = 60;
 
@@ -27,7 +27,7 @@ export interface WebhookSignFields {
 /** Takes the fields, never a digest, so that a webhook key can sign nothing but webhooks. */
 export function computeWebhookDigest(fields: WebhookSignFields): Uint8Array {
   const { id, timestamp, bodyHash } = fields;
-  if (!WEBHOOK_EVENT_ID_RE.test(id)) {
+  if (!EVENT_ID.test(id)) {
     throw new SigningPolicyError('invalid_event_id', `Event id "${id}" is malformed`);
   }
   if (!WEBHOOK_BODY_HASH_RE.test(bodyHash)) {

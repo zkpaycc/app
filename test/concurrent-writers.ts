@@ -13,13 +13,17 @@ export async function sendDuring<T>(
   const answers = await dataSource.transaction(async (manager) => {
     await change(manager);
     const sent = Promise.all(requests.map(async (send) => send()));
-    await vi.waitUntil(async () => (await countWaiting(dataSource)) === requests.length, {
-      timeout: 10_000,
-      interval: 10,
-    });
+    await waitForBlocked(dataSource, requests.length);
     return { sent };
   });
   return answers.sent;
+}
+
+export async function waitForBlocked(dataSource: DataSource, count: number): Promise<void> {
+  await vi.waitUntil(async () => (await countWaiting(dataSource)) === count, {
+    timeout: 10_000,
+    interval: 10,
+  });
 }
 
 async function countWaiting(dataSource: DataSource): Promise<number> {

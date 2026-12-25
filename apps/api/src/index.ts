@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { AddressInfo } from 'node:net';
 import { RegistryProvider } from '@app/chain';
-import { createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
+import { DATABASE_LIMITS, createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
 import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
 import type { INestApplication } from '@nestjs/common';
 import type { Redis } from 'ioredis';
@@ -17,7 +17,6 @@ export interface RunningApiApp {
   readonly config: ApiConfig;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly subscriberRedis: Redis | undefined;
   readonly registry: RegistryProvider;
   readonly runtime: ApiRuntimeService;
   readonly port: number;
@@ -45,21 +44,16 @@ export async function startApiProcess(
     testnetOnly: config.testnetOnly,
   });
 
-  const dataSource = createAppDataSource(config.DATABASE_URL);
+  const dataSource = createAppDataSource(config.DATABASE_URL, DATABASE_LIMITS.api);
   await dataSource.initialize();
-  const openRedis = (): Redis =>
-    createIdleRetiringRedisClient(config.REDIS_URL, { ...(caCertPem !== undefined && { caCertPem }) });
-  const redis = openRedis();
-  const subscriberRedis = openRedis();
-
-  const runtime = new ApiRuntimeService({
-    config,
-    dataSource,
-    redis,
-    subscriberRedis,
-    registry,
-    ...overrides,
+  const redis = createIdleRetiringRedisClient(config.REDIS_URL, {
+    ...(caCertPem !== undefined && { caCertPem }),
   });
+  redis.on('error', (error: Error) => {
+    logger.warn('redis_connection_failed', { error });
+  });
+
+  const runtime = new ApiRuntimeService({ config, dataSource, redis, registry, ...overrides });
   const app = await createApiNestApp(runtime);
   await app.listen(config.PORT, '0.0.0.0');
   const { port } = app.getHttpServer().address() as AddressInfo;
@@ -74,10 +68,10 @@ export async function startApiProcess(
     if (isStopped) return;
     isStopped = true;
     logger.info('api_stopping');
-    await runtime.closeQueues();
+    runtime.shuttingDown = true;
     await app.close();
-    await Promise.allSettled([subscriberRedis.quit(), redis.quit(), dataSource.destroy()]);
+    await Promise.allSettled([redis.quit(), dataSource.destroy()]);
   };
 
-  return { app, config, dataSource, redis, subscriberRedis, registry, runtime, port, shutdown };
+  return { app, config, dataSource, redis, registry, runtime, port, shutdown };
 }

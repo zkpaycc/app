@@ -6,25 +6,16 @@ import {
   validateRpcConfigForEnabledNetworks,
   type RpcConfigFile,
 } from '@app/chain';
-import {
-  ZKPAY_QUEUES,
-  type WebhookJobData,
-} from '@app/db';
-import {
-  API_ERROR_CODES,
-  ApiDomainError,
-  type ApiConfig,
-} from '@app/domain';
+import { API_ERROR_CODES, ApiDomainError, type ApiConfig } from '@app/domain';
 import type { VerifiedAnchor } from '@zkpay/core';
-import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
+import { unavailable } from '../common/refusals.js';
 
 export interface ApiRuntimeOptions {
   readonly config: ApiConfig;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly subscriberRedis?: Redis;
   readonly registry: RegistryProvider;
   readonly rpcConfig?: RpcConfigFile;
   readonly readerOverrides?: Readonly<Record<string, unknown>>;
@@ -32,31 +23,36 @@ export interface ApiRuntimeOptions {
   readonly allowHttpWebhookLocalhost?: boolean;
 }
 
+export interface RateLimit {
+  readonly key: string;
+  readonly limit: number;
+  readonly windowSeconds: number;
+  readonly failClosed?: boolean;
+}
+
 export const API_RUNTIME_TOKEN = Symbol('API_RUNTIME');
 
-/**
- * Shared stateless runtime container injected across NestJS controllers & services inside `apps/api`.
- * Never imports `@app/signing` (`D-167`, `API-01`) and holds ZERO long-lived SSE sockets (checkout
- * realtime runs on Cloudflare Workers Durable Objects WebSocket Hibernation).
- */
+/** In one step, so that no counter stays without an end. */
+const COUNT_CALL = `
+  local calls = redis.call('INCR', KEYS[1])
+  if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+  return { calls, redis.call('TTL', KEYS[1]) }`;
+
 export class ApiRuntimeService {
   readonly config: ApiConfig;
   readonly dataSource: DataSource;
   readonly redis: Redis;
-  readonly subscriberRedis: Redis | undefined;
   readonly registry: RegistryProvider;
   readonly allowHttpWebhookLocalhost: boolean;
   readonly pools = new Map<string, RpcProviderPool>();
   readonly readers = new Map<string, unknown>();
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
-  private webhookQueue: Queue<WebhookJobData> | undefined;
   shuttingDown = false;
 
   constructor(options: ApiRuntimeOptions) {
     this.config = options.config;
     this.dataSource = options.dataSource;
     this.redis = options.redis;
-    this.subscriberRedis = options.subscriberRedis;
     this.registry = options.registry;
     this.allowHttpWebhookLocalhost =
       options.allowHttpWebhookLocalhost === true && options.config.NODE_ENV !== 'production';
@@ -95,53 +91,21 @@ export class ApiRuntimeService {
     return this.pools.get(caip2);
   }
 
-  getWebhookQueue(): Queue<WebhookJobData> {
-    if (this.webhookQueue === undefined) {
-      this.webhookQueue = new Queue<WebhookJobData>(ZKPAY_QUEUES.webhooks, { connection: this.redis });
-    }
-    return this.webhookQueue;
-  }
-
-  async closeQueues(): Promise<void> {
-    this.shuttingDown = true;
-    await this.webhookQueue?.close().catch(() => {});
-    this.webhookQueue = undefined;
-  }
-
-  /**
-   * Sliding fixed-window Redis rate limiter (`API-10`).
-   * `failClosed`: `true` for resend (503 when Redis down); `false` for reads.
-   */
-  async enforceRateLimit(params: {
-    readonly key: string;
-    readonly limit: number;
-    readonly windowSeconds: number;
-    readonly failClosed?: boolean;
-  }): Promise<void> {
+  async enforceRateLimit({ key, limit, windowSeconds, failClosed = false }: RateLimit): Promise<void> {
+    let counted: [calls: number, secondsLeft: number];
     try {
-      const count = await this.redis.incr(params.key);
-      if (count === 1) {
-        await this.redis.expire(params.key, params.windowSeconds);
-      }
-      if (count > params.limit) {
-        const ttl = await this.redis.ttl(params.key);
-        throw new ApiDomainError(
-          429,
-          API_ERROR_CODES.rateLimited,
-          'Rate limit exceeded. Retry later.',
-          { retryAfterSeconds: ttl > 0 ? ttl : params.windowSeconds },
-        );
-      }
-    } catch (err) {
-      if (err instanceof ApiDomainError) throw err;
-      if (params.failClosed === true) {
-        throw new ApiDomainError(
-          503,
-          API_ERROR_CODES.serviceUnavailable,
-          'Rate limit store temporarily unavailable.',
-          { retryAfterSeconds: 5 },
-        );
-      }
+      counted = (await this.redis.eval(COUNT_CALL, 1, key, windowSeconds)) as typeof counted;
+    } catch (error) {
+      if (failClosed) throw unavailable(error);
+      return;
     }
+    const [calls, secondsLeft] = counted;
+    if (calls <= limit) return;
+    throw new ApiDomainError(
+      429,
+      API_ERROR_CODES.rateLimited,
+      `Too many calls. Try again in ${String(secondsLeft)} seconds.`,
+      { retryAfterSeconds: secondsLeft },
+    );
   }
 }
