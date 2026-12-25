@@ -67,6 +67,13 @@ describe('the api over HTTP', () => {
       expect(headers).not.toHaveProperty('x-powered-by');
     });
 
+    it('leaves its connection open for longer than Google uses one again', async () => {
+      const { headers } = await fetch(new URL('/livez', await api.app.getUrl()));
+      const [, seconds] = /^timeout=(\d+)$/.exec(headers.get('keep-alive') ?? '') ?? [];
+
+      expect(Number(seconds)).toBeGreaterThan(600);
+    });
+
     it.each([
       ['a body over 16 KiB', JSON.stringify({ id: 'x'.repeat(17_000) }), 413, 'request_too_large'],
       ['a body that is not JSON', '{"id":', 400, 'invalid_request'],

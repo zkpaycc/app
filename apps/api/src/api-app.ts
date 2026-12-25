@@ -5,6 +5,7 @@ import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-ex
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { ApiModule } from './api.module.js';
+import { keepConnections } from './common/connections.js';
 import { corsFor } from './common/cors.js';
 import { MAX_BODY_BYTES } from './common/errors.filter.js';
 import type { ZkpayRequest } from './common/http.types.js';
@@ -29,6 +30,7 @@ export async function createApiNestApp(
     new ExpressAdapter(expressApp),
     { bodyParser: false, logger: nestLogInto(logger), abortOnError: false },
   );
+  keepConnections(app.getHttpServer());
   app.use(helmet());
   app.enableCors(corsFor(config));
   app.use(createRequestContext(config.IP_HASH_PEPPER));
