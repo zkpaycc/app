@@ -346,7 +346,7 @@ export class RegisterPaymentRequestDto {
 
   @ApiPropertyOptional({
     description:
-      "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
+      "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Smart Chain (18 decimals). Leave it out to accept any amount",
     example: '10000000',
     pattern: '^[1-9][0-9]*$',
   })
