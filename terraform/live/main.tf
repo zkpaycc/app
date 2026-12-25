@@ -127,6 +127,7 @@ module "gcp_compute" {
   network_env               = var.network_env
   valkey_server_ca_pem      = module.gcp_data.valkey_server_ca_pem
   enabled_networks          = var.enabled_networks
+  sweeper_daily_gas_caps    = var.sweeper_daily_gas_caps
   issuance_closed_networks  = var.issuance_closed_networks
   pay_origin                = "https://${local.pay_hostname}"
   jwt_issuer                = "https://${local.api_hostname}"

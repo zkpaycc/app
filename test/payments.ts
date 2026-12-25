@@ -66,7 +66,7 @@ export function paymentOf(change: Partial<PaymentEntity> = {}) {
 }
 
 export async function mintPayment(
-  { id: asset, network }: Asset,
+  { id: asset, network }: Pick<Asset, 'id' | 'network'>,
   destination: string,
   snapshot: Snapshot = getSnapshot(),
 ): Promise<Partial<PaymentEntity>> {
@@ -151,6 +151,7 @@ export function operatorTxOf(
     purpose: 'sweep',
     rawTx: Buffer.of(1),
     txHash: `0x${randomBytes(32).toString('hex')}`,
+    feeCap: '0',
     status: 'signed',
     digests: [digest],
     ...change,

@@ -1,6 +1,7 @@
 import type { SweeperConfig } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Hex } from 'viem';
+import { DailyGasCap, type DailyGasCapOptions } from './daily-gas-cap.js';
 import { listSigningFamilies } from './families/index.js';
 import { CloudKmsKeyBackend, LocalDevKeyBackend, type KeyBackend } from './kms.js';
 import { SigningService } from './signing-service.js';
@@ -19,13 +20,14 @@ export function createSweeperSigningService(options: {
   >;
   readonly env: Env;
   readonly registry: RegistryClient;
+  readonly readSpentToday: DailyGasCapOptions['readSpent'];
 }): SigningService {
-  const { config, env, registry } = options;
+  const { config, env, registry, readSpentToday } = options;
   const { SIGNER_BACKEND, NODE_ENV, dailyGasFeeCaps, signerEvacuateTo } = config;
   return new SigningService({
     ...(SIGNER_BACKEND === 'kms' ? nameKmsKeys(env) : readLocalKeys(env, NODE_ENV)),
     registry,
-    dailyGasFeeCaps,
+    dailyGasCap: new DailyGasCap({ caps: dailyGasFeeCaps, readSpent: readSpentToday }),
     evacuateTo: signerEvacuateTo,
   });
 }

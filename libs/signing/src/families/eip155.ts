@@ -13,7 +13,7 @@ import {
 } from 'viem';
 import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
-import type { FamilyKeyContext, FamilySigningContext, SigningFamilyDriver } from './contract.js';
+import type { FamilyKeyContext, SigningFamilyDriver } from './contract.js';
 
 const GWEI = 1_000_000_000n;
 export const HIGHEST_FEE_PER_GAS = 500n * GWEI;
@@ -76,7 +76,8 @@ export const eip155SigningDriver: SigningFamilyDriver<
     assertSweepsOnly(request, ctx.registry);
     assertFee(maxFeePerGas);
     if (replaces !== undefined) assertReplaces(replaces, request, signerAddress);
-    ctx.reserveGasCap(network, gas * (maxFeePerGas - (replaces?.maxFeePerGas ?? 0n)));
+    const cost = gas * (maxFeePerGas - (replaces?.maxFeePerGas ?? 0n));
+    await ctx.takeFromDailyCap(network, signerAddress, cost);
     return signTransaction(ctx, request, signerAddress);
   },
 };
@@ -188,17 +189,16 @@ function raisedByAnEighth(price: bigint): bigint {
   return (price * 9n + 7n) / 8n;
 }
 
+/** The daily cap does not hold it back, as a rescue cannot wait for tomorrow. */
 export async function signEip155PlainTransfer(
-  ctx: FamilySigningContext,
+  ctx: FamilyKeyContext,
   request: Eip155EvacuateTxRequest,
 ): Promise<SignedEip155Tx> {
-  const { network, value, gas, maxFeePerGas } = request;
-  if (value <= 0n) {
+  if (request.value <= 0n) {
     throw new SigningPolicyError('evacuate_zero_value', 'Evacuate transfer value must be positive');
   }
-  assertFee(maxFeePerGas);
+  assertFee(request.maxFeePerGas);
   const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
-  ctx.reserveGasCap(network, gas * maxFeePerGas);
   return signTransaction(ctx, { ...request, data: '0x' }, signerAddress);
 }
 

@@ -237,7 +237,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         purpose        text          NOT NULL CHECK (purpose IN ('sweep', 'evacuate')),
         raw_tx         bytea         NOT NULL,
         tx_hash        text          NOT NULL,
-        fee_cap        numeric(78,0),
+        fee_cap        numeric(78,0) NOT NULL,
         valid_until    numeric(20,0),
         status         text          NOT NULL CHECK (status IN ('signed', 'broadcast', 'included', 'reverted', 'replaced', 'expired')),
         digests        bytea[]       NOT NULL,
@@ -260,6 +260,10 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       CREATE INDEX operator_txs_nonce
         ON operator_txs (network, signer_address, nonce)
         WHERE nonce IS NOT NULL
+    `);
+    await queryRunner.query(`
+      CREATE INDEX operator_txs_spending
+        ON operator_txs (network, signer_address, created_at)
     `);
     await queryRunner.query(`
       CREATE UNIQUE INDEX operator_txs_one_per_nonce

@@ -1,27 +1,55 @@
 import { parseSweeperConfig } from '@app/domain';
+import { decodeId, digest as digestOf } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
+import { schemeConstants } from '@zkpay/sdk/evm';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { mintId } from '@zkpay/sdk/mint';
+import { encodeFunctionData, getAddress, toHex, zeroAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { createSweeperSigningService, type SigningService } from './index.js';
 
 const NETWORK = 'eip155:84532';
 const KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const ADDRESS = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
-const EVACUATION_WALLET = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const OTHER_WALLET = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const KEYPAIR = JSON.stringify(Array.from({ length: 32 }, () => 7));
 
 describe('createSweeperSigningService', () => {
-  function create(env: Readonly<Record<string, string>>): SigningService {
+  function create(env: Readonly<Record<string, string>>, spentToday = 0n): SigningService {
     return createSweeperSigningService({
       config: parseSweeperConfig({ NODE_ENV: 'test', DATABASE_URL: 'x', REDIS_URL: 'x', ...env }),
       env,
       registry: createRegistryClient(getSnapshot()),
+      readSpentToday: () => Promise.resolve(spentToday),
+    });
+  }
+
+  async function signSweep(service: SigningService): Promise<{ readonly signerAddress: string }> {
+    const { id } = await mintId(
+      { network: 'base-sepolia', asset: 'ETH' },
+      { destination: OTHER_WALLET },
+    );
+    return service.signEip155Sweep({
+      network: NETWORK,
+      to: getAddress(schemeConstants().factory),
+      value: 0n,
+      data: encodeFunctionData({
+        abi: ZKPAY_DEPOSIT_FACTORY_ABI,
+        functionName: 'sweep',
+        args: [OTHER_WALLET, toHex(digestOf(decodeId(id).payload)), [zeroAddress]],
+      }),
+      nonce: 0n,
+      gas: 100_000n,
+      maxFeePerGas: 10n,
+      maxPriorityFeePerGas: 1n,
+      paymentIds: [id],
     });
   }
 
   function evacuate(service: SigningService): Promise<{ readonly signerAddress: string }> {
     return service.signEvacuate({
       network: NETWORK,
-      to: EVACUATION_WALLET,
+      to: OTHER_WALLET,
       value: 1n,
       nonce: 0n,
       gas: 21_000n,
@@ -66,19 +94,29 @@ describe('createSweeperSigningService', () => {
   });
 
   it('keeps to the daily limit of a network', async () => {
-    const service = create({
+    const env = {
       LOCAL_EVM_PRIVATE_KEY: KEY,
-      SIGNER_EVACUATE_TO: EVACUATION_WALLET,
-      SWEEPER_DAILY_GAS_FEE_CAPS_JSON: JSON.stringify({ [NETWORK]: '210000' }),
-    });
+      SWEEPER_DAILY_GAS_FEE_CAPS_JSON: JSON.stringify({ [NETWORK]: '1000000' }),
+    };
 
-    expect(await evacuate(service)).toMatchObject({ signerAddress: ADDRESS });
-    await expect(evacuate(service)).rejects.toMatchObject({ code: 'daily_gas_cap_exceeded' });
+    expect(await signSweep(create(env, 0n))).toMatchObject({ signerAddress: ADDRESS });
+    await expect(signSweep(create(env, 1n))).rejects.toMatchObject({
+      code: 'daily_gas_cap_exceeded',
+    });
+  });
+
+  it('knows no limit on a network that has none', async () => {
+    const service = create({ LOCAL_EVM_PRIVATE_KEY: KEY }, 10n ** 30n);
+
+    expect(await signSweep(service)).toMatchObject({ signerAddress: ADDRESS });
   });
 
   it('empties its wallet only when an address for that is set', async () => {
-    await expect(evacuate(create({ LOCAL_EVM_PRIVATE_KEY: KEY }))).rejects.toMatchObject({
-      code: 'evacuate_disabled',
+    const env = { LOCAL_EVM_PRIVATE_KEY: KEY };
+
+    expect(await evacuate(create({ ...env, SIGNER_EVACUATE_TO: OTHER_WALLET }))).toMatchObject({
+      signerAddress: ADDRESS,
     });
+    await expect(evacuate(create(env))).rejects.toMatchObject({ code: 'evacuate_disabled' });
   });
 });

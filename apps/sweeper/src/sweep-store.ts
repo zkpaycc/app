@@ -35,8 +35,11 @@ export interface SweepFailure extends BalanceKey {
 
 export type ClaimedBalance = BalanceKey & Pick<DueBalance, 'idBytes' | 'depositAddress'>;
 
-export type SignedTransaction = Pick<OperatorTxEntity, 'signerAddress' | 'rawTx' | 'txHash'> &
-  Partial<Pick<OperatorTxEntity, 'nonce' | 'feeCap' | 'validUntil'>>;
+export type SignedTransaction = Pick<
+  OperatorTxEntity,
+  'signerAddress' | 'rawTx' | 'txHash' | 'feeCap'
+> &
+  Partial<Pick<OperatorTxEntity, 'nonce' | 'validUntil'>>;
 
 export interface Inclusion {
   readonly txHash: string;
@@ -109,6 +112,22 @@ export class SweepStore {
       },
       order: { createdAt: 'DESC' },
     });
+  }
+
+  /** Counts the highest cost of each transaction. Of the versions of a nonce only one is mined. */
+  async readSpentToday(signerAddress: string): Promise<bigint> {
+    const [row] = await this.dataSource.query<{ readonly spent: string }[]>(
+      `SELECT coalesce(sum(spent), 0)::text AS spent
+       FROM (
+         SELECT CASE WHEN nonce IS NULL THEN sum(fee_cap) ELSE max(fee_cap) END AS spent
+         FROM operator_txs
+         WHERE network = $1 AND signer_address = $2 AND status NOT IN ('expired', 'replaced')
+           AND created_at >= date_trunc('day', now(), 'UTC')
+         GROUP BY nonce
+       ) AS per_nonce`,
+      [this.network, signerAddress],
+    );
+    return BigInt(row?.spent ?? 0);
   }
 
   listClaimed(versions: readonly OperatorTxEntity[]): Promise<ClaimedBalance[]> {

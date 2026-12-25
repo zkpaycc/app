@@ -30,6 +30,7 @@ import {
   openEmptyDatabase,
   recordTransfers,
 } from '../payments.js';
+import { providerAt } from '../provider-at.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import {
   SuiProxy,
@@ -120,22 +121,6 @@ describe('SuiSweepExecutor', () => {
       }),
       ...change,
     });
-  }
-
-  function providerAt(url: string, change: Partial<ProviderEntry> = {}): ProviderEntry {
-    return {
-      name: 'node',
-      url,
-      transport: 'grpc',
-      capabilities: {
-        trace: false,
-        archive: true,
-        blockReceipts: false,
-        maxLogRange: 0,
-        maxOrList: 0,
-      },
-      ...change,
-    };
   }
 
   async function pay<const Payments extends readonly Paid[]>(
@@ -317,7 +302,7 @@ describe('SuiSweepExecutor', () => {
 
         await runPass();
 
-        const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap ?? 0));
+        const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap));
         const { inBalance } = await sui.readBalance(wallet);
         expect(ONE_SUI - inBalance).toBeGreaterThan(0n);
         expect(ONE_SUI - inBalance).toBeLessThanOrEqual(booked.reduce((sum, cap) => sum + cap));

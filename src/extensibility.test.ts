@@ -44,6 +44,7 @@ import {
 } from '@app/monitor';
 import {
   BUILTIN_SIGNING_FAMILIES,
+  DailyGasCap,
   LocalDevKeyBackend,
   SigningPolicyError,
   SigningService,
@@ -680,12 +681,12 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         localEnvVar: 'LOCAL_MOCKCHAIN_PRIVATE_KEY',
         localKeyId: 'local-mockchain',
       },
-      signSweep(ctx, req) {
+      async signSweep(ctx, req) {
         if (!req.allowed) {
           throw new SigningPolicyError('mock_disallowed', 'Mockchain policy refused');
         }
-        ctx.reserveGasCap(req.network, req.fee);
-        return Promise.resolve({ mockSig: `signed-by-${ctx.keyId}` });
+        await ctx.takeFromDailyCap(req.network, 'mock-wallet', req.fee);
+        return { mockSig: `signed-by-${ctx.keyId}` };
       },
     };
 
@@ -933,7 +934,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           backend: new LocalDevKeyBackend({ secp256k1Keys: { 'local-mockchain': ANVIL_KEY_0 }, nodeEnv: 'test' }),
           registry: registry.client,
           familyKeyIds: { [MOCK_FAMILY]: 'local-mockchain' },
-          dailyGasFeeCaps: { [MOCK_CAIP2]: 1_000n },
+          dailyGasCap: new DailyGasCap({
+            caps: { [MOCK_CAIP2]: 1_000n },
+            readSpent: () => Promise.resolve(0n),
+          }),
         });
         const signed = await signing.signSweep<{ readonly mockSig: string }>(MOCK_FAMILY, {
           network: MOCK_CAIP2,

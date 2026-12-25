@@ -1,7 +1,7 @@
 import type { OperatorTxEntity } from '@app/db';
 
 export function spendableOf(funds: bigint, inFlight: readonly OperatorTxEntity[]): bigint {
-  return inFlight.reduce((left, { feeCap }) => left - BigInt(feeCap ?? 0), funds);
+  return inFlight.reduce((left, { feeCap }) => left - BigInt(feeCap), funds);
 }
 
 export function takeAffordable<Sweep extends { readonly feeCap: bigint }>(

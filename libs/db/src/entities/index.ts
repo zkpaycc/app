@@ -444,8 +444,8 @@ export class OperatorTxEntity {
   @Column({ name: 'tx_hash', type: 'text' })
   txHash!: string;
 
-  @Column({ name: 'fee_cap', type: 'numeric', precision: 78, scale: 0, nullable: true })
-  feeCap!: string | null;
+  @Column({ name: 'fee_cap', type: 'numeric', precision: 78, scale: 0 })
+  feeCap!: string;
 
   /** The last block height in which a Solana transaction can be mined. */
   @Column({ name: 'valid_until', type: 'numeric', precision: 20, scale: 0, nullable: true })

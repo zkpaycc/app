@@ -49,7 +49,7 @@ export const solanaSigningDriver: SigningFamilyDriver<SolanaSweepRequest, Ed2551
       return formatSolanaAddress(await backend.getEd25519PublicKey(keyId));
     },
 
-    async signSweep({ backend, keyId, registry, reserveGasCap }, request) {
+    async signSweep({ backend, keyId, registry, takeFromDailyCap }, request) {
       const { network, message, costLamports } = request;
       const wallet = formatSolanaAddress(await backend.getEd25519PublicKey(keyId));
       const parsed = readMessage(message, wallet);
@@ -60,7 +60,7 @@ export const solanaSigningDriver: SigningFamilyDriver<SolanaSweepRequest, Ed2551
           `The transaction can cost more than ${costLamports.toString(10)} lamports`,
         );
       }
-      reserveGasCap(network, costLamports);
+      await takeFromDailyCap(network, wallet, costLamports);
       return backend.signEd25519Message(keyId, message);
     },
   };

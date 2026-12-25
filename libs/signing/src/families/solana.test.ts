@@ -31,7 +31,12 @@ import {
 } from '@zkpay/sdk/solana';
 import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/solana/sweep';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LocalDevKeyBackend, SigningService, type SolanaSweepRequest } from '../index.js';
+import {
+  DailyGasCap,
+  LocalDevKeyBackend,
+  SigningService,
+  type SolanaSweepRequest,
+} from '../index.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const DAILY_LIMIT = 1_000_000n;
@@ -51,12 +56,21 @@ interface Sweep {
 }
 
 describe('signing a Solana sweep', () => {
-  const signing = new SigningService({
-    backend: new LocalDevKeyBackend({ ed25519Seeds: { ours: randomBytes(32) }, nodeEnv: 'test' }),
-    registry,
-    solanaKeyId: 'ours',
-    dailyGasFeeCaps: { [NETWORK]: DAILY_LIMIT },
+  const backend = new LocalDevKeyBackend({
+    ed25519Seeds: { ours: randomBytes(32) },
+    nodeEnv: 'test',
   });
+  const createSigning = (leftToday = DAILY_LIMIT): SigningService =>
+    new SigningService({
+      backend,
+      registry,
+      solanaKeyId: 'ours',
+      dailyGasCap: new DailyGasCap({
+        caps: { [NETWORK]: DAILY_LIMIT },
+        readSpent: (_, signer) => Promise.resolve(signer === wallet ? DAILY_LIMIT - leftToday : 0n),
+      }),
+    });
+  const signing = createSigning();
   let wallet: Address;
   let sweep: Sweep;
 
@@ -113,8 +127,11 @@ describe('signing a Solana sweep', () => {
     ...change,
   });
 
-  const refusalOf = (change: Partial<SolanaSweepRequest>): Promise<unknown> =>
-    signing.signSolanaSweep(request(change)).then(
+  const refusalOf = (
+    change: Partial<SolanaSweepRequest>,
+    signer: SigningService = signing,
+  ): Promise<unknown> =>
+    signer.signSolanaSweep(request(change)).then(
       () => 'signed',
       (error: unknown) => (error as { readonly code?: string }).code ?? error,
     );
@@ -250,6 +267,7 @@ describe('signing a Solana sweep', () => {
   });
 
   it('refuses what would pass the daily limit', async () => {
-    expect(await refusalOf({ costLamports: DAILY_LIMIT })).toBe('daily_gas_cap_exceeded');
+    expect(await refusalOf({}, createSigning(COST))).toBe('signed');
+    expect(await refusalOf({}, createSigning(COST - 1n))).toBe('daily_gas_cap_exceeded');
   });
 });

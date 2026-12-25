@@ -39,19 +39,20 @@ locals {
       REDIS_TLS_CA_CERT = var.valkey_server_ca_pem
     }
     worker = {
-      NODE_ENV                = "production"
-      NETWORK_ENV             = var.network_env
-      PROBE_PORT              = "8081"
-      ENABLED_NETWORKS        = var.enabled_networks
-      SIGNER_BACKEND          = "kms"
-      KMS_EVM_KEY_NAME        = var.kms_key_version_names.evm
-      KMS_SUI_KEY_NAME        = var.kms_key_version_names.sui
-      KMS_SOLANA_KEY_NAME     = var.kms_key_version_names.solana
-      KMS_WEBHOOK_KEY_NAMES   = join(",", local.webhook_key_names)
-      REALTIME_PUSH_URL       = var.realtime_publish_base_url
-      REALTIME_PUSH_AUTH_MODE = "gcp_oidc"
-      RPC_CONFIG_JSON         = var.rpc_config_json
-      REDIS_TLS_CA_CERT       = var.valkey_server_ca_pem
+      NODE_ENV                        = "production"
+      NETWORK_ENV                     = var.network_env
+      PROBE_PORT                      = "8081"
+      ENABLED_NETWORKS                = var.enabled_networks
+      SIGNER_BACKEND                  = "kms"
+      SWEEPER_DAILY_GAS_FEE_CAPS_JSON = jsonencode(var.sweeper_daily_gas_caps)
+      KMS_EVM_KEY_NAME                = var.kms_key_version_names.evm
+      KMS_SUI_KEY_NAME                = var.kms_key_version_names.sui
+      KMS_SOLANA_KEY_NAME             = var.kms_key_version_names.solana
+      KMS_WEBHOOK_KEY_NAMES           = join(",", local.webhook_key_names)
+      REALTIME_PUSH_URL               = var.realtime_publish_base_url
+      REALTIME_PUSH_AUTH_MODE         = "gcp_oidc"
+      RPC_CONFIG_JSON                 = var.rpc_config_json
+      REDIS_TLS_CA_CERT               = var.valkey_server_ca_pem
     }
     migrate = {
       NODE_ENV = "production"

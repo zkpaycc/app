@@ -77,6 +77,19 @@ variable "rpc_config_json" {
   }
 }
 
+variable "sweeper_daily_gas_caps" {
+  description = "The most that the operator wallet may spend on gas per network and UTC day, in the smallest unit (SWEEPER_DAILY_GAS_FEE_CAPS_JSON)."
+  type        = map(string)
+
+  validation {
+    condition = alltrue([
+      for network in split(",", var.enabled_networks) :
+      can(regex("^[1-9][0-9]*$", var.sweeper_daily_gas_caps[trimspace(network)]))
+    ])
+    error_message = "Every enabled network needs a daily gas cap, as a whole number of the smallest unit."
+  }
+}
+
 variable "kms_key_version_names" {
   description = "Full Cloud KMS CryptoKeyVersion resource paths (.../cryptoKeyVersions/N) for the `worker` pool."
   type = object({

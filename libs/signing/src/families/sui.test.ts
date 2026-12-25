@@ -7,7 +7,12 @@ import { mintId } from '@zkpay/sdk/mint';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress, schemeConstants } from '@zkpay/sdk/sui';
 import { bytesToHex } from 'viem';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LocalDevKeyBackend, SigningService, type SuiSweepRequest } from '../index.js';
+import {
+  DailyGasCap,
+  LocalDevKeyBackend,
+  SigningService,
+  type SuiSweepRequest,
+} from '../index.js';
 
 const NETWORK = 'sui:testnet';
 const DAILY_LIMIT = 1_000_000_000n;
@@ -34,12 +39,20 @@ describe('signing a Sui sweep', () => {
   const key = randomBytes(32);
   const keypair = Secp256k1Keypair.fromSecretKey(key);
   const wallet = keypair.toSuiAddress();
-  const signing = new SigningService({
-    backend: new LocalDevKeyBackend({ secp256k1Keys: { ours: bytesToHex(key) }, nodeEnv: 'test' }),
-    registry,
-    suiKeyId: 'ours',
-    dailyGasFeeCaps: { [NETWORK]: DAILY_LIMIT },
-  });
+  const createSigning = (leftToday = DAILY_LIMIT): SigningService =>
+    new SigningService({
+      backend: new LocalDevKeyBackend({
+        secp256k1Keys: { ours: bytesToHex(key) },
+        nodeEnv: 'test',
+      }),
+      registry,
+      suiKeyId: 'ours',
+      dailyGasCap: new DailyGasCap({
+        caps: { [NETWORK]: DAILY_LIMIT },
+        readSpent: (_, signer) => Promise.resolve(signer === wallet ? DAILY_LIMIT - leftToday : 0n),
+      }),
+    });
+  const signing = createSigning();
   let sweep: Sweep;
 
   beforeAll(async () => {
@@ -129,8 +142,11 @@ describe('signing a Sui sweep', () => {
     ...change,
   });
 
-  const refusalOf = async (change: Partial<SuiSweepRequest>): Promise<unknown> =>
-    signing.signSuiSweep(await request(change)).then(
+  const refusalOf = async (
+    change: Partial<SuiSweepRequest>,
+    signer: SigningService = signing,
+  ): Promise<unknown> =>
+    signer.signSuiSweep(await request(change)).then(
       () => 'signed',
       (error: unknown) => (error as { readonly code?: string }).code ?? error,
     );
@@ -222,11 +238,11 @@ describe('signing a Sui sweep', () => {
       expect(await refusalOf({ transaction: randomBytes(64) })).toBe('not_our_sui_transaction');
     });
 
-    it('whose gas budget would pass the daily limit', async () => {
-      const transaction = await encode([sweeping()], { budget: DAILY_LIMIT });
+  });
 
-      expect(await refusalOf({ transaction })).toBe('daily_gas_cap_exceeded');
-    });
+  it('refuses a transaction whose gas budget would pass the daily limit', async () => {
+    expect(await refusalOf({}, createSigning(BUDGET))).toBe('signed');
+    expect(await refusalOf({}, createSigning(BUDGET - 1n))).toBe('daily_gas_cap_exceeded');
   });
 
   it('refuses a payment that the registry does not serve', async () => {

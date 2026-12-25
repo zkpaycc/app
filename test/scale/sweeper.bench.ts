@@ -61,7 +61,7 @@ describe('the sweeper after a year of payments', () => {
       },
       async () => {
         const txHash = `0x${randomBytes(32).toString('hex')}`;
-        const signed = { signerAddress: '0x0f', rawTx: randomBytes(10_000), txHash };
+        const signed = { signerAddress: '0x0f', rawTx: randomBytes(10_000), txHash, feeCap: '1' };
         const transaction = await store.reserve(signed, balances);
         await store.settle([transaction], { txHash });
       },

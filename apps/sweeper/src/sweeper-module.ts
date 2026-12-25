@@ -11,6 +11,7 @@ import type { Network } from '@zkpay/registry';
 import { createNetworkSweeper } from './create-sweeper.js';
 import type { DualSourcePriceReader } from './economics.js';
 import type { NetworkSweeper } from './network-sweeper.js';
+import { SweepStore } from './sweep-store.js';
 
 export interface SweeperModuleOverrides {
   readonly rpcConfig?: RpcConfigFile;
@@ -62,7 +63,15 @@ export class SweeperModule implements ProcessModule {
     networks.forEach((network) => {
       this.assertCostsAreLimited(network);
     });
-    const signing = overrides.signing ?? createSweeperSigningService({ config, env, registry });
+    const signing =
+      overrides.signing ??
+      createSweeperSigningService({
+        config,
+        env,
+        registry,
+        readSpentToday: (network, wallet) =>
+          new SweepStore(context.dataSource, network, context.logger).readSpentToday(wallet),
+      });
     for (const network of networks) {
       if (signing.hasFamilyKey(network.family)) this.startNetwork(network, context, signing);
       else context.logger.error('sweeper_without_key', { network: network.caip2 });

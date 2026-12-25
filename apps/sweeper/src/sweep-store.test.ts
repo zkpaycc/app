@@ -67,6 +67,7 @@ describe('SweepStore', () => {
     nonce: '7',
     rawTx: Buffer.of(2),
     txHash: `0x${randomBytes(32).toString('hex')}`,
+    feeCap: '0',
     ...change,
   });
 
@@ -240,6 +241,58 @@ describe('SweepStore', () => {
         rawTx: Buffer.of(3),
         broadcastAt: null,
       });
+    });
+  });
+
+  describe('reading what our wallet spent today', () => {
+    const signFor = (feeCap: string, change?: Partial<SignedTransaction>): Promise<OperatorTxEntity> =>
+      store.reserve(sign({ feeCap, ...change }), []);
+
+    it('adds up what each transaction can cost at most', async () => {
+      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+
+      await signFor('5', { nonce: '7' });
+      await signFor('10', { nonce: '8' });
+      await signFor('100', { nonce: null });
+      const failed = await signFor('1000', { nonce: null });
+      await store.settle([failed], { txHash: failed.txHash, revertReason: 'out of gas' });
+
+      expect(await store.readSpentToday(SIGNER)).toBe(1115n);
+    });
+
+    it('counts one version of a transaction, as only one is mined', async () => {
+      const first = await signFor('100');
+      const second = await store.reserveReplacement(sign({ feeCap: '113' }), first);
+      expect(await store.readSpentToday(SIGNER)).toBe(113n);
+
+      await store.settle([first, second], { txHash: first.txHash });
+      expect(await store.readSpentToday(SIGNER)).toBe(100n);
+    });
+
+    it('leaves out a transaction that no block took', async () => {
+      await store.expire([await signFor('100')], 'dropped');
+
+      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+    });
+
+    it('starts at zero at midnight UTC', async () => {
+      const { id } = await signFor('100');
+      const midnight = new Date().setUTCHours(0, 0, 0, 0);
+      const operatorTxs = dataSource.getRepository(OperatorTxEntity);
+
+      await operatorTxs.update({ id }, { createdAt: new Date(midnight) });
+      expect(await store.readSpentToday(SIGNER)).toBe(100n);
+
+      await operatorTxs.update({ id }, { createdAt: new Date(midnight - 1) });
+      expect(await store.readSpentToday(SIGNER)).toBe(0n);
+    });
+
+    it('leaves out other wallets and networks', async () => {
+      const other = new SweepStore(dataSource, 'eip155:1', createLogger('test', { sink: () => {} }));
+      await other.reserve(sign({ feeCap: '100' }), []);
+
+      expect(await other.readSpentToday('0x0b')).toBe(0n);
+      expect(await store.readSpentToday(SIGNER)).toBe(0n);
     });
   });
 

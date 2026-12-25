@@ -1,12 +1,12 @@
 import type { RegistryClient } from '@zkpay/registry';
 import type { Address, Hex } from 'viem';
 import {
-  DailyGasCapTracker,
   SigningPolicyError,
   computeValidatedWebhookDigest,
   validateEvacuateRequest,
   type WebhookSignFields,
 } from './allowlist.js';
+import type { DailyGasCap } from './daily-gas-cap.js';
 import {
   eip155SigningDriver,
   getSigningFamily,
@@ -36,8 +36,7 @@ export interface SigningServiceOptions {
   readonly evmKeyId?: string;
   readonly solanaKeyId?: string;
   readonly suiKeyId?: string;
-  readonly dailyGasFeeCaps?: Readonly<Record<string, bigint>>;
-  readonly gasCapTracker?: DailyGasCapTracker;
+  readonly dailyGasCap?: DailyGasCap;
   readonly evacuateTo?: string | undefined;
   readonly nowSecondsFn?: () => number;
 }
@@ -47,8 +46,7 @@ export class SigningService {
   private readonly registry: RegistryClient;
   private readonly webhookKeyIds: readonly string[];
   private readonly familyKeyIds: ReadonlyMap<string, string>;
-  private readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
-  private readonly gasCapTracker: DailyGasCapTracker;
+  private readonly dailyGasCap: DailyGasCap | undefined;
   private readonly evacuateTo: string | undefined;
   private readonly nowSecondsFn: () => number;
 
@@ -64,8 +62,7 @@ export class SigningService {
       keyMap.set(family, keyId);
     }
     this.familyKeyIds = keyMap;
-    this.dailyGasFeeCaps = options.dailyGasFeeCaps ?? {};
-    this.gasCapTracker = options.gasCapTracker ?? new DailyGasCapTracker();
+    this.dailyGasCap = options.dailyGasCap;
     this.evacuateTo = options.evacuateTo;
     this.nowSecondsFn = options.nowSecondsFn ?? (() => Math.floor(Date.now() / 1000));
   }
@@ -134,11 +131,8 @@ export class SigningService {
       backend,
       registry,
       keyId,
-      reserveGasCap: (network, estimatedFee) => {
-        const dailyCap = this.dailyGasFeeCaps[network];
-        if (dailyCap !== undefined) {
-          this.gasCapTracker.checkAndReserve(network, keyId, estimatedFee, dailyCap);
-        }
+      takeFromDailyCap: async (network, wallet, cost) => {
+        await this.dailyGasCap?.take(network, wallet, cost);
       },
     };
   }

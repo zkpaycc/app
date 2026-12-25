@@ -21,6 +21,7 @@ import {
   openEmptyDatabase,
   recordTransfers,
 } from '../../../../test/payments.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { SolanaNode } from '../../../../test/solana/solana-node.js';
 import { SolanaVm, type Mint } from '../../../../test/solana/solana-vm.js';
 import { createNetworkSweeper, type CreateSweeperOptions } from '../create-sweeper.js';
@@ -122,21 +123,6 @@ describe('SolanaSweepExecutor', () => {
     });
   }
 
-  function providerAt(url: string, change: Partial<ProviderEntry> = {}): ProviderEntry {
-    return {
-      name: 'node',
-      url,
-      capabilities: {
-        trace: false,
-        archive: true,
-        blockReceipts: false,
-        maxLogRange: 0,
-        maxOrList: 0,
-      },
-      ...change,
-    };
-  }
-
   async function pay(
     asset: Asset,
     amount: bigint,
@@ -233,7 +219,7 @@ describe('SolanaSweepExecutor', () => {
 
     await sweeper.runPassOnce();
 
-    const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap ?? 0));
+    const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap));
     expect(before - lamportsOf(wallet)).toBe(booked.reduce((sum, cost) => sum + cost));
   });
 

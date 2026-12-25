@@ -13,8 +13,8 @@ import {
   type Address,
   type Hex,
 } from 'viem';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { DailyGasCapTracker, LocalDevKeyBackend, SigningService } from '../index.js';
+import { describe, expect, it } from 'vitest';
+import { DailyGasCap, LocalDevKeyBackend, SigningService } from '../index.js';
 import type { UnsignedEip155SweepTxRequest } from './eip155.js';
 
 const NETWORK = 'eip155:84532';
@@ -73,20 +73,20 @@ const request: UnsignedEip155SweepTxRequest = {
   paymentIds: [id],
 };
 
-let day: string;
-let service: SigningService;
-
-beforeEach(() => {
-  day = '2026-01-01';
-  service = new SigningService({
+function createService(leftToday = DAILY_CAP): SigningService {
+  return new SigningService({
     backend: new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { evm: OPERATOR_KEY } }),
     registry: createRegistryClient(getSnapshot()),
     evmKeyId: 'evm',
-    dailyGasFeeCaps: { [NETWORK]: DAILY_CAP },
-    gasCapTracker: new DailyGasCapTracker(() => new Date(day)),
+    dailyGasCap: new DailyGasCap({
+      caps: { [NETWORK]: DAILY_CAP },
+      readSpent: (_, wallet) => Promise.resolve(wallet === OPERATOR ? DAILY_CAP - leftToday : 0n),
+    }),
     evacuateTo: EVACUATE_TO,
   });
-});
+}
+
+const service = createService();
 
 describe('signing a sweep on an EVM network', () => {
   it.each([
@@ -147,6 +147,15 @@ describe('signing a sweep on an EVM network', () => {
     await expect(service.signEip155Sweep({ ...request, ...change })).rejects.toMatchObject({ code });
   });
 
+  it('counts all that it can cost against the daily cap', async () => {
+    const cost = GAS * request.maxFeePerGas;
+
+    await expect(createService(cost).signEip155Sweep(request)).resolves.toBeDefined();
+    await expect(createService(cost - 1n).signEip155Sweep(request)).rejects.toMatchObject({
+      code: 'daily_gas_cap_exceeded',
+    });
+  });
+
   function readCall(): Hex {
     return encodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, functionName: 'SCHEME_ID' });
   }
@@ -198,36 +207,12 @@ describe('signing a replacement', () => {
   });
 
   it('counts only what it adds against the daily cap, as just one of the two is mined', async () => {
-    await service.signEip155Sweep({ ...request, maxFeePerGas: 40n * GWEI });
+    const added = GAS * (replacement.maxFeePerGas - replaces.maxFeePerGas);
 
-    await expect(
-      service.signEip155Sweep({
-        ...replacement,
-        maxFeePerGas: 50n * GWEI,
-        replaces: { ...replaces, maxFeePerGas: 40n * GWEI },
-      }),
-    ).resolves.toBeDefined();
-  });
-});
-
-describe('the daily cap', () => {
-  it('stops signing for the rest of the day', async () => {
-    await service.signEip155Sweep({ ...request, maxFeePerGas: 40n * GWEI });
-    await expect(service.signEip155Sweep(request)).rejects.toMatchObject({
+    await expect(createService(added).signEip155Sweep(replacement)).resolves.toBeDefined();
+    await expect(createService(added - 1n).signEip155Sweep(replacement)).rejects.toMatchObject({
       code: 'daily_gas_cap_exceeded',
     });
-
-    day = '2026-01-02';
-    await expect(service.signEip155Sweep(request)).resolves.toBeDefined();
-  });
-
-  it('does not count a transaction that was refused', async () => {
-    const refused = { ...request, maxFeePerGas: 40n * GWEI, value: 1n };
-    await expect(service.signEip155Sweep(refused)).rejects.toMatchObject({ code: 'nonzero_value' });
-
-    await expect(
-      service.signEip155Sweep({ ...request, maxFeePerGas: 50n * GWEI }),
-    ).resolves.toBeDefined();
   });
 });
 
@@ -253,15 +238,14 @@ describe('emptying the operator wallet', () => {
     });
   });
 
+  it('is possible although the daily cap is used up', async () => {
+    await expect(createService(0n).signEvacuate(evacuation)).resolves.toBeDefined();
+  });
+
   it.each([
     ['to any other address', { to: OPERATOR }, 'evacuate_target_mismatch'],
     ['of nothing', { value: 0n }, 'evacuate_zero_value'],
     ['above our highest fee', { maxFeePerGas: 500n * GWEI + 1n }, 'fee_cap_exceeded'],
-    [
-      'above the daily cap',
-      { gas: 2_000_000n, maxFeePerGas: 50n * GWEI },
-      'daily_gas_cap_exceeded',
-    ],
   ])('refuses a transfer %s', async (_, change, code) => {
     await expect(
       service.signEvacuate({ ...evacuation, ...change }),

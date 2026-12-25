@@ -47,12 +47,13 @@ export const suiSigningDriver: SigningFamilyDriver<SuiSweepRequest, string> = {
     return new Secp256k1PublicKey(await backend.getSecp256k1PublicKey(keyId)).toSuiAddress();
   },
 
-  async signSweep({ backend, keyId, registry, reserveGasCap }, request): Promise<string> {
+  async signSweep({ backend, keyId, registry, takeFromDailyCap }, request): Promise<string> {
     const { network, transaction } = request;
     const publicKey = new Secp256k1PublicKey(await backend.getSecp256k1PublicKey(keyId));
-    const program = readProgram(transaction, publicKey.toSuiAddress());
+    const wallet = publicKey.toSuiAddress();
+    const program = readProgram(transaction, wallet);
     assertSweepsOnly(program, request, registry);
-    reserveGasCap(network, program.budget);
+    await takeFromDailyCap(network, wallet, program.budget);
     const intent = blake2b(messageWithIntent('TransactionData', transaction), { dkLen: 32 });
     const { r, s } = await backend.signSecp256k1Digest(keyId, sha256(intent));
     return toSerializedSignature({

@@ -20,7 +20,8 @@ export interface FamilyKeyContext {
 
 export interface FamilySigningContext extends FamilyKeyContext {
   readonly registry: RegistryClient;
-  readonly reserveGasCap: (network: string, estimatedFee: bigint) => void;
+  /** Refuses a transaction whose highest cost is more than the wallet may still spend today. */
+  readonly takeFromDailyCap: (network: string, wallet: string, cost: bigint) => Promise<void>;
 }
 
 export interface SigningFamilyDriver<TReq = unknown, TRes = unknown> {
