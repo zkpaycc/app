@@ -1144,8 +1144,13 @@
     "url": "https://docs.zkpay.cc"
   },
   "info": {
-    "contact": {},
+    "contact": {
+      "email": "support@zkpay.cc",
+      "name": "zkpay",
+      "url": "https://zkpay.cc/support"
+    },
     "description": "zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money. This is the HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.",
+    "termsOfService": "https://zkpay.cc/terms",
     "title": "zkpay API v2",
     "version": "2.0.0"
   },

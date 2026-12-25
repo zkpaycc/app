@@ -25,6 +25,15 @@ describe('buildOpenApiDocument', () => {
     expect(document.externalDocs?.url).toBe('https://docs.zkpay.cc');
   });
 
+  it('says whom to write to and which terms apply', () => {
+    expect(document.info.contact).toEqual({
+      name: 'zkpay',
+      url: 'https://zkpay.cc/support',
+      email: 'support@zkpay.cc',
+    });
+    expect(document.info.termsOfService).toBe('https://zkpay.cc/terms');
+  });
+
   it('says that there is no separate server for tests', () => {
     expect(document.servers).toEqual([
       {
