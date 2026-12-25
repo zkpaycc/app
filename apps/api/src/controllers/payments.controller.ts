@@ -133,7 +133,7 @@ function registrationWarnings(params: {
   if (params.amount !== undefined && params.amount < params.sweepThreshold) {
     warnings.push({
       code: 'below_sweep_threshold',
-      message: `amount ${String(params.amount)} is below ${String(params.sweepThreshold)}, the least zkpay forwards on its own. Amounts are in the asset's smallest unit. A payment this small waits at its address until more arrives or you forward it yourself.`,
+      message: `amount ${String(params.amount)} is below ${String(params.sweepThreshold)}, the least that is forwarded automatically. Amounts are in the asset's smallest unit. A payment this small waits at its address until more arrives or you forward it yourself.`,
     });
   }
   if (params.referenceIdDropped) {
@@ -349,7 +349,7 @@ export class PaymentsController {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.networkNotActive,
-        `Network "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
+        `Network "${regNetwork.caip2}" is closed for new payments. Payments you already created keep working.`,
         {
           param: paramFor('network'),
           details: { network: regNetwork.caip2, reason: 'issuance_closed' },
@@ -371,7 +371,7 @@ export class PaymentsController {
         throw new ApiDomainError(
           422,
           API_ERROR_CODES.schemeIssuanceClosed,
-          `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Existing registered payments remain active and sweepable.`,
+          `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Payments you already created keep working.`,
           {
             param: paramFor('network'),
             details: {
@@ -388,7 +388,7 @@ export class PaymentsController {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.schemeIssuanceClosed,
-        `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
+        `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Payments you already created keep working.`,
         {
           param: paramFor('network'),
           details: {
@@ -593,7 +593,7 @@ export class PaymentsController {
         throw new ApiDomainError(
           422,
           API_ERROR_CODES.destinationNotPinned,
-          'Destination is not an active pinned payout destination for this merchant account.',
+          'The id pays a wallet that you did not sign for in the dashboard.',
           { param: paramFor('destination') },
         );
       }
@@ -1028,14 +1028,11 @@ export class PaymentsController {
     return this.withCheckoutUrl(hydrated);
   }
 
-  /**
-   * `GET /v2/forwards` — Owner-scoped Forwards (Payouts) reconciliation ledger (`API-06`, `D-172`).
-   */
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('forwards')
-  @ApiTags('Payouts and exports')
-  @ApiOperation({ summary: 'Owner-scoped Forwards (Payouts) reconciliation ledger (JSON or CSV)' })
+  @ApiTags('Forwards and exports')
+  @ApiOperation({ summary: 'List the forwards that reached your destinations, as JSON or CSV' })
   @ApiQuery({ name: 'network', required: false })
   @ApiQuery({ name: 'asset', required: false })
   @ApiQuery({ name: 'livemode', required: false })
@@ -1179,7 +1176,7 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('exports')
-  @ApiTags('Payouts and exports')
+  @ApiTags('Forwards and exports')
   @ApiOperation({ summary: 'Export your payments as CSV or JSON' })
   @ApiQuery({ name: 'from', required: false })
   @ApiQuery({ name: 'to', required: false })

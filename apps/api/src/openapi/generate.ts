@@ -20,8 +20,8 @@ const TAGS = [
   ['Webhooks', 'Endpoints that receive signed events'],
   ['Events', 'What zkpay sent, and sending it again'],
   ['Reference', 'Networks, assets, decimals and this document'],
-  ['Payouts and exports', 'What reached your wallets, and files for your books'],
-  ['Account', 'Merchant, payout wallets, API keys and team'],
+  ['Forwards and exports', 'What reached your wallets, and files for your books'],
+  ['Account', 'Merchant, destinations, API keys and team'],
   ['Sign-in', 'Wallet sign-in for the dashboard'],
   ['System', 'Health checks'],
 ] as const;
@@ -88,9 +88,10 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       .setOpenAPIVersion('3.1.0')
       .setTitle('zkpay API v2')
       .setDescription(
-        'The zkpay HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.',
+        'zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money. This is the HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.',
       )
       .setVersion('2.0.0')
+      .setExternalDoc('Guides', 'https://docs.zkpay.cc')
       .addServer('https://api.zkpay.cc', 'Production (live + testnet via strict key mode isolation)')
       .addBearerAuth({
         type: 'http',

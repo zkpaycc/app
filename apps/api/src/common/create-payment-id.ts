@@ -77,8 +77,8 @@ async function findSignedDestination(
     422,
     API_ERROR_CODES.destinationNotPinned,
     only === undefined
-      ? `Your account has no payout wallet for ${network.name}. Add one in the dashboard first.`
-      : 'destination is not one of the payout wallets you signed for in the dashboard.',
+      ? `Your account has no destination for ${network.name}. Add one in the dashboard first.`
+      : 'destination is not one of the wallets you signed for in the dashboard.',
     { param: 'destination' },
   );
 }

@@ -72,7 +72,7 @@ export const eip155FamilySpec: BackendFamilySpec = {
     return {
       code,
       message:
-        'This address refused a 1 wei test payment, so native coin sent to a deposit for it could never leave. Use an address that accepts the native coin.',
+        'This address refused a test payment of 1 wei, so the contract could never forward native coin to it. Use an address that accepts the native coin.',
     };
   },
 };

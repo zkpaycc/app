@@ -50,7 +50,7 @@ export const solanaFamilySpec: BackendFamilySpec = {
         return [
           {
             code: 'solana_unfunded_destination',
-            message: `Destination currently holds 0 lamports: the first native SOL payment must cover at least ${minLamports.toString(10)} lamports so the sweep leaves the destination rent-exempt (D-119).`,
+            message: `This wallet holds no SOL yet, so the first payment in SOL has to be at least ${minLamports.toString(10)} lamports. Solana refuses a smaller amount to a new wallet.`,
           },
         ];
       }

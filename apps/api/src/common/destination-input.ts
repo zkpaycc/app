@@ -82,7 +82,7 @@ export function assertDestinationAccepted(
 }
 
 /**
- * Refuses a payout destination that cannot take the native coin on a network this deployment runs.
+ * Refuses a destination that cannot take the native coin on a network this deployment runs.
  * A destination is pinned for its whole family, so the network in the input does not decide where
  * it is checked.
  */

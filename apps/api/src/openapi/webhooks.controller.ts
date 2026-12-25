@@ -15,63 +15,67 @@ import {
 export class WebhooksDocsController {
   @ApiWebhook('payment.seen')
   @Post('payment.seen')
-  @ApiOperation({ summary: 'First unconfirmed transfer detected at deposit' })
+  @ApiOperation({ summary: 'The first transfer was detected but is not final' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentSeen(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.partial')
   @Post('payment.partial')
-  @ApiOperation({ summary: 'Confirmed transfer leaves payment below expected lower bound' })
+  @ApiOperation({ summary: 'A final transfer left the payment short' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentPartial(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.confirmed')
   @Post('payment.confirmed')
-  @ApiOperation({ summary: 'Confirmed payment met expected amount (or reusable arrival confirmed)' })
+  @ApiOperation({
+    summary: 'The payment is paid and final. A payment that can be paid many times sends one for each final transfer',
+  })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentConfirmed(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.overpaid')
   @Post('payment.overpaid')
-  @ApiOperation({ summary: 'Confirmed total exceeds expected amount' })
+  @ApiOperation({ summary: 'More than the asked amount arrived' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentOverpaid(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.forwarded')
   @Post('payment.forwarded')
-  @ApiOperation({ summary: 'Finalized sweep merchant leg reached destination' })
+  @ApiOperation({ summary: 'The money reached your destination' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentForwarded(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.deferred')
   @Post('payment.deferred')
-  @ApiOperation({ summary: 'Finalized sweep merchant leg deferred; funds remain safely at deposit' })
+  @ApiOperation({ summary: 'The money could not be forwarded. It is still at the payment address' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentDeferred(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.wrong_network')
   @Post('payment.wrong_network')
-  @ApiOperation({ summary: 'Confirmed transfer arrived on another network of the same family' })
+  @ApiOperation({ summary: 'The money arrived on another network of the same family' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentWrongNetwork(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.wrong_asset')
   @Post('payment.wrong_asset')
-  @ApiOperation({ summary: 'Confirmed transfer of another registry asset arrived at deposit' })
+  @ApiOperation({
+    summary: 'Another coin from the registry arrived. A token that the registry does not list sends no event',
+  })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentWrongAsset(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('destination.changed')
   @Post('destination.changed')
-  @ApiOperation({ summary: 'The owner signed an add, change or retire of a payout destination. It applies immediately' })
+  @ApiOperation({ summary: 'The owner wallet added, changed or retired a destination. It applies immediately' })
   @ApiBody({ type: DestinationChangedWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   destinationChanged(@Body() _body: DestinationChangedWebhookEnvelopeDto): void {}
