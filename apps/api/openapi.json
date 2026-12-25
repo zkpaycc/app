@@ -1267,6 +1267,17 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "examples": {
+                "terms": {
+                  "summary": "10 test USDC on Base Sepolia, paid to your wallet",
+                  "value": {
+                    "amount": "10000000",
+                    "asset": "USDC",
+                    "destination": "0x1111111111111111111111111111111111111111",
+                    "network": "base-sepolia"
+                  }
+                }
+              },
               "schema": {
                 "$ref": "#/components/schemas/RegisterPaymentRequestDto"
               }

@@ -259,7 +259,20 @@ export class PaymentsController {
   @Post('payments')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
-  @ApiBody({ type: RegisterPaymentRequestDto })
+  @ApiBody({
+    type: RegisterPaymentRequestDto,
+    examples: {
+      terms: {
+        summary: '10 test USDC on Base Sepolia, paid to your wallet',
+        value: {
+          network: 'base-sepolia',
+          asset: 'USDC',
+          amount: '10000000',
+          destination: '0x1111111111111111111111111111111111111111',
+        } satisfies RegisterPaymentRequestDto,
+      },
+    },
+  })
   @ApiResponse({ status: 201, type: PaymentResponseDto })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   async registerPayment(
