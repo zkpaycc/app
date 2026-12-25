@@ -1,6 +1,7 @@
-import { SetMetadata } from '@nestjs/common';
+import { applyDecorators, SetMetadata } from '@nestjs/common';
 import { createOwnerScope, type OwnerScope } from '@app/db';
 import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
+import { ApiBearerAuth, ApiSecurity } from '#openapi-decorators';
 import type { ApiKeyScope, Role, ZkpayRequest } from '../common/http.types.js';
 
 export const AUTH_ACCESS_META_KEY = 'zkpay:auth:access';
@@ -17,18 +18,24 @@ export const Public = (): MethodDecorator & ClassDecorator =>
 
 /** Any valid v2 session (with or without a merchant account); never API keys. */
 export const Session = (): MethodDecorator & ClassDecorator =>
-  SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'session' } satisfies RouteAccessMeta);
+  applyDecorators(
+    SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'session' } satisfies RouteAccessMeta),
+    ApiBearerAuth('session'),
+  );
 
 /** Authenticated merchant session holding one of `roles` (or an API key if `@Scopes` is also set). */
 export const Owner = (...roles: Role[]): MethodDecorator & ClassDecorator =>
-  SetMetadata(AUTH_ACCESS_META_KEY, {
-    mode: 'owner',
-    roles: roles.length > 0 ? roles : (['owner', 'staff'] as const),
-  } satisfies RouteAccessMeta);
+  applyDecorators(
+    SetMetadata(AUTH_ACCESS_META_KEY, {
+      mode: 'owner',
+      roles: roles.length > 0 ? roles : (['owner', 'staff'] as const),
+    } satisfies RouteAccessMeta),
+    ApiBearerAuth('session'),
+  );
 
 /** Allows API keys carrying EVERY listed scope alongside `@Owner` (or `@Public`). */
 export const Scopes = (...scopes: ApiKeyScope[]): MethodDecorator & ClassDecorator =>
-  SetMetadata(AUTH_SCOPES_META_KEY, scopes);
+  applyDecorators(SetMetadata(AUTH_SCOPES_META_KEY, scopes), ApiSecurity('apiKey', scopes));
 
 /**
  * Extracts a branded `OwnerScope` from a verified request (`AUTH-03`).

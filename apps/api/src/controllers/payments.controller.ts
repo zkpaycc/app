@@ -10,7 +10,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiSecurity, ApiTags } from '#openapi-decorators';
 import {
   MerchantEntity,
   PaymentEntity,
@@ -254,6 +254,8 @@ export class PaymentsController {
    */
   @Public()
   @Scopes('payments:write')
+  @ApiSecurity({})
+  @ApiBearerAuth('session')
   @Post('payments')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
@@ -897,6 +899,8 @@ export class PaymentsController {
    */
   @Public()
   @Scopes('payments:read')
+  @ApiSecurity({})
+  @ApiBearerAuth('session')
   @Get('payments/:id')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Read a payment by canonical payment ID (zkpay1...)' })

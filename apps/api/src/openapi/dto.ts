@@ -32,7 +32,7 @@ export class ApiErrorEnvelopeDto {
 }
 
 export class ReceivedTotalsDto {
-  @ApiProperty({ example: '100000000' })
+  @ApiProperty({ example: '10000000' })
   confirmed!: string;
 
   @ApiProperty({ example: '0' })
@@ -52,7 +52,7 @@ export class PayerTransferDto implements PayerTransferProjection {
   @ApiProperty({ example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })
   asset!: string;
 
-  @ApiProperty({ example: '100000000' })
+  @ApiProperty({ example: '10000000' })
   amount!: string;
 
   @ApiProperty({ type: String, nullable: true, example: 'eip155:8453:0x2222222222222222222222222222222222222222' })
@@ -81,10 +81,10 @@ export class PayerSettlementDto implements PayerSettlementProjection {
   @ApiProperty({ example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })
   asset!: string;
 
-  @ApiProperty({ example: '99500000' })
+  @ApiProperty({ example: '9950000' })
   merchant_amount!: string;
 
-  @ApiProperty({ example: '500000' })
+  @ApiProperty({ example: '50000' })
   fee_amount!: string;
 
   @ApiProperty({ example: 'swept' })
@@ -345,15 +345,15 @@ export class RegisterPaymentRequestDto {
 
   @ApiPropertyOptional({
     description:
-      "Digits in the asset's smallest unit, never converted. 25 USDC is 25000000 on Base (6 decimals) and 25000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
-    example: '25000000',
+      "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
+    example: '10000000',
     pattern: '^[1-9][0-9]*$',
   })
   amount?: string;
 
   @ApiPropertyOptional({
     description:
-      'The wallet that receives the money. Required without an API key. With one, it must be a wallet you signed for in the dashboard, and that wallet is the default',
+      'The wallet that receives the money. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out. Without an account it is required',
   })
   destination?: string;
 
@@ -372,10 +372,17 @@ export class RegisterPaymentRequestDto {
   })
   kind?: string;
 
-  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } })
+  @ApiPropertyOptional({
+    description:
+      'Notes of your own, as text values. Everyone who has the payment id can read them, your customer included, so leave out personal data',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
   metadata?: Record<string, string>;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account',
+  })
   reference_id?: string;
 
   @ApiPropertyOptional()

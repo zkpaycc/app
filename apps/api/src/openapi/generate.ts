@@ -92,12 +92,22 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       )
       .setVersion('2.0.0')
       .setExternalDoc('Guides', 'https://docs.zkpay.cc')
-      .addServer('https://api.zkpay.cc', 'Production (live + testnet via strict key mode isolation)')
-      .addBearerAuth({
-        type: 'http',
-        scheme: 'bearer',
-        description: 'Merchant API key (`zk_live_...` / `zk_test_...`) or operational wallet session JWT',
-      });
+      .addServer(
+        'https://api.zkpay.cc',
+        'The only server. A `zk_test_` key works with test networks, a `zk_live_` key with main networks.',
+      )
+      .addBearerAuth(
+        {
+          type: 'http',
+          bearerFormat: 'API key',
+          description: 'An API key of your account, `zk_test_...` or `zk_live_...`. Each route names the scope it needs',
+        },
+        'apiKey',
+      )
+      .addBearerAuth(
+        { type: 'http', description: 'The token of a wallet sign-in, from `POST /v2/auth/session`' },
+        'session',
+      );
     for (const [name, description] of TAGS) builder.addTag(name, description);
     const docConfig = builder.build();
 

@@ -417,7 +417,7 @@
             "type": "string"
           },
           "fee_amount": {
-            "example": "500000",
+            "example": "50000",
             "type": "string"
           },
           "kind": {
@@ -425,7 +425,7 @@
             "type": "string"
           },
           "merchant_amount": {
-            "example": "99500000",
+            "example": "9950000",
             "type": "string"
           },
           "network": {
@@ -459,7 +459,7 @@
       "PayerTransferDto": {
         "properties": {
           "amount": {
-            "example": "100000000",
+            "example": "10000000",
             "type": "string"
           },
           "asset": {
@@ -961,7 +961,7 @@
       "ReceivedTotalsDto": {
         "properties": {
           "confirmed": {
-            "example": "100000000",
+            "example": "10000000",
             "type": "string"
           },
           "pending": {
@@ -978,8 +978,8 @@
       "RegisterPaymentRequestDto": {
         "properties": {
           "amount": {
-            "description": "Digits in the asset's smallest unit, never converted. 25 USDC is 25000000 on Base (6 decimals) and 25000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
-            "example": "25000000",
+            "description": "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
+            "example": "10000000",
             "pattern": "^[1-9][0-9]*$",
             "type": "string"
           },
@@ -993,7 +993,7 @@
             "type": "string"
           },
           "destination": {
-            "description": "The wallet that receives the money. Required without an API key. With one, it must be a wallet you signed for in the dashboard, and that wallet is the default",
+            "description": "The wallet that receives the money. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out. Without an account it is required",
             "type": "string"
           },
           "id": {
@@ -1009,6 +1009,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "description": "Notes of your own, as text values. Everyone who has the payment id can read them, your customer included, so leave out personal data",
             "type": "object"
           },
           "network": {
@@ -1025,6 +1026,7 @@
             "type": "string"
           },
           "reference_id": {
+            "description": "Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account",
             "type": "string"
           },
           "webhook_url": {
@@ -1112,9 +1114,15 @@
       }
     },
     "securitySchemes": {
-      "bearer": {
+      "apiKey": {
+        "bearerFormat": "API key",
+        "description": "An API key of your account, `zk_test_...` or `zk_live_...`. Each route names the scope it needs",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
         "bearerFormat": "JWT",
-        "description": "Merchant API key (`zk_live_...` / `zk_test_...`) or operational wallet session JWT",
+        "description": "The token of a wallet sign-in, from `POST /v2/auth/session`",
         "scheme": "bearer",
         "type": "http"
       }
@@ -1237,6 +1245,16 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "apiKey": [
+              "payments:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
         "summary": "List your payments. An API key sees only its own mode, live or test",
         "tags": [
           "Payments"
@@ -1277,6 +1295,17 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          },
+          {},
+          {
+            "apiKey": [
+              "payments:write"
+            ]
+          }
+        ],
         "summary": "Create a payment from plain terms, or register an id you created yourself",
         "tags": [
           "Payments"
@@ -1311,6 +1340,17 @@
             "description": "Not Modified (ETag matches state_version)"
           }
         },
+        "security": [
+          {
+            "session": []
+          },
+          {},
+          {
+            "apiKey": [
+              "payments:read"
+            ]
+          }
+        ],
         "summary": "Read a payment by canonical payment ID (zkpay1...)",
         "tags": [
           "Payments"
@@ -1345,6 +1385,16 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "apiKey": [
+              "payments:write"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
         "summary": "Record or clear manual merchant resolution (with optional refund_tx_hash)",
         "tags": [
           "Payments"
@@ -1392,6 +1442,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List active/verifying/failing/disabled webhook endpoints",
         "tags": [
           "Webhooks"
@@ -1415,6 +1470,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping",
         "tags": [
           "Webhooks"
@@ -1439,6 +1499,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)",
         "tags": [
           "Webhooks"
@@ -1461,6 +1526,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Update endpoint URL, event types, or envelope version",
         "tags": [
           "Webhooks"
@@ -1485,6 +1555,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Send a test webhook.ping event. A 2xx answer turns a failing or disabled endpoint back on",
         "tags": [
           "Webhooks"
@@ -1541,6 +1616,16 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "apiKey": [
+              "payments:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
         "summary": "List your events with their delivery status",
         "tags": [
           "Events"
@@ -1565,6 +1650,16 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "apiKey": [
+              "payments:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
         "summary": "Read one merchant event, exact rendered bodies, and all delivery attempts",
         "tags": [
           "Events"
@@ -1589,6 +1684,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Resend an event with a fresh 72-hour delivery window (owner session only)",
         "tags": [
           "Events"
@@ -1710,6 +1810,16 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "apiKey": [
+              "payments:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
         "summary": "List the forwards that reached your destinations, as JSON or CSV",
         "tags": [
           "Forwards and exports"
@@ -1754,6 +1864,16 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "apiKey": [
+              "payments:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
         "summary": "Export your payments as CSV or JSON",
         "tags": [
           "Forwards and exports"
@@ -1779,6 +1899,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Create a merchant account for the signed-in operational owner wallet",
         "tags": [
           "Account"
@@ -1794,6 +1919,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read current merchant profile and operational wallet role",
         "tags": [
           "Account"
@@ -1809,6 +1939,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read how far below the asked amount still counts as paid",
         "tags": [
           "Account"
@@ -1822,6 +1957,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Change how far below the asked amount still counts as paid",
         "tags": [
           "Account"
@@ -1837,6 +1977,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Set your destinations, and create starter API keys if you want them, with one signature",
         "tags": [
           "Account"
@@ -1852,6 +1997,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List active operational wallets linked to this merchant",
         "tags": [
           "Account"
@@ -1865,6 +2015,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Create a 24h single-use invite to link a staff operational wallet",
         "tags": [
           "Account"
@@ -1889,6 +2044,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Remove a staff wallet (action signature sent in headers)",
         "tags": [
           "Account"
@@ -1913,6 +2073,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read a pending staff wallet invite for the signed-in wallet",
         "tags": [
           "Account"
@@ -1937,6 +2102,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Accept a pending staff wallet invite with a fresh wallet signature",
         "tags": [
           "Account"
@@ -1952,6 +2122,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List API keys (never returns secrets)",
         "tags": [
           "Account"
@@ -1975,6 +2150,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Create a scoped zk_live_ or zk_test_ API key (shown once)",
         "tags": [
           "Account"
@@ -1999,6 +2179,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Revoke an API key immediately (idempotent)",
         "tags": [
           "Account"
@@ -2027,6 +2212,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List your destinations",
         "tags": [
           "Account"
@@ -2040,6 +2230,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Add or replace a destination. The owner signs it, and it applies immediately",
         "tags": [
           "Account"
@@ -2055,6 +2250,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List append-only destination change audit history",
         "tags": [
           "Account"
@@ -2079,6 +2279,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Retire a destination immediately and set destination_retired_at on its existing payments",
         "tags": [
           "Account"
@@ -2135,6 +2340,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Log out and revoke the session token",
         "tags": [
           "Sign-in"
@@ -2183,6 +2393,11 @@
             "description": ""
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Issue a fresh single-use challenge for an owner-signed sensitive action",
         "tags": [
           "Sign-in"
@@ -2225,7 +2440,7 @@
   },
   "servers": [
     {
-      "description": "Production (live + testnet via strict key mode isolation)",
+      "description": "The only server. A `zk_test_` key works with test networks, a `zk_live_` key with main networks.",
       "url": "https://api.zkpay.cc"
     }
   ],
@@ -2291,6 +2506,7 @@
     },
     "payment.confirmed": {
       "post": {
+        "description": "What confirmed means depends on the network. On Base it comes about 20 minutes before the transfer can no longer be undone: https://docs.zkpay.cc/glossary",
         "operationId": "WebhooksDocsController_paymentConfirmed",
         "parameters": [],
         "requestBody": {
@@ -2308,7 +2524,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "The payment is paid and final. A payment that can be paid many times sends one for each final transfer",
+        "summary": "The payment is paid and confirmed. A payment that can be paid many times sends one for each confirmed transfer",
         "tags": [
           "Webhooks"
         ]
@@ -2391,6 +2607,7 @@
     },
     "payment.partial": {
       "post": {
+        "description": "While the total is below the minimum for the coin, this event is not sent and `amount_status` is `below_minimum`",
         "operationId": "WebhooksDocsController_paymentPartial",
         "parameters": [],
         "requestBody": {
@@ -2408,7 +2625,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "A final transfer left the payment short",
+        "summary": "A confirmed transfer left the payment short",
         "tags": [
           "Webhooks"
         ]
@@ -2433,7 +2650,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "The first transfer was detected but is not final",
+        "summary": "The first transfer was detected but is not confirmed yet",
         "tags": [
           "Webhooks"
         ]
