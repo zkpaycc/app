@@ -191,9 +191,9 @@ Set the project and region first, from the `app` repo, and check the line it pri
 source scripts/gcp-login.sh
 ```
 
-Run this after each release that edits `CoreV2Schema` in place, once it is live. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. The release itself runs on both.
+Run this right after deploying a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. A release that renames or drops a column fails on the old schema until the reset is done, so get approval for the reset before you deploy it.
 
-This permanently deletes every merchant, API key, webhook endpoint, order and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 5. Never run it once mainnet is enabled.
+This permanently deletes every merchant, API key, webhook endpoint and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 5. Never run it once mainnet is enabled.
 
 1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
 
