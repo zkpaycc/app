@@ -1459,7 +1459,7 @@
             "description": ""
           }
         },
-        "summary": "Send a test webhook.ping event",
+        "summary": "Send a test webhook.ping event. A 2xx answer turns a failing or disabled endpoint back on",
         "tags": [
           "Webhooks"
         ]

@@ -1167,7 +1167,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     expect(notMod.status).toBe(304);
 
     await request(app.getHttpServer()).get(`/r/${baseMainnetDigest}`).expect(404);
-
   });
 
   describe('pinning a destination that cannot take the native coin', () => {
@@ -1212,6 +1211,20 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
         .send({ action: 'destination.set', params: { ...destination, replaces: null } })
         .expect(422);
       expect(bodyOf<ErrorBody>(res).error.code).toBe(code);
+    });
+
+    it('reads no chain for a setup with more destinations than there are families', async () => {
+      const getReader = vi.spyOn(runtime, 'getReader');
+      const destinations = Array.from({ length: 11 }, () => refused);
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ action: 'onboarding.setup', params: { destinations } })
+        .expect(400);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe('invalid_request');
+      expect(getReader).not.toHaveBeenCalled();
+      getReader.mockRestore();
     });
 
     it('asks the owner to retry when the chain cannot be read', async () => {
@@ -1566,7 +1579,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
   // -------------------------------------------------------------------------
   // 9. Payment ID Hardening Regressions (quote_expiry overflow, kind validation,
-  //    concurrent registration, order duplicates, EIP-55 asset & Crockford/zkpay1 search)
+  //    concurrent registration, EIP-55 asset & Crockford/zkpay1 search)
   // -------------------------------------------------------------------------
   it('ID-hardening: rejects >9999 quote_expiry cleanly, non-string kind, handles concurrent register & canonical filters', async () => {
     // 1. quote_expiry = 2^64 - 1 (exceeds RFC 3339 9999-12-31T23:59:59Z) -> clean 422, never 500

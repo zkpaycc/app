@@ -137,7 +137,7 @@ function registrationWarnings(params: {
   if (params.referenceIdDropped) {
     warnings.push({
       code: 'reference_id_not_stored',
-      message: 'reference_id is kept only for calls with an API key. Use metadata instead, which the payer can see.',
+      message: 'reference_id is kept only for payments that belong to an account, so send an API key. Or use metadata, which the payer can see.',
     });
   }
   return warnings;

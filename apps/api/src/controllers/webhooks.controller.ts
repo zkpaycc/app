@@ -455,7 +455,7 @@ export class WebhooksController {
   @Post('webhook-endpoints/:id/ping')
   @ApiTags('Webhooks')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Send a test webhook.ping event' })
+  @ApiOperation({ summary: 'Send a test webhook.ping event. A 2xx answer turns a failing or disabled endpoint back on' })
   async sendTestPing(@Req() req: ZkpayRequest, @Param('id') endpointId: string) {
     const scope = requireOwnerScope(req);
     const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
@@ -738,7 +738,7 @@ export class WebhooksController {
           throw new ApiDomainError(
             409,
             API_ERROR_CODES.endpointInactive,
-            'Endpoint is disabled or deleted; re-enable it before resending.',
+            'Endpoint is disabled or deleted. A successful ping turns a disabled endpoint back on.',
           );
         }
         continue;

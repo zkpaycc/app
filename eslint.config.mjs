@@ -308,7 +308,7 @@ export default defineConfig(
         },
         {
           selector:
-            "CallExpression[callee.property.name='createQueryBuilder'][callee.object.name=/^(paymentsRepo|ordersRepo|deliveriesRepo|endpointsRepo|destinationsRepo|apiKeysRepo|walletsRepo)$/]",
+            "CallExpression[callee.property.name='createQueryBuilder'][callee.object.name=/^(paymentsRepo|deliveriesRepo|endpointsRepo|destinationsRepo|apiKeysRepo|walletsRepo)$/]",
           message:
             'AUTH-03: Owner-scoped queries must go through libs/db/src/owner/ helpers taking an OwnerScope.',
         },

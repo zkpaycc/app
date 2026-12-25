@@ -34,6 +34,7 @@ import {
 const API_KEY_RE = /^zk_(live|test)_([0-9A-Za-z]{8})_([0-9A-Za-z]{32})$/;
 const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const NONCE_TTL_SECONDS = 300;
+const MAX_DESTINATIONS_PER_ACTION = 10;
 const ACTION_NONCE_TTL_SECONDS = 300;
 const LAST_USED_REFRESH_MS = 60_000;
 const DEFAULT_AUTH_FAMILY = BACKEND_FAMILIES[0];
@@ -659,6 +660,14 @@ export class AuthService {
         : action === 'onboarding.setup'
           ? (params['destinations'] as Array<Record<string, unknown>>)
           : [];
+    if (pinned.length > MAX_DESTINATIONS_PER_ACTION) {
+      throw new ApiDomainError(
+        400,
+        API_ERROR_CODES.invalidRequest,
+        `destinations may have at most ${String(MAX_DESTINATIONS_PER_ACTION)} entries.`,
+        { param: 'destinations' },
+      );
+    }
     await Promise.all(
       pinned.map(({ family, destination }) =>
         assertDestinationInputAccepted(asText(family), asText(destination), this.runtime),
