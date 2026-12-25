@@ -1,5 +1,7 @@
-import type { EventData } from '@app/domain';
+import type { DestinationChange, EventData } from '@app/domain';
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn, VirtualColumn } from 'typeorm';
+
+export type { DestinationChange };
 
 @Entity({ name: 'merchants' })
 export class MerchantEntity {
@@ -114,6 +116,7 @@ export class DestinationEntity {
   @Column({ type: 'text' })
   caip10!: string;
 
+  /** `active` takes new payments. Payers of a `retired` one are warned, those of a `replaced` one are not. */
   @Column({ type: 'text' })
   status!: string;
 
@@ -127,10 +130,7 @@ export class DestinationEntity {
   updatedAt!: Date;
 }
 
-/**
- * Unified signed audit log for sensitive owner actions (destination changes/retires, API key
- * creation, wallet linking/removal). Replaces `action_signatures` + `destination_changes`.
- */
+/** Rows are only added and read. */
 @Entity({ name: 'merchant_actions' })
 export class MerchantActionEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -144,9 +144,6 @@ export class MerchantActionEntity {
 
   @Column({ type: 'text' })
   action!: string;
-
-  @Column({ type: 'text', nullable: true })
-  family!: string | null;
 
   @Column({ type: 'jsonb' })
   params!: Record<string, unknown>;
@@ -162,6 +159,10 @@ export class MerchantActionEntity {
 
   @Column({ type: 'text' })
   signature!: string;
+
+  /** Set when the action changed where new payments go. */
+  @Column({ type: 'jsonb', nullable: true })
+  change!: DestinationChange | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -296,10 +297,9 @@ export class PaymentEntity {
   @VirtualColumn({
     type: 'timestamptz',
     query: (payment) => `
-      SELECT CASE d.status WHEN 'retired' THEN d.updated_at END FROM destinations d
+      SELECT d.updated_at FROM destinations d
       WHERE d.merchant_id = ${payment}.merchant_id AND d.family = ${payment}.family
-        AND d.destination = ${payment}.destination
-      ORDER BY d.updated_at DESC LIMIT 1`,
+        AND d.destination = ${payment}.destination AND d.status = 'retired'`,
   })
   readonly destinationRetiredAt!: Date | null;
 
@@ -311,6 +311,41 @@ export class PaymentEntity {
 
   @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
   updatedAt!: Date;
+}
+
+/** What one transaction brought one wallet of a merchant, in one asset. */
+@Entity({ name: 'forwards' })
+export class ForwardEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'merchant_id', type: 'uuid' })
+  merchantId!: string;
+
+  @Column({ type: 'boolean' })
+  livemode!: boolean;
+
+  @Column({ name: 'tx_hash', type: 'text' })
+  txHash!: string;
+
+  @Column({ type: 'text' })
+  asset!: string;
+
+  /** The wallet, as a CAIP-10 account on the network of the transaction. */
+  @Column({ type: 'text' })
+  destination!: string;
+
+  @Column({ name: 'swept_by', type: 'text', nullable: true })
+  sweptBy!: string | null;
+
+  @Column({ name: 'block_time', type: 'timestamptz' })
+  blockTime!: Date;
+
+  @Column({ name: 'net_amount', type: 'numeric' })
+  netAmount!: string;
+
+  @Column({ name: 'fee_amount', type: 'numeric' })
+  feeAmount!: string;
 }
 
 /** Money that reached a deposit (`in`) or left it (`sweep`). It counts once `status` is `confirmed`. */
@@ -587,6 +622,7 @@ export const ALL_V2_ENTITIES = [
   MerchantActionEntity,
   PaymentEntity,
   TransferEntity,
+  ForwardEntity,
   OperatorTxEntity,
   UnsweptBalanceEntity,
   EventEntity,

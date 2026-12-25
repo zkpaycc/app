@@ -40,10 +40,6 @@ const ApiEnvSchema = BaseEnvSchema.extend({
   PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default('https://pay.zkpay.cc'),
   CORS_ORIGINS: z.string().default('https://pay.zkpay.cc,https://app.zkpay.cc'),
   ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
-  REQUIRE_PINNED_DESTINATION: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((v) => v === 'true'),
 });
 
 const WorkerEnvSchema = BaseEnvSchema.extend({

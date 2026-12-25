@@ -1,0 +1,267 @@
+import { DestinationEntity, PaymentEntity } from '@app/db';
+import type { Response } from 'supertest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  WALLET,
+  bodyOf,
+  refusalOf,
+  startApi,
+  type Body,
+  type Caller,
+  type TestApi,
+  type TestMerchant,
+} from '../../../../test/api.js';
+import { sendDuring } from '../../../../test/concurrent-writers.js';
+import { arrivalAt, recordTransfers } from '../../../../test/payments.js';
+
+const PRICE = { network: 'base-sepolia', asset: 'USDC', amount: '25000000' };
+const TERMS = { ...PRICE, destination: WALLET };
+const KEY = 'ORD-4411';
+
+interface Created {
+  readonly id: string;
+  readonly digest: string;
+}
+
+describe('an Idempotency-Key on POST /v2/payments', () => {
+  let api: TestApi;
+  let merchant: TestMerchant;
+
+  beforeAll(async () => {
+    api = await startApi();
+  });
+
+  beforeEach(async () => {
+    merchant = await api.openMerchant();
+    await api.redis.flushdb();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await api.close();
+  });
+
+  const send = (caller: Caller, body: Body = TERMS, key = KEY) =>
+    caller.post('/v2/payments', body).set('Idempotency-Key', key);
+
+  const create = (caller: Caller, body?: Body, key?: string): Promise<Created> =>
+    bodyOf<Created>(send(caller, body, key), 201);
+
+  const from = (headers: Readonly<Record<string, string>>): Caller => api.withHeaders(headers);
+
+  const payments = () => api.dataSource.getRepository(PaymentEntity);
+
+  const signForSolana = (): Promise<DestinationEntity> =>
+    api.dataSource.getRepository(DestinationEntity).save({
+      merchantId: merchant.id,
+      family: 'solana',
+      destination: Buffer.alloc(32, 7),
+      caip10: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx',
+      status: 'active',
+      ownerSignature: '0x',
+    });
+
+  it.each<[string, () => Caller]>([
+    ['no token', () => api.anonymous],
+    ['a key', () => merchant.testKey],
+    ['a sign-in', () => merchant.owner],
+  ])('gives the same payment again: %s', async (_name, caller) => {
+    const first = await create(caller());
+
+    const again = await send(caller());
+
+    expect(again.status).toBe(200);
+    expect(again.headers['idempotent-replayed']).toBe('true');
+    expect((again.body as Created).id).toBe(first.id);
+  });
+
+  it('shows the payment as it is by now', async () => {
+    const { digest } = await create(merchant.testKey);
+    const payment = await payments().findOneByOrFail({ digest: Buffer.from(digest, 'hex') });
+    await recordTransfers(api.dataSource, payment, arrivalAt(payment, { amount: '25000000' }));
+
+    expect(await bodyOf(send(merchant.testKey), 200)).toMatchObject({ digest, status: 'paid' });
+  });
+
+  it('does not say that a webhook_url had no effect when it is the one in use', async () => {
+    const withHook = { ...TERMS, webhook_url: 'http://127.0.0.1:45555/hook' };
+    await create(api.anonymous, withHook);
+
+    expect(await bodyOf(send(api.anonymous, withHook), 200)).toMatchObject({ warnings: [] });
+  });
+
+  it('is used up by a payment that existed before, too', async () => {
+    const { id } = await create(api.anonymous, TERMS, 'another-key');
+    await bodyOf(send(api.anonymous, { id }), 200);
+
+    expect((await send(api.anonymous, { id })).headers['idempotent-replayed']).toBe('true');
+    await refusalOf(send(api.anonymous, TERMS), 409);
+  });
+
+  it('says nothing about a replay when the payment is new', async () => {
+    const { headers } = await send(api.anonymous);
+
+    expect(headers).not.toHaveProperty('idempotent-replayed');
+  });
+
+  it('does not depend on the order of the fields', async () => {
+    const { id } = await create(api.anonymous, { asset: 'USDC', network: 'base', destination: WALLET });
+
+    const again = { destination: WALLET, network: 'base', asset: 'USDC' };
+
+    expect(await bodyOf(send(api.anonymous, again), 200)).toMatchObject({ id });
+  });
+
+  it('is refused with another request', async () => {
+    await create(merchant.testKey);
+
+    const refusal = await refusalOf(send(merchant.testKey, { ...TERMS, amount: '1' }), 409);
+
+    expect(refusal.code).toBe('idempotency_conflict');
+  });
+
+  it('makes one payment out of requests that come at once', async () => {
+    const answers = await sendDuring(
+      api.dataSource,
+      (manager) => manager.query('LOCK TABLE payments'),
+      Array.from({ length: 5 }, () => () => send(merchant.testKey)),
+    );
+
+    expect(answers.map(({ status }: Response) => status).sort()).toEqual([200, 200, 200, 200, 201]);
+    expect(new Set(answers.map(({ body }) => (body as Created).id)).size).toBe(1);
+    expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
+  });
+
+  it('counts for one merchant in one mode, and apart for the dashboard', async () => {
+    const other = await api.openMerchant();
+    const onMainnet = { ...TERMS, network: 'base' };
+
+    const ids = [
+      await create(merchant.testKey),
+      await create(merchant.liveKey, onMainnet),
+      await create(merchant.owner),
+      await create(other.testKey),
+      await create(api.anonymous),
+    ].map(({ id }) => id);
+
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('stays free after a refusal, so the same request works once its reason is gone', async () => {
+    const onSolana = { network: 'solana-devnet', asset: 'USDC' };
+    await refusalOf(send(merchant.testKey, onSolana), 422);
+    await signForSolana();
+
+    await create(merchant.testKey, onSolana);
+  });
+
+  it('stays free after the limit of creates', async () => {
+    const counter = `rl:pay:create:m:${merchant.id}`;
+    await api.redis.set(counter, 600, 'EX', 30);
+    const limited = await send(merchant.testKey);
+    await api.redis.del(counter);
+
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers['retry-after'])).toBeLessThanOrEqual(30);
+    await create(merchant.testKey);
+  });
+
+  it('finds the payment again when the first request broke off after it was stored', async () => {
+    const { id } = await create(merchant.testKey);
+    vi.spyOn(api.dataSource.manager, 'query').mockRejectedValueOnce(new Error('connection lost'));
+    await refusalOf(send(merchant.testKey), 500);
+
+    expect(await bodyOf(send(merchant.testKey), 200)).toMatchObject({ id });
+  });
+
+  it('stores the payment later when the first request broke off before that', async () => {
+    vi.spyOn(api.dataSource, 'transaction').mockRejectedValueOnce(new Error('connection lost'));
+    await refusalOf(send(merchant.testKey), 500);
+
+    await create(merchant.testKey);
+
+    expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
+  });
+
+  it('is kept for a day', async () => {
+    await create(merchant.testKey);
+
+    const [name = ''] = await api.redis.keys('zkpay:idem:*');
+
+    expect(await api.redis.ttl(name)).toBeGreaterThan(86_390);
+    expect(await api.redis.ttl(name)).toBeLessThanOrEqual(86_400);
+  });
+
+  it.each([
+    ['nothing in it', ''],
+    ['more than 255 characters', 'x'.repeat(256)],
+    ['a tab', 'a\tb'],
+  ])('is refused with %s', async (_name, key) => {
+    expect(await refusalOf(send(api.anonymous, TERMS, key), 400)).toMatchObject({
+      code: 'invalid_request',
+      param: 'Idempotency-Key',
+    });
+  });
+
+  it('is never ignored when Valkey is down, though a create without one works', async () => {
+    vi.spyOn(api.redis, 'get').mockRejectedValue(new Error('connection lost'));
+    vi.spyOn(api.redis, 'set').mockRejectedValue(new Error('connection lost'));
+
+    expect((await refusalOf(send(api.anonymous), 503)).code).toBe('service_unavailable');
+    await bodyOf(api.anonymous.post('/v2/payments', TERMS), 201);
+  });
+
+  it('leaves no secret behind on the routes that answer with one', async () => {
+    const key = { name: 'Shop', scopes: ['payments:read'], test_mode: true };
+    const signature = await merchant.owner.sign('api_key.create', key);
+
+    const created = await bodyOf<{ key: string }>(
+      merchant.owner
+        .post('/v2/api-keys', { ...key, ...signature })
+        .set('Idempotency-Key', 'a-key-for-the-shop'),
+      201,
+    );
+
+    const names = await api.redis.keys('*');
+    const texts = await Promise.all(names.map((name) => api.redis.get(name).catch(() => '')));
+    expect(texts.join('\n')).not.toContain(created.key);
+  });
+
+  describe('from visitors without a token', () => {
+    const isSameVisitor = async (first: Caller, second: Caller): Promise<boolean> => {
+      const { id } = await create(first);
+      const answer = await send(second);
+      return (answer.body as Created).id === id;
+    };
+
+    it('belongs to the address that Cloudflare names, whatever else the request says', async () => {
+      const visitor = from({ 'CF-Connecting-IP': '198.51.100.7' });
+
+      const withForgedHeader = from({
+        'CF-Connecting-IP': '198.51.100.7',
+        'X-Forwarded-For': '203.0.113.9',
+      });
+
+      expect(await isSameVisitor(visitor, withForgedHeader)).toBe(true);
+      expect((await send(from({ 'CF-Connecting-IP': '198.51.100.8' }))).status).toBe(201);
+    });
+
+    it('belongs to a whole IPv6 network, because one visitor has all of it', async () => {
+      const visitor = from({ 'CF-Connecting-IP': '2001:db8:1:2::1' });
+
+      const elsewhereInIt = from({ 'CF-Connecting-IP': '2001:db8:1:2:ffff::9' });
+
+      expect(await isSameVisitor(visitor, elsewhereInIt)).toBe(true);
+      expect((await send(from({ 'CF-Connecting-IP': '2001:db8:1:3::1' }))).status).toBe(201);
+    });
+
+    it('belongs to the address of the connection when the header is not an address', async () => {
+      const visitor = from({ 'CF-Connecting-IP': 'not-an-ip' });
+
+      expect(await isSameVisitor(visitor, api.anonymous)).toBe(true);
+    });
+  });
+});

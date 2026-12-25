@@ -32,7 +32,6 @@ import {
   formatAccountDisplay,
   parseApiConfig,
   registerFamilySpec,
-  validateDestination,
   type BackendFamilySpec,
 } from '@app/domain';
 import {
@@ -545,7 +544,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
     const MOCK_ANCHOR_HEX = 'aa'.repeat(20);
     const MOCK_ANCHOR_ADDR = `mc1${MOCK_ANCHOR_HEX}`;
     const MOCK_DEST_HEX = 'bb'.repeat(20);
-    const MOCK_DEST_ADDR = `mc1${MOCK_DEST_HEX}`;
     const MOCK_WALLET_HEX = 'cc'.repeat(20);
     const MOCK_WALLET_ADDR = `mc1${MOCK_WALLET_HEX}`;
     const MOCK_HMAC_SECRET = 'mockchain-test-auth-secret';
@@ -802,22 +800,12 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         enabledNetworks: [MOCK_CAIP2],
       });
 
-      // A. Domain helpers & destination validation work automatically for mockchain
+      // A. Domain helpers work automatically for mockchain
       expect(canonicalAccountAddress(MOCK_FAMILY, MOCK_WALLET_ADDR.toUpperCase())).toBe(MOCK_WALLET_ADDR);
       expect(formatAccountDisplay(MOCK_FAMILY, MOCK_WALLET_ADDR)).toBe(
         `mc1${MOCK_WALLET_HEX.toUpperCase()}`,
       );
       expect(canonicalTxHashForNetwork(MOCK_CAIP2, 'McTxCaseSensitive01')).toBe('McTxCaseSensitive01');
-
-      const destCheckOk = await validateDestination({
-        network: MOCK_CAIP2,
-        destination: MOCK_DEST_ADDR,
-        assets: [MOCK_ASSET],
-        registry: registry.client,
-        reader: { kind: 'mock-reader' },
-      });
-      expect(destCheckOk.valid).toBe(true);
-      expect(destCheckOk.warnings[0]?.code).toBe('mock_new_account');
 
       // B. API Auth (nonce + session JWT) works automatically for mockchain!
       const providers = [

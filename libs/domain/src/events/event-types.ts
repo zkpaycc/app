@@ -27,14 +27,17 @@ export interface PaymentEventData {
   readonly settlement?: PayerSettlementProjection;
 }
 
+export interface DestinationChange {
+  readonly action: 'add' | 'change' | 'retire';
+  readonly family: string;
+  readonly old: string | null;
+  readonly new: string | null;
+}
+
 export interface DestinationChangeData {
   readonly merchant_id: string;
-  readonly change: {
+  readonly change: DestinationChange & {
     readonly id: string;
-    readonly action: 'add' | 'change' | 'retire';
-    readonly family: string;
-    readonly old: string | null;
-    readonly new: string | null;
     readonly signed_by: string;
     readonly applied_at: string;
   };

@@ -1,7 +1,7 @@
 import {
   createAppDataSource,
   createRedisClient,
-  readRedisProcessHeartbeats,
+  waitForWorkerHeartbeats,
 } from '@app/db';
 import { parseWorkerConfig, type WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
@@ -77,12 +77,13 @@ describe('startWorkerProcess', () => {
     await observer.quit();
   });
 
-  async function readReadyByRole(): Promise<Record<string, boolean>> {
-    const heartbeats = await readRedisProcessHeartbeats(observer);
-    return Object.fromEntries(
-      heartbeats.filter((beat) => beat.imageDigest === IMAGE_TAG).map((beat) => [beat.role, beat.ready]),
-    );
-  }
+  const readHeartbeats = () =>
+    waitForWorkerHeartbeats(observer, {
+      roles: ['sweeper', 'relay'],
+      expectedImageTag: IMAGE_TAG,
+      timeoutMs: 0,
+      pollIntervalMs: 0,
+    });
 
   it('gives every module the same connections and registry', async () => {
     const running = await startWorkerProcess(config, [sweeper, relay]);
@@ -98,7 +99,7 @@ describe('startWorkerProcess', () => {
     try {
       const response = await fetch(`http://127.0.0.1:${String(running.probes.port)}/readyz`);
       expect(response.status).toBe(200);
-      expect(await readReadyByRole()).toEqual({ sweeper: true, relay: true });
+      expect((await readHeartbeats()).readyRoles).toEqual(['sweeper', 'relay']);
     } finally {
       await running.shutdown();
     }
@@ -113,7 +114,7 @@ describe('startWorkerProcess', () => {
       expect(await response.json()).toMatchObject({
         checks: { postgres: { ok: true }, redis: { ok: true }, sweeper: { ok: true }, relay: { ok: false } },
       });
-      expect(await readReadyByRole()).toEqual({ sweeper: true, relay: false });
+      expect((await readHeartbeats()).readyRoles).toEqual(['sweeper']);
     } finally {
       await running.shutdown();
     }
@@ -164,7 +165,7 @@ describe('startWorkerProcess', () => {
     );
     expect([sweeper.stopCalls, relay.stopCalls]).toEqual([1, 1]);
     await expectConnectionsClosed(sweeper);
-    expect(await readReadyByRole()).toEqual({});
+    expect((await readHeartbeats()).readyRoles).toEqual([]);
   });
 
   it('stops the modules when the probe port is already taken', async () => {

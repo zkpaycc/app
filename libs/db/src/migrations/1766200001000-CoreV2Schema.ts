@@ -21,18 +21,18 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         merchant_id  uuid        NOT NULL REFERENCES merchants(id),
         account      text        NOT NULL,
         action       text        NOT NULL,
-        family       text,
         params       jsonb       NOT NULL,
         params_hash  bytea       NOT NULL CHECK (octet_length(params_hash) = 32),
         origin       text        NOT NULL,
         signed_text  text        NOT NULL,
         signature    text        NOT NULL,
+        change       jsonb,
         created_at   timestamptz NOT NULL DEFAULT now()
       )
     `);
     await queryRunner.query(`
       CREATE INDEX merchant_actions_merchant_idx
-        ON merchant_actions (merchant_id, action, created_at DESC)
+        ON merchant_actions (merchant_id, created_at DESC)
     `);
 
     await queryRunner.query(`
@@ -97,17 +97,9 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         status          text        NOT NULL CHECK (status IN ('active', 'replaced', 'retired')),
         owner_signature text        NOT NULL,
         created_at      timestamptz NOT NULL DEFAULT now(),
-        updated_at      timestamptz NOT NULL DEFAULT now()
+        updated_at      timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT destinations_one_per_wallet UNIQUE (merchant_id, family, destination)
       )
-    `);
-    await queryRunner.query(`
-      CREATE UNIQUE INDEX destinations_merchant_family_dest
-        ON destinations (merchant_id, family, destination)
-        WHERE status = 'active'
-    `);
-    await queryRunner.query(`
-      CREATE INDEX destinations_merchant_idx
-        ON destinations (merchant_id, created_at DESC)
     `);
 
     await queryRunner.query(`
@@ -169,17 +161,28 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         ON payments (family, created_at DESC)
     `);
     await queryRunner.query(`
-      CREATE INDEX payments_merchant_list
-        ON payments (merchant_id, created_at DESC, digest DESC)
+      CREATE INDEX payments_list
+        ON payments (merchant_id, livemode, status, asset, kind, created_at DESC, digest DESC)
         WHERE merchant_id IS NOT NULL
     `);
     await queryRunner.query(`
-      CREATE INDEX payments_merchant_status
-        ON payments (merchant_id, status, created_at DESC)
-        WHERE merchant_id IS NOT NULL
+      CREATE INDEX payments_reference
+        ON payments (merchant_id, livemode, lower(reference_id), created_at DESC, digest DESC)
+        WHERE merchant_id IS NOT NULL AND reference_id IS NOT NULL
     `);
     await queryRunner.query(`
       CREATE INDEX payments_ref_idx ON payments (ref)
+    `);
+    await queryRunner.query(`
+      CREATE INDEX payments_undecided
+        ON payments (merchant_id, livemode, amount_status, exceptions, created_at DESC, digest DESC)
+        WHERE merchant_id IS NOT NULL AND resolution IS NULL
+          AND (cardinality(exceptions) > 0 OR amount_status = 'partial')
+    `);
+    await queryRunner.query(`
+      CREATE INDEX payments_reusable_by_destination
+        ON payments (merchant_id, destination, created_at DESC)
+        WHERE kind <> 'single' AND merchant_id IS NOT NULL
     `);
 
     await queryRunner.query(`
@@ -222,10 +225,25 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         ON transfers (network, block_number)
         WHERE status = 'detected'
     `);
+
     await queryRunner.query(`
-      CREATE INDEX transfers_confirmed_sweeps
-        ON transfers (network, block_time DESC, tx_hash DESC)
-        WHERE direction = 'sweep' AND status = 'confirmed' AND match = 'swept'
+      CREATE TABLE forwards (
+        id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        merchant_id  uuid        NOT NULL REFERENCES merchants(id),
+        livemode     boolean     NOT NULL,
+        tx_hash      text        NOT NULL,
+        asset        text        NOT NULL,
+        destination  text        NOT NULL,
+        swept_by     text,
+        block_time   timestamptz NOT NULL,
+        net_amount   numeric     NOT NULL CHECK (net_amount >= 0),
+        fee_amount   numeric     NOT NULL CHECK (fee_amount >= 0),
+        CONSTRAINT forwards_one_per_wallet UNIQUE (merchant_id, tx_hash, asset, destination)
+      )
+    `);
+    await queryRunner.query(`
+      CREATE INDEX forwards_list
+        ON forwards (merchant_id, livemode, asset, block_time DESC, id DESC)
     `);
 
     await queryRunner.query(`
@@ -389,6 +407,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zkpay_app') THEN
           GRANT USAGE ON SCHEMA public TO zkpay_app;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO zkpay_app;
+          REVOKE UPDATE, DELETE ON TABLE merchant_actions FROM zkpay_app;
           IF to_regclass('public.migrations') IS NOT NULL THEN
             REVOKE INSERT, UPDATE, DELETE ON TABLE public.migrations FROM zkpay_app;
           END IF;
@@ -424,6 +443,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS unswept_balances CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
+    await queryRunner.query(`DROP TABLE IF EXISTS forwards CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS transfers CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS payments CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS destinations CASCADE`);

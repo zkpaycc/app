@@ -1,8 +1,20 @@
-import { applyDecorators, SetMetadata } from '@nestjs/common';
 import { createOwnerScope, type OwnerScope } from '@app/db';
-import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
-import { ApiHeader, ApiSecurity } from '#openapi-decorators';
-import type { ApiKeyScope, Role, ZkpayRequest } from '../common/http.types.js';
+import {
+  SetMetadata,
+  applyDecorators,
+  createParamDecorator,
+  type ExecutionContext,
+} from '@nestjs/common';
+import { ApiHeader, ApiResponse, ApiSecurity } from '#openapi-decorators';
+import type {
+  ApiKeyScope,
+  RequestAuth,
+  Role,
+  SessionAuth,
+  ZkpayRequest,
+} from '../common/http.types.js';
+import { noMerchant, unauthorized } from '../common/refusals.js';
+import { ApiErrorEnvelopeDto } from '../openapi/errors.dto.js';
 
 export const AUTH_ACCESS_META_KEY = 'zkpay:auth:access';
 export const AUTH_SCOPES_META_KEY = 'zkpay:auth:scopes';
@@ -12,37 +24,39 @@ export type RouteAccessMeta =
   | { readonly mode: 'session' }
   | { readonly mode: 'owner'; readonly roles: readonly Role[] };
 
-/** Anyone may call the route (a bad Bearer credential is still rejected with 401). */
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'public' } satisfies RouteAccessMeta);
 
-/** Any valid v2 session (with or without a merchant account); never API keys. */
+/** Also lets in a wallet that has no merchant yet. */
 export const Session = (): MethodDecorator & ClassDecorator =>
   applyDecorators(
     SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'session' } satisfies RouteAccessMeta),
     ApiSecurity('session'),
   );
 
-/** Authenticated merchant session holding one of `roles` (or an API key if `@Scopes` is also set). */
-export const Owner = (...roles: Role[]): MethodDecorator & ClassDecorator =>
+export const ApiNeedsAccount = (): MethodDecorator & ClassDecorator =>
+  ApiResponse({
+    status: 403,
+    type: ApiErrorEnvelopeDto,
+    description:
+      '`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this',
+  });
+
+export const Owner = (...roles: readonly [Role, ...Role[]]): MethodDecorator & ClassDecorator =>
   applyDecorators(
-    SetMetadata(AUTH_ACCESS_META_KEY, {
-      mode: 'owner',
-      roles: roles.length > 0 ? roles : (['owner', 'staff'] as const),
-    } satisfies RouteAccessMeta),
+    SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'owner', roles } satisfies RouteAccessMeta),
     // OpenAPI reads a list of roles as "all of them", so only a single one can be named.
-    ApiSecurity('session', roles.length === 1 ? roles : []),
+    ApiSecurity('session', roles.length === 1 ? [...roles] : []),
+    ApiNeedsAccount(),
   );
 
-/** Allows API keys carrying EVERY listed scope alongside `@Owner` (or `@Public`). */
+/** An API key needs every one of these scopes. */
 export const Scopes = (...scopes: ApiKeyScope[]): MethodDecorator & ClassDecorator =>
   applyDecorators(SetMetadata(AUTH_SCOPES_META_KEY, scopes), ApiSecurity('apiKey', scopes));
 
-/** Anyone may call the route. A session, or an API key with `scope`, is used when it is sent. */
 export const OptionalAuth = (scope: ApiKeyScope): MethodDecorator & ClassDecorator =>
   applyDecorators(Public(), ApiSecurity({}), Scopes(scope), ApiSecurity('session'));
 
-/** Documents the owner's action signature on a route that has no body to carry it. */
 export const ActionSignatureHeaders = (): MethodDecorator & ClassDecorator =>
   applyDecorators(
     ApiHeader({
@@ -57,44 +71,39 @@ export const ActionSignatureHeaders = (): MethodDecorator & ClassDecorator =>
     }),
   );
 
-/**
- * Extracts a branded `OwnerScope` from a verified request (`AUTH-03`).
- * Returns `null` if the caller is anonymous or has no merchant account.
- */
-export function tryGetOwnerScope(req: ZkpayRequest): OwnerScope | null {
-  if (req.auth.kind === 'api_key') {
-    return createOwnerScope({
-      merchantId: req.auth.merchantId,
-      role: null,
-      via: 'api_key',
-      testMode: req.auth.testMode,
-    });
+export const CurrentScope = createParamDecorator((_data: unknown, context: ExecutionContext) =>
+  requireOwnerScope(context.switchToHttp().getRequest<ZkpayRequest>()),
+);
+
+export const CurrentSession = createParamDecorator((_data: unknown, context: ExecutionContext) =>
+  requireSession(context.switchToHttp().getRequest<ZkpayRequest>()),
+);
+
+export function tryGetOwnerScope({ auth }: { readonly auth: RequestAuth }): OwnerScope | null {
+  switch (auth.kind) {
+    case 'anonymous':
+      return null;
+    case 'api_key':
+      return createOwnerScope({
+        merchantId: auth.merchantId,
+        role: null,
+        via: 'api_key',
+        testMode: auth.testMode,
+      });
+    case 'session':
+      return auth.merchantId === null
+        ? null
+        : createOwnerScope({ merchantId: auth.merchantId, role: auth.role, via: 'session' });
   }
-  if (req.auth.kind === 'session' && req.auth.merchantId !== null) {
-    return createOwnerScope({
-      merchantId: req.auth.merchantId,
-      role: req.auth.role,
-      via: 'session',
-      testMode: null,
-    });
-  }
-  return null;
 }
 
-/**
- * Requires a branded `OwnerScope`, throwing `401` / `403 no_merchant` if absent.
- */
-export function requireOwnerScope(req: ZkpayRequest): OwnerScope {
+export function requireOwnerScope(req: { readonly auth: RequestAuth }): OwnerScope {
   const scope = tryGetOwnerScope(req);
-  if (scope === null) {
-    if (req.auth.kind === 'session') {
-      throw new ApiDomainError(
-        403,
-        API_ERROR_CODES.noMerchant,
-        'This wallet has no linked merchant account.',
-      );
-    }
-    throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Authentication required.');
-  }
-  return scope;
+  if (scope !== null) return scope;
+  throw req.auth.kind === 'session' ? noMerchant() : unauthorized('This route needs a sign-in.');
+}
+
+export function requireSession({ auth }: { readonly auth: RequestAuth }): SessionAuth {
+  if (auth.kind === 'session') return auth;
+  throw unauthorized('This route needs a wallet sign-in.');
 }

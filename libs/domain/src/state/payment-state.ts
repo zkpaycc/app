@@ -1,3 +1,11 @@
+import {
+  PAYMENT_EXCEPTIONS,
+  type AmountStatus,
+  type PaymentException,
+  type PaymentStatus,
+  type SettlementStatus,
+} from './payment-words.js';
+
 export interface PaymentTerms {
   readonly kind: string;
   readonly amount: bigint | null;
@@ -32,10 +40,10 @@ export interface PaymentFacts {
 }
 
 export interface PaymentState {
-  readonly status: string;
-  readonly amountStatus: string;
-  readonly settlementStatus: string;
-  readonly exceptions: readonly string[];
+  readonly status: PaymentStatus;
+  readonly amountStatus: AmountStatus;
+  readonly settlementStatus: SettlementStatus;
+  readonly exceptions: readonly PaymentException[];
 }
 
 /** Lateness goes by the time of the blocks, never by the clock. */
@@ -56,7 +64,7 @@ export function goalOf({ kind, amount, toleranceBps }: PaymentTerms): Goal | und
   return { amount, lowest: amount - (amount * BigInt(toleranceBps)) / 10_000n };
 }
 
-function amountStatusOf(terms: PaymentTerms, facts: PaymentFacts): string {
+function amountStatusOf(terms: PaymentTerms, facts: PaymentFacts): AmountStatus {
   const { received, hasWrongAsset, hasWrongNetwork } = facts;
   if (received.confirmed > 0n) return confirmedStatusOf(terms, received);
   if (received.pending > 0n) return 'seen';
@@ -64,7 +72,7 @@ function amountStatusOf(terms: PaymentTerms, facts: PaymentFacts): string {
   return hasWrongNetwork ? 'wrong_network' : 'waiting';
 }
 
-function confirmedStatusOf(terms: PaymentTerms, received: Received): string {
+function confirmedStatusOf(terms: PaymentTerms, received: Received): AmountStatus {
   const goal = goalOf(terms);
   if (goal === undefined) return 'arrivals';
   if (received.confirmed < goal.lowest) {
@@ -75,17 +83,17 @@ function confirmedStatusOf(terms: PaymentTerms, received: Received): string {
   return received.confirmed < goal.amount ? 'paid_within_tolerance' : 'paid';
 }
 
-function settlementStatusOf(facts: PaymentFacts): string {
+function settlementStatusOf(facts: PaymentFacts): SettlementStatus {
   if (facts.isRefused) return 'held';
   if (facts.received.confirmed > 0n && !facts.isUnswept) return 'forwarded';
   return facts.isBeingSwept ? 'pending' : 'none';
 }
 
-function exceptionsOf(terms: PaymentTerms, facts: PaymentFacts): string[] {
+function exceptionsOf(terms: PaymentTerms, facts: PaymentFacts): PaymentException[] {
   const { confirmed, inTime } = facts.received;
   const goal = goalOf(terms);
   const isPaid = goal !== undefined && confirmed >= goal.lowest;
-  const found = {
+  const found: Readonly<Record<PaymentException, boolean>> = {
     below_minimum: confirmed > 0n && confirmed < terms.sweepThreshold && !isPaid,
     forward_failed: facts.hasForwardFailed,
     held: facts.isRefused,
@@ -94,5 +102,5 @@ function exceptionsOf(terms: PaymentTerms, facts: PaymentFacts): string[] {
     wrong_asset: facts.hasWrongAsset,
     wrong_network: facts.hasWrongNetwork,
   };
-  return Object.entries(found).flatMap(([exception, isTrue]) => (isTrue ? [exception] : []));
+  return PAYMENT_EXCEPTIONS.filter((exception) => found[exception]);
 }

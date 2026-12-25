@@ -1,9 +1,5 @@
 import { getFamilySpec, getProtocolFallback } from './families/index.js';
 
-/**
- * Converts a wallet address to the single canonical stored form per family (`05-backend/auth.md`),
- * delegating to the registered `BackendFamilySpec` (with open protocol fallback for unlaunched families).
- */
 export function canonicalAccountAddress(family: string, input: string): string {
   const trimmed = input.trim();
   if (trimmed.length === 0) {
@@ -23,9 +19,6 @@ export function canonicalAccountAddress(family: string, input: string): string {
   return trimmed;
 }
 
-/**
- * Formats a stored canonical address in the family's display form (e.g. checksummed display).
- */
 export function formatAccountDisplay(family: string, stored: string): string {
   const spec = getFamilySpec(family);
   if (spec !== undefined) {
@@ -34,10 +27,6 @@ export function formatAccountDisplay(family: string, stored: string): string {
   return stored;
 }
 
-/**
- * Formats raw protocol bytes (`anchor`, `destination`, `deposit_bytes`) into the family's
- * canonical display string for CAIP-10 / API projections.
- */
 export function formatFamilyRawBytes(family: string, raw: Uint8Array): string {
   const spec = getFamilySpec(family);
   if (spec !== undefined) {
@@ -52,11 +41,7 @@ export function formatFamilyRawBytes(family: string, raw: Uint8Array): string {
   return `0x${Buffer.from(raw).toString('hex')}`;
 }
 
-/**
- * RFC 8785 JSON Canonicalization Scheme (JCS) over JSON primitives, arrays, and objects
- * used to compute deterministic `params_hash` for owner action signatures (`AUTH-04`).
- * Keys are sorted by UTF-16 code units (standard JS `<` / `>` comparison per RFC 8785).
- */
+/** RFC 8785. It sorts keys by their UTF-16 code units, as `<` does. */
 export function canonicalizeJcs(value: unknown): string {
   if (value === null) return 'null';
   if (typeof value === 'boolean' || typeof value === 'string') {

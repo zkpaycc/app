@@ -28,6 +28,8 @@ export const API_ERROR_CODES = Object.freeze({
   destinationInvalid: 'destination_invalid',
   destinationRejectsNative: 'destination_rejects_native',
   destinationNotPinned: 'destination_not_pinned',
+  destinationAlreadyActive: 'destination_already_active',
+  destinationAlreadyRetired: 'destination_already_retired',
   kindNotSupported: 'kind_not_supported',
   webhookUrlNotAllowed: 'webhook_url_not_allowed',
   webhookUrlRequiresEndpoint: 'webhook_url_requires_endpoint',
@@ -79,9 +81,11 @@ export class ApiDomainError extends Error {
       readonly param?: string;
       readonly details?: Readonly<Record<string, unknown>>;
       readonly retryAfterSeconds?: number;
+      /** For our own log. No answer holds it. */
+      readonly cause?: unknown;
     },
   ) {
-    super(message);
+    super(message, opts);
     this.name = 'ApiDomainError';
     this.status = status;
     this.code = code;

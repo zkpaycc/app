@@ -1,13 +1,21 @@
 import { Module, type DynamicModule } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { AuthGuard } from './auth/auth.guard.js';
-import { AuthService } from './auth/auth.service.js';
+import { CredentialsService } from './auth/credentials.service.js';
+import { OwnerActionsService } from './auth/owner-actions.service.js';
+import { SignInService } from './auth/sign-in.service.js';
 import { ApiExceptionFilter } from './common/errors.filter.js';
-import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
+import { InputPipe } from './common/input.js';
+import { ApiKeysController } from './controllers/api-keys.controller.js';
 import { AuthController } from './controllers/auth.controller.js';
+import { DestinationsController } from './controllers/destinations.controller.js';
+import { ExportsController } from './controllers/exports.controller.js';
+import { ForwardsController } from './controllers/forwards.controller.js';
 import { HealthController } from './controllers/health.controller.js';
 import { MerchantsController } from './controllers/merchants.controller.js';
 import { PaymentsController } from './controllers/payments.controller.js';
+import { TeamController } from './controllers/team.controller.js';
+import { TransfersController } from './controllers/transfers.controller.js';
 import { WebhooksController } from './controllers/webhooks.controller.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from './runtime/api-runtime.service.js';
 
@@ -20,17 +28,25 @@ export class ApiModule {
         HealthController,
         AuthController,
         MerchantsController,
+        DestinationsController,
+        ApiKeysController,
+        TeamController,
         PaymentsController,
+        TransfersController,
+        ForwardsController,
+        ExportsController,
         WebhooksController,
       ],
       providers: [
         { provide: API_RUNTIME_TOKEN, useValue: runtime },
-        AuthService,
+        CredentialsService,
+        SignInService,
+        OwnerActionsService,
         { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_PIPE, useClass: InputPipe },
         { provide: APP_FILTER, useClass: ApiExceptionFilter },
-        { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
-      exports: [API_RUNTIME_TOKEN, AuthService],
+      exports: [API_RUNTIME_TOKEN],
     };
   }
 }

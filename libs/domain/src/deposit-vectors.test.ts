@@ -158,7 +158,7 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
   };
 }
 
-describe('TEST-03 vendored deposit golden vectors in @app/domain', () => {
+describe('the deposit vectors of the spec', () => {
   it('verifies SHA256SUMS and derives every Phase-1 launch testnet vector via backend family specs', async () => {
     const lines = fs
       .readFileSync(path.join(DEPOSIT_DIR, 'SHA256SUMS'), 'utf8')

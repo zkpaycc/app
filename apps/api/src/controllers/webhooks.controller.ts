@@ -20,6 +20,7 @@ import {
   getOwnerEndpoint,
   getOwnerEvent,
   getOwnerPaymentByDigest,
+  insertMerchantAction,
   listOwnerEndpoints,
   listOwnerEvents,
 } from '@app/db';
@@ -35,11 +36,11 @@ import { SsrfHttpError, validateAndResolveWebhookUrl } from '@app/http';
 import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
 import type { Response } from 'express';
 import type { Redis } from 'ioredis';
-import { AuthService } from '../auth/auth.service.js';
 import { ActionSignatureHeaders, Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
+import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import { bestEffort } from '../common/best-effort.js';
 import type { ZkpayRequest } from '../common/http.types.js';
-import { CreateWebhookEndpointRequestDto } from '../openapi/dto.js';
+import { CreateWebhookEndpointRequestDto } from '../openapi/webhooks.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 const KNOWN_EVENT_SET = new Set<string>(KNOWN_EVENT_TYPES);
@@ -80,7 +81,7 @@ function parsePaymentIdFilter(input: string): Buffer {
 export class WebhooksController {
   constructor(
     @Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService,
-    private readonly authService: AuthService,
+    private readonly ownerActions: OwnerActionsService,
   ) {}
 
   private async validateEndpointUrl(url: string): Promise<void> {
@@ -248,14 +249,14 @@ export class WebhooksController {
     if (types !== null) actionParams['types'] = types;
     if (body['envelope_version'] !== undefined) actionParams['envelope_version'] = envelopeVersion;
 
-    const actionPayload = await this.authService.verifyAndConsumeAction(
+    const actionPayload = await this.ownerActions.verifyAndConsumeAction(
       req,
       'webhook_endpoint.create',
       actionParams,
     );
 
     const { endpoint, eventId } = await this.runtime.dataSource.transaction(async (mgr) => {
-      await this.authService.recordActionSignature(mgr, actionPayload);
+      await insertMerchantAction(mgr, actionPayload);
       const ep = await mgr.getRepository(WebhookEndpointEntity).save({
         merchantId: scope.merchantId,
         paymentDigest: null,
@@ -360,7 +361,7 @@ export class WebhooksController {
       actionParams['envelope_version'] = ver;
     }
 
-    const actionPayload = await this.authService.verifyAndConsumeAction(
+    const actionPayload = await this.ownerActions.verifyAndConsumeAction(
       req,
       'webhook_endpoint.update',
       actionParams,
@@ -369,7 +370,7 @@ export class WebhooksController {
     const urlChanged = newUrl !== undefined && newUrl !== endpoint.url;
 
     const pingEventId = await this.runtime.dataSource.transaction(async (mgr) => {
-      await this.authService.recordActionSignature(mgr, actionPayload);
+      await insertMerchantAction(mgr, actionPayload);
       if (hasTypes) endpoint.types = newTypes;
       if (urlChanged && newUrl !== undefined) {
         endpoint.pendingUrl = newUrl;
@@ -435,14 +436,14 @@ export class WebhooksController {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Webhook endpoint not found.');
     }
 
-    const actionPayload = await this.authService.verifyAndConsumeAction(
+    const actionPayload = await this.ownerActions.verifyAndConsumeAction(
       req,
       'webhook_endpoint.delete',
       { endpoint_id: endpointId },
     );
 
     await this.runtime.dataSource.transaction(async (mgr) => {
-      await this.authService.recordActionSignature(mgr, actionPayload);
+      await insertMerchantAction(mgr, actionPayload);
       endpoint.deletedAt = new Date();
       endpoint.status = 'disabled';
       endpoint.updatedAt = new Date();

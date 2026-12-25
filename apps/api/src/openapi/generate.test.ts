@@ -1,6 +1,17 @@
+import { readFileSync } from 'node:fs';
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from './generate.js';
+
+interface Operation {
+  readonly security?: Record<string, string[]>[];
+  readonly requestBody?: Content;
+  readonly responses: Record<string, Content>;
+}
+
+interface Content {
+  readonly content?: Record<string, { readonly schema?: object }>;
+}
 
 function sentencesIn(node: unknown): string[] {
   if (typeof node !== 'object' || node === null) return [];
@@ -16,6 +27,55 @@ describe('buildOpenApiDocument', () => {
 
   beforeAll(async () => {
     document = await buildOpenApiDocument();
+  });
+
+  it('is the document in the repository, which the api serves', () => {
+    const committed = readFileSync(new URL('../../openapi.json', import.meta.url), 'utf8');
+
+    expect(committed).toBe(`${JSON.stringify(document, null, 2)}\n`);
+  });
+
+  it('begins with payments and ends with the health checks', () => {
+    const paths = Object.keys(document.paths);
+
+    expect(paths.slice(0, 2)).toEqual(['/v2/payments', '/v2/payments/{id}']);
+    expect(paths.slice(-2)).toEqual(['/livez', '/readyz']);
+  });
+
+  it('describes every event that an endpoint can get', () => {
+    const { webhooks } = document as OpenAPIObject & { readonly webhooks: object };
+
+    expect(Object.keys(webhooks)).toEqual([
+      'destination.changed',
+      'payment.confirmed',
+      'payment.deferred',
+      'payment.forwarded',
+      'payment.overpaid',
+      'payment.partial',
+      'payment.seen',
+      'payment.wrong_asset',
+      'payment.wrong_network',
+      'webhook.ping',
+    ]);
+  });
+
+  it('names the values that a state can have, and leaves room for new ones', () => {
+    const { properties } = document.components?.schemas?.['PaymentResponseDto'] as {
+      readonly properties: Record<string, Record<string, unknown>>;
+    };
+
+    for (const [field, value] of [
+      ['kind', 'per_customer'],
+      ['status', 'paid_within_tolerance'],
+      ['amount_status', 'partial'],
+      ['settlement_status', 'forwarded'],
+      ['exceptions', 'forward_failed'],
+    ] as const) {
+      const described = properties[field];
+      expect(described?.['x-known-values'], field).toContain(value);
+      expect(described?.['description'], field).toContain(`\`${value}\``);
+      expect(described, field).not.toHaveProperty('enum');
+    }
   });
 
   it('says what zkpay is and where the guides are, for a reader who finds this document first', () => {
@@ -44,13 +104,58 @@ describe('buildOpenApiDocument', () => {
     ]);
   });
 
-  it('says for each route what a caller needs', () => {
-    const routes = Object.entries(document.paths).flatMap(([path, methods]) =>
-      Object.entries(methods as Record<string, { security?: Record<string, string[]>[] }>).map(
-        ([method, { security = [{}] }]) => ({ route: `${method.toUpperCase()} ${path}`, access: JSON.stringify(security) }),
-      ),
+  const listOperations = (): (Operation & { readonly route: string })[] =>
+    Object.entries(document.paths).flatMap(([path, methods]) =>
+      Object.entries(methods as Record<string, Operation>).map(([method, operation]) => ({
+        route: `${method.toUpperCase()} ${path}`,
+        ...operation,
+      })),
     );
-    const byAccess = Object.groupBy(routes, ({ access }) => access);
+
+  const hasSchema = ({ content = {} }: Content): boolean => {
+    const types = Object.values(content);
+    return types.length > 0 && types.every(({ schema }) => Object.keys(schema ?? {}).length > 0);
+  };
+
+  it('describes the body of every request that has one', () => {
+    const withoutBody = listOperations().filter(
+      ({ route, requestBody }) => /^(POST|PATCH|PUT) /.test(route) && !hasSchema(requestBody ?? {}),
+    );
+
+    expect(withoutBody.map(({ route }) => route)).toEqual([
+      'PATCH /v2/webhook-endpoints/{id}',
+      'POST /v2/webhook-endpoints/{id}/ping',
+      'POST /v2/events/{id}/resend',
+    ]);
+  });
+
+  it('describes every answer that has a body, errors included', () => {
+    const isComplete = ({ responses }: Operation): boolean =>
+      Object.keys(responses).some((status) => status.startsWith('2')) &&
+      Object.entries(responses).every(
+        ([status, answer]) => ['204', '304'].includes(status) || hasSchema(answer),
+      );
+    const undescribed = listOperations().filter((operation) => !isComplete(operation));
+
+    expect(undescribed.map(({ route }) => route)).toEqual([
+      'GET /v2/webhook-endpoints',
+      'POST /v2/webhook-endpoints',
+      'DELETE /v2/webhook-endpoints/{id}',
+      'PATCH /v2/webhook-endpoints/{id}',
+      'POST /v2/webhook-endpoints/{id}/ping',
+      'GET /v2/events',
+      'GET /v2/events/{id}',
+      'POST /v2/events/{id}/resend',
+    ]);
+    for (const { route, responses } of listOperations()) {
+      expect(JSON.stringify(responses['default']), route).toContain('ApiErrorEnvelopeDto');
+    }
+  });
+
+  it('says for each route what a caller needs', () => {
+    const byAccess = Object.groupBy(listOperations(), ({ security = [{}] }) =>
+      JSON.stringify(security),
+    );
     const routesWith = (...security: Record<string, string[]>[]): string[] | undefined =>
       byAccess[JSON.stringify(security)]?.map(({ route }) => route).sort();
     const nothing = {};
@@ -96,6 +201,7 @@ describe('buildOpenApiDocument', () => {
       'DELETE /v2/merchants/me/wallets/{id}',
       'DELETE /v2/webhook-endpoints/{id}',
       'PATCH /v2/merchant/settings',
+      'PATCH /v2/merchants/me',
       'PATCH /v2/webhook-endpoints/{id}',
       'POST /v2/api-keys',
       'POST /v2/auth/actions',
@@ -148,6 +254,8 @@ describe('buildOpenApiDocument', () => {
   });
 
   it('calls the money that reaches a merchant a forward', () => {
-    expect(sentencesIn(document).filter((text) => /payout|settlement|sweep/i.test(text))).toEqual([]);
+    const withoutCode = sentencesIn(document).map((text) => text.replace(/`[^`]*`/g, ''));
+
+    expect(withoutCode.filter((text) => /payout|settlement|sweep/i.test(text))).toEqual([]);
   });
 });

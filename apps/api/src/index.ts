@@ -1,34 +1,16 @@
 import 'reflect-metadata';
+import type { AddressInfo } from 'node:net';
 import { RegistryProvider } from '@app/chain';
 import { createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
 import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
 import type { INestApplication } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
-import express, { type NextFunction, type Request, type Response } from 'express';
-import helmet from 'helmet';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { ApiModule } from './api.module.js';
-import {
-  MAX_RAW_BODY_BYTES,
-  createRequestContextMiddleware,
-} from './common/errors.filter.js';
-import type { ZkpayRequest } from './common/http.types.js';
-import { ApiRuntimeService } from './runtime/api-runtime.service.js';
+import { createApiNestApp } from './api-app.js';
+import { ApiRuntimeService, type ApiRuntimeOptions } from './runtime/api-runtime.service.js';
 
-export { ApiModule } from './api.module.js';
-export { AuthGuard } from './auth/auth.guard.js';
-export { AuthService, generateApiKeyToken } from './auth/auth.service.js';
-export * from './auth/decorators.js';
-export * from './auth/verifiers.js';
-export * from './common/errors.filter.js';
-export * from './common/http.types.js';
-export {
-  API_RUNTIME_TOKEN,
-  ApiRuntimeService,
-  type ApiRuntimeOptions,
-} from './runtime/api-runtime.service.js';
+export { createApiNestApp } from './api-app.js';
+export { ApiRuntimeService, type ApiRuntimeOptions } from './runtime/api-runtime.service.js';
 
 export interface RunningApiApp {
   readonly app: INestApplication;
@@ -42,146 +24,10 @@ export interface RunningApiApp {
   shutdown(): Promise<void>;
 }
 
-/**
- * Configures a hardened NestJS 12 + Express application (`API-14`):
- * - `helmet()` security headers
- * - strict CORS origin allowlist from `CORS_ORIGINS`
- * - exact path matching, because the Cloudflare rate limits match exact paths
- * - 16,384-byte raw JSON body cap (returns `413 request_too_large` in v2 error envelope)
- * - request context middleware (`req_<ULID>`, HMAC IP hash)
- * - `GET /v2/openapi.json` is the only docs route; `docs.zkpay.cc` renders it (`API-14`).
- */
-export async function createApiNestApp(
-  runtime: ApiRuntimeService,
-): Promise<NestExpressApplication> {
-  const expressApp = express();
-  expressApp.enable('case sensitive routing');
-  expressApp.enable('strict routing');
-  expressApp.disable('x-powered-by');
-
-  const app = await NestFactory.create<NestExpressApplication>(
-    ApiModule.register(runtime),
-    new ExpressAdapter(expressApp),
-    {
-      bodyParser: false,
-      logger: runtime.config.NODE_ENV === 'test' ? false : ['error', 'warn', 'log'],
-    },
-  );
-
-  expressApp.use(helmet());
-
-  const allowedOrigins = new Set(runtime.config.corsOrigins);
-  app.enableCors({
-    origin: (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
-      if (origin === undefined || origin.length === 0) {
-        cb(null, true);
-        return;
-      }
-      if (allowedOrigins.has(origin)) {
-        cb(null, true);
-        return;
-      }
-      if (
-        runtime.config.NODE_ENV !== 'production' &&
-        (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))
-      ) {
-        cb(null, true);
-        return;
-      }
-      cb(null, false);
-    },
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Authorization',
-      'Content-Type',
-      'Idempotency-Key',
-      'If-None-Match',
-      'X-Zkpay-Action-Nonce',
-      'X-Zkpay-Action-Signature',
-    ],
-    exposedHeaders: [
-      'X-Request-Id',
-      'Idempotent-Replayed',
-      'X-Zkpay-Registry-Sha256',
-      'Retry-After',
-      'ETag',
-    ],
-    credentials: false,
-  });
-
-  expressApp.use(createRequestContextMiddleware(runtime.config.IP_HASH_PEPPER));
-
-  if (runtime.config.NODE_ENV !== 'test') {
-    const httpLogger = createLogger('api');
-    expressApp.use((req: Request, res: Response, next: NextFunction): void => {
-      const startMs = Date.now();
-      res.on('finish', () => {
-        const zreq = req as ZkpayRequest;
-        httpLogger.info('http_request', {
-          request_id: zreq.requestId,
-          method: req.method,
-          path: req.path,
-          status: res.statusCode,
-          duration_ms: Date.now() - startMs,
-        });
-      });
-      next();
-    });
-  }
-
-  // Enforce 16,384-byte body cap before parsing (`API-05`, `API-10`)
-  expressApp.use(
-    express.json({
-      limit: MAX_RAW_BODY_BYTES,
-      verify: (req: Request, _res: Response, buf: Buffer) => {
-        (req as ZkpayRequest).rawBodyBuffer = buf;
-      },
-    }),
-  );
-
-  // Convert body-parser 413 / 400 errors into exact v2 error envelope
-  expressApp.use((err: unknown, req: Request, res: Response, next: NextFunction): void => {
-    const zreq = req as ZkpayRequest;
-    if (
-      typeof err === 'object' &&
-      err !== null &&
-      'type' in err &&
-      (err as { type?: unknown }).type === 'entity.too.large'
-    ) {
-      res.status(413).json({
-        error: {
-          code: 'request_too_large',
-          message: `Request body exceeds ${String(MAX_RAW_BODY_BYTES)} bytes.`,
-          request_id: zreq.requestId,
-        },
-      });
-      return;
-    }
-    if (
-      err instanceof SyntaxError &&
-      'status' in err &&
-      (err as { status?: unknown }).status === 400
-    ) {
-      res.status(400).json({
-        error: {
-          code: 'invalid_request',
-          message: 'Malformed JSON request body.',
-          request_id: zreq.requestId,
-        },
-      });
-      return;
-    }
-    next(err);
-  });
-
-  await app.init();
-  return app;
-}
-
-export interface StartApiProcessOverrides {
-  readonly readerOverrides?: Readonly<Record<string, unknown>>;
-  readonly allowHttpWebhookLocalhost?: boolean;
-}
+export type StartApiProcessOverrides = Pick<
+  ApiRuntimeOptions,
+  'readerOverrides' | 'allowHttpWebhookLocalhost'
+>;
 
 export async function startApiProcess(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -191,10 +37,9 @@ export async function startApiProcess(
   const logger = createLogger('api', {
     minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
   });
+  const { REGISTRY_OVERRIDE_PATH: overridePath, REDIS_TLS_CA_CERT: caCertPem } = config;
   const registry = new RegistryProvider({
-    ...(config.REGISTRY_OVERRIDE_PATH !== undefined
-      ? { overridePath: config.REGISTRY_OVERRIDE_PATH }
-      : {}),
+    ...(overridePath !== undefined && { overridePath }),
     nodeEnv: config.NODE_ENV,
     enabledNetworks: config.enabledNetworks,
     testnetOnly: config.testnetOnly,
@@ -202,14 +47,10 @@ export async function startApiProcess(
 
   const dataSource = createAppDataSource(config.DATABASE_URL);
   await dataSource.initialize();
-
-  const redis = createIdleRetiringRedisClient(config.REDIS_URL, {
-    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
-  });
-
-  const subscriberRedis = createIdleRetiringRedisClient(config.REDIS_URL, {
-    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
-  });
+  const openRedis = (): Redis =>
+    createIdleRetiringRedisClient(config.REDIS_URL, { ...(caCertPem !== undefined && { caCertPem }) });
+  const redis = openRedis();
+  const subscriberRedis = openRedis();
 
   const runtime = new ApiRuntimeService({
     config,
@@ -217,31 +58,21 @@ export async function startApiProcess(
     redis,
     subscriberRedis,
     registry,
-    ...(overrides.readerOverrides !== undefined
-      ? { readerOverrides: overrides.readerOverrides }
-      : {}),
-    ...(overrides.allowHttpWebhookLocalhost !== undefined
-      ? { allowHttpWebhookLocalhost: overrides.allowHttpWebhookLocalhost }
-      : {}),
+    ...overrides,
   });
-
   const app = await createApiNestApp(runtime);
   await app.listen(config.PORT, '0.0.0.0');
-
-  const httpServer = app.getHttpServer() as { address(): { port: number } | string | null };
-  const addr = httpServer.address();
-  const port = typeof addr === 'object' && addr !== null ? addr.port : config.PORT;
-
+  const { port } = app.getHttpServer().address() as AddressInfo;
   logger.info('api_started', {
     port,
     enabled_networks: config.enabledNetworks,
     image_digest: config.IMAGE_DIGEST,
   });
 
-  let stopped = false;
+  let isStopped = false;
   const shutdown = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+    if (isStopped) return;
+    isStopped = true;
     logger.info('api_stopping');
     await runtime.closeQueues();
     await app.close();

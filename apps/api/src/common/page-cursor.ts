@@ -1,0 +1,33 @@
+import { z } from 'zod';
+
+/** At most 16 digits, which every time in Postgres has until the year 2286. */
+const MICROSECONDS = /^\d{1,16}$/;
+
+/** For a list that goes by time, where the key orders the rows of one time. */
+export const placeInTime = (key: z.ZodType<string, string>) =>
+  z.strictObject({ time: z.string().regex(MICROSECONDS), key });
+
+export function pageCursor<Place>(list: string, place: z.ZodType<Place, Place>) {
+  const envelope = z.strictObject({ list: z.literal(list), after: place });
+  return z.codec(z.string(), place, {
+    decode: (text, context) => {
+      const { success, data } = envelope.safeParse(readJson(text));
+      if (success) return data.after;
+      context.issues.push({
+        code: 'custom',
+        input: text,
+        message: 'must be a next_cursor that this list gave you',
+      });
+      return z.NEVER;
+    },
+    encode: (after) => Buffer.from(JSON.stringify({ list, after })).toString('base64url'),
+  });
+}
+
+function readJson(text: string): unknown {
+  try {
+    return JSON.parse(Buffer.from(text, 'base64url').toString());
+  } catch {
+    return undefined;
+  }
+}

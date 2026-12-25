@@ -14,7 +14,6 @@ function normalizeEvmAddressPreservingZero(addr: string): string {
   return formatEip55Address(parseEip55Address(addr));
 }
 
-/** Normalizes any `eip155:<chain>:0x...` CAIP-10, ERC-20 CAIP-19, or bare `0x...` address to EIP-55 mixed case. */
 function normalizeEvmDisplayString(value: string): string {
   const caip10 = /^(eip155:[0-9]+:)(0x[0-9a-fA-F]{40})$/.exec(value);
   if (caip10?.[1] !== undefined && caip10[2] !== undefined) {
