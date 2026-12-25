@@ -59,3 +59,7 @@ The tests start their own Postgres and Valkey through Testcontainers, so Docker 
 ## Deploy
 
 A push to `main` queues a Cloud Build that a maintainer approves in Google Cloud. It builds the image, runs the migrations, updates `api`, `monitor` and `worker`, and puts the previous `monitor` and `worker` images back if the new ones do not report ready. `pnpm rollback:live <tag>` goes back to an earlier version. Infrastructure and commands are in [terraform/README.md](terraform/README.md). The design and the reasons are in the `docs` repo (`02-architecture.md`, `09-operations.md`).
+
+## License
+
+Business Source License 1.1 with an additional use grant, see [LICENSE](LICENSE). `apps/monitor` is Apache-2.0.
