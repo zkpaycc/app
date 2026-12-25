@@ -163,8 +163,12 @@ run "support_mail_is_forwarded_and_can_be_answered" {
   }
 
   assert {
-    condition     = cloudflare_email_routing_dns.support[0].name == "example.test" && cloudflare_email_sending_subdomain.support[0].name == "example.test"
-    error_message = "The root domain must be able to receive and send."
+    condition     = cloudflare_email_routing_dns.support[0].name == null
+    error_message = "Without a name the root domain receives mail. Cloudflare refuses the root domain as a name."
+  }
+  assert {
+    condition     = cloudflare_email_sending_subdomain.support[0].name == "example.test"
+    error_message = "The root domain must be able to send."
   }
   assert {
     condition     = toset([for rule in cloudflare_email_routing_rule.support : one(rule.matchers).value]) == toset(["support@example.test", "security@example.test"])
