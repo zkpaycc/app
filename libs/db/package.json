@@ -22,12 +22,11 @@
   },
   "dependencies": {
     "@app/domain": "workspace:*",
-    "@noble/hashes": "2.5.1",
-    "@zkpay/core": "2.1.0",
-    "@zkpay/registry": "2.0.1",
-    "ioredis": "6.2.0",
-    "pg": "8.23.1",
-    "reflect-metadata": "0.2.2",
-    "typeorm": "1.1.4"
+    "@noble/hashes": "catalog:",
+    "@zkpay/core": "catalog:",
+    "@zkpay/registry": "catalog:",
+    "ioredis": "catalog:",
+    "pg": "catalog:",
+    "typeorm": "catalog:"
   }
 }

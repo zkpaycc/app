@@ -5,12 +5,12 @@ import { SigningPolicyError } from './policy-error.js';
 const WEBHOOK_BODY_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const WEBHOOK_SIGN_CLOCK_SKEW_SECONDS = 60;
 
-export const WEBHOOK_DOMAIN = Object.freeze({
+const WEBHOOK_DOMAIN = Object.freeze({
   name: 'zkpay-webhook',
   version: '1',
 } as const);
 
-export const WEBHOOK_TYPES = Object.freeze({
+const WEBHOOK_TYPES = Object.freeze({
   Webhook: [
     { name: 'id', type: 'string' },
     { name: 'timestamp', type: 'uint64' },

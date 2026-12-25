@@ -1,4 +1,3 @@
-import 'reflect-metadata';
 import { writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,7 +67,7 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
     JWT_SECRET: '0'.repeat(48),
     IP_HASH_PEPPER: 'a'.repeat(64),
   });
-  const registry = new RegistryProvider({ nodeEnv: 'test' });
+  const registry = new RegistryProvider();
   const stubRuntime = new ApiRuntimeService({
     config,
     dataSource: createAppDataSource(config.DATABASE_URL),

@@ -1,4 +1,3 @@
-import 'reflect-metadata';
 import pg, { type PoolConfig } from 'pg';
 import { DataSource } from 'typeorm';
 import { DATABASE_LIMITS, type DatabaseLimits } from './database-limits.js';

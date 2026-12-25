@@ -18,11 +18,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/hashes": "2.5.1",
-    "@zkpay/core": "2.1.0",
-    "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.2.0",
-    "ulid": "3.0.2",
-    "zod": "4.6.7"
+    "@zkpay/core": "catalog:",
+    "@zkpay/registry": "catalog:",
+    "@zkpay/sdk": "catalog:",
+    "ulid": "catalog:",
+    "zod": "catalog:"
   }
 }

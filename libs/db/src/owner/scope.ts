@@ -30,13 +30,3 @@ export function createOwnerScope(input: {
     testMode,
   } as OwnerScope;
 }
-
-export function effectiveLivemodeFilter(
-  scope: OwnerScope,
-  requestedLivemode?: boolean,
-): boolean | undefined {
-  if (scope.via === 'api_key') {
-    return scope.testMode !== true;
-  }
-  return requestedLivemode;
-}

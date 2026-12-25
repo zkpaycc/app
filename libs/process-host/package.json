@@ -4,9 +4,14 @@
   "private": true,
   "type": "module",
   "license": "BUSL-1.1",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
   "scripts": {
     "build": "tsc -b",
@@ -17,7 +22,7 @@
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
-    "ioredis": "6.2.0",
-    "typeorm": "1.1.4"
+    "ioredis": "catalog:",
+    "typeorm": "catalog:"
   }
 }

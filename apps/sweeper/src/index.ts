@@ -1,5 +1,3 @@
-import 'reflect-metadata';
-
 export * from './create-sweeper.js';
 export * from './economics.js';
 export * from './executors/contract.js';

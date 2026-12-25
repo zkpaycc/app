@@ -1,5 +1,3 @@
-import 'reflect-metadata';
-
 export * from './chain-monitor.js';
 export * from './families/adapter.js';
 export * from './families/evm.js';

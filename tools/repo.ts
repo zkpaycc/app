@@ -27,14 +27,10 @@ export function listFiles(rootDir: string, ...patterns: readonly string[]): stri
     .sort();
 }
 
-export function readFile(rootDir: string, file: string): string {
-  return fs.readFileSync(path.join(rootDir, file), 'utf8');
-}
-
 /** Everything in these files that the pattern matches, or its group when it has one. */
 export function findMatches(rootDir: string, files: readonly string[], pattern: RegExp): Match[] {
   return files.flatMap((file) => {
-    const content = readFile(rootDir, file);
+    const content = fs.readFileSync(path.join(rootDir, file), 'utf8');
     return Array.from(content.matchAll(pattern), ({ 0: match, 1: group, index }) => ({
       file,
       line: content.slice(0, index).split('\n').length,

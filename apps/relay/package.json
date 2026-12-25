@@ -4,9 +4,14 @@
   "private": true,
   "type": "module",
   "license": "BUSL-1.1",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
   "scripts": {
     "build": "tsc -b",
@@ -19,9 +24,9 @@
     "@app/http": "workspace:*",
     "@app/process-host": "workspace:*",
     "@app/signing": "workspace:*",
-    "bullmq": "6.9.0",
-    "ioredis": "6.2.0",
-    "typeorm": "1.1.4",
-    "viem": "2.58.14"
+    "bullmq": "catalog:",
+    "ioredis": "catalog:",
+    "typeorm": "catalog:",
+    "viem": "catalog:"
   }
 }

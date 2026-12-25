@@ -18,16 +18,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@app/chain": "workspace:*",
     "@app/domain": "workspace:*",
-    "@google-cloud/kms": "6.5.1",
-    "@mysten/sui": "3.2.0",
-    "@noble/curves": "2.5.1",
-    "@noble/hashes": "2.5.1",
-    "@solana/kit": "8.6.0",
-    "@zkpay/core": "2.1.0",
-    "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.2.0",
-    "viem": "2.58.14"
+    "@google-cloud/kms": "catalog:",
+    "@mysten/sui": "catalog:",
+    "@noble/curves": "catalog:",
+    "@noble/hashes": "catalog:",
+    "@solana/kit": "catalog:",
+    "@zkpay/core": "catalog:",
+    "@zkpay/registry": "catalog:",
+    "@zkpay/sdk": "catalog:",
+    "viem": "catalog:"
   }
 }
