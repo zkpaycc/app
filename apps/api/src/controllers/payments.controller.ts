@@ -279,7 +279,13 @@ export class PaymentsController {
     const input = parseCreatePaymentBody(body, { isAuthenticated });
     const { source, metadata, referenceId, redirectUrl, webhookUrl } = input;
     const idInput =
-      'id' in source ? source.id : await createPaymentId(source.terms, ownerScope, this.runtime);
+      'id' in source
+        ? source.id
+        : await createPaymentId(
+            source.terms,
+            isAuthenticated ? requireOwnerScope(req) : null,
+            this.runtime,
+          );
     const paramFor = (field: TermField): string => ('id' in source ? 'id' : field);
 
     // Check 2: Strict canonical decodeId
@@ -426,7 +432,7 @@ export class PaymentsController {
         API_ERROR_CODES.unsupportedAnchor,
         `Payment ID anchor does not match the active contract for "${schemeName}" on "${regNetwork.caip2}". ${SDK_UPGRADE_GUIDANCE}`,
         {
-          param: 'id',
+          param: paramFor('network'),
           details: {
             scheme: schemeName,
             network: regNetwork.caip2,
@@ -453,7 +459,7 @@ export class PaymentsController {
           422,
           API_ERROR_CODES.unsupportedAnchor,
           `Anchor verification failed (${check.reason}).`,
-          { param: 'id', details: { reason: check.reason } },
+          { param: paramFor('network'), details: { reason: check.reason } },
         );
       }
       if (check.status === 'unchecked') {

@@ -31,6 +31,7 @@ import {
 } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
 import { anchorFromRegistry } from '@zkpay/sdk/mint';
+import { parseSolanaAddress } from '@zkpay/sdk/solana';
 import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { NETWORKS, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
@@ -1495,6 +1496,10 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       ['no asset', { asset: undefined }, 400, 'invalid_request', 'asset'],
       ['an unknown asset', { asset: 'DOGE' }, 422, 'asset_not_supported', 'asset'],
       ['an unlisted token', { asset: `eip155:84532/erc20:0x${'ab'.repeat(20)}` }, 422, 'asset_not_supported', 'asset'],
+      ['the native coin of another chain', { asset: 'eip155:84532/slip44:501' }, 422, 'asset_not_supported', 'asset'],
+      ['a listed asset of another network', { asset: 'eip155:8453/slip44:60' }, 422, 'asset_not_supported', 'asset'],
+      ['a token under the wrong standard', { asset: `eip155:84532/erc721:${BASE_SEPOLIA_USDC_ADDR}` }, 422, 'asset_not_supported', 'asset'],
+      ['a malformed Sui coin', { network: 'sui-testnet', asset: 'sui:testnet/coin:abc', destination: SUI_WALLET }, 422, 'asset_not_supported', 'asset'],
       ['a broken wallet', { destination: '0x1234' }, 422, 'destination_invalid', 'destination'],
       ['a wallet on another network', { destination: `eip155:1:${MERCHANT_A_ALT_DEST}` }, 422, 'destination_invalid', 'destination'],
       ['a wallet that refuses ETH', { destination: REFUSING_DEST }, 422, 'destination_rejects_native', 'destination'],
@@ -1543,6 +1548,39 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       const { error } = bodyOf<ErrorBody>(res);
       expect(error).toMatchObject({ code: 'destination_not_pinned', param: 'destination' });
       expect(error.message).toContain('Add one in the dashboard');
+    });
+
+    it('takes the same Idempotency-Key again once the wallet is added', async () => {
+      const body = { network: 'solana-devnet', asset: 'USDC' };
+      const send = (): request.Test =>
+        create(body, 'test key').set('Idempotency-Key', 'after-adding-a-wallet');
+      await send().expect(422);
+
+      const destinations = dataSource.getRepository(DestinationEntity);
+      const added = await destinations.save({
+        merchantId: merchantAId,
+        family: 'solana',
+        destination: Buffer.from(parseSolanaAddress(SOLANA_WALLET)),
+        caip10: `${SOLANA_DEVNET}:${SOLANA_WALLET}`,
+        status: 'active',
+        ownerSignature: '0x',
+      });
+      try {
+        const res = await send().expect(201);
+        expect(bodyOf<PaymentViewBody>(res).destination).toBe(`${SOLANA_DEVNET}:${SOLANA_WALLET}`);
+      } finally {
+        await destinations.remove(added);
+      }
+    });
+
+    it('refuses a signed-in wallet that has no merchant account yet', async () => {
+      const { token, merchant } = await signInEvm(app, privateKeyToAccount(`0x${'77'.repeat(32)}`));
+      expect(merchant).toBeNull();
+      const res = await create(withWallet)
+        .set('Authorization', `Bearer ${token}`)
+        .set('Origin', ORIGIN)
+        .expect(403);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe('no_merchant');
     });
 
     it('asks which wallet when the account has several', async () => {

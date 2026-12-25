@@ -1,7 +1,7 @@
 import { listOwnerDestinations, type OwnerScope } from '@app/db';
 import { API_ERROR_CODES, ApiDomainError, formatUtcSeconds } from '@app/domain';
-import { AddressError, UnsupportedAnchorError } from '@zkpay/core';
-import type { Network } from '@zkpay/registry';
+import { UnsupportedAnchorError } from '@zkpay/core';
+import type { Asset, Network } from '@zkpay/registry';
 import { AmountError, SdkConfigError } from '@zkpay/sdk';
 import { mintId, resolveNetwork } from '@zkpay/sdk/mint';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
@@ -103,12 +103,25 @@ async function resolveDestination(
   );
 }
 
-function toApiError(
-  err: unknown,
-  terms: PaymentTermsInput,
-  network: Network,
-  runtime: ApiRuntimeService,
-): unknown {
+/** Only listed assets: any other id could be read as a different asset than the caller meant. */
+function findAsset(input: string, network: Network, runtime: ApiRuntimeService): Asset {
+  const listed = runtime.registry.client
+    .getSnapshot()
+    .assets.filter((asset) => asset.network === network.caip2);
+  const id = runtime.registry.client.getAsset(input)?.id;
+  const found = listed.find(
+    (asset) => asset.id === id || asset.symbol.toUpperCase() === input.toUpperCase(),
+  );
+  if (found !== undefined) return found;
+  throw new ApiDomainError(
+    422,
+    API_ERROR_CODES.assetNotSupported,
+    `"${input}" is not supported on ${network.name}. Use one of: ${listed.map(({ symbol }) => symbol).join(', ')}.`,
+    { param: 'asset' },
+  );
+}
+
+function toApiError(err: unknown, network: Network): unknown {
   if (err instanceof UnsupportedAnchorError) {
     return new ApiDomainError(
       422,
@@ -122,18 +135,6 @@ function toApiError(
       param: 'amount',
     });
   }
-  if (err instanceof SdkConfigError || err instanceof AddressError) {
-    const symbols = runtime.registry.client
-      .getSnapshot()
-      .assets.filter((asset) => asset.network === network.caip2)
-      .map(({ symbol }) => symbol);
-    return new ApiDomainError(
-      422,
-      API_ERROR_CODES.assetNotSupported,
-      `"${terms.asset}" is not supported on ${network.name}. Use one of: ${symbols.join(', ')}.`,
-      { param: 'asset' },
-    );
-  }
   return err;
 }
 
@@ -144,6 +145,7 @@ export async function createPaymentId(
   runtime: ApiRuntimeService,
 ): Promise<string> {
   const network = findNetwork(terms.network, runtime);
+  const asset = findAsset(terms.asset, network, runtime);
   const quoteExpiry =
     terms.quoteExpiry === undefined ? undefined : parseQuoteExpiry(terms.quoteExpiry);
   const destination = await resolveDestination(terms, network, scope, runtime);
@@ -151,7 +153,7 @@ export async function createPaymentId(
     const { id } = await mintId(
       {
         network: network.caip2,
-        asset: terms.asset,
+        asset: asset.id,
         ...(terms.amount !== undefined ? { amount: terms.amount } : {}),
         ...(quoteExpiry !== undefined ? { quoteExpiry } : {}),
       },
@@ -159,6 +161,6 @@ export async function createPaymentId(
     );
     return id;
   } catch (err) {
-    throw toApiError(err, terms, network, runtime);
+    throw toApiError(err, network);
   }
 }
