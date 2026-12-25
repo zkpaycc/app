@@ -8,6 +8,7 @@ import { ApiModule } from './api.module.js';
 import { corsFor } from './common/cors.js';
 import { MAX_BODY_BYTES } from './common/errors.filter.js';
 import type { ZkpayRequest } from './common/http.types.js';
+import { nestLogInto } from './common/nest-log.js';
 import { createRequestContext } from './common/request-context.js';
 import type { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
@@ -17,7 +18,6 @@ export async function createApiNestApp(
   runtime: ApiRuntimeService,
 ): Promise<NestExpressApplication> {
   const { config } = runtime;
-  const isTest = config.NODE_ENV === 'test';
 
   // Cloudflare limits exact paths, so no other spelling of a path may reach a route.
   const expressApp = express();
@@ -27,12 +27,12 @@ export async function createApiNestApp(
   const app = await NestFactory.create<NestExpressApplication>(
     ApiModule.register(runtime),
     new ExpressAdapter(expressApp),
-    { bodyParser: false, logger: isTest ? false : ['error', 'warn', 'log'] },
+    { bodyParser: false, logger: nestLogInto(logger), abortOnError: false },
   );
   app.use(helmet());
   app.enableCors(corsFor(config));
   app.use(createRequestContext(config.IP_HASH_PEPPER));
-  if (!isTest) app.use(logRequests);
+  if (config.NODE_ENV !== 'test') app.use(logRequests);
   app.use(express.json({ limit: MAX_BODY_BYTES }));
   await app.init();
   return app;

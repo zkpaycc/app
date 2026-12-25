@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { startApiProcess } from '@app/api';
 import { createAppDataSource, waitForWorkerHeartbeats } from '@app/db';
@@ -9,7 +11,8 @@ import { startWorkerProcess } from '@app/process-host';
 import { RelayModule } from '@app/relay';
 import { SweeperModule } from '@app/sweeper';
 import { SNAPSHOT_SHA256 } from '@zkpay/registry';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { findFreePort } from '../test/free-port.js';
 import { startJsonRpcServer } from '../test/json-rpc-server.js';
 
 const DATABASE_URL =
@@ -107,13 +110,18 @@ describe('api, monitor and worker together', () => {
 describe('node dist/main.js', () => {
   const entryPoint = fileURLToPath(new URL('../dist/main.js', import.meta.url));
   const probePort = 19_102;
+  const API_ENV = {
+    NODE_ENV: 'production',
+    JWT_SECRET: 'x'.repeat(48),
+    IP_HASH_PEPPER: 'f'.repeat(64),
+  };
   const children: ChildProcess[] = [];
 
   afterEach(() => {
     for (const child of children.splice(0)) child.kill('SIGKILL');
   });
 
-  function run(...args: string[]): ChildProcess {
+  function run(args: readonly string[], env: Readonly<Record<string, string>> = {}): ChildProcess {
     const child = spawn(process.execPath, [entryPoint, ...args], {
       env: {
         PATH: process.env['PATH'],
@@ -123,6 +131,7 @@ describe('node dist/main.js', () => {
         IMAGE_DIGEST: 'main-entry-point-test',
         PROBE_PORT: String(probePort),
         ...SIGNING_KEYS,
+        ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -130,19 +139,30 @@ describe('node dist/main.js', () => {
     return child;
   }
 
+  function linesOf({ stdout, stderr }: ChildProcess): string[] {
+    const lines: string[] = [];
+    for (const stream of [stdout, stderr]) {
+      if (stream !== null) createInterface(stream).on('line', (line) => lines.push(line));
+    }
+    return lines;
+  }
+
+  const readLog = (lines: readonly string[]): unknown[] =>
+    lines.map((line) => JSON.parse(line) as unknown);
+
   async function exitCodeOf(running: ChildProcess): Promise<number | null> {
     const [code] = (await once(running, 'exit')) as [number | null];
     return code;
   }
 
   it('runs sweeper and relay together and exits 0 within 10 s of SIGTERM', async () => {
-    const worker = run('sweeper', 'relay');
-    const readinessCheck = run(
+    const worker = run(['sweeper', 'relay']);
+    const readinessCheck = run([
       'check-readiness',
       '--roles=sweeper,relay',
       '--timeout-ms=15000',
       '--poll-ms=100',
-    );
+    ]);
     expect(await exitCodeOf(readinessCheck)).toBe(0);
     await waitUntilReady(probePort);
 
@@ -153,14 +173,42 @@ describe('node dist/main.js', () => {
   });
 
   it('exits non-zero and says why when the roles must not share a process', async () => {
-    const refused = run('monitor', 'relay');
-    let output = '';
-    for (const stream of [refused.stdout, refused.stderr]) {
-      stream?.on('data', (chunk: Buffer) => {
-        output += chunk.toString();
-      });
-    }
+    const refused = run(['monitor', 'relay']);
+    const lines = linesOf(refused);
+
     expect(await exitCodeOf(refused)).toBe(1);
-    expect(output).toContain('cannot share a process');
+    expect(lines.join()).toContain('cannot share a process');
+  });
+
+  it('writes nothing but lines of our log while the api starts, answers and stops', async () => {
+    const port = await findFreePort();
+    const api = run(['api'], { ...API_ENV, PORT: String(port) });
+    const lines = linesOf(api);
+    await waitUntilReady(port);
+
+    api.kill('SIGTERM');
+
+    expect(await exitCodeOf(api)).toBe(0);
+    expect(readLog(lines)).toEqual(
+      ['api_started', 'http_request', 'process_signal_received', 'api_stopping'].map((message) =>
+        expect.objectContaining({ severity: 'INFO', message }) as unknown,
+      ),
+    );
+  });
+
+  it('says in the log why the api cannot start, and exits with 1', async () => {
+    const taken = createServer().listen(0);
+    onTestFinished(() => void taken.close());
+    await once(taken, 'listening');
+    const { port } = taken.address() as AddressInfo;
+    const api = run(['api'], { ...API_ENV, PORT: String(port) });
+    const lines = linesOf(api);
+
+    expect(await exitCodeOf(api)).toBe(1);
+    expect(readLog(lines).at(-1)).toMatchObject({
+      severity: 'ERROR',
+      message: 'fatal_boot_error',
+      error: { code: 'EADDRINUSE' },
+    });
   });
 });
