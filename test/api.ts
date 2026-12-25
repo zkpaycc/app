@@ -90,7 +90,7 @@ export async function startApi(
   const registryPath = join(folder, 'registry.json');
   writeFileSync(registryPath, JSON.stringify(snapshot));
 
-  const dataSource = await openEmptyDatabase();
+  const dataSource = await openEmptyDatabase(env['DATABASE_URL']);
   const redisUrl = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
   const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
   await redis.flushdb();
