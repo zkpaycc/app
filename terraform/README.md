@@ -141,7 +141,7 @@ Cloudflare forwards `support@<root_domain>` and `security@<root_domain>` to `sup
 It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
 
 1. Set `support_inbox` in `live/live.tfvars`, which is not in git, and apply. Cloudflare mails that inbox a link. Open it.
-2. Delete the MX records and the SPF record of the old mail provider, because Cloudflare refuses while they exist. Set `manage_support_mail = true` and apply right away. The apply stops before it changes any record if the inbox has not agreed yet. If the apply fails, put the old records back before you look for the cause, because the domain gets no mail without them. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
+2. Delete the MX records of the old mail provider, because Cloudflare refuses while they exist, and its SPF record, because Cloudflare adds its own only if there is none. Set `manage_support_mail = true` and apply right away. The apply stops before it changes any record if the inbox has not agreed yet. If the apply fails, set the flag back to `false`, apply, and put the old records back before you look for the cause, because the domain gets no mail without them. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
 
 A new inbox works the same way: change `support_inbox`, apply, open the link, apply again. Until then mail goes to the old one.
 
