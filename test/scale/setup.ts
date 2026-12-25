@@ -1,4 +1,5 @@
 import { PaymentEntity, createAppDataSource } from '@app/db';
+import type { DataSource } from 'typeorm';
 import { startServices } from '../containers.js';
 import { writeHistory } from './history.js';
 
@@ -14,11 +15,20 @@ const LIVE_POSTGRES = {
   },
 };
 
-export default async function setup(): Promise<(() => Promise<void>) | undefined> {
+type Stop = () => Promise<void>;
+
+export default function setup(): Promise<Stop | undefined> {
+  return openHistory();
+}
+
+export async function openHistory(
+  prepare: (empty: DataSource) => Promise<void> = async () => {},
+): Promise<Stop | undefined> {
   const stop = await startServices(LIVE_POSTGRES);
   const dataSource = createAppDataSource(process.env['DATABASE_URL'] ?? '');
   await dataSource.initialize();
   try {
+    await prepare(dataSource);
     await dataSource.runMigrations();
     const isFilled = await dataSource.getRepository(PaymentEntity).exists();
     if (!isFilled) await writeHistory(dataSource, PAYMENTS);

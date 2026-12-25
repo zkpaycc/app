@@ -9,17 +9,18 @@ interface Link {
 export class UnreliableNetwork {
   private replyDelayMs = 0;
   private lastByteDelayMs = 0;
+  private isAnswering = Promise.resolve();
   private isDown = false;
   private readonly links = new Set<Link>();
   private readonly server: Server;
 
   private constructor(port: number, host: string) {
-    this.server = createServer((client) => {
+    this.server = createServer({ noDelay: true }, (client) => {
       if (this.isDown) {
         client.destroy();
         return;
       }
-      const upstream = connect(port, host);
+      const upstream = connect({ port, host, noDelay: true });
       const link: Link = { sockets: [client, upstream], isForgotten: false };
       this.links.add(link);
       this.forward(client, upstream, link, (chunk) => {
@@ -52,6 +53,15 @@ export class UnreliableNetwork {
     this.lastByteDelayMs = ms;
   }
 
+  /** Holds back every reply until the returned function is called. */
+  hang(): () => void {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    this.isAnswering = promise.then(() => undefined);
+    return () => {
+      resolve(undefined);
+    };
+  }
+
   /** Closes every connection, and takes none until it is up again. */
   goDown(): void {
     this.isDown = true;
@@ -75,9 +85,12 @@ export class UnreliableNetwork {
     };
     return (chunk) => {
       const arrivesAt = Date.now() + this.replyDelayMs;
+      const lastBytes = this.lastByteDelayMs > 0 ? 1 : 0;
+      const end = chunk.length - lastBytes;
       sent = sent.then(async () => {
-        await send(chunk.subarray(0, -1), arrivesAt - Date.now());
-        await send(chunk.subarray(-1), this.lastByteDelayMs);
+        await this.isAnswering;
+        await send(chunk.subarray(0, end), arrivesAt - Date.now());
+        if (lastBytes > 0) await send(chunk.subarray(end), this.lastByteDelayMs);
       });
     };
   }

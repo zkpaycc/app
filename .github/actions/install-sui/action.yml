@@ -1,0 +1,18 @@
+name: Install the Sui CLI
+description: Puts the pinned release of the Sui CLI on the PATH
+runs:
+  using: composite
+  steps:
+    - name: Download, check and unpack
+      shell: bash
+      env:
+        VERSION: mainnet-v1.86.1
+        SHA256: 9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0
+      run: |
+        folder="$RUNNER_TEMP/sui"
+        mkdir -p "$folder"
+        curl -fsSL -o "$folder/sui.tgz" \
+          "https://github.com/MystenLabs/sui/releases/download/$VERSION/sui-$VERSION-ubuntu-x86_64.tgz"
+        echo "$SHA256  $folder/sui.tgz" | sha256sum -c -
+        tar -xzf "$folder/sui.tgz" -C "$folder"
+        echo "$(dirname "$(find "$folder" -type f -name sui)")" >> "$GITHUB_PATH"

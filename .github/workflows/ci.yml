@@ -145,23 +145,14 @@ jobs:
         run: pnpm test:fork
 
   sui-suite:
-    name: Sweeps on a local Sui network (mainnet-v1.86.1)
+    name: Sweeps on a local Sui network
     runs-on: ubuntu-latest
     steps:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
 
-      - name: Install the Sui CLI mainnet-v1.86.1
-        env:
-          SUI_SHA256: 9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0
-        run: |
-          mkdir -p "$HOME/.local/bin" /tmp/sui-bin
-          curl -fsSL -o /tmp/sui-bin/sui.tgz \
-            https://github.com/MystenLabs/sui/releases/download/mainnet-v1.86.1/sui-mainnet-v1.86.1-ubuntu-x86_64.tgz
-          echo "$SUI_SHA256  /tmp/sui-bin/sui.tgz" | sha256sum -c -
-          tar -xzf /tmp/sui-bin/sui.tgz -C /tmp/sui-bin
-          find /tmp/sui-bin -type f -name sui -exec install -m 0755 {} "$HOME/.local/bin/sui" \;
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install the Sui CLI
+        uses: ./.github/actions/install-sui
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6.1.1
@@ -203,3 +194,49 @@ jobs:
 
       - name: Run the scale suite
         run: pnpm test:scale
+
+  stack-suite:
+    name: A simulated day on local Base, Solana and Sui nodes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Foundry v1.11.0
+        uses: foundry-rs/foundry-toolchain@v1.9.2
+        with:
+          version: v1.11.0
+
+      - name: Install the Sui CLI
+        uses: ./.github/actions/install-sui
+
+      - name: Install the Solana test validator v4.5.2
+        env:
+          SOLANA_SHA256: 57705a1dc97306cdf5c43026c0b4baaa99c3b4601fc07c40dd42abc0f38a3933
+        run: |
+          folder="$RUNNER_TEMP/solana"
+          mkdir -p "$folder"
+          curl -fsSL -o "$folder/solana.tar.bz2" \
+            https://github.com/anza-xyz/agave/releases/download/v4.5.2/solana-release-x86_64-unknown-linux-gnu.tar.bz2
+          echo "$SOLANA_SHA256  $folder/solana.tar.bz2" | sha256sum -c -
+          tar -xjf "$folder/solana.tar.bz2" -C "$folder" --strip-components=1
+          echo "$folder/bin" >> "$GITHUB_PATH"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.30.1
+
+      - name: Setup Node 26
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install and build app workspace
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Run the simulated day
+        run: pnpm test:stack

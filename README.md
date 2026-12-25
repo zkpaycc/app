@@ -64,6 +64,7 @@ The tests start their own Postgres and Valkey through Testcontainers, so Docker 
 | `pnpm test:fork` | Takes payments from the API to the webhook, on two local Anvil chains that stand in for Ethereum and Base | `anvil` of Foundry `v1.11.0` |
 | `pnpm test:sui` | Sweeps deposits on a Sui network that it starts on your machine | Sui CLI `mainnet-v1.86.1` |
 | `pnpm test:scale` | Measures reads and writes in a database of the live size that holds a year of payments. It writes 200,000 of them first, or `SCALE_PAYMENTS`, and a database that you name keeps them for the next run | A few minutes |
+| `pnpm test:stack` | Runs the whole service through a simulated day: ten shops that know zkpay only through the SDK, their customers on local Base, Solana and Sui nodes, and accidents such as a killed worker or an emptied Valkey | `anvil` of Foundry `v1.11.0`, Sui CLI `mainnet-v1.86.1`, `solana-test-validator` of Agave `v4.5.2` |
 | `pnpm test:live` | Takes a recent transfer from each public testnet and checks that the monitor confirms the payment. CI leaves it out, because public nodes can be down | Nothing |
 
 For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
