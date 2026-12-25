@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { GenericContainer, Wait } from 'testcontainers';
 
 const USER = 'zkpay';
-const PASSWORD = 'zkpay_dev_password';
+const PASSWORD = randomUUID();
 const POSTGRES_PORT = 5432;
 const VALKEY_PORT = 6379;
 

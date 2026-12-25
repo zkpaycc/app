@@ -10,7 +10,6 @@ import {
   formatUtcSeconds,
   getFamilySpec,
   hashClientIp,
-  hashSecretForGuard,
   parseApiConfig,
   parseRelayConfig,
   parseSweeperConfig,
@@ -376,7 +375,7 @@ describe('@app/domain payment state machine (API-03)', () => {
   });
 });
 
-describe('@app/domain config & SEC-01 secret guard (API-01)', () => {
+describe('@app/domain config (API-01)', () => {
   const validApiEnv = {
     NODE_ENV: 'production',
     DATABASE_URL: 'postgres://zkpay:pass@db.internal:5432/zkpay',
@@ -393,6 +392,13 @@ describe('@app/domain config & SEC-01 secret guard (API-01)', () => {
         IP_HASH_PEPPER: 'c'.repeat(64),
       }),
     ).toThrow(/DATABASE_URL/);
+  });
+
+  it.each([
+    ['fewer than 32 bytes', 'c'.repeat(62)],
+    ['half a byte at its end, which would not count', 'c'.repeat(65)],
+  ])('refuses a pepper with %s', (_, IP_HASH_PEPPER) => {
+    expect(() => parseApiConfig({ ...validApiEnv, IP_HASH_PEPPER })).toThrow(/IP_HASH_PEPPER/);
   });
 
   it('refuses REGISTRY_OVERRIDE_PATH and local-dev signer in production', () => {
@@ -418,14 +424,6 @@ describe('@app/domain config & SEC-01 secret guard (API-01)', () => {
         RELAY_ALLOW_HTTP_LOCALHOST: 'true',
       }),
     ).toThrow(/RELAY_ALLOW_HTTP_LOCALHOST/);
-  });
-
-  it('refuses known-example secrets in production by SHA-256 hash without storing plaintext', () => {
-    const testBadSecret = 'simulated-burned-secret-value-at-least-32-chars!!';
-    const hashSet = new Set([hashSecretForGuard(testBadSecret)]);
-    expect(() =>
-      parseApiConfig({ ...validApiEnv, JWT_SECRET: testBadSecret }, hashSet),
-    ).toThrow(/known example or burned secret/);
   });
 });
 

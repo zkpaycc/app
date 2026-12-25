@@ -34,7 +34,7 @@ services:
       dockerfile: Dockerfile
     command: ['migrate']
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       DATABASE_URL: postgresql://zkpay:zkpay_dev_password@postgres:5432/zkpay
     depends_on:
       postgres:

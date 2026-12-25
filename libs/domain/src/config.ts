@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { parseProviderAuth, type AuthHeaders } from './provider-auth.js';
-import { assertSafeSecret } from './secrets-guard.js';
+import { assertNoPublicSecret } from './secrets-guard.js';
+
+type Environment = Readonly<Record<string, string | undefined>>;
 
 const OptionalNonEmptyString = z
   .string()
@@ -11,10 +13,13 @@ const OptionalNonEmptyString = z
     return trimmed.length > 0 ? trimmed : undefined;
   });
 
-const BaseEnvSchema = z.object({
+const MigrateEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
+});
+
+const BaseEnvSchema = MigrateEnvSchema.extend({
   NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   REDIS_TLS_CA_CERT: OptionalNonEmptyString,
   REGISTRY_OVERRIDE_PATH: z.string().min(1).optional(),
@@ -31,7 +36,7 @@ const ApiEnvSchema = BaseEnvSchema.extend({
   JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(43200),
   IP_HASH_PEPPER: z
     .string()
-    .regex(/^[0-9a-fA-F]{64,}$/, 'IP_HASH_PEPPER must be at least 32 random bytes in hex'),
+    .regex(/^(?:[0-9a-f]{2}){32,}$/i, 'IP_HASH_PEPPER must be at least 32 random bytes in hex'),
   PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default('https://pay.zkpay.cc'),
   CORS_ORIGINS: z.string().default('https://pay.zkpay.cc,https://app.zkpay.cc'),
   ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
@@ -85,6 +90,7 @@ interface NetworkScope {
   readonly testnetOnly: boolean;
 }
 
+export type MigrateConfig = z.infer<typeof MigrateEnvSchema>;
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & NetworkScope & {
   readonly issuanceClosedNetworks: readonly string[];
   readonly corsOrigins: readonly string[];
@@ -141,29 +147,23 @@ export function parseDailyGasFeeCapsJson(
   return out;
 }
 
-function assertProductionGuards(
-  nodeEnv: string,
-  registryOverridePath: string | undefined,
-  secrets: readonly { readonly name: string; readonly value: string | undefined; readonly minBytes: number }[],
-  extraBadHashes?: ReadonlySet<string>,
-): void {
-  if (nodeEnv === 'production' && registryOverridePath !== undefined) {
-    throw new Error('Config error: REGISTRY_OVERRIDE_PATH is forbidden when NODE_ENV=production');
+/** Every process reads its settings through this, so none can skip what production forbids. */
+function parseEnv<Settings extends MigrateConfig>(
+  schema: z.ZodType<Settings>,
+  env: Environment,
+): Settings {
+  const parsed = schema.parse(env);
+  if (parsed.NODE_ENV !== 'production') return parsed;
+  assertNoPublicSecret(env);
+  if (env['REGISTRY_OVERRIDE_PATH'] !== undefined) {
+    throw new Error('Config error: REGISTRY_OVERRIDE_PATH is forbidden in production');
   }
-  for (const s of secrets) {
-    if (s.value !== undefined) {
-      assertSafeSecret(s.name, s.value, {
-        nodeEnv,
-        minBytes: s.minBytes,
-        ...(extraBadHashes !== undefined ? { extraBadHashes } : {}),
-      });
-    }
-  }
+  return parsed;
 }
 
 function parseNetworkScope(
   parsed: z.infer<typeof BaseEnvSchema>,
-  env: Readonly<Record<string, string | undefined>>,
+  env: Environment,
 ): NetworkScope {
   return {
     providerAuth: parseProviderAuth(env),
@@ -187,23 +187,15 @@ function assertKmsSignerInProduction(parsed: {
   }
 }
 
-export function parseApiConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  extraBadHashes?: ReadonlySet<string>,
-): ApiConfig {
-  const parsed = ApiEnvSchema.parse(env);
+export function parseMigrateConfig(env: Environment = process.env): MigrateConfig {
+  return parseEnv(MigrateEnvSchema, env);
+}
+
+export function parseApiConfig(env: Environment = process.env): ApiConfig {
+  const parsed = parseEnv(ApiEnvSchema, env);
   if (parsed.NODE_ENV === 'production' && parsed.PORT === 0) {
     throw new Error('Config error: PORT must be >= 1 in production');
   }
-  assertProductionGuards(
-    parsed.NODE_ENV,
-    parsed.REGISTRY_OVERRIDE_PATH,
-    [
-      { name: 'JWT_SECRET', value: parsed.JWT_SECRET, minBytes: 32 },
-      { name: 'IP_HASH_PEPPER', value: parsed.IP_HASH_PEPPER, minBytes: 64 },
-    ],
-    extraBadHashes,
-  );
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
@@ -212,40 +204,25 @@ export function parseApiConfig(
   };
 }
 
-export function parseWorkerConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): WorkerConfig {
-  const parsed = WorkerEnvSchema.parse(env);
+export function parseWorkerConfig(env: Environment = process.env): WorkerConfig {
+  const parsed = parseEnv(WorkerEnvSchema, env);
   assertFixedProbePortInProduction(parsed);
-  assertProductionGuards(parsed.NODE_ENV, parsed.REGISTRY_OVERRIDE_PATH, []);
   return { ...parsed, ...parseNetworkScope(parsed, env) };
 }
 
-export function parseMonitorConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): MonitorConfig {
-  const parsed = MonitorEnvSchema.parse(env);
+export function parseMonitorConfig(env: Environment = process.env): MonitorConfig {
+  const parsed = parseEnv(MonitorEnvSchema, env);
   assertFixedProbePortInProduction(parsed);
-  assertProductionGuards(parsed.NODE_ENV, parsed.REGISTRY_OVERRIDE_PATH, []);
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
   };
 }
 
-export function parseSweeperConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  extraBadHashes?: ReadonlySet<string>,
-): SweeperConfig {
-  const parsed = SweeperEnvSchema.parse(env);
+export function parseSweeperConfig(env: Environment = process.env): SweeperConfig {
+  const parsed = parseEnv(SweeperEnvSchema, env);
   assertKmsSignerInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
-  assertProductionGuards(
-    parsed.NODE_ENV,
-    parsed.REGISTRY_OVERRIDE_PATH,
-    [{ name: 'LOCAL_EVM_PRIVATE_KEY', value: parsed.LOCAL_EVM_PRIVATE_KEY, minBytes: 64 }],
-    extraBadHashes,
-  );
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
@@ -254,31 +231,17 @@ export function parseSweeperConfig(
   };
 }
 
-export function parseRelayConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  extraBadHashes?: ReadonlySet<string>,
-): RelayConfig {
-  const parsed = RelayEnvSchema.parse(env);
+export function parseRelayConfig(env: Environment = process.env): RelayConfig {
+  const parsed = parseEnv(RelayEnvSchema, env);
   assertKmsSignerInProduction(parsed);
   if (parsed.NODE_ENV === 'production' && parsed.RELAY_ALLOW_HTTP_LOCALHOST) {
     throw new Error('Config error: RELAY_ALLOW_HTTP_LOCALHOST is forbidden in production');
   }
   assertFixedProbePortInProduction(parsed);
-  const localKeys = uniqueOrdered(parseCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS));
-  assertProductionGuards(
-    parsed.NODE_ENV,
-    parsed.REGISTRY_OVERRIDE_PATH,
-    localKeys.map((value, idx) => ({
-      name: `LOCAL_WEBHOOK_PRIVATE_KEYS[${String(idx)}]`,
-      value,
-      minBytes: 64,
-    })),
-    extraBadHashes,
-  );
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
     kmsWebhookKeyNames: uniqueOrdered(parseCsv(parsed.KMS_WEBHOOK_KEY_NAMES)),
-    localWebhookPrivateKeys: localKeys,
+    localWebhookPrivateKeys: uniqueOrdered(parseCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS)),
   };
 }
