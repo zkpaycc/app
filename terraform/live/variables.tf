@@ -37,6 +37,12 @@ variable "manage_support_mail" {
   default     = false
 }
 
+variable "dmarc_report_address" {
+  description = "Address that gets the reports of other mail servers about mail from the root domain, without mailto:."
+  type        = string
+  default     = null
+}
+
 variable "bootstrap_app_image_tag" {
   description = "Immutable backend image tag used only when Terraform creates or replaces a workload (CD owns the tag afterwards). Set it to a release that is in Artifact Registry and supports every deployed role."
   type        = string

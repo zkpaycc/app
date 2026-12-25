@@ -146,7 +146,7 @@ run "an_inbox_alone_leaves_the_mail_records_as_they_are" {
     error_message = "Cloudflare has to ask the inbox for permission before mail can move."
   }
   assert {
-    condition     = length(cloudflare_email_routing_dns.support) + length(cloudflare_email_routing_rule.support) + length(cloudflare_email_sending_subdomain.support) == 0
+    condition     = length(cloudflare_email_routing_dns.support) + length(cloudflare_email_routing_rule.support) + length(cloudflare_email_sending_subdomain.support) + length(cloudflare_dns_record.dmarc) == 0
     error_message = "The mail records must not change before the switch."
   }
 }
@@ -181,6 +181,45 @@ run "support_mail_is_forwarded_and_can_be_answered" {
   assert {
     condition     = alltrue([for rule in cloudflare_email_routing_rule.support : one(rule.actions).type == "forward" && one(rule.actions).value == tolist(["inbox@example.org"])])
     error_message = "Every address must reach the inbox."
+  }
+}
+
+run "other_mail_servers_refuse_fake_mail" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  variables {
+    support_inbox       = "inbox@example.org"
+    manage_support_mail = true
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.dmarc[0].name == "_dmarc.example.test" && cloudflare_dns_record.dmarc[0].type == "TXT"
+    error_message = "Mail servers look for the policy in a TXT record at _dmarc."
+  }
+  assert {
+    condition     = cloudflare_dns_record.dmarc[0].content == "\"v=DMARC1; p=reject\""
+    error_message = "Mail that only claims to come from the domain must be refused."
+  }
+}
+
+run "other_mail_servers_report_what_they_saw" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  variables {
+    support_inbox        = "inbox@example.org"
+    manage_support_mail  = true
+    dmarc_report_address = "reports@example.net"
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.dmarc[0].content == "\"v=DMARC1; p=reject; rua=mailto:reports@example.net\""
+    error_message = "The reports must go to the address that was set."
   }
 }
 

@@ -59,6 +59,7 @@ module "cloudflare_edge" {
   manage_apex_homepage    = var.manage_apex_homepage
   support_inbox           = var.support_inbox
   manage_support_mail     = var.manage_support_mail
+  dmarc_report_address    = var.dmarc_report_address
   manage_zone_settings    = true
   manage_edge_rate_limits = true
   api_origin_ip           = module.gcp_network.api_origin_ip

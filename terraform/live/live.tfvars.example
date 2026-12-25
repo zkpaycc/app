@@ -5,5 +5,6 @@ pager_email = "ops@example.com"
 team_email  = "team@example.com"
 
 # See "Support Mail" in ../README.md before you set these.
-# support_inbox       = "support@example.com"
-# manage_support_mail = true
+# support_inbox        = "support@example.com"
+# manage_support_mail  = true
+# dmarc_report_address = "id@dmarc-reports.cloudflare.net"

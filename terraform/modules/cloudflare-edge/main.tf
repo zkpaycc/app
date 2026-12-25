@@ -320,10 +320,24 @@ resource "cloudflare_email_routing_rule" "support" {
   ]
 }
 
-resource "cloudflare_email_sending_subdomain" "support" {
+resource "cloudflare_dns_record" "dmarc" {
   count = var.manage_support_mail ? 1 : 0
 
   depends_on = [cloudflare_email_routing_rule.support]
+
+  zone_id = var.cloudflare_zone_id
+  name    = "_dmarc.${var.root_domain}"
+  type    = "TXT"
+  content = "\"v=DMARC1; p=reject%{if var.dmarc_report_address != null}; rua=mailto:${var.dmarc_report_address}%{endif}\""
+  ttl     = 1
+  comment = "zkpay ${var.environment} mail policy"
+}
+
+resource "cloudflare_email_sending_subdomain" "support" {
+  count = var.manage_support_mail ? 1 : 0
+
+  # Without a DMARC record Cloudflare adds one here, and two of them switch DMARC off.
+  depends_on = [cloudflare_dns_record.dmarc]
 
   zone_id = var.cloudflare_zone_id
   name    = var.root_domain
