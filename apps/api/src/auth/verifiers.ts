@@ -193,7 +193,7 @@ export function buildActionSigningText(input: {
     }
     case 'destination.set': {
       const replaces = p['replaces'];
-      title = replaces === null || replaces === undefined ? 'add payout destination' : 'change payout destination';
+      title = replaces === null || replaces === undefined ? 'add a destination' : 'change your destination';
       actionLines.push(
         `Network family: ${asText(p['family'])}`,
         `New destination: ${asText(p['destination'])}`,
@@ -205,12 +205,12 @@ export function buildActionSigningText(input: {
       break;
     }
     case 'destination.retire': {
-      title = 'retire a payout destination';
+      title = 'retire a destination';
       actionLines.push(`Destination id: ${asText(p['destination_id'])}`);
       break;
     }
     case 'onboarding.setup': {
-      title = 'set initial payout destinations';
+      title = 'set your destinations';
       const dests = Array.isArray(p['destinations'])
         ? (p['destinations'] as Array<{ family?: string; destination?: string }>)
         : [];

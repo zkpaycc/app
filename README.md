@@ -1,6 +1,8 @@
 # `zkpaycc/app` (v2)
 
-Backend built from one image and run as three processes (`api`, `monitor`, `worker`) on Node 26, NestJS 12, TypeScript 7.1, TypeORM 1.1, BullMQ 6, Postgres 18.6, and Valkey 9.1 over the Redis protocol (`D-153`, `D-167`, `D-168`, `D-169`, `D-181`, `D-186`).
+zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money.
+
+This is the backend, built from one image and run as three processes (`api`, `monitor`, `worker`) on Node 26, NestJS 12, TypeScript 7.1, TypeORM 1.1, BullMQ 6, Postgres 18.6, and Valkey 9.1 over the Redis protocol (`D-153`, `D-167`, `D-168`, `D-169`, `D-181`, `D-186`).
 
 ## Architecture
 

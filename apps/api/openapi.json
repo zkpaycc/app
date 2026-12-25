@@ -1120,9 +1120,13 @@
       }
     }
   },
+  "externalDocs": {
+    "description": "Guides",
+    "url": "https://docs.zkpay.cc"
+  },
   "info": {
     "contact": {},
-    "description": "The zkpay HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.",
+    "description": "zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money. This is the HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.",
     "title": "zkpay API v2",
     "version": "2.0.0"
   },
@@ -1706,9 +1710,9 @@
             "description": ""
           }
         },
-        "summary": "Owner-scoped Forwards (Payouts) reconciliation ledger (JSON or CSV)",
+        "summary": "List the forwards that reached your destinations, as JSON or CSV",
         "tags": [
-          "Payouts and exports"
+          "Forwards and exports"
         ]
       }
     },
@@ -1752,7 +1756,7 @@
         },
         "summary": "Export your payments as CSV or JSON",
         "tags": [
-          "Payouts and exports"
+          "Forwards and exports"
         ]
       }
     },
@@ -1833,7 +1837,7 @@
             "description": ""
           }
         },
-        "summary": "Batch-pin initial payout destinations and optional starter test+live API keys in one signature",
+        "summary": "Set your destinations, and create starter API keys if you want them, with one signature",
         "tags": [
           "Account"
         ]
@@ -2023,7 +2027,7 @@
             "description": ""
           }
         },
-        "summary": "List pinned payout destinations for this merchant",
+        "summary": "List your destinations",
         "tags": [
           "Account"
         ]
@@ -2036,7 +2040,7 @@
             "description": ""
           }
         },
-        "summary": "Add or immediately replace a pinned payout destination (owner action signature required)",
+        "summary": "Add a destination or replace one. The owner signs it, and it applies immediately",
         "tags": [
           "Account"
         ]
@@ -2075,7 +2079,7 @@
             "description": ""
           }
         },
-        "summary": "Retire a payout destination immediately and flag existing IDs with destination_retired_at",
+        "summary": "Retire a destination immediately. Payments that pay it get destination_retired_at",
         "tags": [
           "Account"
         ]
@@ -2244,10 +2248,10 @@
     },
     {
       "description": "What reached your wallets, and files for your books",
-      "name": "Payouts and exports"
+      "name": "Forwards and exports"
     },
     {
-      "description": "Merchant, payout wallets, API keys and team",
+      "description": "Merchant, destinations, API keys and team",
       "name": "Account"
     },
     {
@@ -2279,7 +2283,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "The owner signed an add, change or retire of a payout destination. It applies immediately",
+        "summary": "The owner wallet added, changed or retired a destination. It applies immediately",
         "tags": [
           "Webhooks"
         ]
@@ -2304,7 +2308,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Confirmed payment met expected amount (or reusable arrival confirmed)",
+        "summary": "The payment is paid and final. If it can be paid many times, every final transfer",
         "tags": [
           "Webhooks"
         ]
@@ -2329,7 +2333,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Finalized sweep merchant leg deferred; funds remain safely at deposit",
+        "summary": "Your destination refused the money. It is still safe at the payment address",
         "tags": [
           "Webhooks"
         ]
@@ -2354,7 +2358,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Finalized sweep merchant leg reached destination",
+        "summary": "The money reached your destination",
         "tags": [
           "Webhooks"
         ]
@@ -2379,7 +2383,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Confirmed total exceeds expected amount",
+        "summary": "More than the asked amount arrived",
         "tags": [
           "Webhooks"
         ]
@@ -2404,7 +2408,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Confirmed transfer leaves payment below expected lower bound",
+        "summary": "A final transfer left the payment short",
         "tags": [
           "Webhooks"
         ]
@@ -2429,7 +2433,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "First unconfirmed transfer detected at deposit",
+        "summary": "A transfer was detected but is not final",
         "tags": [
           "Webhooks"
         ]
@@ -2454,7 +2458,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Confirmed transfer of another registry asset arrived at deposit",
+        "summary": "Another token arrived",
         "tags": [
           "Webhooks"
         ]
@@ -2479,7 +2483,7 @@
             "description": "Webhook acknowledged"
           }
         },
-        "summary": "Confirmed transfer arrived on another network of the same family",
+        "summary": "The money arrived on another network of the same family",
         "tags": [
           "Webhooks"
         ]
