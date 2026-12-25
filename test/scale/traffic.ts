@@ -5,21 +5,18 @@ import type { DataSource } from 'typeorm';
 import { BlockStore } from '../../apps/monitor/src/block-store.js';
 import type { ScannedBlock } from '../../apps/monitor/src/families/adapter.js';
 import { NETWORK, paymentOf } from '../payments.js';
-import { BIGGEST_MERCHANT } from './history.js';
+import { AMOUNT, BIGGEST_MERCHANT, FEE } from './history.js';
 
-const AMOUNT = 25_000_000n;
-const FEE = 125_000n;
+let height = BigInt(Math.floor(Date.now() / 1_000));
 
 export function times(iterations: number) {
   return { iterations, time: 0, warmupIterations: 1, warmupTime: 0 };
 }
 
-let height = BigInt(Math.floor(Date.now() / 1_000));
-
 export function registerPayments(dataSource: DataSource, count: number): Promise<PaymentEntity[]> {
   const payments = Array.from({ length: count }, () =>
     dataSource.manager.create(PaymentEntity, {
-      ...paymentOf({ amount: AMOUNT.toString(), sweepThreshold: '1000000' }),
+      ...paymentOf({ amount: AMOUNT.toString(10), sweepThreshold: '1000000' }),
       merchantId: BIGGEST_MERCHANT,
     }),
   );
@@ -87,6 +84,6 @@ function watched({ digest, network, asset, watchAddress, depositBytes }: Payment
   return { digest, network, asset, address: watchAddress, addressBytes: depositBytes };
 }
 
-function randomHash(): string {
+export function randomHash(): string {
   return `0x${randomBytes(32).toString('hex')}`;
 }

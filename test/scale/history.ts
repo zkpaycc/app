@@ -22,8 +22,10 @@ const UNLISTED_TOKEN = USDC.replace(/0x.*/, `0x${'77'.repeat(20)}`);
 
 export const BIGGEST_MERCHANT = merchantIdOf(0);
 export const DONATIONS = 'DONATIONS';
+export const AMOUNT = 25_000_000n;
+export const FEE = AMOUNT / 200n;
 
-type Story = 'forwarded' | 'too small' | 'unlisted token' | 'waiting';
+type Story = 'forwarded' | 'tooSmall' | 'unlisted' | 'waiting';
 
 /** Our own code moves the payments on, so they look exactly as they do in production. */
 export async function writeHistory(dataSource: DataSource, count: number): Promise<void> {
@@ -62,33 +64,30 @@ async function writeMerchants(dataSource: DataSource): Promise<void> {
 }
 
 async function writePayments(manager: EntityManager, start: number, count: number): Promise<void> {
-  const stories = new Map<Story, PaymentEntity[]>();
   const payments = Array.from({ length: PAYMENTS_PER_TRANSACTION }, (_, index) => {
     const n = start + index;
-    const payment = manager.create(PaymentEntity, {
-      ...paymentOf({ amount: '25000000', sweepThreshold: '1000000' }),
+    return manager.create(PaymentEntity, {
+      ...paymentOf({ amount: AMOUNT.toString(10), sweepThreshold: '1000000' }),
       merchantId: merchantIdOf(n % 2 === 0 ? 0 : n % MERCHANTS),
       referenceId: `ORD-${String(n)}`,
       createdAt: new Date(Date.now() - YEAR_MS * (1 - n / count)),
     });
-    const story = storyOf(n);
-    stories.set(story, [...(stories.get(story) ?? []), payment]);
-    return payment;
   });
   await manager.insert(PaymentEntity, payments);
 
-  const paid = stories.get('forwarded') ?? [];
+  const stories = Object.groupBy(payments, (_, index) => storyOf(start + index));
+  const { forwarded = [], tooSmall = [], unlisted = [] } = stories;
   await record(manager, [
-    ...paid.map((payment) => arrivalOf(payment)),
-    ...(stories.get('too small') ?? []).map((payment) => arrivalOf(payment, { amount: '500' })),
-    ...(stories.get('unlisted token') ?? []).map((payment) =>
+    ...forwarded.map((payment) => arrivalOf(payment)),
+    ...tooSmall.map((payment) => arrivalOf(payment, { amount: '500' })),
+    ...unlisted.map((payment) =>
       arrivalOf(payment, { asset: UNLISTED_TOKEN, match: 'wrong_asset' }),
     ),
   ]);
-  await sweep(manager, paid);
+  await sweep(manager, forwarded);
 }
 
-export async function writeDonations(dataSource: DataSource, count: number): Promise<void> {
+async function writeDonations(dataSource: DataSource, count: number): Promise<void> {
   const payment = dataSource.manager.create(PaymentEntity, {
     ...paymentOf({ amount: null, kind: 'reusable', sweepThreshold: '1000000' }),
     merchantId: BIGGEST_MERCHANT,
@@ -102,14 +101,13 @@ export async function writeDonations(dataSource: DataSource, count: number): Pro
       { length: Math.min(PAYMENTS_PER_TRANSACTION, count - written) },
       (_, index) => arrivalOf(payment, minutesAfter(payment, (written + index) * minutesBetween)),
     );
-    const amount = BigInt(arrivals.length) * 25_000_000n;
-    const fee = amount / 200n;
+    const donations = BigInt(arrivals.length);
     await dataSource.transaction(async (manager) => {
       await record(manager, arrivals);
       await record(manager, [
         sweepOf(payment, {
-          amount: (amount - fee).toString(10),
-          feeAmount: fee.toString(10),
+          amount: (donations * (AMOUNT - FEE)).toString(10),
+          feeAmount: (donations * FEE).toString(10),
           ...minutesAfter(payment, (written + arrivals.length) * minutesBetween),
         }),
       ]);
@@ -141,8 +139,8 @@ async function sweep(manager: EntityManager, payments: readonly PaymentEntity[])
         sweepOf(payment, {
           txHash,
           source: `log:${String(index)}`,
-          amount: '24875000',
-          feeAmount: '125000',
+          amount: (AMOUNT - FEE).toString(10),
+          feeAmount: FEE.toString(10),
           ...minutesAfter(payment, 2),
         }),
       ),
@@ -156,7 +154,7 @@ function arrivalOf(
 ): Partial<TransferEntity> {
   return arrivalAt(payment, {
     fromAddress: `0x${randomBytes(20).toString('hex')}`,
-    amount: '25000000',
+    amount: AMOUNT.toString(10),
     ...minutesAfter(payment, 1),
     ...change,
   });
@@ -196,8 +194,8 @@ async function writeDeliveries(dataSource: DataSource): Promise<void> {
 function storyOf(n: number): Story {
   const share = n % 100;
   if (share < 70) return 'forwarded';
-  if (share === 70) return 'too small';
-  return share === 71 ? 'unlisted token' : 'waiting';
+  if (share === 70) return 'tooSmall';
+  return share === 71 ? 'unlisted' : 'waiting';
 }
 
 function merchantIdOf(index: number): string {

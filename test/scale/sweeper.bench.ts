@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { createAppDataSource, type PaymentEntity } from '@app/db';
 import { createLogger } from '@app/domain';
+import { SweepStore, type DueBalance } from '@app/sweeper';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SweepStore, type DueBalance } from '../../apps/sweeper/src/sweep-store.js';
 import { ETH, NETWORK, USDC } from '../payments.js';
 import {
   blockThatPays,
   blockThatSweeps,
+  randomHash,
   registerPayments,
   saveAndConfirm,
   times,
@@ -60,7 +61,7 @@ describe('the sweeper after a year of payments', () => {
         },
       },
       async () => {
-        const txHash = `0x${randomBytes(32).toString('hex')}`;
+        const txHash = randomHash();
         const signed = { signerAddress: '0x0f', rawTx: randomBytes(10_000), txHash, feeCap: '1' };
         const transaction = await store.reserve(signed, balances);
         await store.settle([transaction], { txHash });
