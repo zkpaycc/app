@@ -1,227 +1,370 @@
-import { randomBytes } from 'node:crypto';
-import { decodeId, digest as computeDigest, paymentRef } from '@zkpay/core';
 import { Client } from 'pg';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ETH,
+  arrivalAt,
+  insertPayment,
+  openEmptyDatabase,
+  recordTransfers,
+  sweepOf,
+} from '../../../test/payments.js';
+import {
   EventEntity,
-  MerchantEntity,
+  OperatorTxEntity,
   PaymentEntity,
   TransferEntity,
-  applyTransition,
-  createAppDataSource,
+  applyTransitions,
 } from './index.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
+const QUOTE_END = new Date('2026-01-01T00:00:00Z');
+const AFTER_QUOTE_END = new Date('2026-01-01T00:00:01Z');
 
-const SAMPLE_ID =
-  'zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c';
-const NETWORK = 'eip155:8453';
-const ASSET = `${NETWORK}/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`;
-
-describe('applyTransition for a reusable payment id', () => {
-  let ds: DataSource;
+describe('applyTransitions', () => {
+  let dataSource: DataSource;
   let payment: PaymentEntity;
-  let listener: Client;
-  let notifications = 0;
 
   beforeAll(async () => {
-    ds = createAppDataSource(DATABASE_URL);
-    await ds.initialize();
-    await ds.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
-    await ds.runMigrations();
-    listener = new Client({ connectionString: DATABASE_URL });
-    await listener.connect();
-    listener.on('notification', () => {
-      notifications += 1;
-    });
-    await listener.query('LISTEN zkpay_events');
-  });
-
-  afterAll(async () => {
-    await listener.end();
-    await ds.destroy();
+    dataSource = await openEmptyDatabase();
   });
 
   beforeEach(async () => {
-    const merchant = await ds
-      .getRepository(MerchantEntity)
-      .save({ displayName: 'Reusable', status: 'active' });
-    payment = await insertReusablePayment(ds, merchant.id);
+    payment = await insertPayment(dataSource, { quoteExpiry: QUOTE_END });
   });
 
-  it('adds one event for a new arrival, carrying that arrival', async () => {
-    await insertArrivals(ds, payment, 0, 3);
-    await runTransition(ds, payment);
-
-    await insertArrivals(ds, payment, 3, 1);
-    await runTransition(ds, payment);
-
-    const confirmed = await confirmedEvents(ds, payment);
-    expect(confirmed.map(({ data }) => data['transfer'])).toMatchObject(
-      [0, 1, 2, 3].map((index) => ({ tx_hash: txHashOf(index) })),
-    );
+  afterAll(async () => {
+    await dataSource.destroy();
   });
 
-  it('adds nothing when it runs again', async () => {
-    await insertArrivals(ds, payment, 0, 3);
-    await runTransition(ds, payment);
-    const before = await ds.getRepository(EventEntity).countBy({ digest: payment.digest });
+  const arrive = (change?: Partial<TransferEntity>): Promise<void> =>
+    recordTransfers(dataSource, payment, arrivalAt(payment, change));
 
-    await runTransition(ds, payment);
+  const sweep = (change?: Partial<TransferEntity>): Promise<void> =>
+    recordTransfers(dataSource, payment, sweepOf(payment, change));
 
-    expect(await ds.getRepository(EventEntity).countBy({ digest: payment.digest })).toBe(before);
-  });
+  const reload = (): Promise<PaymentEntity> =>
+    dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest: payment.digest });
 
-  it('attaches the settlement to the event of a sweep', async () => {
-    await insertArrivals(ds, payment, 0, 1);
-    await insertArrivals(ds, payment, 1, 1, { direction: 'sweep', match: 'swept', feeAmount: '50000' });
-    await runTransition(ds, payment);
-
-    const forwarded = await ds
+  const listEvents = (): Promise<EventEntity[]> =>
+    dataSource
       .getRepository(EventEntity)
-      .findOneByOrFail({ digest: payment.digest, type: 'payment.forwarded' });
+      .find({ where: { digest: payment.digest }, order: { seq: 'ASC' } });
 
-    expect(forwarded.data['settlement']).toMatchObject({
-      tx_hash: txHashOf(1),
-      merchant_amount: '5000000',
-      fee_amount: '50000',
+  const listEventTypes = async (): Promise<string[]> =>
+    (await listEvents()).map(({ type }) => type);
+
+  async function settle(status: 'confirmed' | 'dropped'): Promise<void> {
+    await dataSource.transaction(async (manager) => {
+      const pending = await manager.findOneByOrFail(TransferEntity, {
+        digest: payment.digest,
+        status: 'detected',
+      });
+      await applyTransitions(
+        manager,
+        [payment.digest],
+        [await manager.save(Object.assign(pending, { status }))],
+      );
+    });
+  }
+
+  describe('the state it saves', () => {
+    it('follows a transfer from its first sight to its final block', async () => {
+      await arrive({ status: 'detected' });
+      expect(await reload()).toMatchObject({
+        status: 'seen',
+        receivedPending: '100',
+        receivedConfirmed: '0',
+        paidAt: null,
+      });
+
+      await settle('confirmed');
+
+      expect(await reload()).toMatchObject({
+        status: 'paid',
+        receivedPending: '0',
+        receivedConfirmed: '100',
+        paidAt: QUOTE_END,
+      });
+    });
+
+    it('goes back when a reorg drops the transfer', async () => {
+      await arrive({ status: 'detected' });
+      await settle('dropped');
+
+      expect(await reload()).toMatchObject({ status: 'waiting', receivedPending: '0' });
+    });
+
+    it('adds up arrivals, and is late when they completed the payment after the quote', async () => {
+      await arrive({ amount: '40' });
+      await arrive({ amount: '60', blockTime: AFTER_QUOTE_END });
+
+      expect(await reload()).toMatchObject({
+        status: 'paid_late',
+        exceptions: ['late'],
+        receivedConfirmed: '100',
+        receivedInTime: '40',
+        paidAt: AFTER_QUOTE_END,
+      });
+    });
+
+    it('keeps the time of the first completion when more money arrives', async () => {
+      await arrive();
+      await arrive({ blockTime: AFTER_QUOTE_END });
+
+      expect(await reload()).toMatchObject({ status: 'overpaid', paidAt: QUOTE_END });
+    });
+
+    it('counts a wrong asset only once it is final, and never as received', async () => {
+      await arrive({ status: 'detected', asset: ETH, match: 'wrong_asset' });
+      expect(await reload()).toMatchObject({
+        status: 'waiting',
+        receivedPending: '0',
+        exceptions: [],
+      });
+
+      await settle('confirmed');
+
+      expect(await reload()).toMatchObject({
+        status: 'wrong_asset',
+        receivedConfirmed: '0',
+        exceptions: ['wrong_asset'],
+      });
+    });
+
+    it('remembers a wrong asset after the right one arrived', async () => {
+      await arrive({ asset: ETH, match: 'wrong_asset' });
+      await arrive();
+
+      expect(await reload()).toMatchObject({ status: 'paid', exceptions: ['wrong_asset'] });
+    });
+
+    it('is forwarded once a sweep took everything', async () => {
+      await arrive();
+      expect(await reload()).toMatchObject({ settlementStatus: 'none' });
+
+      await sweep();
+
+      expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
+    });
+
+    it('is forwarded even if a wrong asset still waits', async () => {
+      await arrive({ asset: ETH, match: 'wrong_asset' });
+      await arrive();
+      await sweep();
+
+      expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
+    });
+
+    it('is held while the destination refuses the money', async () => {
+      await arrive();
+      await sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
+      expect(await reload()).toMatchObject({ status: 'held', settlementStatus: 'held' });
+
+      await sweep({ blockNumber: '1002' });
+
+      expect(await reload()).toMatchObject({ status: 'paid', settlementStatus: 'forwarded' });
+    });
+
+    it('is pending while our own sweep is under way', async () => {
+      await arrive();
+      await dataSource.getRepository(OperatorTxEntity).insert({
+        network: payment.network,
+        signerAddress: '0x01',
+        purpose: 'sweep',
+        unsigned: Buffer.alloc(1),
+        rawTx: Buffer.alloc(1),
+        txHash: payment.depositAddress,
+        status: 'broadcast',
+        digests: [payment.digest],
+      });
+
+      await dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
+
+      expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
     });
   });
 
-  it('records a state change that has no event of its own', async () => {
-    await insertArrivals(ds, payment, 0, 1);
-    await runTransition(ds, payment);
-    await ds.getRepository(PaymentEntity).update({ digest: payment.digest }, { exceptions: ['late'] });
+  describe('the events it stores', () => {
+    it('tells about each arrival with the payment as it is then', async () => {
+      await arrive({ amount: '40' });
+      await arrive({ amount: '60' });
 
-    await runTransition(ds, payment);
+      const events = await listEvents();
+      expect(events.map(({ type }) => type)).toEqual([
+        'payment.seen',
+        'payment.partial',
+        'payment.confirmed',
+      ]);
+      expect(events.map(({ data }) => data)).toMatchObject([
+        { payment: { sequence: 1, status: 'partial' }, transfer: { amount: '40' } },
+        { payment: { sequence: 1, received: { confirmed: '40' } }, transfer: { amount: '40' } },
+        { payment: { sequence: 2, status: 'paid' }, transfer: { amount: '60' } },
+      ]);
+    });
 
-    expect(
-      await ds
-        .getRepository(EventEntity)
-        .countBy({ digest: payment.digest, type: 'payment.state_changed' }),
-    ).toBe(1);
-  });
+    it('tells what a sweep paid out', async () => {
+      await arrive();
+      await sweep();
 
-  it('notifies listeners only when it adds an event', async () => {
-    await insertArrivals(ds, payment, 0, 1);
-    const notified = async (): Promise<boolean> => {
-      const before = notifications;
-      await runTransition(ds, payment);
+      expect((await listEvents()).at(-1)).toMatchObject({
+        type: 'payment.forwarded',
+        data: {
+          payment: { settlement_status: 'forwarded' },
+          settlement: { merchant_amount: '99', fee_amount: '1' },
+        },
+      });
+    });
+
+    it('confirms every arrival at an address that takes any amount', async () => {
+      payment = await insertPayment(dataSource, { kind: 'reusable', amount: null });
+      await arrive({ amount: '40' });
+      await arrive({ amount: '40' });
+
+      expect(await listEventTypes()).toEqual([
+        'payment.seen',
+        'payment.confirmed',
+        'payment.confirmed',
+      ]);
+      expect(await reload()).toMatchObject({ status: 'arrivals', paidAt: null });
+    });
+
+    it('stores one for checkout pages when a change has no event of its own', async () => {
+      await arrive({ amount: '1', status: 'detected' });
+      await settle('confirmed');
+
+      expect(await listEventTypes()).toEqual(['payment.seen', 'payment.state_changed']);
+    });
+
+    it('wakes up those who listen, but only when something changed', async () => {
+      const listener = new Client({ connectionString: process.env['DATABASE_URL'] });
+      await listener.connect();
+      const notified = vi.fn();
+      listener.on('notification', notified);
+      await listener.query('LISTEN zkpay_events');
+
+      await arrive();
       await listener.query('SELECT 1');
-      return notifications > before;
-    };
+      expect(notified).toHaveBeenCalledTimes(1);
 
-    expect(await notified()).toBe(true);
-    expect(await notified()).toBe(false);
+      await dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
+      await listener.query('SELECT 1');
+      expect(notified).toHaveBeenCalledTimes(1);
+      await listener.end();
+    });
   });
 
-  it('runs as many statements after hundreds of arrivals as after one', async () => {
-    await insertArrivals(ds, payment, 0, 1);
-    await runTransition(ds, payment);
-    await insertArrivals(ds, payment, 1, 1);
-    const early = await countTransitionStatements(ds, payment);
+  it('counts every visible change with a new version, and nothing else', async () => {
+    const versions: number[] = [];
+    const note = async (): Promise<void> => {
+      versions.push((await reload()).stateVersion);
+    };
+    await arrive({ status: 'detected', amount: '1' });
+    await note();
+    await arrive({ status: 'detected', amount: '1', asset: ETH, match: 'wrong_asset' });
+    await note();
+    await dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
+    await note();
 
-    await insertArrivals(ds, payment, 2, 300);
-    await runTransition(ds, payment);
-    await insertArrivals(ds, payment, 302, 1);
-    const late = await countTransitionStatements(ds, payment);
+    expect(versions).toEqual([1, 2, 2]);
+  });
 
-    expect(late).toBe(early);
-    expect(await confirmedEvents(ds, payment)).toHaveLength(303);
+  it('leaves nothing behind when the transaction fails', async () => {
+    await expect(
+      dataSource.transaction(async (manager) => {
+        const saved = await manager.save(
+          manager.create(TransferEntity, arrivalAt(payment)),
+        );
+        await applyTransitions(manager, [payment.digest], [saved]);
+        throw new Error('crash before the commit');
+      }),
+    ).rejects.toThrow('crash before the commit');
+
+    expect(await listEvents()).toEqual([]);
+    expect(await reload()).toMatchObject({ status: 'waiting', receivedConfirmed: '0' });
+  });
+
+  it('counts transfers that are recorded at the same time', async () => {
+    await Promise.all(Array.from({ length: 8 }, () => arrive({ amount: '20' })));
+
+    expect(await reload()).toMatchObject({ receivedConfirmed: '160', status: 'overpaid' });
+    const types = await listEventTypes();
+    expect(types.filter((type) => type === 'payment.confirmed')).toHaveLength(1);
+    expect(types.filter((type) => type === 'payment.overpaid')).toHaveLength(1);
+  });
+
+  it('reads as little after thousands of arrivals as after one', async () => {
+    const rowsRead = (target: PaymentEntity): Promise<number> =>
+      dataSource.transaction(async (manager) => {
+        const saved = await manager.save(manager.create(TransferEntity, arrivalAt(target)));
+        await applyTransitions(manager, [target.digest], [saved]);
+        const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
+          'SELECT sum(seq_tup_read + idx_tup_fetch)::int AS rows FROM pg_stat_xact_user_tables',
+        );
+        return rows;
+      });
+    const quiet = await insertPayment(dataSource);
+    await recordTransfers(dataSource, quiet, arrivalAt(quiet));
+    await recordTransfers(
+      dataSource,
+      payment,
+      ...Array.from({ length: 5_000 }, () => arrivalAt(payment, { amount: '1' })),
+    );
+
+    expect(await rowsRead(payment)).toBeLessThan((await rowsRead(quiet)) + 100);
+    expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+  });
+
+  describe('several payments of one block', () => {
+    const recordBlock = (payments: readonly PaymentEntity[]): Promise<number> =>
+      dataSource.transaction(async (manager) => {
+        const arrivals = payments.map((target) => arrivalAt(target));
+        const saved = await manager.save(manager.create(TransferEntity, arrivals));
+        const query = vi.spyOn(manager.queryRunner ?? expect.fail('no transaction'), 'query');
+        await applyTransitions(
+          manager,
+          payments.map(({ digest }) => digest),
+          saved,
+        );
+        return query.mock.calls.length;
+      });
+
+    const insertPayments = (count: number): Promise<PaymentEntity[]> =>
+      Promise.all(Array.from({ length: count }, () => insertPayment(dataSource)));
+
+    it('each get their own events', async () => {
+      const others = await insertPayments(2);
+      await recordBlock([payment, ...others]);
+
+      for (payment of [payment, ...others]) {
+        const digest = payment.digest.toString('hex');
+        expect(await reload()).toMatchObject({ status: 'paid', stateVersion: 1 });
+        expect(await listEvents()).toMatchObject([
+          { type: 'payment.seen', data: { payment: { digest } } },
+          { type: 'payment.confirmed', data: { payment: { digest } } },
+        ]);
+      }
+    });
+
+    it('take as many queries as one', async () => {
+      expect(await recordBlock(await insertPayments(50))).toBe(await recordBlock([payment]));
+    });
+  });
+
+  it('tells about two arrivals in one block that they were seen only once', async () => {
+    await recordTransfers(
+      dataSource,
+      payment,
+      arrivalAt(payment, { amount: '40' }),
+      arrivalAt(payment, { amount: '60' }),
+    );
+
+    expect(await listEventTypes()).toEqual(['payment.seen', 'payment.partial', 'payment.confirmed']);
+  });
+
+  it('lets others point at a payment it has locked', async () => {
+    await dataSource.transaction(async (manager) => {
+      await applyTransitions(manager, [payment.digest]);
+      await dataSource.getRepository(TransferEntity).insert(arrivalAt(payment));
+    });
   });
 });
-
-async function runTransition(ds: DataSource, payment: PaymentEntity): Promise<void> {
-  await ds.transaction((mgr) => applyTransition(mgr, payment.digest));
-}
-
-async function countTransitionStatements(ds: DataSource, payment: PaymentEntity): Promise<number> {
-  const runner = ds.createQueryRunner();
-  await runner.connect();
-  const statements = vi.spyOn(runner, 'query');
-  try {
-    await runner.manager.transaction((mgr) => applyTransition(mgr, payment.digest));
-    return statements.mock.calls.length;
-  } finally {
-    await runner.release();
-  }
-}
-
-function confirmedEvents(ds: DataSource, payment: PaymentEntity): Promise<EventEntity[]> {
-  return ds.getRepository(EventEntity).find({
-    where: { digest: payment.digest, type: 'payment.confirmed' },
-    order: { seq: 'ASC' },
-  });
-}
-
-function txHashOf(index: number): string {
-  return `0x${index.toString(16).padStart(64, '0')}`;
-}
-
-async function insertArrivals(
-  ds: DataSource,
-  payment: PaymentEntity,
-  first: number,
-  count: number,
-  overrides: Partial<TransferEntity> = {},
-): Promise<void> {
-  const rows = Array.from({ length: count }, (_, i) => ({
-    network: NETWORK,
-    txHash: txHashOf(first + i),
-    source: `${payment.ref}:0`,
-    blockNumber: String(1_000 + first + i),
-    blockHash: `0x${'b'.repeat(64)}`,
-    blockTime: new Date('2025-12-31T10:00:00Z'),
-    depositBytes: payment.depositBytes,
-    fromAddress: null,
-    asset: ASSET,
-    amount: '5000000',
-    method: 'log',
-    status: 'confirmed',
-    role: 'payment',
-    match: 'expected',
-    digest: payment.digest,
-    ...overrides,
-  }));
-  await ds.getRepository(TransferEntity).insert(rows);
-}
-
-async function insertReusablePayment(ds: DataSource, merchantId: string): Promise<PaymentEntity> {
-  const { fields, payload: samplePayload } = decodeId(SAMPLE_ID);
-  const payload = Buffer.from(samplePayload);
-  payload.set(randomBytes(15), 49);
-  const digest = Buffer.from(computeDigest(payload));
-  const depositBytes = randomBytes(20);
-  const depositAddress = `0x${depositBytes.toString('hex')}`;
-  await ds.getRepository(PaymentEntity).insert({
-    digest,
-    idBytes: payload,
-    format: 2,
-    family: 'eip155',
-    scheme: 1,
-    networkRef: Buffer.from(fields.networkRef),
-    network: NETWORK,
-    anchor: Buffer.from(fields.anchor),
-    destination: Buffer.from(fields.destination),
-    destinationCaip10: `${NETWORK}:0x1111111111111111111111111111111111111111`,
-    nonce: payload.subarray(48, 64),
-    terms: payload.subarray(64),
-    asset: ASSET,
-    amount: null,
-    quoteExpiry: null,
-    depositBytes,
-    depositAddress,
-    watchAddress: depositAddress,
-    ref: paymentRef(digest).replace(/-/g, ''),
-    kind: 'reusable',
-    livemode: true,
-    merchantId,
-    registeredVia: 'api',
-    toleranceBps: 0,
-    sweepThreshold: '1000000',
-    metadata: {},
-  });
-  return ds.getRepository(PaymentEntity).findOneByOrFail({ digest });
-}

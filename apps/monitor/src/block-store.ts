@@ -1,9 +1,26 @@
-import { applyTransition, invalidateCachedPayerProjection, unwrapReturningRows } from '@app/db';
+import { TransferEntity, applyTransitions, toByteaText, unwrapReturningRows } from '@app/db';
 import type { RegistryClient } from '@zkpay/registry';
-import type { Redis } from 'ioredis';
-import type { DataSource, EntityManager } from 'typeorm';
+import { Any, type DataSource, type EntityManager } from 'typeorm';
 import type { BlockHeader, CandidateTransfer, ScannedBlock, SweepFact } from './families/adapter.js';
 import { matchCandidateTransfer } from './matcher.js';
+
+const KEY_COLUMNS = ['network', 'tx_hash', 'direction', 'source'];
+/** Taken from the block a transfer is in now, as on another fork it can pay another amount. */
+const BLOCK_COLUMNS = [
+  'block_number',
+  'block_hash',
+  'block_time',
+  'deposit_bytes',
+  'from_address',
+  'asset',
+  'amount',
+  'fee_amount',
+  'fee_to',
+  'method',
+  'match',
+  'digest',
+  'status',
+];
 
 export interface BlockId {
   readonly number: bigint;
@@ -13,25 +30,14 @@ export interface BlockId {
 export interface BlockStoreOptions {
   readonly network: string;
   readonly dataSource: DataSource;
-  readonly redis: Redis;
   readonly registry: RegistryClient;
 }
 
-/** A transfer row as either kind of record fills it. */
-interface TransferValues {
-  readonly direction: 'in' | 'sweep';
-  readonly txHash: string;
-  readonly source: string;
-  readonly depositBytes: Buffer;
-  readonly from: string | null;
-  readonly asset: string;
-  readonly amount: bigint;
-  readonly feeAmount: bigint;
-  readonly feeTo: string | null;
-  readonly method: string;
-  readonly role: string;
-  readonly match: string | null;
-  readonly digest: Buffer | null;
+type TransferValues = Readonly<Record<string, string | null>>;
+
+interface WrittenTransfer {
+  readonly id: string;
+  readonly previous_digest?: Buffer | null;
 }
 
 interface Outcome {
@@ -51,17 +57,11 @@ export class BlockStore {
   /** Stores what a block holds as detected. It counts as paid once `confirm` proves the block final. */
   async save({ header, candidates, sweepFacts }: ScannedBlock): Promise<void> {
     const transfers = [
-      ...candidates.map((candidate) => this.toIncoming(candidate)),
-      ...sweepFacts.map(toSweep),
+      ...candidates.map((candidate) => this.toArrival(header, candidate)),
+      ...sweepFacts.map((sweep) => this.toSweep(header, sweep)),
     ];
     if (transfers.length === 0) return;
-    await this.change(async (manager) => {
-      const changed: (Buffer | null)[] = [];
-      for (const transfer of transfers) {
-        changed.push(...(await this.upsert(manager, header, transfer)));
-      }
-      return changed;
-    });
+    await this.change((manager) => upsert(manager, transfers));
   }
 
   async oldestPendingHeight(): Promise<bigint | undefined> {
@@ -107,18 +107,14 @@ export class BlockStore {
   private async settle(block: BlockId, outcome: Outcome): Promise<void> {
     const { status, operatorTxs } = outcome;
     await this.change(async (manager) => {
-      const rows = unwrapReturningRows<{
-        digest: Buffer | null;
-        direction: string;
-        tx_hash: string;
-      }>(
+      const rows = unwrapReturningRows<WrittenTransfer & { direction: string; tx_hash: string }>(
         await manager.query(
           `UPDATE transfers
            SET status = $4,
                confirmed_at = CASE WHEN $4 = 'confirmed' THEN now() END
            WHERE network = $1 AND block_number = $2::numeric AND block_hash = $3
              AND status = 'detected'
-           RETURNING digest, direction, tx_hash`,
+           RETURNING id, direction, tx_hash`,
           [this.options.network, block.number.toString(10), block.hash, status],
         ),
       );
@@ -137,119 +133,96 @@ export class BlockStore {
           ],
         );
       }
-      return rows.map(({ digest }) => digest);
+      return rows;
     });
   }
 
-  /**
-   * Runs `write` and moves the payments it returns to their next state, in one transaction. Payments
-   * are locked in one order, so that two of these never wait for each other.
-   */
   private async change(
-    write: (manager: EntityManager) => Promise<readonly (Buffer | null)[]>,
+    write: (manager: EntityManager) => Promise<readonly WrittenTransfer[]>,
   ): Promise<void> {
-    const digests = await this.options.dataSource.transaction(async (manager) => {
+    await this.options.dataSource.transaction(async (manager) => {
       const written = await write(manager);
-      const changed = [
-        ...new Set(written.flatMap((digest) => (digest === null ? [] : [digest.toString('hex')]))),
-      ].sort();
-      for (const digest of changed) await applyTransition(manager, Buffer.from(digest, 'hex'));
-      return changed;
+      if (written.length === 0) return;
+      const transfers = await manager.find(TransferEntity, {
+        where: { id: Any(written.map(({ id }) => id)) },
+        order: { direction: 'ASC', id: 'ASC' },
+      });
+      const digests = [
+        ...written.map((transfer) => transfer.previous_digest),
+        ...transfers.map(({ digest }) => digest),
+      ];
+      await applyTransitions(
+        manager,
+        digests.filter((digest) => digest != null),
+        transfers,
+      );
     });
-    for (const digest of digests) await invalidateCachedPayerProjection(this.options.redis, digest);
   }
 
-  private toIncoming(candidate: CandidateTransfer): TransferValues {
+  private toArrival(header: BlockHeader, candidate: CandidateTransfer): TransferValues {
     const { network, registry } = this.options;
+    const { match, digest } = matchCandidateTransfer(candidate, network, registry);
     return {
+      ...this.placeIn(header),
       direction: 'in',
-      txHash: candidate.txHash,
+      tx_hash: candidate.txHash,
       source: candidate.source,
-      depositBytes: candidate.payment.addressBytes,
-      from: candidate.from ?? null,
+      deposit_bytes: toByteaText(candidate.payment.addressBytes),
+      from_address: candidate.from ?? null,
       asset: candidate.asset,
-      amount: candidate.amount,
-      feeAmount: 0n,
-      feeTo: null,
+      amount: candidate.amount.toString(10),
+      fee_amount: '0',
       method: candidate.method,
-      ...matchCandidateTransfer(candidate, network, registry),
+      match,
+      digest: digest === null ? null : toByteaText(digest),
     };
   }
 
-  /**
-   * Inserts a transfer, or moves one that is not confirmed to the block it is in now. On another fork
-   * a transaction can pay another amount, so everything is taken from the new block. Returns the
-   * payments it belonged to and belongs to.
-   */
-  private async upsert(
-    manager: EntityManager,
-    header: BlockHeader,
-    transfer: TransferValues,
-  ): Promise<(Buffer | null)[]> {
-    const rows = await manager.query<{ previous_digest: Buffer | null }[]>(
-      `INSERT INTO transfers (
-         network, direction, tx_hash, source, block_number, block_hash, block_time,
-         deposit_bytes, from_address, asset, amount, fee_amount, fee_to, method,
-         role, match, digest, status
-       )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-         'detected')
-       ON CONFLICT (network, tx_hash, direction, source) DO UPDATE
-       SET block_number = EXCLUDED.block_number,
-           block_hash = EXCLUDED.block_hash,
-           block_time = EXCLUDED.block_time,
-           deposit_bytes = EXCLUDED.deposit_bytes,
-           from_address = EXCLUDED.from_address,
-           asset = EXCLUDED.asset,
-           amount = EXCLUDED.amount,
-           fee_amount = EXCLUDED.fee_amount,
-           fee_to = EXCLUDED.fee_to,
-           method = EXCLUDED.method,
-           role = EXCLUDED.role,
-           match = EXCLUDED.match,
-           digest = EXCLUDED.digest,
-           status = EXCLUDED.status
-       WHERE transfers.status = 'dropped'
-          OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash)
-       RETURNING old.digest AS previous_digest`,
-      [
-        this.options.network,
-        transfer.direction,
-        transfer.txHash,
-        transfer.source,
-        header.number.toString(10),
-        header.hash,
-        header.time,
-        transfer.depositBytes,
-        transfer.from,
-        transfer.asset,
-        transfer.amount.toString(10),
-        transfer.feeAmount.toString(10),
-        transfer.feeTo,
-        transfer.method,
-        transfer.role,
-        transfer.match,
-        transfer.digest,
-      ],
-    );
-    return rows.flatMap(({ previous_digest: previous }) => [previous, transfer.digest]);
+  private toSweep(header: BlockHeader, sweep: SweepFact): TransferValues {
+    return {
+      ...this.placeIn(header),
+      direction: 'sweep',
+      tx_hash: sweep.txHash,
+      source: sweep.source,
+      deposit_bytes: toByteaText(sweep.payment.addressBytes),
+      from_address: sweep.sweptBy ?? null,
+      asset: sweep.asset,
+      amount: sweep.merchantAmount.toString(10),
+      fee_amount: sweep.feeAmount.toString(10),
+      fee_to: sweep.feeTo ?? null,
+      method: 'sweep',
+      match: sweep.kind,
+      digest: toByteaText(sweep.payment.digest),
+    };
+  }
+
+  private placeIn({ number, hash, time }: BlockHeader): TransferValues {
+    return {
+      network: this.options.network,
+      block_number: number.toString(10),
+      block_hash: hash,
+      block_time: time.toISOString(),
+      status: 'detected',
+    };
   }
 }
 
-function toSweep(fact: SweepFact): TransferValues {
-  return {
-    direction: 'sweep',
-    txHash: fact.txHash,
-    source: fact.source,
-    depositBytes: fact.payment.addressBytes,
-    from: fact.sweptBy ?? null,
-    asset: fact.asset,
-    amount: fact.merchantAmount,
-    feeAmount: fact.feeAmount,
-    feeTo: fact.feeTo ?? null,
-    method: 'sweep',
-    role: 'sweep',
-    match: fact.kind,
-    digest: fact.payment.digest,
-  };
+/** In one order, so that two blocks with the same transactions never wait for each other. */
+function upsert(
+  manager: EntityManager,
+  transfers: readonly TransferValues[],
+): Promise<WrittenTransfer[]> {
+  const key = KEY_COLUMNS.join(', ');
+  const values = BLOCK_COLUMNS.join(', ');
+  return manager.query<WrittenTransfer[]>(
+    `INSERT INTO transfers (${key}, ${values})
+     SELECT ${key}, ${values} FROM jsonb_populate_recordset(NULL::transfers, $1::jsonb)
+     ORDER BY ${key}
+     ON CONFLICT (${key}) DO UPDATE
+     SET (${values}) = (${BLOCK_COLUMNS.map((column) => `EXCLUDED.${column}`).join(', ')})
+     WHERE transfers.status = 'dropped'
+        OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash)
+     RETURNING id, old.digest AS previous_digest`,
+    [JSON.stringify(transfers)],
+  );
 }

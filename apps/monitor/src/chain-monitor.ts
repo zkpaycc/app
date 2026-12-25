@@ -52,7 +52,7 @@ export class ChainMonitor {
     const reorgWindow = registry.getNetwork(network)?.finality.reorgWindow ?? DEFAULT_REORG_WINDOW;
     this.logger = (options.logger ?? createLogger('monitor')).child({ network });
     this.payments = new WatchedPayments(dataSource, family, network);
-    this.store = new BlockStore({ network, dataSource, redis, registry });
+    this.store = new BlockStore({ network, dataSource, registry });
     this.queue = new BlockQueue({
       network,
       redis,

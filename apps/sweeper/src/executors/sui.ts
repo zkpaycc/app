@@ -1,5 +1,5 @@
 import type { ProviderEntry, RpcProviderPool } from '@app/chain';
-import { OperatorTxEntity, applyTransition } from '@app/db';
+import { OperatorTxEntity, applyTransitions } from '@app/db';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { SigningService, SuiMoveCallSummary } from '@app/signing';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
@@ -612,12 +612,7 @@ export class SuiSweepExecutor implements FamilySweepExecutor {
         digests: uniqueDigests,
       });
 
-      for (const digest of uniqueDigests) {
-        await applyTransition(mgr, digest, {
-          kind: 'sweep',
-          operatorTxId: txRow.id,
-        });
-      }
+      await applyTransitions(mgr, uniqueDigests);
       return txRow.id;
     });
 
@@ -644,12 +639,7 @@ export class SuiSweepExecutor implements FamilySweepExecutor {
           `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`,
           [txRowId],
         );
-        for (const digest of uniqueDigests) {
-          await applyTransition(mgr, digest, {
-            kind: 'sweep',
-            operatorTxId: txRowId,
-          });
-        }
+        await applyTransitions(mgr, uniqueDigests);
       });
       if (!isSuiFundsMovedAbort(errMsg)) {
         for (const item of survivors) {
@@ -701,9 +691,7 @@ export class SuiSweepExecutor implements FamilySweepExecutor {
             `UPDATE operator_txs SET status = 'reverted', included_block = $2::numeric, updated_at = now() WHERE id = $1`,
             [tx.id, res.checkpoint !== undefined ? res.checkpoint.toString(10) : null],
           );
-          for (const d of tx.digests) {
-            await applyTransition(mgr, d, { kind: 'sweep', operatorTxId: tx.id });
-          }
+          await applyTransitions(mgr, tx.digests);
           if (tx.digests.length === 0) return [];
           return mgr.query(
             `SELECT DISTINCT deposit_bytes FROM payments WHERE digest = ANY($1::bytea[])`,

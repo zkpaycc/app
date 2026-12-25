@@ -59,7 +59,7 @@ export interface ScannedBlock {
   readonly candidates: readonly CandidateTransfer[];
   readonly sweepFacts: readonly SweepFact[];
   /** What the block holds is right, but a part could not be read, so it has to be read again. */
-  readonly mayMissPayments?: true;
+  readonly mayMissPayments?: boolean;
 }
 
 /** Reads the chain by height. */

@@ -15,13 +15,11 @@ import {
   MerchantEntity,
   PaymentEntity,
   TransferEntity,
-  buildPayerProjectionFromEntities,
   getCachedAssetPolicy,
-  getCachedPayerProjection,
   getOwnerPaymentByDigest,
   listOwnerForwards,
   listOwnerPayments,
-  setCachedPayerProjection,
+  viewPayments,
 } from '@app/db';
 import {
   API_ERROR_CODES,
@@ -55,7 +53,6 @@ import {
 } from '@zkpay/core';
 import type { Response } from 'express';
 import { OptionalAuth, Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
-import { bestEffort } from '../common/best-effort.js';
 import { parseCreatePaymentBody, type TermField } from '../common/create-payment-body.js';
 import { createPaymentId } from '../common/create-payment-id.js';
 import { assertDestinationAccepted } from '../common/destination-input.js';
@@ -63,6 +60,7 @@ import type { ZkpayRequest } from '../common/http.types.js';
 import {
   ForwardListResponseDto,
   PaymentListResponseDto,
+  type PaymentOwnerBlockDto,
   PaymentResponseDto,
   type PaymentWarningDto,
   RegisterPaymentRequestDto,
@@ -153,82 +151,45 @@ function csvEscape(value: string | null | undefined): string {
   return s;
 }
 
-type PaymentWithOptionalOwner = PayerPaymentProjection & {
-  readonly owner?: {
-    readonly reference_id: string | null;
-    readonly registered_via: string;
-    readonly resolution: string | null;
-    readonly refund_tx_hash: string | null;
-    readonly deliveries_url: string;
-  };
+type ShownPayment = PayerPaymentProjection & {
+  readonly checkout_url: string;
+  readonly owner?: PaymentOwnerBlockDto;
 };
+
+interface Audience {
+  readonly isOwner: boolean;
+}
+
+function ownerBlockOf(payment: PaymentEntity): PaymentOwnerBlockDto {
+  return {
+    reference_id: payment.referenceId,
+    registered_via: payment.registeredVia,
+    resolution: payment.resolution,
+    refund_tx_hash: payment.refundTxHash,
+    deliveries_url: `/v2/events?payment=${encodeId(payment.idBytes)}`,
+  };
+}
 
 @Controller('v2')
 export class PaymentsController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
 
-  private withCheckoutUrl<T extends PayerPaymentProjection>(
-    payment: T,
-  ): T & { readonly checkout_url: string } {
-    return { ...payment, checkout_url: `${this.runtime.config.PAY_ORIGIN}/p/${payment.id}` };
-  }
-
-  private async cachePayerProjection(
-    digestHex: string,
-    stateVersion: number,
-    projection: PayerPaymentProjection,
-  ): Promise<void> {
-    await bestEffort('cache_payer_projection', () =>
-      setCachedPayerProjection(this.runtime.redis, digestHex, stateVersion, projection),
-    );
-  }
-
-  /**
-   * Loads the `transfers` of every payment (incoming and confirmed sweeps) in one query.
-   */
-  private async hydratePayments(
+  private async showPayments(
     payments: readonly PaymentEntity[],
-    includeOwner: boolean,
-  ): Promise<PaymentWithOptionalOwner[]> {
-    if (payments.length === 0) return [];
-    const mgr = this.runtime.dataSource.manager;
-    const digests = payments.map((p) => p.digest);
+    { isOwner }: Audience,
+  ): Promise<ShownPayment[]> {
+    const viewed = await viewPayments(this.runtime.dataSource.manager, payments);
+    return viewed.map(({ payment, view }) => ({
+      ...view,
+      checkout_url: `${this.runtime.config.PAY_ORIGIN}/p/${view.id}`,
+      ...(isOwner ? { owner: ownerBlockOf(payment) } : {}),
+    }));
+  }
 
-    const allTransfers = await mgr
-      .getRepository(TransferEntity)
-      .createQueryBuilder('t')
-      .where('t.digest = ANY(:digests)', { digests })
-      .getMany();
-
-    const transfersByDigest = new Map<string, TransferEntity[]>();
-    for (const t of allTransfers) {
-      if (t.digest === null) continue;
-      const hex = t.digest.toString('hex');
-      const list = transfersByDigest.get(hex);
-      if (list !== undefined) list.push(t);
-      else transfersByDigest.set(hex, [t]);
-    }
-
-    return payments.map((payment) => {
-      const hex = payment.digest.toString('hex');
-      const projection = buildPayerProjectionFromEntities(
-        payment,
-        transfersByDigest.get(hex) ?? [],
-      );
-      if (!includeOwner) {
-        return projection;
-      }
-      return {
-        ...projection,
-        owner: {
-          reference_id: payment.referenceId,
-          registered_via: payment.registeredVia,
-          resolution: payment.resolution,
-          refund_tx_hash: payment.refundTxHash,
-          deliveries_url: `/v2/events?payment=${encodeId(payment.idBytes)}`,
-        },
-      };
-    });
+  private async showPayment(payment: PaymentEntity, audience: Audience): Promise<ShownPayment> {
+    const [shown] = await this.showPayments([payment], audience);
+    if (shown === undefined) throw new Error('A payment has no view');
+    return shown;
   }
 
   private async resolveEffectiveSweepThreshold(network: string, assetId: string): Promise<bigint> {
@@ -690,7 +651,6 @@ export class PaymentsController {
     }
 
     const digestBytes = Buffer.from(computeDigest(decoded.payload));
-    const digestHex = digestBytes.toString('hex');
     const rawRef = paymentRef(digestBytes).replace(/-/g, '');
     const sweepThreshold = await this.resolveEffectiveSweepThreshold(regNetwork.caip2, regAsset.id);
     const rawTermsBytes = Buffer.from(extractRawTermsBytes(decoded.payload));
@@ -806,16 +766,8 @@ export class PaymentsController {
       }
     }
 
-    const [payload] = await this.hydratePayments([txOutcome.payment], txOutcome.includeOwner);
-    if (payload === undefined) {
-      throw new ApiDomainError(500, API_ERROR_CODES.internalError, 'Failed to hydrate payment.');
-    }
-
-    // Warm public payer projection cache in Redis on initial creation
+    const shown = await this.showPayment(txOutcome.payment, { isOwner: txOutcome.includeOwner });
     if (txOutcome.created) {
-      const publicProj: PayerPaymentProjection = { ...payload };
-      delete (publicProj as { owner?: unknown }).owner;
-      await this.cachePayerProjection(digestHex, txOutcome.payment.stateVersion, publicProj);
       res.status(201);
       const warnings: readonly PaymentWarningDto[] = [
         ...destResult.warnings.map(({ code, message }) => ({ code, message })),
@@ -825,11 +777,11 @@ export class PaymentsController {
           referenceIdDropped: ownerScope === null && referenceId !== null,
         }),
       ];
-      return { ...this.withCheckoutUrl(payload), warnings };
+      return { ...shown, warnings };
     }
 
     res.status(200);
-    return this.withCheckoutUrl(payload);
+    return shown;
   }
 
   /**
@@ -899,80 +851,30 @@ export class PaymentsController {
       },
     );
 
-    const hydrated = await this.hydratePayments(data, true);
-    return { data: hydrated.map((payment) => this.withCheckoutUrl(payment)), next_cursor: nextCursor };
+    return { data: await this.showPayments(data, { isOwner: true }), next_cursor: nextCursor };
   }
 
-  /**
-   * `GET /v2/payments/:key` — High-throughput public payer projection (Redis cached + ETag/304,
-   * zero Postgres writes!) or private owner view.
-   */
   @OptionalAuth('payments:read')
   @Get('payments/:id')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Read a payment by its id' })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
-  @ApiResponse({ status: 304, description: 'Not Modified (ETag matches state_version)' })
+  @ApiResponse({ status: 304, description: 'Nothing changed since the answer with this ETag' })
   async getPayment(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
     @Param('id') id: string,
   ) {
-    const digestBytes = parsePaymentIdToDigest(id);
-    const digestHex = digestBytes.toString('hex');
-    const ownerScope = tryGetOwnerScope(req);
-
-    // Public anonymous fast path: Redis projection cache + weak ETag + 304 Not Modified (0 DB queries!)
-    if (ownerScope === null) {
-      const cached = await getCachedPayerProjection(this.runtime.redis, digestHex);
-      if (cached !== null) {
-        const etag = `W/"${String(cached.stateVersion)}"`;
-        res.setHeader('etag', etag);
-        res.setHeader('cache-control', 'public, max-age=0, s-maxage=2');
-        if (req.header('if-none-match') === etag) {
-          res.status(304);
-          return undefined;
-        }
-        return this.withCheckoutUrl(cached.projection);
-      }
-    }
-
-    const payment = await this.runtime.dataSource
-      .getRepository(PaymentEntity)
-      .findOneBy({ digest: digestBytes });
+    const { manager } = this.runtime.dataSource;
+    const digest = parsePaymentIdToDigest(id);
+    const scope = tryGetOwnerScope(req);
+    const owned = scope === null ? null : await getOwnerPaymentByDigest(manager, scope, digest);
+    const payment = owned ?? (await manager.findOneBy(PaymentEntity, { digest }));
     if (payment === null) {
       throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
     }
-
-    let includeOwner = false;
-    if (ownerScope !== null) {
-      const owned = await getOwnerPaymentByDigest(
-        this.runtime.dataSource.manager,
-        ownerScope,
-        digestBytes,
-      );
-      includeOwner = owned !== null;
-    }
-
-    const [hydrated] = await this.hydratePayments([payment], includeOwner);
-    if (hydrated === undefined) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
-    }
-
-    if (!includeOwner) {
-      await this.cachePayerProjection(digestHex, payment.stateVersion, hydrated);
-      const etag = `W/"${String(payment.stateVersion)}"`;
-      res.setHeader('etag', etag);
-      res.setHeader('cache-control', 'public, max-age=0, s-maxage=2');
-      if (req.header('if-none-match') === etag) {
-        res.status(304);
-        return undefined;
-      }
-    } else {
-      res.setHeader('cache-control', 'private, no-store');
-    }
-
-    return this.withCheckoutUrl(hydrated);
+    res.setHeader('cache-control', owned === null ? 'no-cache' : 'private, no-store');
+    return this.showPayment(payment, { isOwner: owned !== null });
   }
 
   /**
@@ -1028,15 +930,12 @@ export class PaymentsController {
       refundTxHash = body['refund_tx_hash'].trim();
     }
 
-    payment.resolution = resVal;
-    payment.refundTxHash = resVal === 'refunded' ? refundTxHash : null;
-    payment.updatedAt = new Date();
-    const saved = await this.runtime.dataSource.getRepository(PaymentEntity).save(payment);
-    const [hydrated] = await this.hydratePayments([saved], true);
-    if (hydrated === undefined) {
-      throw new ApiDomainError(500, API_ERROR_CODES.internalError, 'Failed to hydrate payment.');
-    }
-    return this.withCheckoutUrl(hydrated);
+    const payments = this.runtime.dataSource.getRepository(PaymentEntity);
+    const change = { resolution: resVal, refundTxHash, updatedAt: new Date() };
+    await payments.update({ digest: digestBytes }, change);
+    return this.showPayment(await payments.findOneByOrFail({ digest: digestBytes }), {
+      isOwner: true,
+    });
   }
 
   @Owner('owner', 'staff')
@@ -1220,8 +1119,7 @@ export class PaymentsController {
     }
 
     if (format === 'json') {
-      const hydrated = await this.hydratePayments(all, true);
-      res.status(200).json({ data: hydrated.map((payment) => this.withCheckoutUrl(payment)) });
+      res.status(200).json({ data: await this.showPayments(all, { isOwner: true }) });
       return;
     }
 

@@ -406,6 +406,157 @@
         ],
         "type": "object"
       },
+      "PayerPaymentDto": {
+        "properties": {
+          "amount": {
+            "example": "10000000",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_status": {
+            "example": "paid",
+            "type": "string"
+          },
+          "anchor": {
+            "type": "string"
+          },
+          "asset": {
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deposit_address": {
+            "type": "string"
+          },
+          "destination": {
+            "example": "0x1111111111111111111111111111111111111111",
+            "type": "string"
+          },
+          "destination_retired_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "exceptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "example": "single",
+            "type": "string"
+          },
+          "livemode": {
+            "example": false,
+            "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "network": {
+            "example": "eip155:84532",
+            "type": "string"
+          },
+          "quote_expiry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received": {
+            "$ref": "#/components/schemas/ReceivedTotalsDto"
+          },
+          "redirect_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "scheme": {
+            "example": "eip155/1",
+            "type": "string"
+          },
+          "sequence": {
+            "description": "Grows with every change. Of two copies, the one with the higher number is newer",
+            "example": 3,
+            "type": "number"
+          },
+          "settlement_status": {
+            "example": "forwarded",
+            "type": "string"
+          },
+          "settlements": {
+            "description": "The newest 20, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/PayerSettlementDto"
+            },
+            "type": "array"
+          },
+          "status": {
+            "example": "paid",
+            "type": "string"
+          },
+          "tolerance_bps": {
+            "example": 0,
+            "type": "number"
+          },
+          "transfers": {
+            "description": "The newest 20, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/PayerTransferDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "digest",
+          "ref",
+          "scheme",
+          "network",
+          "anchor",
+          "destination",
+          "deposit_address",
+          "asset",
+          "amount",
+          "quote_expiry",
+          "kind",
+          "livemode",
+          "status",
+          "amount_status",
+          "settlement_status",
+          "destination_retired_at",
+          "tolerance_bps",
+          "received",
+          "transfers",
+          "settlements",
+          "exceptions",
+          "metadata",
+          "redirect_url",
+          "created_at",
+          "sequence"
+        ],
+        "type": "object"
+      },
       "PayerSettlementDto": {
         "properties": {
           "asset": {
@@ -519,7 +670,7 @@
       "PaymentEventDataDto": {
         "properties": {
           "payment": {
-            "$ref": "#/components/schemas/PaymentEventPaymentDto"
+            "$ref": "#/components/schemas/PayerPaymentDto"
           },
           "settlement": {
             "$ref": "#/components/schemas/PayerSettlementDto"
@@ -530,154 +681,6 @@
         },
         "required": [
           "payment"
-        ],
-        "type": "object"
-      },
-      "PaymentEventPaymentDto": {
-        "properties": {
-          "amount": {
-            "example": "10000000",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "amount_status": {
-            "example": "paid",
-            "type": "string"
-          },
-          "anchor": {
-            "type": "string"
-          },
-          "asset": {
-            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-            "type": "string"
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "deposit_address": {
-            "type": "string"
-          },
-          "destination": {
-            "example": "0x1111111111111111111111111111111111111111",
-            "type": "string"
-          },
-          "destination_retired_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "digest": {
-            "type": "string"
-          },
-          "exceptions": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "example": "single",
-            "type": "string"
-          },
-          "livemode": {
-            "example": false,
-            "type": "boolean"
-          },
-          "metadata": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "network": {
-            "example": "eip155:84532",
-            "type": "string"
-          },
-          "quote_expiry": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "received": {
-            "$ref": "#/components/schemas/ReceivedTotalsDto"
-          },
-          "redirect_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ref": {
-            "example": "7W301-Z651K",
-            "type": "string"
-          },
-          "scheme": {
-            "example": "eip155/1",
-            "type": "string"
-          },
-          "sequence": {
-            "example": 3,
-            "type": "number"
-          },
-          "settlement_status": {
-            "example": "forwarded",
-            "type": "string"
-          },
-          "settlements": {
-            "items": {
-              "$ref": "#/components/schemas/PayerSettlementDto"
-            },
-            "type": "array"
-          },
-          "status": {
-            "example": "paid",
-            "type": "string"
-          },
-          "tolerance_bps": {
-            "example": 0,
-            "type": "number"
-          },
-          "transfers": {
-            "items": {
-              "$ref": "#/components/schemas/PayerTransferDto"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "digest",
-          "ref",
-          "scheme",
-          "network",
-          "anchor",
-          "destination",
-          "deposit_address",
-          "asset",
-          "amount",
-          "quote_expiry",
-          "kind",
-          "livemode",
-          "status",
-          "amount_status",
-          "settlement_status",
-          "destination_retired_at",
-          "tolerance_bps",
-          "received",
-          "transfers",
-          "settlements",
-          "exceptions",
-          "metadata",
-          "redirect_url",
-          "created_at",
-          "sequence"
         ],
         "type": "object"
       },
@@ -840,11 +843,17 @@
             "example": "eip155/1",
             "type": "string"
           },
+          "sequence": {
+            "description": "Grows with every change. Of two copies, the one with the higher number is newer",
+            "example": 3,
+            "type": "number"
+          },
           "settlement_status": {
             "example": "forwarded",
             "type": "string"
           },
           "settlements": {
+            "description": "The newest 20, oldest first",
             "items": {
               "$ref": "#/components/schemas/PayerSettlementDto"
             },
@@ -859,6 +868,7 @@
             "type": "number"
           },
           "transfers": {
+            "description": "The newest 20, oldest first",
             "items": {
               "$ref": "#/components/schemas/PayerTransferDto"
             },
@@ -898,6 +908,7 @@
           "metadata",
           "redirect_url",
           "created_at",
+          "sequence",
           "checkout_url"
         ],
         "type": "object"
@@ -1364,7 +1375,7 @@
             "description": ""
           },
           "304": {
-            "description": "Not Modified (ETag matches state_version)"
+            "description": "Nothing changed since the answer with this ETag"
           }
         },
         "security": [
@@ -2284,6 +2295,7 @@
             "schema": {
               "enum": [
                 "active",
+                "replaced",
                 "retired"
               ],
               "type": "string"
@@ -2371,7 +2383,7 @@
             ]
           }
         ],
-        "summary": "Retire a destination immediately. Payments that already use it get a destination_retired_at",
+        "summary": "Retire a destination immediately. Payments to it show destination_retired_at from then on",
         "tags": [
           "Account"
         ]

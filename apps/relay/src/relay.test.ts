@@ -7,7 +7,6 @@ import {
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
   createAppDataSource,
-  getCachedPayerProjection,
 } from '@app/db';
 import {
   createLogger,
@@ -205,7 +204,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     expect(await fallbackLimiter.tryConsume('fallback.example')).toBe(false);
   });
 
-  it('WH-02/03/05: delivers EIP-712 signed webhook.ping via BullMQ 6, promotes verifying -> active, updates Redis projection cache & pushes Cloudflare DO realtime frame', async () => {
+  it('WH-02/03/05: delivers EIP-712 signed webhook.ping via BullMQ 6, promotes verifying -> active & pushes Cloudflare DO realtime frame', async () => {
     const received: ReceivedWebhook[] = [];
     const receiver = await startLocalReceiver((req, respond) => {
       received.push(req);
@@ -251,9 +250,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
         ],
       );
 
-      // Insert internal `payment.state_changed` event -> updates Redis projection cache & pushes realtime DO, ZERO webhook deliveries
       const fakeDigest = Buffer.alloc(32, 0x77);
-      const fakeDigestHex = fakeDigest.toString('hex');
       const fakePaymentId = 'zkpay1qrelaytest00000000000000000000000000000000000000000000000000';
       await savePayment(fakeDigest, merchant.id);
       const stateEvId = generateEventId();
@@ -267,8 +264,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
           fakeDigest,
           merchant.id,
           JSON.stringify({
-            state_version: 3,
-            payment: { id: fakePaymentId, digest: fakeDigestHex, status: 'paid' },
+            payment: { id: fakePaymentId, status: 'paid', sequence: 3 },
           }),
           `state:${stateEvId}`,
         ],
@@ -332,11 +328,13 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       expect(pingOutcome).not.toBeNull();
       expect(JSON.parse(pingOutcome ?? '{}')).toMatchObject({ ok: true, status_code: 204 });
 
-      const cachedProj = await getCachedPayerProjection(redis, fakeDigestHex);
-      expect(cachedProj?.stateVersion).toBe(3);
       expect(realtimePushes).toHaveLength(1);
       expect(realtimePushes[0]?.url).toBe(`https://realtime.zkpay.test/internal/publish/${fakePaymentId}`);
       expect(realtimePushes[0]?.auth).toBe('Bearer oidc.test.jwt');
+      expect(realtimePushes[0]?.body).toMatchObject({
+        type: 'payment.state_changed',
+        payment: { id: fakePaymentId, sequence: 3 },
+      });
 
       const stateEv = await dataSource
         .getRepository(EventEntity)
@@ -534,39 +532,6 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       await engine.shutdown();
       transaction.mockRestore();
     }
-  });
-
-  it('logs a failed projection cache write and still fans the event out', async () => {
-    const lines: string[] = [];
-    const digest = Buffer.alloc(32, 0x5a);
-    const pushed: string[] = [];
-    const eventId = generateEventId();
-    await savePayment(digest, null);
-    await dataSource.query(
-      `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-       VALUES ($1, 'payment.state_changed', $2, NULL, $3::jsonb, $1)`,
-      [eventId, digest, JSON.stringify({ state_version: 1, payment: { id: 'pay_cache_down' } })],
-    );
-    const engine = new RelayEngine({
-      dataSource,
-      redis,
-      signingService,
-      realtimePushUrl: 'https://realtime.zkpay.test',
-      realtimeFetchFn: (url) => {
-        pushed.push(url instanceof Request ? url.url : url.toString());
-        return Promise.resolve(new Response(null, { status: 202 }));
-      },
-      logger: createLogger('relay', { sink: (line) => lines.push(line) }),
-    });
-    const set = vi.spyOn(redis, 'set').mockRejectedValue(new Error('redis down'));
-    try {
-      expect((await engine.fanOutEvents()).eventsCount).toBe(1);
-    } finally {
-      set.mockRestore();
-    }
-
-    expect(lines.join('\n')).toContain('redis down');
-    expect(pushed).toEqual(['https://realtime.zkpay.test/internal/publish/pay_cache_down']);
   });
 
   it('fans an event out as soon as it is announced', async () => {

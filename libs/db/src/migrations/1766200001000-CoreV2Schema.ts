@@ -1,29 +1,9 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * Clean 11-table v2.0 PostgreSQL 18 schema (`API-02`, `D-167`, `D-168`, `D-175`):
- * 1.  `merchants`          — merchant profile & 1:1 settings (`tolerance_bps`)
- * 2.  `merchant_wallets`   — owner & staff operational wallets (CAIP-122 verified)
- * 3.  `api_keys`           — hashed `zk_live_`/`zk_test_` server keys + scopes
- * 4.  `destinations`       — owner-signed pinned payout allowlist (`D-101`)
- * 5.  `merchant_actions`   — unified signed audit log (destination changes, wallet/key ops)
- * 6.  `payments`           — core payment channel keyed by `digest`; includes the indexed
- *                            `watch_address` the monitor looks blocks up by
- * 7.  `transfers`          — unified on-chain ledger (`direction IN ('in', 'sweep')`, covers both
- *                            incoming deposits and finalized/pending sweep settlements)
- * 8.  `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & evacuations)
- * 9.  `events`             — ACID transactional outbox (BullMQ 6 replays from here if Redis flushes)
- * 10. `webhook_endpoints`  — merchant endpoints + anonymous inline URLs
- * 11. `webhook_deliveries` — append-only attempt audit log (BullMQ 6 owns scheduling & 3-day backoff)
- *
- * The api, monitor and worker sign in as `zkpay_app`, which may read and write every table but `migrations`.
- */
 export class CoreV2Schema1766200001000 implements MigrationInterface {
   name = 'CoreV2Schema1766200001000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
-
     await queryRunner.query(`
       CREATE TABLE merchants (
         id                  uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -114,7 +94,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         family          text        NOT NULL,
         destination     bytea       NOT NULL,
         caip10          text        NOT NULL,
-        status          text        NOT NULL CHECK (status IN ('active', 'retired')),
+        status          text        NOT NULL CHECK (status IN ('active', 'replaced', 'retired')),
         owner_signature text        NOT NULL,
         created_at      timestamptz NOT NULL DEFAULT now(),
         updated_at      timestamptz NOT NULL DEFAULT now()
@@ -168,11 +148,9 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         settlement_status     text          NOT NULL DEFAULT 'none',
         exceptions            text[]        NOT NULL DEFAULT '{}'::text[],
         received_confirmed    numeric       NOT NULL DEFAULT 0,
+        received_in_time      numeric       NOT NULL DEFAULT 0,
         received_pending      numeric       NOT NULL DEFAULT 0,
-        first_seen_at         timestamptz,
         paid_at               timestamptz,
-        status_changed_at     timestamptz,
-        destination_retired_at timestamptz,
         state_version         integer       NOT NULL DEFAULT 0,
         created_at            timestamptz   NOT NULL DEFAULT now(),
         updated_at            timestamptz   NOT NULL DEFAULT now()
@@ -222,8 +200,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         fee_to                 text,
         method                 text          NOT NULL,
         status                 text          NOT NULL CHECK (status IN ('detected', 'confirmed', 'dropped')),
-        role                   text          NOT NULL DEFAULT 'payment' CHECK (role IN ('payment', 'internal', 'sweep')),
-        match                  text,
+        match                  text          NOT NULL,
         digest                 bytea         REFERENCES payments(digest),
         detected_at            timestamptz   NOT NULL DEFAULT now(),
         confirmed_at           timestamptz,
@@ -231,13 +208,14 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       )
     `);
     await queryRunner.query(`
-      CREATE INDEX transfers_digest_idx
-        ON transfers (digest, direction)
+      CREATE INDEX transfers_payment
+        ON transfers (digest, direction, block_time DESC)
         WHERE digest IS NOT NULL
     `);
     await queryRunner.query(`
-      CREATE INDEX transfers_tx_lookup
-        ON transfers (network, tx_hash)
+      CREATE INDEX transfers_pending_payment
+        ON transfers (digest)
+        WHERE status = 'detected'
     `);
     await queryRunner.query(`
       CREATE INDEX transfers_pending_block
@@ -249,10 +227,16 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         ON transfers (network, block_time DESC, tx_hash DESC)
         WHERE direction = 'sweep' AND status = 'confirmed' AND match = 'swept'
     `);
+
     await queryRunner.query(`
-      CREATE INDEX transfers_quarantine
-        ON transfers (network, detected_at)
-        WHERE digest IS NULL
+      CREATE TABLE unswept_balances (
+        digest        bytea         NOT NULL REFERENCES payments(digest),
+        asset         text          NOT NULL,
+        network       text          NOT NULL,
+        amount        numeric       NOT NULL CHECK (amount >= 0),
+        refused_block numeric(20,0),
+        PRIMARY KEY (digest, asset)
+      )
     `);
 
     await queryRunner.query(`
@@ -407,6 +391,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_endpoints CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
+    await queryRunner.query(`DROP TABLE IF EXISTS unswept_balances CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS transfers CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS payments CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS destinations CASCADE`);

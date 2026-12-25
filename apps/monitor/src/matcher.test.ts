@@ -24,37 +24,29 @@ describe('matchCandidateTransfer', () => {
   });
 
   it.each([
-    ['the asset asked for', transfer(), { role: 'payment', match: 'expected', digest }],
+    ['the asset asked for', transfer(), { match: 'expected', digest }],
     [
       'the same asset in other letter case',
       transfer({ payment: { ...payment, asset: USDC.toUpperCase() } }),
-      { role: 'payment', match: 'expected', digest },
+      { match: 'expected', digest },
     ],
-    [
-      'another known asset',
-      transfer({ asset: NATIVE }),
-      { role: 'payment', match: 'wrong_asset', digest },
-    ],
+    ['another known asset', transfer({ asset: NATIVE }), { match: 'wrong_asset', digest }],
     [
       'an unknown asset',
       transfer({ asset: `${BASE}/erc20:0x${'de'.repeat(20)}` }),
-      { role: 'payment', match: 'unknown_asset', digest: null },
+      { match: 'unknown_asset', digest: null },
     ],
     [
       'a payment asked for on another network',
       transfer({ payment: { ...payment, network: ETHEREUM } }),
-      { role: 'payment', match: 'wrong_network', digest },
+      { match: 'wrong_network', digest },
     ],
     [
       'an unknown asset, although the network is wrong too',
       transfer({ asset: 'fake', payment: { ...payment, network: ETHEREUM } }),
-      { role: 'payment', match: 'unknown_asset', digest: null },
+      { match: 'unknown_asset', digest: null },
     ],
-    [
-      'money that a sweep moved',
-      transfer({ internal: true }),
-      { role: 'internal', match: null, digest },
-    ],
+    ['money that a sweep moved', transfer({ internal: true }), { match: 'internal', digest }],
   ])('recognizes %s', (_, candidate, decision) => {
     expect(matchCandidateTransfer(candidate, BASE, registry)).toEqual(decision);
   });

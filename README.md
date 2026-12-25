@@ -10,8 +10,8 @@ This is the backend, built from one image and run as three processes (`api`, `mo
 - `apps/monitor`: Registry-driven chain workers (`eip155`, `solana`, `sui`), transfer store + matcher, ledger of forwards from finalized sweep events. Zero Cloud KMS permissions; ESLint bans importing `@app/signing`.
 - `apps/sweeper`: Work selection, sweep economics, EVM/Solana/Sui sweep execution via `@app/signing`.
 - `apps/relay`: Postgres outbox poller, live updates pushed to the `zkpay-realtime` Cloudflare Worker (`apps/realtime` in the web repo), EIP-712 signed webhook delivery via `@app/signing` + `@app/http` SSRF-safe client.
-- `libs/domain`: Config schemas, known-example secret guard, IP HMAC, account canonicalization, payment state machine (`computeState` / `applyTransition`), payer projection, deterministic webhook renderer (`renderEvent`), destination validation.
-- `libs/db`: TypeORM 1.1 `DataSource`, v2 entities, expand-only migrations + linter + drift checker, `OwnerScope` owner-scoped query helpers (`AUTH-03`).
+- `libs/domain`: Config schemas, known-example secret guard, IP HMAC, account canonicalization, payment state rules (`computeState`), what a payer sees of a payment (`projectPayment`), webhook bodies (`renderEvent`), destination validation.
+- `libs/db`: TypeORM 1.1 `DataSource`, v2 entities, the migration and its linter, the one place that moves payments on (`applyTransitions`), `OwnerScope` owner-scoped query helpers (`AUTH-03`).
 - `libs/http`: SSRF-safe HTTP client (`WH-04`) and the `/livez` + `/readyz` probe server.
 - `libs/process-host`: Runs one or more worker modules in one process on one Postgres pool, one Redis client, one registry, one probe server and one shutdown.
 - `libs/chain`: Hash-verified `RegistryProvider` and multi-provider RPC pool (`MON-03`).

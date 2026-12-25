@@ -1,4 +1,4 @@
-import type { PayerPaymentProjection, WorkerRole } from '@app/domain';
+import type { WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 
 // -----------------------------------------------------------------------------
@@ -197,53 +197,7 @@ export async function waitForWorkerHeartbeats(
 }
 
 // -----------------------------------------------------------------------------
-// 3. Payer Projection Cache (powers 44k ops/s `GET /v2/payments/:key` + ETag 304)
-// -----------------------------------------------------------------------------
-
-export interface CachedPayerProjection {
-  readonly stateVersion: number;
-  readonly projection: PayerPaymentProjection;
-}
-
-export const PROJECTION_CACHE_TTL_SECONDS = 300;
-
-export async function getCachedPayerProjection(
-  redis: Redis,
-  digestHex: string,
-): Promise<CachedPayerProjection | null> {
-  try {
-    const raw = await redis.get(`zkpay:proj:${digestHex}`);
-    if (raw === null) return null;
-    return JSON.parse(raw) as CachedPayerProjection;
-  } catch {
-    return null;
-  }
-}
-
-export async function setCachedPayerProjection(
-  redis: Redis,
-  digestHex: string,
-  stateVersion: number,
-  projection: PayerPaymentProjection,
-  ttlSeconds = PROJECTION_CACHE_TTL_SECONDS,
-): Promise<void> {
-  await redis.set(
-    `zkpay:proj:${digestHex}`,
-    JSON.stringify({ stateVersion, projection }),
-    'EX',
-    ttlSeconds,
-  );
-}
-
-export async function invalidateCachedPayerProjection(
-  redis: Redis,
-  digestHex: string,
-): Promise<void> {
-  await redis.del(`zkpay:proj:${digestHex}`).catch(() => {});
-}
-
-// -----------------------------------------------------------------------------
-// 4. Asset Sweep Policy Cache (replaces `asset_policies` table)
+// 3. Asset Sweep Policy Cache (replaces `asset_policies` table)
 // -----------------------------------------------------------------------------
 
 export interface CachedAssetPolicy {
@@ -286,7 +240,7 @@ export async function setCachedAssetPolicy(
 }
 
 // -----------------------------------------------------------------------------
-// 5. Idempotency Keys in Redis (replaces `idempotency_keys` Postgres table)
+// 4. Idempotency Keys in Redis (replaces `idempotency_keys` Postgres table)
 // -----------------------------------------------------------------------------
 
 export type RedisIdempotencyAcquireResult =

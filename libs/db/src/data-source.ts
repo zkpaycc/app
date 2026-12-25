@@ -10,13 +10,6 @@ export interface CreateDataSourceOptions {
   readonly poolMax?: number;
 }
 
-/**
- * Creates the canonical TypeORM 1.1 Postgres 18 `DataSource` (`API-01`, `API-02`).
- * - `synchronize` is ALWAYS `false`.
- * - `migrationsRun` is ALWAYS `false` (migrations run via `node dist/main.js migrate` before deploy).
- * - `uuidExtension: 'pgcrypto'` matches `gen_random_uuid()`.
- * - Default pool max is `12` per instance so small HA Cloud SQL tiers stay comfortably under limits.
- */
 export function createAppDataSource(
   databaseUrl: string,
   options: CreateDataSourceOptions = {},
@@ -31,6 +24,7 @@ export function createAppDataSource(
     migrationsRun: false,
     synchronize: false,
     uuidExtension: 'pgcrypto',
+    installExtensions: false,
     logging: options.logging ?? false,
     extra: {
       max: options.poolMax ?? 12,
