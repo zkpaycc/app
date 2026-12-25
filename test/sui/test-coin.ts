@@ -38,31 +38,25 @@ export class TestCoin {
     return coin;
   }
 
-  async freeze(address: string): Promise<void> {
-    const transaction = new Transaction();
-    this.regulate(transaction, 'freeze_address', [transaction.pure.address(address)]);
-    await this.network.run(transaction);
+  freeze(address: string): Promise<void> {
+    return this.regulate('freeze_address', address);
   }
 
-  async pause(): Promise<void> {
-    const transaction = new Transaction();
-    this.regulate(transaction, 'enable_global_pause');
-    await this.network.run(transaction);
+  pause(): Promise<void> {
+    return this.regulate('enable_global_pause');
   }
 
-  private regulate(
-    transaction: Transaction,
-    name: string,
-    values: ReturnType<Transaction['pure']>[] = [],
-  ): void {
+  private async regulate(name: string, ...addresses: readonly string[]): Promise<void> {
+    const transaction = new Transaction();
     transaction.moveCall({
       target: `0x2::coin_regulation::${name}`,
       typeArguments: [this.type],
       arguments: [
         transaction.object(schemeConstants().freezeListObjectId),
         transaction.object(this.cap),
-        ...values,
+        ...addresses.map((address) => transaction.pure.address(address)),
       ],
     });
+    await this.network.run(transaction);
   }
 }

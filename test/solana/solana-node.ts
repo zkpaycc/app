@@ -8,6 +8,7 @@ import {
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  type Address,
   type Signature,
   type Transaction,
 } from '@solana/kit';
@@ -32,27 +33,22 @@ interface RecordedCall extends RpcCall {
   readonly headers: IncomingHttpHeaders;
 }
 
-interface SignatureStatus {
-  readonly slot: number;
-  readonly err: unknown;
-  readonly confirmationStatus: 'processed' | 'confirmed' | 'finalized';
-}
-
 class RpcError extends Error {}
 
 export class SolanaNode {
   readonly calls: RecordedCall[] = [];
-  readonly statuses = new Map<string, SignatureStatus>();
-  confirmationStatus: SignatureStatus['confirmationStatus'] = 'confirmed';
+  /** The error of each transaction that is in a block, or null, by signature. */
+  readonly outcomes = new Map<string, unknown>();
+  confirmationStatus: 'processed' | 'confirmed' = 'confirmed';
   /** Takes transactions but never runs them, as a crowded chain does. */
   isCrowded = false;
+  brokenMethod: string | null = null;
   refusal: string | null = null;
   answerAfterMs = 0;
   /** Laid over what the simulation really gives. */
   simulationChange: object = {};
 
   private readonly server: Server;
-  private readonly failing = new Set<string>();
   private height = 1_000;
 
   private constructor(private readonly vm: SolanaVm) {
@@ -60,7 +56,7 @@ export class SolanaNode {
       void json(request).then(async (body) => {
         const { method, params } = body as RpcCall;
         this.calls.push({ method, params, headers: request.headers });
-        if (this.failing.has(method)) {
+        if (method === this.brokenMethod) {
           response.writeHead(502).end('Bad gateway');
           return;
         }
@@ -83,14 +79,6 @@ export class SolanaNode {
 
   get sent(): readonly RecordedCall[] {
     return this.calls.filter(({ method }) => method === 'sendTransaction');
-  }
-
-  failMethods(...methods: readonly string[]): void {
-    for (const method of methods) this.failing.add(method);
-  }
-
-  recover(): void {
-    this.failing.clear();
   }
 
   outliveTransactions(): void {
@@ -118,7 +106,7 @@ export class SolanaNode {
       case 'getBlockHeight':
         return this.height;
       case 'getBalance':
-        return this.withContext(lamportsOf(this.vm, first as string));
+        return this.withContext(this.readLamports(address(first as string)));
       case 'getLatestBlockhash':
         return this.withContext({
           blockhash: svm.latestBlockhash(),
@@ -134,9 +122,7 @@ export class SolanaNode {
       case 'sendTransaction':
         return this.send(decode(first as string));
       case 'getSignatureStatuses':
-        return this.withContext(
-          (first as readonly string[]).map((signature) => this.statuses.get(signature) ?? null),
-        );
+        return this.withContext((first as readonly string[]).map((key) => this.readStatus(key)));
       default:
         throw new Error(`The test node does not know ${method}`);
     }
@@ -144,6 +130,15 @@ export class SolanaNode {
 
   private withContext(value: unknown): object {
     return { context: { apiVersion: '4.5.0', slot: this.height }, value };
+  }
+
+  private readLamports(owner: Address): number {
+    return Number(this.vm.lamportBalance(owner));
+  }
+
+  private readStatus(signature: string): object | null {
+    if (!this.outcomes.has(signature)) return null;
+    return { err: this.outcomes.get(signature), confirmationStatus: this.confirmationStatus };
   }
 
   private readAccount(key: string): object | null {
@@ -162,7 +157,7 @@ export class SolanaNode {
     const { staticAccounts } = getCompiledTransactionMessageDecoder().decode(
       transaction.messageBytes,
     );
-    const preBalances = staticAccounts.map((account) => lamportsOf(this.vm, account));
+    const preBalances = staticAccounts.map((account) => this.readLamports(account));
     svm.withSigverify(false).withBlockhashCheck(false);
     const outcome = svm.simulateTransaction(transaction);
     svm.withSigverify(true).withBlockhashCheck(true);
@@ -190,21 +185,16 @@ export class SolanaNode {
     }
     if (this.isCrowded) return signature;
     const outcome = this.vm.svm.sendTransaction(transaction);
-    this.statuses.set(signature, {
-      slot: this.height,
-      err: outcome instanceof FailedTransactionMetadata ? errorOf(outcome) : null,
-      confirmationStatus: this.confirmationStatus,
-    });
+    this.outcomes.set(
+      signature,
+      outcome instanceof FailedTransactionMetadata ? errorOf(outcome) : null,
+    );
     return signature;
   }
 }
 
 function decode(wire: string): Transaction {
   return getTransactionDecoder().decode(getBase64Encoder().encode(wire));
-}
-
-function lamportsOf(vm: SolanaVm, wallet: string): number {
-  return Number(vm.svm.getBalance(address(wallet)) ?? 0n);
 }
 
 function describe(meta: TransactionMetadata): object {

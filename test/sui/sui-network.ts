@@ -16,6 +16,7 @@ import {
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
+import { expect, vi } from 'vitest';
 import { findFreePort } from '../free-port.js';
 import type { TestCoin } from './test-coin.js';
 
@@ -144,8 +145,8 @@ export class SuiNetwork {
     return { inCoins: BigInt(balance.coinBalance), inBalance: BigInt(balance.addressBalance) };
   }
 
-  async countCoins(owner: string, coinType: string = SUI_NATIVE_COIN_TYPE): Promise<number> {
-    return (await this.client.core.listCoins({ owner, coinType, limit: 1_000 })).objects.length;
+  async countCoins(owner: string): Promise<number> {
+    return (await this.client.core.listCoins({ owner, limit: 1_000 })).objects.length;
   }
 
   async readEpoch(): Promise<bigint> {
@@ -161,19 +162,10 @@ export class SuiNetwork {
 
   /** The node answers a little earlier than it knows who owns what. */
   private async waitUntilReady(): Promise<void> {
-    const deadline = Date.now() + READY_WITHIN_MS;
-    while (!(await this.canPay())) {
-      if (Date.now() > deadline) throw new Error('The Sui node did not start in time');
-      await wait(50);
-    }
-  }
-
-  private async canPay(): Promise<boolean> {
-    try {
-      return (await this.readBalance(this.bank.toSuiAddress())).inCoins > 0n;
-    } catch {
-      return false;
-    }
+    await vi.waitFor(async () => {
+      const { inCoins } = await this.readBalance(this.bank.toSuiAddress());
+      expect(inCoins).toBeGreaterThan(0n);
+    }, READY_WITHIN_MS);
   }
 
   private async deployContract(): Promise<void> {

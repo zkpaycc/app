@@ -1,25 +1,14 @@
 import type { RpcProviderPool } from '@app/chain';
-import type { OperatorTxEntity } from '@app/db';
-import { bcs } from '@mysten/sui/bcs';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import { schemeConstants } from '@zkpay/sdk/sui';
 import type { BroadcastResult } from '../broadcast.js';
 import { SuiNodes, type Refusal } from './sui-nodes.js';
-import { decodeSigned, type Coin, type SharedObject, type SuiContract } from './sui-transaction.js';
+import { sumSwept, type Coin, type SharedObject, type SuiContract } from './sui-package.js';
+import { decodeSigned } from './sui-transaction.js';
 
 const EXECUTION = { effects: true, events: true } as const;
 
-const SweptEvent = bcs.struct('Swept', {
-  registry: bcs.Address,
-  deposit: bcs.Address,
-  destination: bcs.Address,
-  digest: bcs.byteVector(),
-  coinType: bcs.string(),
-  merchantAmount: bcs.u64(),
-  feeAmount: bcs.u64(),
-});
-
-export interface Execution {
+interface Execution {
   readonly error: string | null;
   /** Before the rebate is taken off. */
   readonly gasUsed: bigint;
@@ -110,7 +99,7 @@ export class SuiChain {
   }
 
   /** The chain runs a transaction only once. Sent again, it answers with what came of it. */
-  send({ rawTx }: OperatorTxEntity): Promise<BroadcastResult<Execution>> {
+  send(rawTx: Buffer): Promise<BroadcastResult<Execution>> {
     const signed = decodeSigned(rawTx);
     return this.nodes.broadcast(async ({ core }, signal) =>
       this.executionOf(await core.executeTransaction({ ...signed, include: EXECUTION, signal })),
@@ -120,16 +109,11 @@ export class SuiChain {
   private executionOf(result: ExecutionResult): Execution {
     const { status, effects, events } = result.Transaction ?? result.FailedTransaction;
     const { computationCost, storageCost, storageRebate } = effects.gasUsed;
-    const sweptType = `${this.ids.packageId}::deposit::Swept`;
-    const swept = events
-      .filter(({ eventType }) => eventType === sweptType)
-      .map((event) => SweptEvent.parse(event.bcs));
     return {
       error: status.error?.message ?? null,
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),
-      merchantAmount: swept.reduce((sum, event) => sum + BigInt(event.merchantAmount), 0n),
-      feeAmount: swept.reduce((sum, event) => sum + BigInt(event.feeAmount), 0n),
+      ...sumSwept(events, this.ids.packageId),
     };
   }
 }

@@ -22,7 +22,7 @@ import type { SigningFamilyDriver } from './contract.js';
 
 const COMPUTE_BUDGET_PROGRAM = 'ComputeBudget111111111111111111111111111111';
 const LAMPORTS_PER_SIGNATURE = 5_000n;
-const MICRO_LAMPORTS = 1_000_000n;
+const MICRO_LAMPORTS_PER_LAMPORT = 1_000_000n;
 const MOST_COMPUTE_UNITS = 1_400_000;
 
 export interface SolanaSweepRequest {
@@ -66,8 +66,8 @@ export const solanaSigningDriver: SigningFamilyDriver<SolanaSweepRequest, Ed2551
   };
 
 function readMessage(bytes: Uint8Array, wallet: string) {
-  const message = decode(bytes);
-  if (message?.version !== 0 || message.feePayer.address !== wallet) {
+  const { signers, message } = decode(bytes) ?? {};
+  if (signers !== 1 || message?.version !== 0 || message.feePayer.address !== wallet) {
     throw new SigningPolicyError(
       'not_our_solana_message',
       'The message is none that our wallet alone pays for and signs',
@@ -79,9 +79,12 @@ function readMessage(bytes: Uint8Array, wallet: string) {
 function decode(bytes: Uint8Array) {
   try {
     const compiled = getCompiledTransactionMessageDecoder().decode(bytes);
-    return compiled.header.numSignerAccounts === 1 ? decompileTransactionMessage(compiled) : null;
+    return {
+      signers: compiled.header.numSignerAccounts,
+      message: decompileTransactionMessage(compiled),
+    };
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -142,5 +145,8 @@ function keyOf(deposit: string, destination: string, digest: ReadonlyUint8Array)
 function feeOf(message: Message): bigint {
   const price = getTransactionMessageComputeUnitPrice(message) ?? 0n;
   const units = getTransactionMessageComputeUnitLimit(message) ?? MOST_COMPUTE_UNITS;
-  return LAMPORTS_PER_SIGNATURE + (price * BigInt(units) + MICRO_LAMPORTS - 1n) / MICRO_LAMPORTS;
+  const microLamports = price * BigInt(units);
+  const priorityFee =
+    (microLamports + MICRO_LAMPORTS_PER_LAMPORT - 1n) / MICRO_LAMPORTS_PER_LAMPORT;
+  return LAMPORTS_PER_SIGNATURE + priorityFee;
 }

@@ -1,6 +1,5 @@
 import type { OperatorTxEntity } from '@app/db';
 import { mapConcurrently } from '@app/domain';
-import { TransactionDataBuilder } from '@mysten/sui/transactions';
 import { encodeId } from '@zkpay/core';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import type { BroadcastResult } from '../broadcast.js';
@@ -9,7 +8,8 @@ import type { CanSign, SweepExecutor, SweepExecutorOptions } from './contract.js
 import { CONCURRENCY } from './inspection.js';
 import { SuiChain } from './sui-chain.js';
 import { inspect, trialBudgetAt, type SuiSweep } from './sui-inspection.js';
-import { encodeSigned, type Coin } from './sui-transaction.js';
+import type { Coin } from './sui-package.js';
+import { encodeSigned } from './sui-transaction.js';
 import { cannotPay, spendableOf, takeAffordable } from './wallet.js';
 
 const MOST_IN_FLIGHT = 50;
@@ -95,9 +95,8 @@ export class SuiSweepExecutor implements SweepExecutor {
     });
     const stored = await store.reserve(
       {
+        ...encodeSigned(transaction, signature),
         signerAddress: wallet,
-        rawTx: encodeSigned(transaction, signature),
-        txHash: TransactionDataBuilder.getDigestFromBytes(transaction),
         feeCap: feeCap.toString(10),
       },
       [balance],
@@ -108,7 +107,7 @@ export class SuiSweepExecutor implements SweepExecutor {
   /** The answer of a node that takes a transaction is final. */
   private async send(transaction: OperatorTxEntity): Promise<BroadcastResult['reception']> {
     const { store } = this.options;
-    const result = await this.chain.send(transaction);
+    const result = await this.chain.send(transaction.rawTx);
     if (result.reception === 'accepted') {
       const { error } = result.answer;
       await store.settle([transaction], {

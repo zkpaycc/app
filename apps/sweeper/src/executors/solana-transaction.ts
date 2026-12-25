@@ -5,13 +5,16 @@ import {
   createNoopSigner,
   createTransactionMessage,
   getCompiledTransactionMessageDecoder,
+  getSignatureFromTransaction,
+  getTransactionEncoder,
   pipe,
   setTransactionMessageComputeUnitLimit,
   setTransactionMessageComputeUnitPrice,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
+  signatureBytes,
   type Address,
-  type Blockhash,
+  type BlockhashLifetimeConstraint,
   type Instruction,
 } from '@solana/kit';
 import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/sdk/solana';
@@ -27,11 +30,6 @@ export interface SweepParties {
   readonly wallet: Address;
 }
 
-export interface Lifetime {
-  readonly blockhash: Blockhash;
-  readonly lastValidBlockHeight: bigint;
-}
-
 export interface SweepCall {
   readonly instruction: Instruction;
   /** The account that it opens at our cost when it is missing. */
@@ -40,7 +38,6 @@ export interface SweepCall {
 
 export type SweepTransaction = ReturnType<typeof compileSweep>;
 
-/** `null` for the coin of the chain. */
 export function mintOf({ asset }: DueBalance): Address | null {
   const start = asset.indexOf(TOKEN_ASSET);
   return start === -1 ? null : address(asset.slice(start + TOKEN_ASSET.length));
@@ -97,7 +94,7 @@ export function compileSweep(
   { instruction }: SweepCall,
   options: {
     readonly wallet: Address;
-    readonly lifetime: Lifetime;
+    readonly lifetime: BlockhashLifetimeConstraint;
     readonly budget: ComputeBudget;
   },
 ) {
@@ -116,4 +113,16 @@ export function compileSweep(
 /** Lists the accounts of a transaction in the order in which nodes report on them. */
 export function accountsOf({ messageBytes }: SweepTransaction): readonly Address[] {
   return getCompiledTransactionMessageDecoder().decode(messageBytes).staticAccounts;
+}
+
+export function encodeSigned(
+  { messageBytes }: SweepTransaction,
+  wallet: Address,
+  signature: Uint8Array,
+): { readonly rawTx: Buffer; readonly txHash: string } {
+  const signed = { messageBytes, signatures: { [wallet]: signatureBytes(signature) } };
+  return {
+    rawTx: Buffer.from(getTransactionEncoder().encode(signed)),
+    txHash: getSignatureFromTransaction(signed),
+  };
 }

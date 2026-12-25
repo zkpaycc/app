@@ -1,5 +1,5 @@
 import type { StructuredLogger } from '@app/domain';
-import { address, type Address } from '@solana/kit';
+import { address, type Address, type BlockhashLifetimeConstraint } from '@solana/kit';
 import { parseSolanaLogLines } from '@zkpay/sdk/solana';
 import type { SweepEconomics } from '../economics.js';
 import type { DueBalance } from '../sweep-store.js';
@@ -17,7 +17,6 @@ import {
   mintOf,
   sweepCoin,
   sweepToken,
-  type Lifetime,
   type SweepCall,
   type SweepParties,
   type SweepTransaction,
@@ -38,7 +37,7 @@ interface Context {
   readonly economics: SweepEconomics;
   readonly logger: StructuredLogger;
   readonly parties: SweepParties;
-  readonly lifetime: Lifetime;
+  readonly lifetime: BlockhashLifetimeConstraint;
 }
 
 export async function inspect(
@@ -74,12 +73,12 @@ async function tryOut(
   const simulation = await chain.simulate(
     compileSweep(call, { wallet, lifetime, budget: TRIAL_BUDGET }),
   );
-  const { err, logs, units, feeLamports, lamportChanges } = simulation;
-  if (err !== null) {
-    return isProgramFailure(err)
-      ? { ...balance, reason: `The sweep would fail: ${JSON.stringify(err)}` }
+  if (simulation.err !== null) {
+    return isProgramFailure(simulation.err)
+      ? { ...balance, reason: `The sweep would fail: ${JSON.stringify(simulation.err)}` }
       : 'later';
   }
+  const { logs, units, feeLamports, lamportChanges } = simulation;
   const [record] = parseSolanaLogLines(logs);
   if (record === undefined) return 'later';
   if (record.kind === 'deferred') {
@@ -96,6 +95,6 @@ async function tryOut(
 }
 
 /** Any other error is about our wallet or the node. */
-function isProgramFailure(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'InstructionError' in err;
+function isProgramFailure(err: string | object): boolean {
+  return typeof err === 'object' && 'InstructionError' in err;
 }

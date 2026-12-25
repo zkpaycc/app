@@ -14,14 +14,14 @@ const PAUSABLE = 26;
 
 export interface SolanaAccount {
   readonly owner: string;
-  readonly data: Uint8Array;
+  readonly data: Buffer;
 }
 
 /** The issuer of such a mint could hold up a sweep, or run code in it. */
 export function findMintProblem(mint: SolanaAccount): string | null {
   if (mint.owner === TOKEN_PROGRAM_ID) return null;
   if (mint.owner !== TOKEN_2022_PROGRAM_ID) return 'No token program owns the mint';
-  const extensions = readExtensions(Buffer.from(mint.data));
+  const extensions = readExtensions(mint.data);
   if (extensions === null) return 'The extensions of the mint cannot be read';
   if (extensions.has(PAUSABLE)) return 'The issuer can pause the token';
   if (extensions.has(NON_TRANSFERABLE)) return 'The token cannot be transferred';

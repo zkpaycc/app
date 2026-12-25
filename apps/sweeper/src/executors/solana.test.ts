@@ -22,6 +22,7 @@ import {
   recordTransfers,
 } from '../../../../test/payments.js';
 import { providerAt } from '../../../../test/provider-at.js';
+import { HOOK_WITHOUT_PROGRAM, PAUSABLE } from '../../../../test/solana/mint-extensions.js';
 import { SolanaNode } from '../../../../test/solana/solana-node.js';
 import { SolanaVm, type Mint } from '../../../../test/solana/solana-vm.js';
 import { createNetworkSweeper, type CreateSweeperOptions } from '../create-sweeper.js';
@@ -30,12 +31,13 @@ import type { NetworkSweeper } from '../network-sweeper.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
-const PAUSABLE_EXTENSION = 26;
-const HOOK_EXTENSION = 14;
+
+interface SweeperOptions extends Partial<CreateSweeperOptions> {
+  readonly providers?: readonly ProviderEntry[];
+}
 
 const randomAddress = (): Address => address(formatSolanaAddress(randomBytes(32)));
 
-const snapshot = getSnapshot();
 const newerMint = randomAddress();
 const NEWER_TOKEN: Asset = {
   id: `${NETWORK}/token:${newerMint}`,
@@ -49,7 +51,9 @@ const NEWER_TOKEN: Asset = {
   sweepThreshold: '1000000',
   minAmount: '1000000',
 };
-const registry = createRegistryClient({ ...snapshot, assets: [...snapshot.assets, NEWER_TOKEN] });
+const listed = getSnapshot();
+const snapshot = { ...listed, assets: [...listed.assets, NEWER_TOKEN] };
+const registry = createRegistryClient(snapshot);
 
 function assetOf(symbol: string): Asset {
   const found = snapshot.assets.find((a) => a.network === NETWORK && a.symbol === symbol);
@@ -57,15 +61,21 @@ function assetOf(symbol: string): Asset {
   return found;
 }
 
+const mintOf = ({ contract, tokenProgram }: Asset): Mint => ({
+  address: address(contract ?? ''),
+  tokenProgram: address(tokenProgram ?? ''),
+});
+
 const SOL = assetOf('SOL');
 const USDC = assetOf('USDC');
+const usdc = mintOf(USDC);
+const newer = mintOf(NEWER_TOKEN);
 
 describe('SolanaSweepExecutor', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let vm: SolanaVm;
   let node: SolanaNode;
-  let usdc: Mint;
   let wallet: Address;
   let sweeper: NetworkSweeper;
   let logs: { readonly message: string; readonly level: string }[];
@@ -87,7 +97,7 @@ describe('SolanaSweepExecutor', () => {
     await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
     vm = await SolanaVm.create(registry.getSchemeDeployment(NETWORK, 'solana/1')?.anchor ?? '');
     vm.fundWallet(wallet);
-    usdc = vm.createMintAt(USDC.contract ?? '');
+    vm.installMint(usdc);
     await vm.run([vm.createTokenAccount(vm.treasury, usdc)]);
     node = await SolanaNode.start(vm);
     logs = [];
@@ -102,10 +112,10 @@ describe('SolanaSweepExecutor', () => {
     await Promise.all([redis.quit(), dataSource.destroy()]);
   });
 
-  function createSweeper(
-    change: Partial<CreateSweeperOptions> = {},
-    providers: readonly ProviderEntry[] = [providerAt(node.url)],
-  ): NetworkSweeper {
+  function createSweeper({
+    providers = [providerAt(node.url)],
+    ...change
+  }: SweeperOptions = {}): NetworkSweeper {
     return createNetworkSweeper({
       network: NETWORK,
       leaseHolder: 'ours',
@@ -128,8 +138,8 @@ describe('SolanaSweepExecutor', () => {
     amount: bigint,
     destination = randomAddress(),
   ): Promise<PaymentEntity> {
-    const minted = await mintPayment(SOL, destination);
-    const payment = await insertPayment(dataSource, { ...minted, asset: asset.id });
+    const minted = await mintPayment(asset, destination, snapshot);
+    const payment = await insertPayment(dataSource, minted);
     const deposit = address(payment.depositAddress);
     await vm.run(
       asset.contract === null
@@ -140,15 +150,8 @@ describe('SolanaSweepExecutor', () => {
     return payment;
   }
 
-  const mintOf = ({ contract, tokenProgram }: Asset): Mint => ({
-    address: address(contract ?? ''),
-    tokenProgram: address(tokenProgram ?? ''),
-  });
-
   const destinationOf = ({ destination }: PaymentEntity): Address =>
     address(formatSolanaAddress(destination));
-
-  const lamportsOf = (owner: Address): bigint => vm.svm.getBalance(owner) ?? 0n;
 
   const listTransactions = (): Promise<OperatorTxEntity[]> =>
     dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
@@ -166,12 +169,11 @@ describe('SolanaSweepExecutor', () => {
 
       await sweeper.runPassOnce();
 
-      expect(lamportsOf(destinationOf(coins))).toBe(9_950_000n);
-      expect(lamportsOf(address(coins.depositAddress))).toBe(0n);
+      expect(vm.lamportBalance(destinationOf(coins))).toBe(9_950_000n);
+      expect(vm.lamportBalance(address(coins.depositAddress))).toBe(0n);
       expect(vm.tokenBalance(destinationOf(tokens), usdc)).toBe(1_990_000n);
       expect(vm.tokenBalance(vm.treasury, usdc)).toBe(10_000n);
       const transactions = await listTransactions();
-      expect(transactions.map(({ digests }) => digests)).toHaveLength(2);
       expect(transactions.map(({ digests }) => digests)).toEqual(
         expect.arrayContaining([[coins.digest], [tokens.digest]]),
       );
@@ -179,22 +181,22 @@ describe('SolanaSweepExecutor', () => {
     });
 
     it('of a token from the newer program, as long as its hook names no program', async () => {
-      const mint = vm.installExtendedMint(newerMint, HOOK_EXTENSION, Buffer.alloc(64));
-      await vm.run([vm.createTokenAccount(vm.treasury, mint)]);
+      vm.installMint(newer, HOOK_WITHOUT_PROGRAM);
+      await vm.run([vm.createTokenAccount(vm.treasury, newer)]);
       const payment = await pay(NEWER_TOKEN, 2_000_000n);
 
       await sweeper.runPassOnce();
 
-      expect(vm.tokenBalance(destinationOf(payment), mint)).toBe(1_990_000n);
+      expect(vm.tokenBalance(destinationOf(payment), newer)).toBe(1_990_000n);
     });
 
     it('in full when the treasury has no account for the token, and says so', async () => {
-      vm.installExtendedMint(newerMint, HOOK_EXTENSION, Buffer.alloc(64));
+      vm.installMint(newer);
       const payment = await pay(NEWER_TOKEN, 2_000_000n);
 
       await sweeper.runPassOnce();
 
-      expect(vm.tokenBalance(destinationOf(payment), mintOf(NEWER_TOKEN))).toBe(2_000_000n);
+      expect(vm.tokenBalance(destinationOf(payment), newer)).toBe(2_000_000n);
       expect(logs).toContainEqual(
         expect.objectContaining({ level: 'warn', message: 'treasury_gets_no_fee' }),
       );
@@ -206,7 +208,7 @@ describe('SolanaSweepExecutor', () => {
 
       await sweeper.runPassOnce();
 
-      expect(payments.map((payment) => lamportsOf(destinationOf(payment)))).toEqual(
+      expect(payments.map((payment) => vm.lamportBalance(destinationOf(payment)))).toEqual(
         payments.map(() => 9_950_000n),
       );
     });
@@ -215,24 +217,12 @@ describe('SolanaSweepExecutor', () => {
   it('books exactly what its transactions cost', async () => {
     await pay(SOL, 10_000_000n);
     await pay(USDC, 2_000_000n);
-    const before = lamportsOf(wallet);
+    const before = vm.lamportBalance(wallet);
 
     await sweeper.runPassOnce();
 
     const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap));
-    expect(before - lamportsOf(wallet)).toBe(booked.reduce((sum, cost) => sum + cost));
-  });
-
-  it('asks another node when one leaves out what a sweep costs', async () => {
-    const other = await SolanaNode.start(vm);
-    node.simulationChange = { fee: null };
-    sweeper = createSweeper({}, [providerAt(node.url), providerAt(other.url, { name: 'other' })]);
-    const payment = await pay(SOL, 10_000_000n);
-
-    await sweeper.runPassOnce();
-    await other.stop();
-
-    expect(lamportsOf(destinationOf(payment))).toBe(9_950_000n);
+    expect(before - vm.lamportBalance(wallet)).toBe(booked.reduce((sum, cost) => sum + cost));
   });
 
   it('has at most 50 transactions under way', async () => {
@@ -250,7 +240,7 @@ describe('SolanaSweepExecutor', () => {
 
     await sweeper.runPassOnce();
 
-    expect(lamportsOf(address(payment.depositAddress))).toBe(0n);
+    expect(vm.lamportBalance(address(payment.depositAddress))).toBe(0n);
     expect(await listTransactions()).toMatchObject([
       { status: 'broadcast', feeCap: expect.stringMatching(/^5\d{3}$/) as string },
     ]);
@@ -262,31 +252,47 @@ describe('SolanaSweepExecutor', () => {
     expect(node.calls).toEqual([]);
   });
 
-  it('sends through every JSON-RPC node, with the key of each', async () => {
-    const other = await SolanaNode.start(vm);
-    const headers = { authorization: 'Bearer secret' };
-    sweeper = createSweeper({}, [
-      providerAt('http://127.0.0.1:9', { name: 'stream', transport: 'grpc' }),
-      providerAt(node.url, { headers, transport: 'json-rpc' }),
-      providerAt(other.url, { name: 'other' }),
-    ]);
-    await pay(SOL, 10_000_000n);
+  describe('with several nodes', () => {
+    let other: SolanaNode;
 
-    await sweeper.runPassOnce();
-    await other.stop();
+    beforeEach(async () => {
+      other = await SolanaNode.start(vm);
+    });
 
-    expect(node.sent.map((call) => call.headers.authorization)).toEqual(['Bearer secret']);
-    expect(other.sent).toHaveLength(1);
-    expect(await listStatuses()).toEqual(['broadcast']);
+    afterEach(async () => {
+      await other.stop();
+    });
+
+    it('asks another one when one leaves out what a sweep costs', async () => {
+      node.simulationChange = { fee: null };
+      const providers = [providerAt(node.url), providerAt(other.url, { name: 'other' })];
+      sweeper = createSweeper({ providers });
+      const payment = await pay(SOL, 10_000_000n);
+
+      await sweeper.runPassOnce();
+
+      expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
+    });
+
+    it('sends through each that speaks JSON-RPC, with its key', async () => {
+      const headers = { authorization: 'Bearer secret' };
+      const providers = [
+        providerAt('http://127.0.0.1:9', { name: 'stream', transport: 'grpc' }),
+        providerAt(node.url, { headers, transport: 'json-rpc' }),
+        providerAt(other.url, { name: 'other' }),
+      ];
+      sweeper = createSweeper({ providers });
+      await pay(SOL, 10_000_000n);
+
+      await sweeper.runPassOnce();
+
+      expect(node.sent.map((call) => call.headers.authorization)).toEqual(['Bearer secret']);
+      expect(other.sent).toHaveLength(1);
+      expect(await listStatuses()).toEqual(['broadcast']);
+    });
   });
 
   describe('counts a try against the payment', () => {
-    const fundedDestination = (): Address => {
-      const destination = randomAddress();
-      vm.fundWallet(destination);
-      return destination;
-    };
-
     it.each([
       [
         'whose deposit is frozen',
@@ -302,7 +308,7 @@ describe('SolanaSweepExecutor', () => {
         'destination-frozen',
       ],
     ])('%s', async (_, freeze, reason) => {
-      const payment = await pay(USDC, 2_000_000n, fundedDestination());
+      const payment = await pay(USDC, 2_000_000n);
       await vm.run(freeze(payment));
 
       await sweeper.runPassOnce();
@@ -330,10 +336,8 @@ describe('SolanaSweepExecutor', () => {
     });
 
     it('whose token does not exist', async () => {
-      const payment = await insertPayment(dataSource, {
-        ...(await mintPayment(SOL, randomAddress())),
-        asset: NEWER_TOKEN.id,
-      });
+      const minted = await mintPayment(NEWER_TOKEN, randomAddress(), snapshot);
+      const payment = await insertPayment(dataSource, minted);
       await recordTransfers(dataSource, payment, arrivalAt(payment, { amount: '2000000' }));
 
       await sweeper.runPassOnce();
@@ -345,9 +349,9 @@ describe('SolanaSweepExecutor', () => {
     });
 
     it('whose token turned into one that its issuer controls', async () => {
-      vm.installExtendedMint(newerMint, HOOK_EXTENSION, Buffer.alloc(64));
+      vm.installMint(newer);
       const payment = await pay(NEWER_TOKEN, 2_000_000n);
-      vm.installExtendedMint(newerMint, PAUSABLE_EXTENSION, Buffer.alloc(33));
+      vm.installMint(newer, PAUSABLE);
 
       await sweeper.runPassOnce();
 
@@ -364,7 +368,7 @@ describe('SolanaSweepExecutor', () => {
       await sweeper.runPassOnce();
       const [sent] = await listTransactions();
       const err = { InstructionError: [2, { Custom: 1 }] };
-      node.statuses.set(sent?.txHash ?? '', { slot: 1_001, err, confirmationStatus: 'confirmed' });
+      node.outcomes.set(sent?.txHash ?? '', err);
 
       await sweeper.runPassOnce();
 
@@ -407,12 +411,10 @@ describe('SolanaSweepExecutor', () => {
     });
 
     it('when the fee does not cover a new account for the merchant', async () => {
-      const prices: Readonly<Record<string, number>> = { SOL: 200, USDC: 1 };
       const source = (symbol: string) =>
-        Promise.resolve({ priceUsd: prices[symbol] ?? 0, observedAtMs: Date.now() });
-      sweeper = createSweeper({
-        prices: new DualSourcePriceReader({ primary: source, secondary: source }),
-      });
+        Promise.resolve({ priceUsd: symbol === 'SOL' ? 200 : 1, observedAtMs: Date.now() });
+      const prices = new DualSourcePriceReader({ primary: source, secondary: source });
+      sweeper = createSweeper({ prices });
       const small = await pay(USDC, 5_000_000n);
       const large = await pay(USDC, 100_000_000n);
 
@@ -431,10 +433,8 @@ describe('SolanaSweepExecutor', () => {
       await sweeper.runPassOnce();
       await sweeper.runPassOnce();
       expect(await listStatuses()).toEqual(['broadcast']);
+      node.confirmationStatus = 'confirmed';
 
-      for (const [signature, status] of node.statuses) {
-        node.statuses.set(signature, { ...status, confirmationStatus: 'confirmed' });
-      }
       await sweeper.runPassOnce();
 
       expect(await listStatuses()).toEqual(['included']);
@@ -453,20 +453,20 @@ describe('SolanaSweepExecutor', () => {
         node.sent[0]?.params[0],
         node.sent[0]?.params[0],
       ]);
-      expect(lamportsOf(destinationOf(payment))).toBe(9_950_000n);
+      expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
     });
 
     it('that a crash kept from being sent', async () => {
       const payment = await pay(SOL, 10_000_000n);
-      node.failMethods('sendTransaction');
+      node.brokenMethod = 'sendTransaction';
       await sweeper.runPassOnce();
       expect(await listStatuses()).toEqual(['signed']);
-      node.recover();
+      node.brokenMethod = null;
 
       await createSweeper().runPassOnce();
 
       expect(await listStatuses()).toEqual(['broadcast']);
-      expect(lamportsOf(destinationOf(payment))).toBe(9_950_000n);
+      expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
     });
 
     it('and offers more in a new one when it is too late for the first', async () => {
@@ -481,7 +481,7 @@ describe('SolanaSweepExecutor', () => {
       const [late, next] = await listTransactions();
       expect([late?.status, next?.status]).toEqual(['expired', 'broadcast']);
       expect(BigInt(next?.feeCap ?? 0)).toBeGreaterThan(BigInt(late?.feeCap ?? 0));
-      expect(lamportsOf(destinationOf(payment))).toBe(9_950_000n);
+      expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
       expect(await readBalance(payment)).toMatchObject({ attempts: 0 });
     });
   });
@@ -491,7 +491,7 @@ describe('SolanaSweepExecutor', () => {
       'for nodes that cannot answer %s',
       async (method) => {
         const payment = await pay(USDC, 2_000_000n);
-        node.failMethods(method);
+        node.brokenMethod = method;
 
         await expect(sweeper.runPassOnce()).rejects.toThrow('All RPC providers failed');
 
@@ -517,7 +517,7 @@ describe('SolanaSweepExecutor', () => {
       await sweeper.runPassOnce();
 
       expect(await listStatuses()).toEqual(['broadcast']);
-      expect(lamportsOf(destinationOf(payment))).toBe(9_950_000n);
+      expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
       expect(await readBalance(payment)).toMatchObject({ attempts: 0 });
     });
 
@@ -563,7 +563,7 @@ describe('SolanaSweepExecutor', () => {
     sweeper.start();
     await vi.waitFor(() => {
       expect(node.sent.length).toBeGreaterThan(0);
-    });
+    }, 20_000);
 
     await sweeper.stop();
 

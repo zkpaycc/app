@@ -3,7 +3,8 @@ import type { SweepEconomics } from '../economics.js';
 import type { DueBalance } from '../sweep-store.js';
 import { inspectEach, type Finding, type Inspection } from './inspection.js';
 import type { SuiChain } from './sui-chain.js';
-import { buildSweep, coinTypeOf, type SweepTerms } from './sui-transaction.js';
+import { coinTypeOf } from './sui-package.js';
+import { buildSweep, type SweepTerms } from './sui-transaction.js';
 
 /** One transaction can take no more than about 510 coin objects. */
 const MOST_COINS = 500;

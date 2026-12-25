@@ -26,6 +26,7 @@ export interface SuiSweepRequest {
 type Program = ReturnType<typeof readProgram>;
 type Command = Program['commands'][number];
 type MoveCall = NonNullable<Command['MoveCall']>;
+type Argument = MoveCall['arguments'][number];
 
 /** Where each sweep function takes the registry, the destination and the digest. */
 const SWEEP_ARGUMENTS: Readonly<Partial<Record<string, readonly number[]>>> = {
@@ -115,21 +116,20 @@ function assertSweepsOnly(
   }
 }
 
-function isListOfCoins({ MakeMoveVec: list }: Command, { inputs }: Program): boolean {
-  return (
-    list?.elements.every(
-      ({ Input: index = -1 }) => inputs[index]?.Object?.Receiving !== undefined,
-    ) ?? false
+function isListOfCoins({ MakeMoveVec: list }: Command, program: Program): boolean {
+  if (list === undefined) return false;
+  return list.elements.every(
+    (element) => inputOf(program, element)?.Object?.Receiving !== undefined,
   );
 }
 
-function paysOurWallet({ MoveCall: call }: Command, { inputs, wallet }: Program): boolean {
+function paysOurWallet({ MoveCall: call }: Command, program: Program): boolean {
   if (call === undefined || nameOf(call) !== SEND_FUNDS) return false;
-  const recipient = inputs[call.arguments[1]?.Input ?? -1]?.Pure?.bytes;
-  return recipient === toBase64(parseSuiAddress(wallet));
+  const recipient = inputOf(program, call.arguments[1])?.Pure?.bytes;
+  return recipient === toBase64(parseSuiAddress(program.wallet));
 }
 
-function parseSweep(call: MoveCall, { inputs }: Program, packageId: string): string {
+function parseSweep(call: MoveCall, program: Program, packageId: string): string {
   const { package: called, module, function: name } = call;
   const positions = SWEEP_ARGUMENTS[name];
   const isOurs =
@@ -142,10 +142,14 @@ function parseSweep(call: MoveCall, { inputs }: Program, packageId: string): str
   }
   return keyOf(
     positions.map((position) => {
-      const input = inputs[call.arguments[position]?.Input ?? -1];
+      const input = inputOf(program, call.arguments[position]);
       return input?.Object?.SharedObject?.objectId ?? input?.Pure?.bytes;
     }),
   );
+}
+
+function inputOf({ inputs }: Program, argument: Argument | undefined) {
+  return argument?.Input === undefined ? undefined : inputs[argument.Input];
 }
 
 function nameOf({ package: called, module, function: name }: MoveCall): string {

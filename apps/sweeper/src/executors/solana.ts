@@ -1,12 +1,6 @@
 import type { OperatorTxEntity } from '@app/db';
 import { mapConcurrently } from '@app/domain';
-import {
-  address,
-  getBase58Decoder,
-  getTransactionEncoder,
-  signatureBytes,
-  type Address,
-} from '@solana/kit';
+import { address, type Address } from '@solana/kit';
 import { encodeId } from '@zkpay/core';
 import type { DueBalance } from '../sweep-store.js';
 import type { CanSign, SweepExecutor, SweepExecutorOptions } from './contract.js';
@@ -14,6 +8,7 @@ import { CONCURRENCY } from './inspection.js';
 import { SolanaChain, type SignatureStatus } from './solana-chain.js';
 import { EXPIRED } from './solana-fees.js';
 import { inspect, type SolanaSweep } from './solana-inspection.js';
+import { encodeSigned } from './solana-transaction.js';
 import { cannotPay, spendableOf, takeAffordable } from './wallet.js';
 
 const MOST_IN_FLIGHT = 50;
@@ -100,28 +95,30 @@ export class SolanaSweepExecutor implements SweepExecutor {
   ): Promise<void> {
     if (!canSign()) return;
     const { signing, store, network } = this.options;
-    const { messageBytes, lifetimeConstraint } = transaction;
     const { signature } = await signing.signSolanaSweep({
       network,
       paymentIds: [encodeId(balance.idBytes)],
-      message: Uint8Array.from(messageBytes),
+      message: Uint8Array.from(transaction.messageBytes),
       costLamports: feeCap,
     });
-    const signed = { messageBytes, signatures: { [wallet]: signatureBytes(signature) } };
     const stored = await store.reserve(
       {
+        ...encodeSigned(transaction, wallet, signature),
         signerAddress: wallet,
-        rawTx: Buffer.from(getTransactionEncoder().encode(signed)),
-        txHash: getBase58Decoder().decode(signature),
         feeCap: feeCap.toString(10),
-        validUntil: lifetimeConstraint.lastValidBlockHeight.toString(10),
+        validUntil: transaction.lifetimeConstraint.lastValidBlockHeight.toString(10),
       },
       [balance],
     );
     await this.send(stored);
   }
 
+  /** Blocks take it for about a minute only, so it is not given up when nodes refuse it. */
   private async send(transaction: OperatorTxEntity): Promise<void> {
-    await this.options.store.recordReception(transaction, await this.chain.send(transaction));
+    const result = await this.chain.send(transaction.rawTx);
+    await this.options.store.recordReception(
+      transaction,
+      result.reception === 'refused' ? { ...result, reception: 'unclear' } : result,
+    );
   }
 }

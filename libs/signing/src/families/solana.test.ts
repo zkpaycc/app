@@ -50,9 +50,18 @@ const treasury = address(deployment.treasury);
 
 const randomAddress = (): Address => address(formatSolanaAddress(randomBytes(32)));
 
+interface MessageOptions {
+  readonly version?: 0 | 'legacy';
+  readonly payer?: Address;
+  readonly units?: number;
+  readonly price?: bigint;
+}
+
 interface Sweep {
   readonly id: string;
-  readonly instruction: Instruction;
+  readonly deposit: Address;
+  readonly destination: Address;
+  readonly digest: Uint8Array;
 }
 
 describe('signing a Solana sweep', () => {
@@ -76,42 +85,42 @@ describe('signing a Solana sweep', () => {
 
   beforeAll(async () => {
     wallet = address(await signing.getSolanaSignerAddress());
-    sweep = await sweepOf(randomAddress());
+    sweep = await mintSweep('SOL');
   });
 
-  async function sweepOf(destination: Address): Promise<Sweep> {
-    const { id, deposit } = await mintId(
-      { network: 'solana-devnet', asset: 'SOL' },
-      { destination },
-    );
+  async function mintSweep(asset: string): Promise<Sweep> {
+    const destination = randomAddress();
+    const { id, deposit } = await mintId({ network: 'solana-devnet', asset }, { destination });
     return {
       id,
-      instruction: getSweepNativeInstruction(
-        {
-          deposit: address(deposit.address),
-          destination,
-          treasury,
-          digest: digestOf(decodeId(id).payload),
-        },
-        { programAddress },
-      ),
+      deposit: address(deposit.address),
+      destination,
+      digest: digestOf(decodeId(id).payload),
     };
+  }
+
+  function sweeping(change: Partial<Sweep> = {}): Instruction {
+    const { deposit, destination, digest } = { ...sweep, ...change };
+    return getSweepNativeInstruction(
+      { deposit, destination, treasury, digest },
+      { programAddress },
+    );
   }
 
   function encode(
     instructions: readonly Instruction[],
-    budget: { readonly units?: number; readonly price?: bigint; readonly payer?: Address } = {},
+    { version = 0, payer = wallet, units, price }: MessageOptions = {},
   ): Uint8Array {
     const message = pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayer(budget.payer ?? wallet, m),
+      createTransactionMessage({ version }),
+      (m) => setTransactionMessageFeePayer(payer, m),
       (m) =>
         setTransactionMessageLifetimeUsingBlockhash(
           { blockhash: randomAddress() as string as Blockhash, lastValidBlockHeight: 1n },
           m,
         ),
-      (m) => setTransactionMessageComputeUnitLimit(budget.units, m),
-      (m) => setTransactionMessageComputeUnitPrice(budget.price, m),
+      (m) => setTransactionMessageComputeUnitLimit(units, m),
+      (m) => setTransactionMessageComputeUnitPrice(price, m),
       (m) => appendTransactionMessageInstructions(instructions, m),
     );
     return Uint8Array.from(
@@ -122,12 +131,12 @@ describe('signing a Solana sweep', () => {
   const request = (change: Partial<SolanaSweepRequest> = {}): SolanaSweepRequest => ({
     network: NETWORK,
     paymentIds: [sweep.id],
-    message: encode([sweep.instruction]),
+    message: encode([sweeping()]),
     costLamports: COST,
     ...change,
   });
 
-  const refusalOf = (
+  const outcomeOf = (
     change: Partial<SolanaSweepRequest>,
     signer: SigningService = signing,
   ): Promise<unknown> =>
@@ -151,111 +160,106 @@ describe('signing a Solana sweep', () => {
   });
 
   it('signs the sweep of a token', async () => {
-    const destination = randomAddress();
-    const { id, deposit } = await mintId(
-      { network: 'solana-devnet', asset: 'USDC' },
-      { destination },
-    );
+    const { id, deposit, destination, digest } = await mintSweep('USDC');
     const instruction = getSweepTokenInstruction(
       {
         sweeper: createNoopSigner(wallet),
-        deposit: address(deposit.address),
+        deposit,
         depositTokenAccount: randomAddress(),
         mint: randomAddress(),
         destination,
         destinationAta: randomAddress(),
         treasuryAta: randomAddress(),
         tokenProgram: address(TOKEN_PROGRAM_ID),
-        digest: digestOf(decodeId(id).payload),
+        digest,
       },
       { programAddress },
     );
 
-    expect(await refusalOf({ paymentIds: [id], message: encode([instruction]) })).toBe('signed');
+    expect(await outcomeOf({ paymentIds: [id], message: encode([instruction]) })).toBe('signed');
   });
 
   describe('refuses a message', () => {
-    it('that calls another program next to the sweep', async () => {
-      const others = [SYSTEM_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID];
-      const refusals = others.map((program) => {
-        const call = { programAddress: address(program), accounts: [], data: Uint8Array.of(2) };
-        return refusalOf({ message: encode([sweep.instruction, call]) });
-      });
+    it.each([
+      ['system', SYSTEM_PROGRAM_ID],
+      ['associated token', ASSOCIATED_TOKEN_PROGRAM_ID],
+      ['token', TOKEN_PROGRAM_ID],
+    ])('that calls the %s program next to the sweep', async (_, program) => {
+      const call = { programAddress: address(program), accounts: [], data: Uint8Array.of(2) };
 
-      expect(await Promise.all(refusals)).toEqual(others.map(() => 'disallowed_solana_program'));
+      expect(await outcomeOf({ message: encode([sweeping(), call]) })).toBe(
+        'disallowed_solana_program',
+      );
     });
 
     it('that asks our program for something else', async () => {
-      const instruction = { ...sweep.instruction, data: Uint8Array.of(2, ...randomBytes(32)) };
+      const instruction = { ...sweeping(), data: Uint8Array.of(2, ...randomBytes(32)) };
 
-      expect(await refusalOf({ message: encode([instruction]) })).toBe('disallowed_solana_ix');
+      expect(await outcomeOf({ message: encode([instruction]) })).toBe('disallowed_solana_ix');
     });
 
     it('that sweeps a payment it does not name', async () => {
-      const other = await sweepOf(randomAddress());
+      const other = await mintSweep('SOL');
 
-      expect(await refusalOf({ message: encode([sweep.instruction, other.instruction]) })).toBe(
+      expect(await outcomeOf({ message: encode([sweeping(), sweeping(other)]) })).toBe(
         'payment_id_mismatch',
       );
     });
 
     it.each([
-      ['another deposit', 0],
-      ['another destination', 1],
-    ])('that sweeps a payment with %s', async (_, position) => {
-      const accounts = (sweep.instruction.accounts ?? []).map((account, index) =>
-        index === position ? { ...account, address: randomAddress() } : account,
-      );
-
-      expect(await refusalOf({ message: encode([{ ...sweep.instruction, accounts }]) })).toBe(
+      ['deposit', () => ({ deposit: randomAddress() })],
+      ['destination', () => ({ destination: randomAddress() })],
+      ['digest', () => ({ digest: randomBytes(32) })],
+    ])('that sweeps a payment with another %s', async (_, change) => {
+      expect(await outcomeOf({ message: encode([sweeping(change())]) })).toBe(
         'payment_id_mismatch',
       );
     });
 
-    it('that sweeps a payment with another digest', async () => {
-      const [tag = 0] = sweep.instruction.data ?? [];
-      const instruction = { ...sweep.instruction, data: Uint8Array.of(tag, ...randomBytes(32)) };
-
-      expect(await refusalOf({ message: encode([instruction]) })).toBe('payment_id_mismatch');
-    });
-
     it('that sweeps nothing', async () => {
-      expect(await refusalOf({ message: encode([]) })).toBe('empty_instructions');
+      expect(await outcomeOf({ message: encode([]) })).toBe('empty_instructions');
     });
 
     it('that another wallet pays for', async () => {
-      expect(
-        await refusalOf({ message: encode([sweep.instruction], { payer: randomAddress() }) }),
-      ).toBe('not_our_solana_message');
+      const message = encode([sweeping()], { payer: randomAddress() });
+
+      expect(await outcomeOf({ message })).toBe('not_our_solana_message');
     });
 
     it('that somebody else has to sign as well', async () => {
       const cosigner = createNoopSigner(randomAddress());
+      const own = sweeping();
       const accounts = [
-        ...(sweep.instruction.accounts ?? []),
+        ...(own.accounts ?? []),
         { address: cosigner.address, role: AccountRole.READONLY_SIGNER },
       ];
-      const instruction = addSignersToInstruction([cosigner], { ...sweep.instruction, accounts });
+      const instruction = addSignersToInstruction([cosigner], { ...own, accounts });
 
-      expect(await refusalOf({ message: encode([instruction]) })).toBe('not_our_solana_message');
+      expect(await outcomeOf({ message: encode([instruction]) })).toBe('not_our_solana_message');
+    });
+
+    it('in the format before version 0', async () => {
+      const message = encode([sweeping()], { version: 'legacy' });
+
+      expect(await outcomeOf({ message })).toBe('not_our_solana_message');
     });
 
     it('that is none', async () => {
-      expect(await refusalOf({ message: randomBytes(64) })).toBe('not_our_solana_message');
+      expect(await outcomeOf({ message: randomBytes(64) })).toBe('not_our_solana_message');
     });
 
     it('that costs more than its caller says', async () => {
-      const message = encode([sweep.instruction], { units: 100_000, price: 10_000n });
+      const message = encode([sweeping()], { units: 100_000, price: 10_000n });
 
-      expect(await refusalOf({ message, costLamports: 5_999n })).toBe('solana_cost_understated');
-      expect(await refusalOf({ message, costLamports: 6_000n })).toBe('signed');
+      expect(await outcomeOf({ message, costLamports: 5_999n })).toBe('solana_cost_understated');
+      expect(await outcomeOf({ message, costLamports: 6_000n })).toBe('signed');
     });
 
     it('that offers a price for units it does not limit', async () => {
-      const message = encode([sweep.instruction], { price: 10_000n });
+      const message = encode([sweeping()], { price: 10_000n });
 
-      expect(await refusalOf({ message, costLamports: 18_999n })).toBe('solana_cost_understated');
-      expect(await refusalOf({ message, costLamports: 19_000n })).toBe('signed');
+      expect(await outcomeOf({ message, costLamports: 18_999n })).toBe('solana_cost_understated');
+      expect(await outcomeOf({ message, costLamports: 19_000n })).toBe('signed');
     });
   });
 
@@ -263,11 +267,11 @@ describe('signing a Solana sweep', () => {
     const { fields } = decodeId(sweep.id);
     const other = encodeId({ ...fields, anchor: randomBytes(32) });
 
-    expect(await refusalOf({ paymentIds: [other] })).toBe('payment_id_anchor_mismatch');
+    expect(await outcomeOf({ paymentIds: [other] })).toBe('payment_id_anchor_mismatch');
   });
 
   it('refuses what would pass the daily limit', async () => {
-    expect(await refusalOf({}, createSigning(COST))).toBe('signed');
-    expect(await refusalOf({}, createSigning(COST - 1n))).toBe('daily_gas_cap_exceeded');
+    expect(await outcomeOf({}, createSigning(COST))).toBe('signed');
+    expect(await outcomeOf({}, createSigning(COST - 1n))).toBe('daily_gas_cap_exceeded');
   });
 });

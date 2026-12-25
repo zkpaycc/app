@@ -77,36 +77,30 @@ describe('signing a Sui sweep', () => {
   const sweeping =
     (
       { destination, digest }: Pick<Sweep, 'destination' | 'digest'> = sweep,
-      through: { readonly registryId: string; readonly target: string } = {
-        registryId,
-        target: `${packageId}::deposit`,
-      },
+      through = registryId,
     ): Program =>
     (transaction) => {
-      const parties = () =>
-        [
-          shared(transaction, through.registryId, true),
-          shared(transaction, freezeListObjectId),
-        ] as const;
-      const payment = () =>
-        [transaction.pure.address(destination), transaction.pure.vector('u8', [...digest])] as const;
+      const parties = [
+        shared(transaction, through, true),
+        shared(transaction, freezeListObjectId),
+      ];
+      const payment = [
+        transaction.pure.address(destination),
+        transaction.pure.vector('u8', [...digest]),
+      ];
       const coins = transaction.makeMoveVec({
         type: `0x2::transfer::Receiving<0x2::coin::Coin<${SUI_NATIVE_COIN_TYPE}>>`,
         elements: [receive(transaction), receive(transaction)],
       });
       transaction.moveCall({
-        target: `${through.target}::sweep_coins`,
+        target: `${packageId}::deposit::sweep_coins`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [...parties(), ...payment(), coins],
+        arguments: [...parties, ...payment, coins],
       });
       transaction.moveCall({
-        target: `${through.target}::sweep_balance`,
+        target: `${packageId}::deposit::sweep_balance`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [
-          ...parties(),
-          shared(transaction, accumulatorRootObjectId),
-          ...payment(),
-        ],
+        arguments: [...parties, shared(transaction, accumulatorRootObjectId), ...payment],
       });
     };
 
@@ -142,7 +136,7 @@ describe('signing a Sui sweep', () => {
     ...change,
   });
 
-  const refusalOf = async (
+  const outcomeOf = async (
     change: Partial<SuiSweepRequest>,
     signer: SigningService = signing,
   ): Promise<unknown> =>
@@ -162,7 +156,7 @@ describe('signing a Sui sweep', () => {
   it('signs a sweep that moves the rest of the gas coin into the balance of our wallet', async () => {
     const transaction = await encode([sweeping(), sendingGasTo(wallet)]);
 
-    expect(await refusalOf({ transaction })).toBe('signed');
+    expect(await outcomeOf({ transaction })).toBe('signed');
   });
 
   describe('refuses a transaction', () => {
@@ -174,7 +168,7 @@ describe('signing a Sui sweep', () => {
       ['makes a list of the gas coin', (t) => t.makeMoveVec({ elements: [t.gas] })],
       ['makes a list of a coin that we own', (t) => t.makeMoveVec({ elements: [own(t)] })],
     ])('that %s next to the sweep', async (_, program) => {
-      expect(await refusalOf({ transaction: await encode([sweeping(), program]) })).toBe(
+      expect(await outcomeOf({ transaction: await encode([sweeping(), program]) })).toBe(
         'disallowed_sui_command',
       );
     });
@@ -187,7 +181,7 @@ describe('signing a Sui sweep', () => {
     ])('that calls %s', async (_, target) => {
       const call: Program = (t) => t.moveCall({ target: target() });
 
-      expect(await refusalOf({ transaction: await encode([sweeping(), call]) })).toBe(
+      expect(await outcomeOf({ transaction: await encode([sweeping(), call]) })).toBe(
         'disallowed_sui_function',
       );
     });
@@ -195,7 +189,7 @@ describe('signing a Sui sweep', () => {
     it('that sends the gas coin to somebody else', async () => {
       const transaction = await encode([sweeping(), sendingGasTo(randomAddress())]);
 
-      expect(await refusalOf({ transaction })).toBe('disallowed_sui_function');
+      expect(await outcomeOf({ transaction })).toBe('disallowed_sui_function');
     });
 
     it.each([
@@ -205,22 +199,20 @@ describe('signing a Sui sweep', () => {
     ])('with a sweep %s', async (_, other) => {
       const transaction = await encode([sweeping(), sweeping(await other())]);
 
-      expect(await refusalOf({ transaction })).toBe('payment_id_mismatch');
+      expect(await outcomeOf({ transaction })).toBe('payment_id_mismatch');
     });
 
     it('with a sweep through a registry that pays its fee to somebody else', async () => {
-      const through = { registryId: randomAddress(), target: `${packageId}::deposit` };
+      const transaction = await encode([sweeping(sweep, randomAddress())]);
 
-      expect(await refusalOf({ transaction: await encode([sweeping(sweep, through)]) })).toBe(
-        'payment_id_mismatch',
-      );
+      expect(await outcomeOf({ transaction })).toBe('payment_id_mismatch');
     });
 
     it.each([
       ['is empty', []],
       ['only moves our own money', [sendingGasTo(wallet)]],
     ])('that sweeps nothing because it %s', async (_, programs) => {
-      expect(await refusalOf({ transaction: await encode(programs) })).toBe(
+      expect(await outcomeOf({ transaction: await encode(programs) })).toBe(
         'empty_sui_transaction',
       );
     });
@@ -229,26 +221,25 @@ describe('signing a Sui sweep', () => {
       ['sends', { sender: randomAddress() }],
       ['pays for', { owner: randomAddress() }],
     ])('that another wallet %s', async (_, parties) => {
-      expect(await refusalOf({ transaction: await encode([sweeping()], parties) })).toBe(
+      expect(await outcomeOf({ transaction: await encode([sweeping()], parties) })).toBe(
         'not_our_sui_transaction',
       );
     });
 
     it('that is none', async () => {
-      expect(await refusalOf({ transaction: randomBytes(64) })).toBe('not_our_sui_transaction');
+      expect(await outcomeOf({ transaction: randomBytes(64) })).toBe('not_our_sui_transaction');
     });
-
   });
 
   it('refuses a transaction whose gas budget would pass the daily limit', async () => {
-    expect(await refusalOf({}, createSigning(BUDGET))).toBe('signed');
-    expect(await refusalOf({}, createSigning(BUDGET - 1n))).toBe('daily_gas_cap_exceeded');
+    expect(await outcomeOf({}, createSigning(BUDGET))).toBe('signed');
+    expect(await outcomeOf({}, createSigning(BUDGET - 1n))).toBe('daily_gas_cap_exceeded');
   });
 
   it('refuses a payment that the registry does not serve', async () => {
     const { fields } = decodeId(sweep.id);
     const other = encodeId({ ...fields, anchor: randomBytes(32) });
 
-    expect(await refusalOf({ paymentIds: [other] })).toBe('payment_id_anchor_mismatch');
+    expect(await outcomeOf({ paymentIds: [other] })).toBe('payment_id_anchor_mismatch');
   });
 });
