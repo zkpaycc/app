@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ETH,
@@ -54,6 +54,9 @@ describe('applyTransitions', () => {
 
   const listEventTypes = async (): Promise<string[]> =>
     (await listEvents()).map(({ type }) => type);
+
+  const insertPayments = (count: number): Promise<PaymentEntity[]> =>
+    Promise.all(Array.from({ length: count }, () => insertPayment(dataSource)));
 
   async function settle(status: 'confirmed' | 'dropped'): Promise<void> {
     await dataSource.transaction(async (manager) => {
@@ -342,26 +345,39 @@ describe('applyTransitions', () => {
     expect(types.filter((type) => type === 'payment.overpaid')).toHaveLength(1);
   });
 
-  it('reads as little after thousands of arrivals as after one', async () => {
-    const rowsRead = (target: PaymentEntity): Promise<number> =>
+  describe('a payment with thousands of arrivals, when Postgres expects nine of each', () => {
+    const arriveOften = (target: PaymentEntity, times: number): Promise<void> =>
+      recordTransfers(
+        dataSource,
+        target,
+        ...Array.from({ length: times }, () => arrivalAt(target, { amount: '1' })),
+      );
+
+    const countReadRows = async (manager: EntityManager): Promise<number> => {
+      const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
+        `SELECT coalesce(sum(seq_tup_read + idx_tup_fetch), 0)::int AS rows
+         FROM pg_stat_xact_user_tables`,
+      );
+      return rows;
+    };
+
+    const readForOneMore = (target: PaymentEntity): Promise<number> =>
       dataSource.transaction(async (manager) => {
         const saved = await manager.save(manager.create(TransferEntity, arrivalAt(target)));
+        const before = await countReadRows(manager);
         await applyTransitions(manager, [target.digest], [saved]);
-        const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
-          'SELECT sum(seq_tup_read + idx_tup_fetch)::int AS rows FROM pg_stat_xact_user_tables',
-        );
-        return rows;
+        return (await countReadRows(manager)) - before;
       });
-    const quiet = await insertPayment(dataSource);
-    await recordTransfers(dataSource, quiet, arrivalAt(quiet));
-    await recordTransfers(
-      dataSource,
-      payment,
-      ...Array.from({ length: 5_000 }, () => arrivalAt(payment, { amount: '1' })),
-    );
 
-    expect(await rowsRead(payment)).toBeLessThan((await rowsRead(quiet)) + 100);
-    expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+    it('reads no more for the next one than any other payment', async () => {
+      const usual = await insertPayment(dataSource);
+      for (const other of [usual, ...(await insertPayments(100))]) await arriveOften(other, 9);
+      await dataSource.query('ANALYZE transfers');
+      await arriveOften(payment, 5_000);
+
+      expect(await readForOneMore(payment)).toBeLessThan((await readForOneMore(usual)) + 100);
+      expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+    });
   });
 
   describe('several payments of one block', () => {
@@ -377,9 +393,6 @@ describe('applyTransitions', () => {
         );
         return query.mock.calls.length;
       });
-
-    const insertPayments = (count: number): Promise<PaymentEntity[]> =>
-      Promise.all(Array.from({ length: count }, () => insertPayment(dataSource)));
 
     it('each get their own events', async () => {
       const others = await insertPayments(2);
