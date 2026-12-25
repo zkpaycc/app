@@ -70,6 +70,11 @@ jobs:
             exit 1
           fi
 
+          if grep -rnE --exclude-dir=.terraform 'password(_wo)?\s*=\s*"' bootstrap/ modules/ live/; then
+            echo "ERROR: Everybody can read a password that is written here"
+            exit 1
+          fi
+
           python3 - <<'PY'
           import pathlib, re, sys
           cb = pathlib.Path("modules/gcp/cloudbuild/main.tf").read_text()

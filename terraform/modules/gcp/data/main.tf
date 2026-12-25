@@ -36,10 +36,6 @@ locals {
   ]...)
 }
 
-# ---------------------------------------------------------------------------
-# Cloud SQL for PostgreSQL 18 (private IP only, CMEK, PITR, OPS-03)
-# ---------------------------------------------------------------------------
-
 resource "terraform_data" "psa_ready" {
   input = var.psa_connection_id
 }
@@ -127,13 +123,18 @@ resource "google_sql_database" "zkpay" {
   name     = "zkpay"
 }
 
-# Separate least-privilege DB roles (write-only bootstrap password never stored in state; rotated out-of-band into Secret Manager)
+# Nobody has seen these. The README says how to set the real ones.
+ephemeral "random_password" "first" {
+  for_each = toset(["app", "migrate"])
+  length   = 64
+}
+
 resource "google_sql_user" "app" {
   project             = var.project_id
   instance            = google_sql_database_instance.postgres.name
   name                = "zkpay_app"
   type                = "BUILT_IN"
-  password_wo         = "bootstrap-rotated-out-of-band-immediately-app"
+  password_wo         = ephemeral.random_password.first["app"].result
   password_wo_version = 1
 
   lifecycle {
@@ -146,18 +147,13 @@ resource "google_sql_user" "migrate" {
   instance            = google_sql_database_instance.postgres.name
   name                = "zkpay_migrate"
   type                = "BUILT_IN"
-  password_wo         = "bootstrap-rotated-out-of-band-immediately-migrate"
+  password_wo         = ephemeral.random_password.first["migrate"].result
   password_wo_version = 1
 
   lifecycle {
     ignore_changes = [password, password_wo, password_wo_version]
   }
 }
-
-# ---------------------------------------------------------------------------
-# Managed Valkey (BullMQ 6, nonces, rate limits; OPS-04)
-# Explicit maxmemory-policy = noeviction (paired with edge IP rate limits, D-167).
-# ---------------------------------------------------------------------------
 
 resource "google_memorystore_instance" "valkey" {
   project                     = var.project_id
@@ -186,10 +182,6 @@ resource "google_memorystore_instance" "valkey" {
     terraform_data.memorystore_psc_ready,
   ]
 }
-
-# ---------------------------------------------------------------------------
-# Secret Manager secret shells + strict per-role accessor IAM
-# ---------------------------------------------------------------------------
 
 resource "google_secret_manager_secret" "secrets" {
   for_each = local.secret_access_matrix

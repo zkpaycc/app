@@ -14,8 +14,8 @@ output "postgres_connection_name" {
 }
 
 output "valkey_instance_id" {
-  description = "Memorystore for Valkey instance resource ID."
-  value       = google_memorystore_instance.valkey.id
+  description = "Short ID of the Memorystore for Valkey instance, which its metrics are labelled with."
+  value       = google_memorystore_instance.valkey.instance_id
 }
 
 output "valkey_endpoints" {

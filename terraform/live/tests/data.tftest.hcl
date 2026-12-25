@@ -73,6 +73,21 @@ run "public_providers_need_no_secret" {
   }
 }
 
+run "valkey_is_known_by_the_name_that_its_metrics_carry" {
+  command = plan
+  module {
+    source = "../modules/gcp/data"
+  }
+  variables {
+    rpc_config_json = "{\"networks\":{}}"
+  }
+
+  assert {
+    condition     = output.valkey_instance_id == "zkpay-valkey"
+    error_message = "An alert that filters on the full resource name matches no metric and never fires."
+  }
+}
+
 run "auth_cannot_name_another_secret" {
   command = plan
   module {

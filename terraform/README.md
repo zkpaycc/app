@@ -159,6 +159,23 @@ Replies go out through Cloudflare too. In the mail program, add `support@<root_d
 
 Without the Workers Paid plan, Cloudflare sends only to addresses that are confirmed in the account.
 
+## Database Logins
+
+Terraform creates two logins, each with a random password that nobody has seen: `zkpay_app` for the services and `zkpay_migrate` for the `migrate` job. On a new instance, give both a password and store their URLs in Secret Manager. `openssl rand -hex 32` makes one that needs no escaping in a URL.
+
+```bash
+gcloud sql users set-password zkpay_app --instance=zkpay-pg18 --prompt-for-password
+gcloud secrets versions add zkpay-database-url-app --data-file=-
+```
+
+Cloud SQL puts every new login into [`cloudsqlsuperuser`](https://docs.cloud.google.com/sql/docs/postgres/create-manage-users), which may create more logins and databases. The services need none of that, because the first migration grants `zkpay_app` what they use. Take it away:
+
+```bash
+gcloud sql users assign-roles zkpay_app --type=BUILT_IN --instance=zkpay-pg18 --database-roles= --revoke-existing-roles
+```
+
+`zkpay_migrate` keeps it, because it creates the tables.
+
 ## Creating or Replacing a Workload
 
 `bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.

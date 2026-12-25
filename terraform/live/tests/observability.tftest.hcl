@@ -36,3 +36,23 @@ run "a_stopped_worker_pool_pages" {
     error_message = "The page must link its runbook."
   }
 }
+
+run "a_few_failed_signatures_page" {
+  command = plan
+  module {
+    source = "../modules/gcp/observability"
+  }
+
+  assert {
+    condition = one([
+      for condition in google_monitoring_alert_policy.kms_errors.conditions[0].condition_threshold : [
+        condition.threshold_value,
+        condition.duration,
+        condition.aggregations[0].alignment_period,
+        condition.aggregations[0].per_series_aligner,
+        condition.aggregations[0].cross_series_reducer,
+      ]
+    ]) == [5, "0s", "300s", "ALIGN_DELTA", "REDUCE_SUM"]
+    error_message = "It must count failures over minutes. The relay pauses after each one, so they never come at several a second."
+  }
+}
