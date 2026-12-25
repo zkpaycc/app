@@ -903,7 +903,7 @@ export class PaymentsController {
   @ApiBearerAuth('session')
   @Get('payments/:id')
   @ApiTags('Payments')
-  @ApiOperation({ summary: 'Read a payment by canonical payment ID (zkpay1...)' })
+  @ApiOperation({ summary: 'Read a payment by its id' })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   @ApiResponse({ status: 304, description: 'Not Modified (ETag matches state_version)' })
   async getPayment(
@@ -976,7 +976,7 @@ export class PaymentsController {
   @Post('payments/:id/resolution')
   @ApiTags('Payments')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Record or clear manual merchant resolution (with optional refund_tx_hash)' })
+  @ApiOperation({ summary: 'Note how you closed a payment by hand: marked as paid, refunded or ignored' })
   @ApiBody({ type: ResolutionRequestDto })
   async setResolution(
     @Req() req: ZkpayRequest,
@@ -1113,7 +1113,7 @@ export class PaymentsController {
   @Public()
   @Get('transfers')
   @ApiTags('Payments')
-  @ApiOperation({ summary: 'Look up recorded transfers by (network, tx_hash) without leaking IDs' })
+  @ApiOperation({ summary: 'Look up the transfers we recorded for a transaction hash. It names a payment only by its short reference' })
   @ApiQuery({ name: 'network', required: true })
   @ApiQuery({ name: 'tx_hash', required: true })
   async lookupTransfers(

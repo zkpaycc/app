@@ -36,7 +36,7 @@ export class WebhooksDocsController {
   @ApiOperation({
     summary: 'The payment is paid and confirmed. A payment that can be paid many times sends one for each confirmed transfer',
     description:
-      'What confirmed means depends on the network. On Base it comes about 20 minutes before the transfer can no longer be undone: https://docs.zkpay.cc/glossary',
+      'What confirmed means depends on the network. On Base, a confirmed transfer is final about 20 minutes later: https://docs.zkpay.cc/glossary',
   })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })

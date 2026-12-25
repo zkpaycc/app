@@ -16,7 +16,7 @@ export class AuthController {
 
   @Public()
   @Get('nonce')
-  @ApiOperation({ summary: 'Issue a single-use CAIP-122 sign-in nonce (eip155, solana, sui)' })
+  @ApiOperation({ summary: 'Get a nonce for a wallet sign-in message (CAIP-122). It works once' })
   @ApiQuery({ name: 'family', required: false, example: 'eip155' })
   @ApiQuery({ name: 'origin', required: false })
   @ApiQuery({ name: 'address', required: false })
@@ -39,7 +39,7 @@ export class AuthController {
   @Public()
   @Post('session')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Exchange a signed CAIP-122 message for a Bearer session token' })
+  @ApiOperation({ summary: 'Sign in: send the signed CAIP-122 message and get a token' })
   @ApiBody({ type: CreateSessionRequestDto })
   @ApiResponse({ status: 200 })
   async createSession(@Body() body: Record<string, unknown>) {
@@ -49,7 +49,7 @@ export class AuthController {
   @Session()
   @Delete('session')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Log out and revoke the session token' })
+  @ApiOperation({ summary: 'Sign out. The token stops working' })
   @ApiResponse({ status: 204 })
   async deleteSession(@Req() req: ZkpayRequest): Promise<void> {
     if (req.auth.kind !== 'session') {
@@ -61,7 +61,7 @@ export class AuthController {
   @Owner('owner')
   @Post('actions')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Issue a fresh single-use challenge for an owner-signed sensitive action' })
+  @ApiOperation({ summary: 'Get the text that the owner wallet signs before a change such as a new destination. It works once' })
   @ApiBody({ type: CreateActionChallengeRequestDto })
   @ApiResponse({ status: 200 })
   async createActionChallenge(

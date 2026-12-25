@@ -73,7 +73,7 @@ export class MerchantsController {
   @Session()
   @Post('merchants')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Create a merchant account for the signed-in operational owner wallet' })
+  @ApiOperation({ summary: 'Create an account for the wallet you signed in with' })
   @ApiBody({ type: CreateMerchantRequestDto })
   @ApiResponse({ status: 201 })
   async createMerchant(
@@ -143,7 +143,7 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('merchants/me')
-  @ApiOperation({ summary: 'Read current merchant profile and operational wallet role' })
+  @ApiOperation({ summary: 'Read your account, and whether you signed in as the owner or as staff' })
   async getMe(@Req() req: ZkpayRequest) {
     if (req.auth.kind !== 'session' || req.auth.merchantId === null || req.auth.role === null) {
       throw new ApiDomainError(403, API_ERROR_CODES.noMerchant, 'Merchant session required.');
@@ -355,7 +355,7 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('merchants/me/wallets')
-  @ApiOperation({ summary: 'List active operational wallets linked to this merchant' })
+  @ApiOperation({ summary: 'List the wallets that can sign in to your account' })
   async listWallets(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
     const rows = await listOwnerWallets(this.runtime.dataSource.manager, scope);
@@ -375,7 +375,7 @@ export class MerchantsController {
   @Owner('owner')
   @Post('merchants/me/wallets')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Create a 24h single-use invite to link a staff operational wallet' })
+  @ApiOperation({ summary: 'Invite a staff wallet. The invite works once, within 24 hours' })
   async inviteWallet(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const scope = requireOwnerScope(req);
     if (req.auth.kind !== 'session') {
@@ -503,7 +503,11 @@ export class MerchantsController {
   @Owner('owner')
   @Delete('merchants/me/wallets/:id')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Remove a staff wallet (action signature sent in headers)' })
+  @ApiOperation({
+    summary: 'Remove a staff wallet',
+    description:
+      'Send the signature of the owner wallet in the `x-zkpay-action-nonce` and `x-zkpay-action-signature` headers. `POST /v2/auth/actions` gives you the text to sign',
+  })
   async removeWallet(@Req() req: ZkpayRequest, @Param('id') walletId: string): Promise<void> {
     const scope = requireOwnerScope(req);
     const wallet = await getOwnerWallet(this.runtime.dataSource.manager, scope, walletId);
@@ -532,7 +536,7 @@ export class MerchantsController {
 
   @Session()
   @Get('wallet-invites/:id')
-  @ApiOperation({ summary: 'Read a pending staff wallet invite for the signed-in wallet' })
+  @ApiOperation({ summary: 'Read an invite for the wallet you signed in with' })
   async getWalletInvite(@Req() req: ZkpayRequest, @Param('id') inviteId: string) {
     if (req.auth.kind !== 'session') {
       throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Session required.');
@@ -557,7 +561,7 @@ export class MerchantsController {
   @Session()
   @Post('wallet-invites/:id/accept')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Accept a pending staff wallet invite with a fresh wallet signature' })
+  @ApiOperation({ summary: 'Accept an invite. The invited wallet signs it' })
   async acceptWalletInvite(
     @Req() req: ZkpayRequest,
     @Param('id') inviteId: string,
@@ -657,7 +661,7 @@ export class MerchantsController {
   @Owner('owner')
   @Post('api-keys')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Create a scoped zk_live_ or zk_test_ API key (shown once)' })
+  @ApiOperation({ summary: 'Create an API key, test or live. The secret is shown only this once' })
   @ApiBody({ type: CreateApiKeyRequestDto })
   async createApiKey(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const scope = requireOwnerScope(req);
@@ -748,7 +752,7 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('api-keys')
-  @ApiOperation({ summary: 'List API keys (never returns secrets)' })
+  @ApiOperation({ summary: 'List your API keys. The secrets are never returned' })
   async listApiKeys(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
     const rows = await listOwnerApiKeys(this.runtime.dataSource.manager, scope);
@@ -770,7 +774,7 @@ export class MerchantsController {
   @Owner('owner')
   @Delete('api-keys/:id')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Revoke an API key immediately (idempotent)' })
+  @ApiOperation({ summary: 'Revoke an API key. It stops working immediately' })
   async revokeApiKey(@Req() req: ZkpayRequest, @Param('id') keyId: string): Promise<void> {
     const scope = requireOwnerScope(req);
     const key = await getOwnerApiKey(this.runtime.dataSource.manager, scope, keyId);
@@ -830,7 +834,7 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('destinations/changes')
-  @ApiOperation({ summary: 'List append-only destination change audit history' })
+  @ApiOperation({ summary: 'List every change to your destinations' })
   async listDestinationChanges(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
     const rows = await listOwnerDestinationChanges(this.runtime.dataSource.manager, scope);
@@ -963,7 +967,7 @@ export class MerchantsController {
   @Post('destinations/:id/retire')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Retire a destination immediately and set destination_retired_at on its existing payments',
+    summary: 'Retire a destination immediately. Payments that already use it get a destination_retired_at',
   })
   async retireDestination(@Req() req: ZkpayRequest, @Param('id') destinationId: string) {
     const scope = requireOwnerScope(req);

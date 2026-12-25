@@ -200,7 +200,7 @@ export class PaymentWarningDto {
 }
 
 export class PaymentResponseDto extends PayerPaymentDto {
-  @ApiProperty({ example: 'https://pay.zkpay.cc/p/zkpay1...', description: 'Send the payer here' })
+  @ApiProperty({ example: 'https://pay.zkpay.cc/p/zkpay1...', description: 'Send your customer here' })
   checkout_url!: string;
 
   @ApiPropertyOptional({ type: PaymentOwnerBlockDto })
@@ -353,7 +353,7 @@ export class RegisterPaymentRequestDto {
 
   @ApiPropertyOptional({
     description:
-      'The wallet that receives the money. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out. Without an account it is required',
+      'The wallet that receives the money. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network. Without an account it is required',
   })
   destination?: string;
 
@@ -363,11 +363,14 @@ export class RegisterPaymentRequestDto {
   })
   quote_expiry?: string;
 
-  @ApiPropertyOptional({ description: 'Deposit address derived locally by caller for mismatch check' })
+  @ApiPropertyOptional({
+    description: 'The payment address that your own code worked out. If ours is different, the payment is refused',
+  })
   deposit_address?: string;
 
   @ApiPropertyOptional({
-    description: 'Payment kind (open enum; known launch values: single, reusable, per_customer)',
+    description:
+      '`single` is paid once and needs an amount. `reusable` and `per_customer` can be paid many times. Left out, it is `single` with an amount and `reusable` without one',
     example: 'single',
   })
   kind?: string;
@@ -385,10 +388,12 @@ export class RegisterPaymentRequestDto {
   })
   reference_id?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'An https address. Once the payment is paid, the pay page links back to it' })
   redirect_url?: string;
 
-  @ApiPropertyOptional({ description: 'Anonymous callers only; authenticated accounts register webhook endpoints' })
+  @ApiPropertyOptional({
+    description: 'Where the events of this payment go if you have no account. With an account, add a webhook endpoint instead',
+  })
   webhook_url?: string;
 }
 

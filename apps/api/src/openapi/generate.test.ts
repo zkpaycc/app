@@ -111,8 +111,10 @@ describe('buildOpenApiDocument', () => {
     });
   });
 
-  it('never calls a confirmed payment final, because on Base it is not yet', () => {
-    expect(sentencesIn(document).filter((text) => /\bfinal\b/i.test(text))).toEqual([]);
+  it('never calls a confirmed payment final, and says how long that takes on Base', () => {
+    expect(sentencesIn(document).filter((text) => /\bfinal\b/i.test(text))).toEqual([
+      expect.stringContaining('On Base, a confirmed transfer is final about 20 minutes later'),
+    ]);
   });
 
   it('warns that metadata is not private', () => {
