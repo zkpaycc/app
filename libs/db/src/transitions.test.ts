@@ -17,6 +17,7 @@ import {
   TransferEntity,
   UnsweptBalanceEntity,
   applyTransitions,
+  lockPayments,
 } from './index.js';
 
 const QUOTE_END = new Date('2026-01-01T00:00:00Z');
@@ -168,6 +169,20 @@ describe('applyTransitions', () => {
       await sweep({ blockNumber: '1002' });
 
       expect(await reload()).toMatchObject({ status: 'paid', settlementStatus: 'forwarded' });
+    });
+
+    it('is held although the money that was refused is not final yet', async () => {
+      await sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
+
+      expect(await reload()).toMatchObject({ status: 'held', receivedConfirmed: '0' });
+    });
+
+    it('is held when a sweep left money behind in the block of its refusal', async () => {
+      await arrive({ amount: '130' });
+      await sweep();
+      await sweep({ match: 'deferred', amount: '30', feeAmount: '0' });
+
+      expect(await reload()).toMatchObject({ status: 'held', settlementStatus: 'held' });
     });
 
     describe('while the money is still in the deposit', () => {
@@ -410,6 +425,18 @@ describe('applyTransitions', () => {
 
     it('take as many queries as one', async () => {
       expect(await recordBlock(await insertPayments(50))).toBe(await recordBlock([payment]));
+    });
+
+    it('are locked in one order whatever plan Postgres picks, so no two blocks deadlock', async () => {
+      const digests = (await insertPayments(8)).map(({ digest }) => digest);
+
+      const locked = await dataSource.transaction(async (manager) => {
+        await manager.query('SET LOCAL enable_indexscan = off');
+        await manager.query('SET LOCAL enable_bitmapscan = off');
+        return lockPayments(manager, digests);
+      });
+
+      expect(locked.map(({ digest }) => digest)).toEqual(digests.toSorted((a, b) => a.compare(b)));
     });
   });
 
