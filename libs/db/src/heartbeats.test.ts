@@ -21,11 +21,11 @@ describe('worker heartbeats', () => {
     await redis.quit();
   });
 
-  const report = (role: WorkerRole, change: { imageDigest?: string; ready?: boolean } = {}) =>
+  const report = (role: WorkerRole, change: { imageTag?: string; ready?: boolean } = {}) =>
     writeRedisProcessHeartbeat(redis, {
       role,
       instanceId: `${role}-1`,
-      imageDigest: VERSION,
+      imageTag: VERSION,
       ready: true,
       ...change,
     });
@@ -46,7 +46,7 @@ describe('worker heartbeats', () => {
 
   it.each<[string, () => Promise<unknown>]>([
     ['is missing', () => Promise.resolve()],
-    ['runs another version', () => report('relay', { imageDigest: 'v2.0.0' })],
+    ['runs another version', () => report('relay', { imageTag: 'v2.0.0' })],
     ['is not ready', () => report('relay', { ready: false })],
   ])('name a role that %s', async (_name, reportRelay) => {
     await Promise.all([report('monitor'), report('sweeper'), reportRelay()]);

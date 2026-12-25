@@ -42,7 +42,7 @@ describe('api, monitor and worker together', () => {
   });
 
   it('are alive and ready, and report which release they run', async () => {
-    const imageDigest = 'sha256:test-digest';
+    const imageTag = 'v1.2.3';
     const node = await startJsonRpcServer();
     const baseEnv = {
       NODE_ENV: 'test',
@@ -52,7 +52,7 @@ describe('api, monitor and worker together', () => {
       RPC_CONFIG_JSON: JSON.stringify({
         networks: { 'eip155:84532': [{ name: 'node', url: node.url }] },
       }),
-      IMAGE_DIGEST: imageDigest,
+      IMAGE_TAG: imageTag,
     };
 
     const api = await startApiProcess({
@@ -91,7 +91,7 @@ describe('api, monitor and worker together', () => {
 
       const heartbeats = await waitForWorkerHeartbeats(api.redis, {
         roles: ['monitor', 'sweeper', 'relay'],
-        expectedImageTag: imageDigest,
+        expectedImageTag: imageTag,
         timeoutMs: 2_000,
         pollIntervalMs: 50,
       });
@@ -128,7 +128,7 @@ describe('node dist/main.js', () => {
         NODE_ENV: 'test',
         DATABASE_URL,
         REDIS_URL,
-        IMAGE_DIGEST: 'main-entry-point-test',
+        IMAGE_TAG: 'main-entry-point-test',
         PROBE_PORT: String(probePort),
         ...SIGNING_KEYS,
         ...env,

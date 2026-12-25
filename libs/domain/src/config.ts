@@ -26,7 +26,7 @@ const BaseEnvSchema = MigrateEnvSchema.extend({
   RPC_CONFIG_PATH: z.string().min(1).optional(),
   RPC_CONFIG_JSON: OptionalNonEmptyString,
   ENABLED_NETWORKS: z.string().default(''),
-  IMAGE_DIGEST: z.string().min(1).default('dev-local'),
+  IMAGE_TAG: z.string().min(1).default('dev-local'),
 });
 
 const LocalWebhooksSchema = z

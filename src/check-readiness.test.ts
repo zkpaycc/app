@@ -22,17 +22,17 @@ describe('checkWorkerReadiness', () => {
     await redis.quit();
   });
 
-  const report = (role: WorkerRole, change: { imageDigest?: string; ready?: boolean } = {}) =>
+  const report = (role: WorkerRole, change: { imageTag?: string; ready?: boolean } = {}) =>
     writeRedisProcessHeartbeat(redis, {
       role,
       instanceId: `${role}-1`,
-      imageDigest: RELEASE,
+      imageTag: RELEASE,
       ready: true,
       ...change,
     });
 
   const check = (...flags: string[]) =>
-    checkWorkerReadiness(flags, { REDIS_URL, IMAGE_DIGEST: RELEASE });
+    checkWorkerReadiness(flags, { REDIS_URL, IMAGE_TAG: RELEASE });
 
   it('passes when every role runs the release and is ready', async () => {
     await Promise.all([report('monitor'), report('sweeper'), report('relay')]);
@@ -52,7 +52,7 @@ describe('checkWorkerReadiness', () => {
     ['is missing', () => report('monitor')],
     [
       'runs another release',
-      () => Promise.all([report('monitor'), report('relay', { imageDigest: 'v2.0.0' })]),
+      () => Promise.all([report('monitor'), report('relay', { imageTag: 'v2.0.0' })]),
     ],
     [
       'is not ready',

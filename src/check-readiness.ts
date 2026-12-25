@@ -8,7 +8,7 @@ export async function checkWorkerReadiness(args: readonly string[], env: Env): P
   const { values: flags } = parseArgs({
     args: [...args],
     options: {
-      'expected-tag': { type: 'string', default: env['IMAGE_DIGEST'] ?? 'dev-local' },
+      'expected-tag': { type: 'string', default: env['IMAGE_TAG'] ?? 'dev-local' },
       roles: { type: 'string', default: WORKER_ROLES.join(',') },
       'timeout-ms': { type: 'string', default: '300000' },
       'poll-ms': { type: 'string', default: '3000' },

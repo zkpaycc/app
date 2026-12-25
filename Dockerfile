@@ -71,7 +71,7 @@ FROM gcr.io/distroless/nodejs26-debian13:nonroot AS monitor-selfhost
 ARG APP_IMAGE_TAG=selfhost-local
 WORKDIR /srv/app
 ENV NODE_ENV=production
-ENV IMAGE_DIGEST=${APP_IMAGE_TAG}
+ENV IMAGE_TAG=${APP_IMAGE_TAG}
 COPY --from=build --chown=65532:65532 /stage-monitor/srv/app /srv/app
 USER nonroot
 ENTRYPOINT ["/nodejs/bin/node", "dist/main.js", "monitor"]
@@ -81,7 +81,7 @@ FROM gcr.io/distroless/nodejs26-debian13:nonroot AS runtime
 ARG APP_IMAGE_TAG=dev-local
 WORKDIR /srv/app
 ENV NODE_ENV=production
-ENV IMAGE_DIGEST=${APP_IMAGE_TAG}
+ENV IMAGE_TAG=${APP_IMAGE_TAG}
 COPY --from=build --chown=65532:65532 /stage/srv/app /srv/app
 USER nonroot
 ENTRYPOINT ["/nodejs/bin/node", "dist/main.js"]

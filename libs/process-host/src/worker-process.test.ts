@@ -18,7 +18,7 @@ const config = parseWorkerConfig({
   NODE_ENV: 'test',
   DATABASE_URL,
   REDIS_URL,
-  IMAGE_DIGEST: IMAGE_TAG,
+  IMAGE_TAG,
   PROBE_PORT: '0',
 });
 

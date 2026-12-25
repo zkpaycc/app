@@ -54,7 +54,7 @@ export async function startApiProcess(
   logger.info('api_started', {
     port,
     enabled_networks: config.enabledNetworks,
-    image_digest: config.IMAGE_DIGEST,
+    image_tag: config.IMAGE_TAG,
   });
 
   let isStopped = false;
