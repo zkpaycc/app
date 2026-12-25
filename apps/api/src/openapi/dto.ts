@@ -40,7 +40,7 @@ export class ReceivedTotalsDto {
 }
 
 export class PayerTransferDto implements PayerTransferProjection {
-  @ApiProperty({ example: 'eip155:8453' })
+  @ApiProperty({ example: 'eip155:84532' })
   network!: string;
 
   @ApiProperty({ example: '0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c' })
@@ -49,13 +49,13 @@ export class PayerTransferDto implements PayerTransferProjection {
   @ApiProperty({ example: 'log:12' })
   source!: string;
 
-  @ApiProperty({ example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })
+  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
   asset!: string;
 
   @ApiProperty({ example: '10000000' })
   amount!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: 'eip155:8453:0x2222222222222222222222222222222222222222' })
+  @ApiProperty({ type: String, nullable: true, example: 'eip155:84532:0x2222222222222222222222222222222222222222' })
   from!: string | null;
 
   @ApiProperty({ example: 'confirmed' })
@@ -72,13 +72,13 @@ export class PayerTransferDto implements PayerTransferProjection {
 }
 
 export class PayerSettlementDto implements PayerSettlementProjection {
-  @ApiProperty({ example: 'eip155:8453' })
+  @ApiProperty({ example: 'eip155:84532' })
   network!: string;
 
-  @ApiProperty({ example: '0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c' })
+  @ApiProperty({ example: '0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81' })
   tx_hash!: string;
 
-  @ApiProperty({ example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })
+  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
   asset!: string;
 
   @ApiProperty({ example: '9950000' })
@@ -127,22 +127,22 @@ export class PayerPaymentDto implements PayerPaymentProjection {
   @ApiProperty({ example: 'eip155/1' })
   scheme!: string;
 
-  @ApiProperty({ example: 'eip155:8453' })
+  @ApiProperty({ example: 'eip155:84532' })
   network!: string;
 
   @ApiProperty()
   anchor!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: '0x1111111111111111111111111111111111111111' })
   destination!: string;
 
   @ApiProperty()
   deposit_address!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
   asset!: string;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true, example: '10000000' })
   amount!: string | null;
 
   @ApiProperty({ type: String, nullable: true })
@@ -151,16 +151,16 @@ export class PayerPaymentDto implements PayerPaymentProjection {
   @ApiProperty({ example: 'single' })
   kind!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: false })
   livemode!: boolean;
 
-  @ApiProperty({ example: 'waiting' })
+  @ApiProperty({ example: 'paid' })
   status!: string;
 
-  @ApiProperty({ example: 'waiting' })
+  @ApiProperty({ example: 'paid' })
   amount_status!: string;
 
-  @ApiProperty({ example: 'none' })
+  @ApiProperty({ example: 'forwarded' })
   settlement_status!: string;
 
   @ApiProperty({ type: String, nullable: true })

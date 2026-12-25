@@ -409,7 +409,7 @@
       "PayerSettlementDto": {
         "properties": {
           "asset": {
-            "example": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "type": "string"
           },
           "block_time": {
@@ -429,7 +429,7 @@
             "type": "string"
           },
           "network": {
-            "example": "eip155:8453",
+            "example": "eip155:84532",
             "type": "string"
           },
           "swept_by": {
@@ -440,7 +440,7 @@
             ]
           },
           "tx_hash": {
-            "example": "0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c",
+            "example": "0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81",
             "type": "string"
           }
         },
@@ -463,7 +463,7 @@
             "type": "string"
           },
           "asset": {
-            "example": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "type": "string"
           },
           "block_number": {
@@ -475,7 +475,7 @@
             "type": "string"
           },
           "from": {
-            "example": "eip155:8453:0x2222222222222222222222222222222222222222",
+            "example": "eip155:84532:0x2222222222222222222222222222222222222222",
             "type": [
               "string",
               "null"
@@ -486,7 +486,7 @@
             "type": "string"
           },
           "network": {
-            "example": "eip155:8453",
+            "example": "eip155:84532",
             "type": "string"
           },
           "source": {
@@ -536,19 +536,21 @@
       "PaymentEventPaymentDto": {
         "properties": {
           "amount": {
+            "example": "10000000",
             "type": [
               "string",
               "null"
             ]
           },
           "amount_status": {
-            "example": "waiting",
+            "example": "paid",
             "type": "string"
           },
           "anchor": {
             "type": "string"
           },
           "asset": {
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "type": "string"
           },
           "created_at": {
@@ -558,6 +560,7 @@
             "type": "string"
           },
           "destination": {
+            "example": "0x1111111111111111111111111111111111111111",
             "type": "string"
           },
           "destination_retired_at": {
@@ -583,6 +586,7 @@
             "type": "string"
           },
           "livemode": {
+            "example": false,
             "type": "boolean"
           },
           "metadata": {
@@ -592,7 +596,7 @@
             "type": "object"
           },
           "network": {
-            "example": "eip155:8453",
+            "example": "eip155:84532",
             "type": "string"
           },
           "quote_expiry": {
@@ -623,7 +627,7 @@
             "type": "number"
           },
           "settlement_status": {
-            "example": "none",
+            "example": "forwarded",
             "type": "string"
           },
           "settlements": {
@@ -633,7 +637,7 @@
             "type": "array"
           },
           "status": {
-            "example": "waiting",
+            "example": "paid",
             "type": "string"
           },
           "tolerance_bps": {
@@ -742,19 +746,21 @@
       "PaymentResponseDto": {
         "properties": {
           "amount": {
+            "example": "10000000",
             "type": [
               "string",
               "null"
             ]
           },
           "amount_status": {
-            "example": "waiting",
+            "example": "paid",
             "type": "string"
           },
           "anchor": {
             "type": "string"
           },
           "asset": {
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "type": "string"
           },
           "checkout_url": {
@@ -769,6 +775,7 @@
             "type": "string"
           },
           "destination": {
+            "example": "0x1111111111111111111111111111111111111111",
             "type": "string"
           },
           "destination_retired_at": {
@@ -794,6 +801,7 @@
             "type": "string"
           },
           "livemode": {
+            "example": false,
             "type": "boolean"
           },
           "metadata": {
@@ -803,7 +811,7 @@
             "type": "object"
           },
           "network": {
-            "example": "eip155:8453",
+            "example": "eip155:84532",
             "type": "string"
           },
           "owner": {
@@ -833,7 +841,7 @@
             "type": "string"
           },
           "settlement_status": {
-            "example": "none",
+            "example": "forwarded",
             "type": "string"
           },
           "settlements": {
@@ -843,7 +851,7 @@
             "type": "array"
           },
           "status": {
-            "example": "waiting",
+            "example": "paid",
             "type": "string"
           },
           "tolerance_bps": {

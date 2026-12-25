@@ -119,14 +119,23 @@ describe('buildOpenApiDocument', () => {
     });
   });
 
-  it('shows an example payment whose parts add up', () => {
-    const schemas = document.components?.schemas as Record<string, { properties: Record<string, { example: string }> }>;
-    const example = (schema: string, property: string): bigint => BigInt(schemas[schema]?.properties[property]?.example ?? '');
+  it('shows one example payment, from the amount asked for to the forward', () => {
+    const schemas = document.components?.schemas as Record<string, { properties: Record<string, { example?: string }> }>;
+    const example = (schema: string, property: string): string => schemas[schema]?.properties[property]?.example ?? '';
     const asked = example('RegisterPaymentRequestDto', 'amount');
 
+    expect(example('PaymentResponseDto', 'amount')).toBe(asked);
     expect(example('ReceivedTotalsDto', 'confirmed')).toBe(asked);
     expect(example('PayerTransferDto', 'amount')).toBe(asked);
-    expect(example('PayerSettlementDto', 'merchant_amount') + example('PayerSettlementDto', 'fee_amount')).toBe(asked);
+    expect(
+      BigInt(example('PayerSettlementDto', 'merchant_amount')) + BigInt(example('PayerSettlementDto', 'fee_amount')),
+    ).toBe(BigInt(asked));
+    for (const schema of ['PayerTransferDto', 'PayerSettlementDto']) {
+      expect(example(schema, 'network')).toBe(example('PaymentResponseDto', 'network'));
+      expect(example(schema, 'asset')).toBe(example('PaymentResponseDto', 'asset'));
+    }
+    expect(example('PaymentResponseDto', 'status')).toBe('paid');
+    expect(example('PaymentResponseDto', 'settlement_status')).toBe('forwarded');
   });
 
   it('calls the money that reaches a merchant a forward', () => {
