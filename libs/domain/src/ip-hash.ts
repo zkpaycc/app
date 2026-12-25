@@ -26,7 +26,3 @@ export function hashClientIp(pepperHex: string, ip: string): Buffer {
   const client = isIPv6(address) && !address.includes('.') ? ipv6Network64(address) : address;
   return crypto.createHmac('sha256', key).update(client, 'utf8').digest();
 }
-
-export function ipIdempotencyScope(pepperHex: string, ip: string): string {
-  return `ip:${hashClientIp(pepperHex, ip).toString('hex')}`;
-}

@@ -1,13 +1,11 @@
-import { keccak_256 } from '@noble/hashes/sha3.js';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { goldenPayment } from '../../../../test/golden-payment.js';
+import { GOLDEN_ARRIVAL, goldenPayment } from '../../../../test/golden-payment.js';
+import { projectTransfer } from '../projection/index.js';
 import type { EventData, PaymentEventData } from './event-types.js';
 import { MAX_WEBHOOK_BODY_BYTES, WebhookBodyTooLargeError, renderEvent } from './render-event.js';
 
-const GOLDEN_BODY =
-  '{"object":"event","id":"evt_01KDSYWEJRNZNVM0JSY01JJQXD","type":"payment.confirmed","version":2,"created_at":"2025-12-31T10:22:31Z","data":{"payment":{"id":"zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c","digest":"3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437","ref":"7W301-Z651K","scheme":"eip155/1","network":"eip155:8453","anchor":"eip155:8453:0xA1A1a1a1A1A1A1A1A1a1a1a1a1a1A1A1a1A1a1a1","destination":"eip155:8453:0x1111111111111111111111111111111111111111","deposit_address":"0x3333333333333333333333333333333333333333","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","quote_expiry":"2026-01-01T00:00:00Z","kind":"single","livemode":true,"status":"paid","amount_status":"paid","settlement_status":"none","destination_retired_at":null,"tolerance_bps":100,"received":{"confirmed":"100000000","pending":"0"},"transfers":[{"network":"eip155:8453","tx_hash":"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c","source":"log:12","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","from":"eip155:8453:0x2222222222222222222222222222222222222222","status":"confirmed","block_number":"40211455","block_time":"2025-12-31T10:22:07Z","match":"expected"}],"settlements":[],"exceptions":[],"metadata":{"cart":"4411"},"redirect_url":"https://shop.example/thanks/4411","created_at":"2025-12-31T10:00:00Z","sequence":3},"transfer":{"network":"eip155:8453","tx_hash":"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c","source":"log:12","asset":"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","amount":"100000000","from":"eip155:8453:0x2222222222222222222222222222222222222222","status":"confirmed","block_number":"40211455","block_time":"2025-12-31T10:22:07Z","match":"expected"}}}';
-const GOLDEN_BODY_KECCAK256 =
-  '0xd8e041a018d84df241c382f83d958b02cadc5695c824b65f4af37ec22a23a08c';
+const VECTORS = new URL('../../../../spec-vectors/webhooks/conformance.json', import.meta.url);
 
 describe('renderEvent', () => {
   const render = (data: EventData, type = 'payment.confirmed'): string =>
@@ -19,19 +17,18 @@ describe('renderEvent', () => {
         data,
       }),
     );
-  const [transfer] = goldenPayment.transfers;
   const golden: PaymentEventData = {
     payment: goldenPayment,
-    ...(transfer === undefined ? {} : { transfer }),
+    transfer: projectTransfer(GOLDEN_ARRIVAL),
   };
 
   it('writes the documented example byte for byte', () => {
-    const body = render(golden);
+    const { cases } = JSON.parse(readFileSync(VECTORS, 'utf8')) as {
+      readonly cases: readonly { readonly name: string; readonly rawBody: string }[];
+    };
+    const documented = cases.find(({ name }) => name === 'valid-payment-confirmed');
 
-    expect(body).toBe(GOLDEN_BODY);
-    expect(`0x${Buffer.from(keccak_256(Buffer.from(body))).toString('hex')}`).toBe(
-      GOLDEN_BODY_KECCAK256,
-    );
+    expect(render(golden)).toBe(documented?.rawBody);
   });
 
   it('writes the same bytes when the keys come back in another order', () => {
@@ -45,7 +42,7 @@ describe('renderEvent', () => {
       );
     };
 
-    expect(render(reversed(golden) as PaymentEventData)).toBe(GOLDEN_BODY);
+    expect(render(reversed(golden) as PaymentEventData)).toBe(render(golden));
   });
 
   it('sorts metadata by the bytes of its keys, also when they look like numbers', () => {

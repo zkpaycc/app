@@ -20,14 +20,10 @@ export async function viewPayments(
     payments.map(({ digest }) => digest),
   );
   const byPayment = Map.groupBy(listed, ({ digest }) => digest?.toString('hex'));
-  return payments.map((payment) => {
-    const transfers = byPayment.get(payment.digest.toString('hex')) ?? [];
-    const view = projectPayment(payment, {
-      arrivals: transfers.filter(({ direction }) => direction === 'in'),
-      sweeps: transfers.filter(({ direction }) => direction === 'sweep'),
-    });
-    return { payment, view };
-  });
+  return payments.map((payment) => ({
+    payment,
+    view: projectPayment(payment, byPayment.get(payment.digest.toString('hex')) ?? []),
+  }));
 }
 
 function listNewestTransfers(

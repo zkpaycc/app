@@ -16,20 +16,13 @@ describe('the assets of a family', () => {
     ['token-2022', 0x00, false],
     ['token-2022', 0x01, true],
   ])('matches a Solana %s token to an id with program byte %i: %s', (standard, program, expected) => {
-    const network = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
-    const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
     const token = {
-      id: `${network}/token:${mint}`,
-      network,
       standard,
-      contract: mint,
+      contract: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
       tokenProgram:
         standard === 'spl'
           ? 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
           : 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
-      decimals: 6,
-      symbol: 'USDC',
-      sweepThreshold: '100000',
     };
     const assetTerm = Uint8Array.from([program, ...new Uint8Array(32).fill(0x11)]);
 

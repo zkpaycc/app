@@ -1,11 +1,4 @@
-/**
- * Normalizes TypeORM's `DataSource.query` / `EntityManager.query` return shape for
- * PostgreSQL `RETURNING` clauses.
- *
- * For `SELECT` and `INSERT ... RETURNING`, TypeORM's Postgres driver returns `T[]`.
- * For `UPDATE ... RETURNING` and `DELETE ... RETURNING` (including CTEs ending in `UPDATE`/`DELETE`),
- * TypeORM returns `[T[], number | null]`.
- */
+/** TypeORM answers an `UPDATE` or `DELETE ... RETURNING` with `[rows, count]`, and all else with the rows. */
 export function unwrapReturningRows<T>(raw: unknown): T[] {
   if (
     Array.isArray(raw) &&

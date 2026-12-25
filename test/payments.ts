@@ -4,22 +4,19 @@ import {
   TransferEntity,
   applyTransitions,
   createAppDataSource,
+  idColumnsOf,
   type OperatorTxEntity,
 } from '@app/db';
-import { extractRawTermsBytes } from '@app/domain';
-import { decodeId, digest as digestOf, encodeId, paymentRef } from '@zkpay/core';
+import { familyFromNetwork } from '@app/domain';
+import { decodeId, decodePayload, encodePayload, randomNonce } from '@zkpay/core';
 import { createRegistryClient, getSnapshot, type Asset, type Snapshot } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
 import type { DataSource } from 'typeorm';
+import { GOLDEN_PAYMENT_ROW, NETWORK, USDC } from './golden-payment.js';
 
-const SAMPLE_ID =
-  'zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c';
-const NONCE_OFFSET = 48;
-const NONCE_LENGTH = 16;
-
-export const NETWORK = 'eip155:8453';
-export const USDC = `${NETWORK}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
+export { NETWORK, USDC };
 export const ETH = `${NETWORK}/slip44:60`;
+const { fields: SAMPLE_FIELDS } = decodePayload(GOLDEN_PAYMENT_ROW.idBytes);
 
 export async function openEmptyDatabase(): Promise<DataSource> {
   const url =
@@ -43,15 +40,14 @@ export async function insertPayment(
 }
 
 export function paymentOf(change: Partial<PaymentEntity> = {}) {
-  const payload = Buffer.from(decodeId(SAMPLE_ID).payload);
-  payload.set(randomBytes(NONCE_LENGTH), NONCE_OFFSET);
-  const fields = fieldsOf(encodeId(payload));
+  const payload = encodePayload({ ...SAMPLE_FIELDS, nonce: randomNonce() });
   const depositBytes = randomBytes(20);
   const depositAddress = `0x${depositBytes.toString('hex')}`;
   return {
-    ...fields,
+    ...idColumnsOf(decodePayload(payload)),
+    family: GOLDEN_PAYMENT_ROW.family,
     network: NETWORK,
-    destinationCaip10: `${NETWORK}:0x${fields.destination.toString('hex')}`,
+    destinationCaip10: GOLDEN_PAYMENT_ROW.destinationCaip10,
     asset: USDC,
     amount: '100',
     depositBytes,
@@ -72,33 +68,16 @@ export async function mintPayment(
 ): Promise<Partial<PaymentEntity>> {
   const { id, deposit } = await mintId({ network, asset }, { destination, snapshot });
   return {
-    ...fieldsOf(id),
+    ...idColumnsOf(decodeId(id)),
+    family: familyFromNetwork(network),
     network,
     destinationCaip10: `${network}:${destination}`,
     asset,
-    amount: null,
     kind: 'reusable',
     livemode: createRegistryClient(snapshot).getNetwork(network)?.testnet === false,
     depositBytes: Buffer.from(deposit.raw),
     depositAddress: deposit.address,
     watchAddress: deposit.address,
-  };
-}
-
-function fieldsOf(id: string) {
-  const { familyName = '', fields, payload } = decodeId(id);
-  const digest = Buffer.from(digestOf(payload));
-  return {
-    digest,
-    idBytes: Buffer.from(payload),
-    family: familyName,
-    scheme: fields.scheme,
-    networkRef: Buffer.from(fields.networkRef),
-    anchor: Buffer.from(fields.anchor),
-    destination: Buffer.from(fields.destination),
-    nonce: Buffer.from(fields.nonce),
-    terms: Buffer.from(extractRawTermsBytes(payload)),
-    ref: paymentRef(digest).replace('-', ''),
   };
 }
 
@@ -139,6 +118,14 @@ export function sweepOf(
     blockNumber: '1001',
     ...change,
   });
+}
+
+/** A final sweep whose destination refused the 100. */
+export function refusalOf(
+  payment: PaymentEntity,
+  change: Partial<TransferEntity> = {},
+): Partial<TransferEntity> {
+  return sweepOf(payment, { match: 'deferred', amount: '100', feeAmount: '0', ...change });
 }
 
 export function operatorTxOf(

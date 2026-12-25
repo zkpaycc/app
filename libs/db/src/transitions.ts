@@ -1,25 +1,16 @@
 import {
   INTERNAL_STATE_CHANGED_EVENT,
-  addTransfer,
   computeState,
+  countTransfers,
   generateEventId,
-  listTransferEvents,
-  projectSettlement,
-  projectTransfer,
-  type PaymentEventData,
-  type PaymentTerms,
-  type Received,
-  type TransferEvent,
+  type PaymentEvent,
+  type PaymentSoFar,
 } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import { PaymentEntity, type TransferEntity } from './entities/index.js';
 import { viewPayments, type ViewedPayment } from './payment-views.js';
 import { toByteaText } from './query-utils.js';
-import { FAILED_AFTER_TRIES, updateUnsweptBalances } from './unswept-balances.js';
-
-interface PaymentEvent extends TransferEvent {
-  readonly cause: Omit<PaymentEventData, 'payment'>;
-}
+import { readUnsweptFacts, updateUnsweptBalances, type UnsweptFacts } from './unswept-balances.js';
 
 interface MovedPayment {
   readonly payment: PaymentEntity;
@@ -32,15 +23,7 @@ interface UnconfirmedRow {
   readonly has_sweep: boolean;
 }
 
-interface BalancesRow {
-  readonly digest: Buffer;
-  readonly is_unswept: boolean;
-  readonly is_refused: boolean;
-  readonly is_being_swept: boolean;
-  readonly has_forward_failed: boolean;
-}
-
-type Facts = Omit<UnconfirmedRow & BalancesRow, 'digest'>;
+type Facts = Omit<UnconfirmedRow & UnsweptFacts, 'digest'>;
 
 const NO_FACTS: Facts = {
   pending: '0',
@@ -50,8 +33,6 @@ const NO_FACTS: Facts = {
   is_being_swept: false,
   has_forward_failed: false,
 };
-
-const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'overpaid', 'paid_late']);
 
 /**
  * Moves payments on after their transfers or sweeps changed, and stores the events that tell about
@@ -71,11 +52,11 @@ export async function applyTransitions(
     changed.filter(({ status }) => status === 'confirmed'),
   );
   const unconfirmed = await readUnconfirmed(manager, digests);
-  const balances = await readBalances(manager, digests);
+  const unswept = await readUnsweptFacts(manager, digests);
   const transfers = Map.groupBy(changed, ({ digest }) => digest?.toString('hex'));
   const moved = payments.flatMap((payment) => {
     const key = payment.digest.toString('hex');
-    const facts = { ...NO_FACTS, ...unconfirmed.get(key), ...balances.get(key) };
+    const facts = { ...NO_FACTS, ...unconfirmed.get(key), ...unswept.get(key) };
     return movePayment(payment, facts, transfers.get(key) ?? []);
   });
   if (moved.length === 0) return;
@@ -118,35 +99,17 @@ async function readUnconfirmed(
   return new Map(rows.map((row) => [row.digest.toString('hex'), row]));
 }
 
-async function readBalances(
-  manager: EntityManager,
-  digests: readonly Buffer[],
-): Promise<ReadonlyMap<string, BalancesRow>> {
-  const rows = await manager.query<BalancesRow[]>(
-    `SELECT b.digest,
-            bool_or(b.asset = p.asset AND b.amount > 0) AS is_unswept,
-            bool_or(b.is_refused) AS is_refused,
-            bool_or(b.operator_tx_id IS NOT NULL OR b.attempts > 0 AND b.last_error IS NULL)
-              AS is_being_swept,
-            bool_or(b.attempts >= $2 AND b.last_error IS NOT NULL) AS has_forward_failed
-     FROM unswept_balances b JOIN payments p USING (digest)
-     WHERE b.digest = ANY($1::bytea[])
-     GROUP BY b.digest`,
-    [digests, FAILED_AFTER_TRIES],
-  );
-  return new Map(rows.map((row) => [row.digest.toString('hex'), row]));
-}
-
 function movePayment(
   payment: PaymentEntity,
   facts: Facts,
   changed: readonly TransferEntity[],
 ): MovedPayment[] {
-  const { received, paidAt, events } = countTransfers(payment, BigInt(facts.pending), changed);
+  const before = toPaymentSoFar(payment, facts);
+  const { received, paidAt, events } = countTransfers(before, changed);
   const hasReceived = (mismatch: string): boolean =>
     payment.exceptions.includes(mismatch) ||
     changed.some(({ match, status }) => match === mismatch && status === 'confirmed');
-  const state = computeState(termsOf(payment), {
+  const state = computeState(before.terms, {
     received,
     hasWrongAsset: hasReceived('wrong_asset'),
     hasWrongNetwork: hasReceived('wrong_network'),
@@ -164,53 +127,33 @@ function movePayment(
     BigInt(payment.receivedPending) === received.pending;
   if (isSame && changed.length === 0) return [];
 
-  const next = Object.assign(payment, {
+  Object.assign(payment, {
     ...state,
     exceptions: [...state.exceptions],
     receivedConfirmed: received.confirmed.toString(10),
     receivedInTime: received.inTime.toString(10),
     receivedPending: received.pending.toString(10),
-    paidAt: payment.paidAt ?? (PAID_STATUSES.has(state.amountStatus) ? paidAt : null),
+    paidAt: payment.paidAt ?? paidAt,
     stateVersion: payment.stateVersion + 1,
   });
-  return [{ payment: next, events }];
+  return [{ payment, events }];
 }
 
-function countTransfers(
-  payment: PaymentEntity,
-  pending: bigint,
-  changed: readonly TransferEntity[],
-): { received: Received; paidAt: Date | null; events: readonly PaymentEvent[] } {
-  const terms = termsOf(payment);
-  const digest = payment.digest.toString('hex');
-  const events: PaymentEvent[] = [];
-  let paidAt: Date | null = null;
-  let received: Received = {
-    confirmed: BigInt(payment.receivedConfirmed),
-    inTime: BigInt(payment.receivedInTime),
-    pending,
-  };
-  for (const transfer of changed) {
-    const cause =
-      transfer.direction === 'in'
-        ? { transfer: projectTransfer(transfer) }
-        : { settlement: projectSettlement(transfer) };
-    for (const event of listTransferEvents({ digest, terms, before: received, transfer })) {
-      events.push({ ...event, cause });
-      if (event.type === 'payment.confirmed') paidAt ??= transfer.blockTime;
-    }
-    received = addTransfer(terms, received, transfer);
-  }
-  return { received, paidAt, events };
-}
-
-function termsOf(payment: PaymentEntity): PaymentTerms {
+function toPaymentSoFar(payment: PaymentEntity, { pending }: Facts): PaymentSoFar {
   return {
-    kind: payment.kind,
-    amount: payment.amount === null ? null : BigInt(payment.amount),
-    quoteExpiry: payment.quoteExpiry,
-    toleranceBps: payment.toleranceBps,
-    sweepThreshold: BigInt(payment.sweepThreshold),
+    digest: payment.digest.toString('hex'),
+    terms: {
+      kind: payment.kind,
+      amount: payment.amount === null ? null : BigInt(payment.amount),
+      quoteExpiry: payment.quoteExpiry,
+      toleranceBps: payment.toleranceBps,
+      sweepThreshold: BigInt(payment.sweepThreshold),
+    },
+    received: {
+      confirmed: BigInt(payment.receivedConfirmed),
+      inTime: BigInt(payment.receivedInTime),
+      pending: BigInt(pending),
+    },
   };
 }
 

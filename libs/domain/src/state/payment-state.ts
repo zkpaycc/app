@@ -14,6 +14,12 @@ export interface Received {
   readonly pending: bigint;
 }
 
+export interface Goal {
+  readonly amount: bigint;
+  /** The least that counts as paid. */
+  readonly lowest: bigint;
+}
+
 export interface PaymentFacts {
   readonly received: Received;
   readonly hasWrongAsset: boolean;
@@ -44,10 +50,10 @@ export function computeState(terms: PaymentTerms, facts: PaymentFacts): PaymentS
   };
 }
 
-/** The least that counts as paid. `undefined` for a payment that takes any amount and never ends. */
-export function lowestPaidAmount({ kind, amount, toleranceBps }: PaymentTerms): bigint | undefined {
+/** `undefined` for a payment that takes any amount and never ends. */
+export function goalOf({ kind, amount, toleranceBps }: PaymentTerms): Goal | undefined {
   if (kind !== 'single' || amount === null) return undefined;
-  return amount - (amount * BigInt(toleranceBps)) / 10_000n;
+  return { amount, lowest: amount - (amount * BigInt(toleranceBps)) / 10_000n };
 }
 
 function amountStatusOf(terms: PaymentTerms, facts: PaymentFacts): string {
@@ -59,14 +65,14 @@ function amountStatusOf(terms: PaymentTerms, facts: PaymentFacts): string {
 }
 
 function confirmedStatusOf(terms: PaymentTerms, received: Received): string {
-  const lowest = lowestPaidAmount(terms);
-  if (lowest === undefined || terms.amount === null) return 'arrivals';
-  if (received.confirmed < lowest) {
+  const goal = goalOf(terms);
+  if (goal === undefined) return 'arrivals';
+  if (received.confirmed < goal.lowest) {
     return received.confirmed < terms.sweepThreshold ? 'below_minimum' : 'partial';
   }
-  if (received.inTime < lowest) return 'paid_late';
-  if (received.confirmed > terms.amount) return 'overpaid';
-  return received.confirmed < terms.amount ? 'paid_within_tolerance' : 'paid';
+  if (received.inTime < goal.lowest) return 'paid_late';
+  if (received.confirmed > goal.amount) return 'overpaid';
+  return received.confirmed < goal.amount ? 'paid_within_tolerance' : 'paid';
 }
 
 function settlementStatusOf(facts: PaymentFacts): string {
@@ -77,14 +83,14 @@ function settlementStatusOf(facts: PaymentFacts): string {
 
 function exceptionsOf(terms: PaymentTerms, facts: PaymentFacts): string[] {
   const { confirmed, inTime } = facts.received;
-  const lowest = lowestPaidAmount(terms);
-  const isPaid = lowest !== undefined && confirmed >= lowest;
+  const goal = goalOf(terms);
+  const isPaid = goal !== undefined && confirmed >= goal.lowest;
   const found = {
     below_minimum: confirmed > 0n && confirmed < terms.sweepThreshold && !isPaid,
     forward_failed: facts.hasForwardFailed,
     held: facts.isRefused,
-    late: isPaid && inTime < lowest,
-    overpaid: isPaid && terms.amount !== null && confirmed > terms.amount,
+    late: isPaid && inTime < goal.lowest,
+    overpaid: isPaid && confirmed > goal.amount,
     wrong_asset: facts.hasWrongAsset,
     wrong_network: facts.hasWrongNetwork,
   };

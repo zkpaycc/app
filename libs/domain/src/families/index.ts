@@ -56,7 +56,6 @@ export function registerFamilySpec(spec: BackendFamilySpec): () => void {
   };
 }
 
-/** Extracts the CAIP-2 family namespace prefix (e.g. `'eip155'` from `'eip155:8453'`). */
 export function familyFromNetwork(network: string): string {
   const idx = network.indexOf(':');
   return idx > 0 ? network.slice(0, idx) : network;
@@ -73,10 +72,6 @@ export function getFamilySpecForNetwork(network: string): BackendFamilySpec | un
   return getFamilySpec(familyFromNetwork(network));
 }
 
-export function hasFamilySpec(family: string): boolean {
-  return getFamilySpec(family) !== undefined;
-}
-
 export function listFamilySpecs(): readonly BackendFamilySpec[] {
   return [...Object.values(BUILTIN_FAMILY_SPECS), ...dynamicFamilySpecs.values()];
 }
@@ -85,7 +80,6 @@ export function getFamilySdkAdapters(): readonly AnyFamilyAdapter[] {
   return listFamilySpecs().map((spec) => spec.sdkAdapter);
 }
 
-/** Canonicalizes a transaction hash for the given CAIP-2 network according to its family spec. */
 export function canonicalTxHashForNetwork(network: string, txHash: string): string {
   const spec = getFamilySpecForNetwork(network);
   if (spec?.txHashCaseInsensitive === true) {
@@ -94,7 +88,7 @@ export function canonicalTxHashForNetwork(network: string, txHash: string): stri
   return txHash;
 }
 
-/** Canonicalizes a watched deposit/account address for lookup & indexing in `watched_deposits`. */
+/** Gives an address the form in which `payments.watch_address` holds it. */
 export function canonicalWatchAddressForFamily(family: string, address: string): string {
   const spec = getFamilySpec(family);
   if (spec?.addressCaseInsensitive === true) {
@@ -124,7 +118,6 @@ export function canonicalizeAssetFilter(asset: string): string {
   return asset;
 }
 
-/** Returns the deposit byte length for any built-in, plugin, or reserved protocol family. */
 export function depositByteLengthForFamily(family: string): number {
   const spec = getFamilySpec(family);
   if (spec !== undefined) return spec.depositByteLength;

@@ -8,6 +8,7 @@ import {
   openEmptyDatabase,
   operatorTxOf,
   recordTransfers,
+  refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
 import {
@@ -45,13 +46,14 @@ describe('applyTransitions', () => {
   const sweep = (change?: Partial<TransferEntity>): Promise<void> =>
     recordTransfers(dataSource, payment, sweepOf(payment, change));
 
-  const reload = (): Promise<PaymentEntity> =>
-    dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest: payment.digest });
+  const refuse = (change?: Partial<TransferEntity>): Promise<void> =>
+    recordTransfers(dataSource, payment, refusalOf(payment, change));
 
-  const listEvents = (): Promise<EventEntity[]> =>
-    dataSource
-      .getRepository(EventEntity)
-      .find({ where: { digest: payment.digest }, order: { seq: 'ASC' } });
+  const reload = ({ digest } = payment): Promise<PaymentEntity> =>
+    dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
+
+  const listEvents = ({ digest } = payment): Promise<EventEntity[]> =>
+    dataSource.getRepository(EventEntity).find({ where: { digest }, order: { seq: 'ASC' } });
 
   const listEventTypes = async (): Promise<string[]> =>
     (await listEvents()).map(({ type }) => type);
@@ -163,7 +165,7 @@ describe('applyTransitions', () => {
 
     it('is held while the destination refuses the money', async () => {
       await arrive();
-      await sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
+      await refuse();
       expect(await reload()).toMatchObject({ status: 'held', settlementStatus: 'held' });
 
       await sweep({ blockNumber: '1002' });
@@ -196,12 +198,15 @@ describe('applyTransitions', () => {
         await dataSource.transaction((manager) => applyTransitions(manager, [digest]));
       }
 
-      it('is pending once we signed a sweep of it', async () => {
+      async function signSweep(): Promise<void> {
         const { id } = await dataSource
           .getRepository(OperatorTxEntity)
           .save(operatorTxOf(payment));
-
         await changeBalance({ operatorTxId: id });
+      }
+
+      it('is pending once we signed a sweep of it', async () => {
+        await signSweep();
 
         expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
       });
@@ -219,11 +224,7 @@ describe('applyTransitions', () => {
       });
 
       it('is forwarded once the sweep is final, although our transaction is not settled', async () => {
-        const { id } = await dataSource
-          .getRepository(OperatorTxEntity)
-          .save(operatorTxOf(payment));
-        await changeBalance({ operatorTxId: id });
-
+        await signSweep();
         await sweep();
 
         expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
@@ -236,7 +237,7 @@ describe('applyTransitions', () => {
       });
 
       it('is not pending when the destination has just refused it', async () => {
-        await sweep({ status: 'detected', match: 'deferred', amount: '100', feeAmount: '0' });
+        await refuse({ status: 'detected' });
 
         expect(await reload()).toMatchObject({ settlementStatus: 'none' });
       });
@@ -281,6 +282,21 @@ describe('applyTransitions', () => {
           settlement: { merchant_amount: '99', fee_amount: '1' },
         },
       });
+    });
+
+    it('tells about two arrivals in one block that they were seen only once', async () => {
+      await recordTransfers(
+        dataSource,
+        payment,
+        arrivalAt(payment, { amount: '40' }),
+        arrivalAt(payment, { amount: '60' }),
+      );
+
+      expect(await listEventTypes()).toEqual([
+        'payment.seen',
+        'payment.partial',
+        'payment.confirmed',
+      ]);
     });
 
     it('confirms every arrival at an address that takes any amount', async () => {
@@ -410,13 +426,13 @@ describe('applyTransitions', () => {
       });
 
     it('each get their own events', async () => {
-      const others = await insertPayments(2);
-      await recordBlock([payment, ...others]);
+      const payments = await insertPayments(3);
+      await recordBlock(payments);
 
-      for (payment of [payment, ...others]) {
-        const digest = payment.digest.toString('hex');
-        expect(await reload()).toMatchObject({ status: 'paid', stateVersion: 1 });
-        expect(await listEvents()).toMatchObject([
+      for (const target of payments) {
+        const digest = target.digest.toString('hex');
+        expect(await reload(target)).toMatchObject({ status: 'paid', stateVersion: 1 });
+        expect(await listEvents(target)).toMatchObject([
           { type: 'payment.seen', data: { payment: { digest } } },
           { type: 'payment.confirmed', data: { payment: { digest } } },
         ]);
@@ -438,17 +454,6 @@ describe('applyTransitions', () => {
 
       expect(locked.map(({ digest }) => digest)).toEqual(digests.toSorted((a, b) => a.compare(b)));
     });
-  });
-
-  it('tells about two arrivals in one block that they were seen only once', async () => {
-    await recordTransfers(
-      dataSource,
-      payment,
-      arrivalAt(payment, { amount: '40' }),
-      arrivalAt(payment, { amount: '60' }),
-    );
-
-    expect(await listEventTypes()).toEqual(['payment.seen', 'payment.partial', 'payment.confirmed']);
   });
 
   it('lets others point at a payment it has locked', async () => {

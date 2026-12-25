@@ -1,22 +1,50 @@
+import type { PaymentEventData } from '../events/index.js';
 import { canonicalTxHashForNetwork } from '../families/index.js';
-import type { TransferRow } from '../projection/index.js';
-import { lowestPaidAmount, type PaymentTerms, type Received } from './payment-state.js';
+import { projectSettlement, projectTransfer, type TransferRow } from '../projection/index.js';
+import { goalOf, type PaymentTerms, type Received } from './payment-state.js';
 
-export interface TransferEvent {
-  readonly type: string;
-  readonly dedupeKey: string;
-}
-
-export interface TransferChange {
-  /** The payment's digest in hex. */
+export interface PaymentSoFar {
+  /** In hex. */
   readonly digest: string;
   readonly terms: PaymentTerms;
-  /** What had arrived without this transfer. */
-  readonly before: Received;
-  readonly transfer: TransferRow;
+  readonly received: Received;
 }
 
-export function addTransfer(
+export interface PaymentEvent {
+  readonly type: string;
+  readonly dedupeKey: string;
+  readonly cause: Omit<PaymentEventData, 'payment'>;
+}
+
+export interface CountedTransfers {
+  readonly received: Received;
+  /** The block time of the transfer that completed the payment, if one of these did. */
+  readonly paidAt: Date | null;
+  readonly events: readonly PaymentEvent[];
+}
+
+export function countTransfers(
+  payment: PaymentSoFar,
+  transfers: readonly TransferRow[],
+): CountedTransfers {
+  const { terms } = payment;
+  const goal = goalOf(terms);
+  const events: PaymentEvent[] = [];
+  let paidAt: Date | null = null;
+  let { received } = payment;
+  for (const transfer of transfers) {
+    const before = received;
+    received = addTransfer(terms, before, transfer);
+    const types = listEventTypes(terms, transfer, before.confirmed, received.confirmed);
+    events.push(...types.map((type) => eventOf(type, payment, transfer)));
+    if (goal !== undefined && before.confirmed < goal.lowest && received.confirmed >= goal.lowest) {
+      paidAt = transfer.blockTime;
+    }
+  }
+  return { received, paidAt, events };
+}
+
+function addTransfer(
   { quoteExpiry }: PaymentTerms,
   received: Received,
   { amount, blockTime, match, status }: TransferRow,
@@ -30,51 +58,56 @@ export function addTransfer(
   };
 }
 
-export function listTransferEvents(change: TransferChange): TransferEvent[] {
-  const { digest, terms, transfer } = change;
-  const perPayment = (type: string): TransferEvent => ({ type, dedupeKey: `${type}:${digest}` });
-  const perTransfer = (type: string): TransferEvent => ({
-    type,
-    dedupeKey: `${type}:${digest}:${keyOf(transfer)}`,
-  });
+function listEventTypes(
+  terms: PaymentTerms,
+  { match, status }: TransferRow,
+  before: bigint,
+  after: bigint,
+): string[] {
+  if (match === 'expected' && status === 'detected') return ['payment.seen'];
+  if (status !== 'confirmed') return [];
 
-  if (transfer.match === 'expected' && transfer.status === 'detected') {
-    return [perPayment('payment.seen')];
-  }
-  if (transfer.status !== 'confirmed') return [];
-
-  switch (transfer.match) {
-    case 'expected': {
-      const isSingle = lowestPaidAmount(terms) !== undefined;
-      return [
-        perPayment('payment.seen'),
-        ...listAmountEvents(change).map((type) =>
-          isSingle && type === 'payment.confirmed' ? perPayment(type) : perTransfer(type),
-        ),
-      ];
-    }
+  switch (match) {
+    case 'expected':
+      return ['payment.seen', ...listAmountEventTypes(terms, before, after)];
     case 'wrong_asset':
     case 'wrong_network':
-      return [perTransfer(`payment.${transfer.match}`)];
+      return [`payment.${match}`];
     case 'swept':
-      return [perTransfer('payment.forwarded')];
+      return ['payment.forwarded'];
     case 'deferred':
-      return [perTransfer('payment.deferred')];
+      return ['payment.deferred'];
     default:
       return [];
   }
 }
 
-function listAmountEvents({ terms, before, transfer }: TransferChange): string[] {
-  const lowest = lowestPaidAmount(terms);
-  if (lowest === undefined || terms.amount === null) return ['payment.confirmed'];
-
-  const total = before.confirmed + BigInt(transfer.amount);
-  if (total < lowest) return total < terms.sweepThreshold ? [] : ['payment.partial'];
+function listAmountEventTypes(terms: PaymentTerms, before: bigint, after: bigint): string[] {
+  const goal = goalOf(terms);
+  if (goal === undefined) return ['payment.confirmed'];
+  if (after < goal.lowest) return after < terms.sweepThreshold ? [] : ['payment.partial'];
   return [
-    ...(before.confirmed < lowest ? ['payment.confirmed'] : []),
-    ...(before.confirmed <= terms.amount && total > terms.amount ? ['payment.overpaid'] : []),
+    ...(before < goal.lowest ? ['payment.confirmed'] : []),
+    ...(before <= goal.amount && after > goal.amount ? ['payment.overpaid'] : []),
   ];
+}
+
+function eventOf(
+  type: string,
+  { digest, terms }: PaymentSoFar,
+  transfer: TransferRow,
+): PaymentEvent {
+  const isOncePerPayment =
+    type === 'payment.seen' || (type === 'payment.confirmed' && goalOf(terms) !== undefined);
+  const key = isOncePerPayment ? digest : `${digest}:${keyOf(transfer)}`;
+  return {
+    type,
+    dedupeKey: `${type}:${key}`,
+    cause:
+      transfer.direction === 'in'
+        ? { transfer: projectTransfer(transfer) }
+        : { settlement: projectSettlement(transfer) },
+  };
 }
 
 function keyOf({ network, txHash, source }: TransferRow): string {

@@ -1,27 +1,27 @@
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import {
   decodeId,
-  digest as computeDigest,
   familyNameByCode,
-  paymentRef,
   toCaip10,
   toCaip19,
   toCaip2,
+  type SuiNetworkRefMap,
 } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import {
   MAX_RFC3339_EPOCH_SECONDS,
   canonicalWatchAddressForFamily,
   depositByteLengthForFamily,
-  extractRawTermsBytes,
   formatFamilyRawBytes,
 } from '@app/domain';
 import type { DataSource } from 'typeorm';
 import { createAppDataSource } from '../data-source.js';
+import { PaymentEntity } from '../entities/index.js';
+import { idColumnsOf } from '../id-columns.js';
 
 interface FormatVector {
   readonly name: string;
@@ -30,9 +30,10 @@ interface FormatVector {
   readonly paymentRef: string;
 }
 
+const VECTORS_FILE = new URL('../../seed/format-vectors.json', import.meta.url);
 const ALLOWED_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'postgres']);
 
-export function assertLocalDatabaseUrl(databaseUrl: string): void {
+function assertLocalDatabaseUrl(databaseUrl: string): void {
   let parsed: URL;
   try {
     parsed = new URL(databaseUrl);
@@ -42,110 +43,82 @@ export function assertLocalDatabaseUrl(databaseUrl: string): void {
   const host = parsed.hostname.toLowerCase();
   if (!ALLOWED_LOCAL_HOSTS.has(host)) {
     throw new Error(
-      `Refusing to run placeholder seed against non-local host "${host}". Seed is restricted to localhost/testcontainers (API-02).`,
+      `Refusing to run placeholder seed against non-local host "${host}". Seed is restricted to localhost/testcontainers.`,
     );
   }
 }
 
-/**
- * Idempotently seeds the 6 canonical format-vector payments (one per family) (`API-02`).
- * Strictly refuses non-local database URLs.
- */
 export async function seedFormatVectors(
   dataSource: DataSource,
   databaseUrl: string,
 ): Promise<{ readonly inserted: number; readonly total: number }> {
   assertLocalDatabaseUrl(databaseUrl);
 
-  const here = dirname(fileURLToPath(import.meta.url));
-  const vectorsPath = resolve(here, '../../seed/format-vectors.json');
-  const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8')) as FormatVector[];
-
-  const prefix = new TextEncoder().encode('zkpay-seed');
+  const vectors = JSON.parse(readFileSync(VECTORS_FILE, 'utf8')) as FormatVector[];
   const suiRefMap = createRegistryClient(getSnapshot()).getSuiNetworkRefMap();
-  let inserted = 0;
+  const inserted = await dataSource
+    .createQueryBuilder()
+    .insert()
+    .into(PaymentEntity)
+    .values(vectors.map((vector) => toPayment(vector, suiRefMap)))
+    .orIgnore()
+    .returning('digest')
+    .execute();
+  return { inserted: (inserted.raw as readonly unknown[]).length, total: vectors.length };
+}
 
-  for (const vec of vectors) {
-    const decoded = decodeId(vec.id);
-    const actualDigest = computeDigest(decoded.payload);
-    const actualDigestHex = Buffer.from(actualDigest).toString('hex');
-    if (actualDigestHex !== vec.digest) {
-      throw new Error(`Seed vector ${vec.name} digest mismatch`);
-    }
-    const actualRef = paymentRef(actualDigest);
-    if (actualRef !== vec.paymentRef) {
-      throw new Error(`Seed vector ${vec.name} ref mismatch`);
-    }
-
-    const { fields } = decoded;
-    const family = familyNameByCode(fields.family);
-    if (family === undefined) {
-      throw new Error(`Unknown family code ${String(fields.family)} in ${vec.name}`);
-    }
-    const network = toCaip2(family, fields.networkRef, suiRefMap);
-    const asset = toCaip19(family, fields.networkRef, decoded.terms.asset, suiRefMap);
-    const destDisplay = formatFamilyRawBytes(family, fields.destination);
-    const destCaip10 = toCaip10(family, fields.networkRef, destDisplay, suiRefMap);
-    if (network === undefined || asset === undefined || destCaip10 === undefined) {
-      throw new Error(`Failed to compute CAIP identifiers for seed vector ${vec.name}`);
-    }
-
-    const rawTermsBytes = extractRawTermsBytes(decoded.payload);
-
-    const seedHashInput = new Uint8Array(prefix.length + actualDigest.length);
-    seedHashInput.set(prefix, 0);
-    seedHashInput.set(actualDigest, prefix.length);
-    const seedHash = keccak_256(seedHashInput);
-    const depLen = depositByteLengthForFamily(family);
-    const depositBytes = Buffer.from(seedHash.subarray(0, depLen));
-    const depositAddress = `seed:${depositBytes.toString('hex')}`;
-    const watchAddress = canonicalWatchAddressForFamily(family, depositAddress);
-    const rawRef = actualRef.replace(/-/g, '');
-
-    const result: Array<{ digest: Buffer }> = await dataSource.query(
-      `
-      INSERT INTO payments (
-        digest, id_bytes, format, family, scheme, network_ref, network,
-        anchor, destination, destination_caip10, nonce, terms, asset,
-        amount, quote_expiry, deposit_bytes, deposit_address, watch_address, ref,
-        kind, livemode, registered_via
-      ) VALUES (
-        $1, $2, 2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11, $12,
-        $13, $14, $15, $16, $17, $18,
-        'single', true, 'seed'
-      )
-      ON CONFLICT (digest) DO NOTHING
-      RETURNING digest
-      `,
-      [
-        Buffer.from(actualDigest),
-        Buffer.from(decoded.payload),
-        family,
-        fields.scheme,
-        Buffer.from(fields.networkRef),
-        network,
-        Buffer.from(fields.anchor),
-        Buffer.from(fields.destination),
-        destCaip10,
-        Buffer.from(fields.nonce),
-        Buffer.from(rawTermsBytes),
-        asset,
-        decoded.terms.amount !== undefined ? decoded.terms.amount.toString(10) : null,
-        decoded.terms.quoteExpiry !== undefined &&
-        decoded.terms.quoteExpiry <= MAX_RFC3339_EPOCH_SECONDS
-          ? new Date(Number(decoded.terms.quoteExpiry) * 1000)
-          : null,
-        depositBytes,
-        depositAddress,
-        watchAddress,
-        rawRef,
-      ],
-    );
-    if (result.length > 0) inserted += 1;
+function toPayment(
+  { name, id, digest, paymentRef }: FormatVector,
+  suiRefMap: SuiNetworkRefMap,
+): Partial<PaymentEntity> {
+  const decoded = decodeId(id);
+  const columns = idColumnsOf(decoded);
+  if (columns.digest.toString('hex') !== digest) {
+    throw new Error(`Seed vector ${name} digest mismatch`);
+  }
+  if (columns.ref !== paymentRef.replace('-', '')) {
+    throw new Error(`Seed vector ${name} ref mismatch`);
   }
 
-  return { inserted, total: vectors.length };
+  const { fields, terms } = decoded;
+  const family = familyNameByCode(fields.family);
+  if (family === undefined) {
+    throw new Error(`Unknown family code ${String(fields.family)} in ${name}`);
+  }
+  const network = toCaip2(family, fields.networkRef, suiRefMap);
+  const asset = toCaip19(family, fields.networkRef, terms.asset, suiRefMap);
+  const destination = formatFamilyRawBytes(family, fields.destination);
+  const destinationCaip10 = toCaip10(family, fields.networkRef, destination, suiRefMap);
+  if (network === undefined || asset === undefined || destinationCaip10 === undefined) {
+    throw new Error(`Failed to compute CAIP identifiers for seed vector ${name}`);
+  }
+
+  const depositBytes = placeholderDeposit(family, columns.digest);
+  const depositAddress = `seed:${depositBytes.toString('hex')}`;
+  return {
+    ...columns,
+    family,
+    network,
+    asset,
+    destinationCaip10,
+    quoteExpiry: quoteEndOf(terms.quoteExpiry),
+    depositBytes,
+    depositAddress,
+    watchAddress: canonicalWatchAddressForFamily(family, depositAddress),
+    kind: 'single',
+    livemode: true,
+    registeredVia: 'seed',
+  };
+}
+
+function placeholderDeposit(family: string, digest: Buffer): Buffer {
+  const hash = keccak_256(Buffer.concat([Buffer.from('zkpay-seed'), digest]));
+  return Buffer.from(hash.subarray(0, depositByteLengthForFamily(family)));
+}
+
+function quoteEndOf(epochSeconds: bigint | undefined): Date | null {
+  if (epochSeconds === undefined || epochSeconds > MAX_RFC3339_EPOCH_SECONDS) return null;
+  return new Date(Number(epochSeconds) * 1_000);
 }
 
 async function runCli(): Promise<void> {

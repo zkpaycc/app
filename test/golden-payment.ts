@@ -1,8 +1,8 @@
 import { projectPayment, type PaymentRow, type TransferRow } from '@app/domain';
 import { decodeId } from '@zkpay/core';
 
-const NETWORK = 'eip155:8453';
-const USDC = `${NETWORK}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
+export const NETWORK = 'eip155:8453';
+export const USDC = `${NETWORK}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
 const ID =
   'zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c';
 
@@ -51,7 +51,4 @@ export const GOLDEN_ARRIVAL: TransferRow = {
   match: 'expected',
 };
 
-export const goldenPayment = projectPayment(GOLDEN_PAYMENT_ROW, {
-  arrivals: [GOLDEN_ARRIVAL],
-  sweeps: [],
-});
+export const goldenPayment = projectPayment(GOLDEN_PAYMENT_ROW, [GOLDEN_ARRIVAL]);

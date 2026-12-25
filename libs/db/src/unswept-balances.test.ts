@@ -2,13 +2,13 @@ import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ETH,
-  NETWORK,
   USDC,
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
   operatorTxOf,
   recordTransfers,
+  refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
 import {
@@ -43,11 +43,10 @@ describe('the balances that wait to be swept', () => {
 
   const arrival = (change?: Change): Change => arrivalAt(payment, change);
   const sweep = (change?: Change): Change => sweepOf(payment, change);
+  const refusal = (): Change => refusalOf(payment);
 
-  async function balances(): Promise<Record<string, string>> {
-    const rows = await dataSource
-      .getRepository(UnsweptBalanceEntity)
-      .findBy({ digest: payment.digest });
+  async function balances({ digest } = payment): Promise<Record<string, string>> {
+    const rows = await dataSource.getRepository(UnsweptBalanceEntity).findBy({ digest });
     return Object.fromEntries(rows.map(({ asset, amount }) => [asset, amount]));
   }
 
@@ -85,14 +84,13 @@ describe('the balances that wait to be swept', () => {
   });
 
   it('stay when the destination refused the money', async () => {
-    await record(arrival(), sweep({ match: 'deferred', amount: '100', feeAmount: '0' }));
+    await record(arrival(), refusal());
 
     expect(await balances()).toEqual({ [USDC]: '100' });
   });
 
   it('are gone when a sweep moved the money in the block of its refusal', async () => {
-    const refusal = sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
-    await record(arrival(), refusal, sweep());
+    await record(arrival(), refusal(), sweep());
 
     expect(await balances()).toEqual({});
   });
@@ -197,7 +195,7 @@ describe('the balances that wait to be swept', () => {
       await record(arrival());
       await update(`attempts = 1, next_attempt_at = ${IN_AN_HOUR}`);
 
-      await record(sweep({ match: 'deferred', amount: '100', feeAmount: '0' }));
+      await record(refusal());
 
       expect(await readSchedule()).toMatchObject({ amount: 100, attempts: 1, is_due: false });
     });
@@ -219,17 +217,26 @@ describe('the balances that wait to be swept', () => {
 
   it('are the same whatever order the blocks become final in', async () => {
     const random = randomNumbers(20_261_225);
-    for (let round = 0; round < 60; round += 1) {
-      payment = await insertPayment(dataSource, { kind: 'reusable', amount: null });
-      const history = randomHistory(random, { arrival, sweep });
-      const expected = replay(history);
+    const payments = await Promise.all(
+      Array.from({ length: 60 }, () =>
+        insertPayment(dataSource, { kind: 'reusable', amount: null }),
+      ),
+    );
+    const rounds = payments.map((target) => {
+      const history = randomHistory(random, target);
+      return { target, history, shuffled: shuffle(history, random) };
+    });
 
-      await record(...shuffle(history, random));
+    await Promise.all(
+      rounds.map(async ({ target, history, shuffled }) => {
+        for (const transfer of shuffled) await recordTransfers(dataSource, target, transfer);
 
-      expect(await balances(), JSON.stringify(history)).toEqual(
-        expected === 0n ? {} : { [USDC]: expected.toString(10) },
-      );
-    }
+        const expected = replay(history);
+        expect(await balances(target), JSON.stringify(history)).toEqual(
+          expected === 0n ? {} : { [USDC]: expected.toString(10) },
+        );
+      }),
+    );
   });
 });
 
@@ -246,10 +253,7 @@ function replay(history: readonly Change[]): bigint {
     }, 0n);
 }
 
-function randomHistory(
-  random: () => number,
-  create: { arrival: (change: Change) => Change; sweep: (change: Change) => Change },
-): Change[] {
+function randomHistory(random: () => number, payment: PaymentEntity): Change[] {
   return Array.from({ length: 1 + Math.floor(random() * 12) }, (_, index) => {
     const block = Math.floor(index / 2);
     const change = {
@@ -257,9 +261,7 @@ function randomHistory(
       blockNumber: String(1_000 + block),
       blockTime: new Date(Date.UTC(2026, 0, 1, 0, 0, block)),
     };
-    return random() < 0.6
-      ? create.arrival({ ...change, network: NETWORK })
-      : create.sweep({ ...change, feeAmount: '1' });
+    return random() < 0.6 ? arrivalAt(payment, change) : sweepOf(payment, change);
   });
 }
 
