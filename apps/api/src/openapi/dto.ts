@@ -327,7 +327,8 @@ export class WebhookPingEnvelopeDto {
 
 export class RegisterPaymentRequestDto {
   @ApiPropertyOptional({
-    description: 'An id you created yourself, as the SDK does. Send this or the terms below, not both',
+    description:
+      'An id you created yourself, as the SDK does. It already holds network, asset, amount, destination and quote_expiry, so send it without them',
   })
   id?: string;
 
@@ -353,7 +354,7 @@ export class RegisterPaymentRequestDto {
 
   @ApiPropertyOptional({
     description:
-      'The wallet that receives the money. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network. Without an account it is required',
+      'The wallet that receives the money. Required without id if you have no account. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network',
   })
   destination?: string;
 
@@ -364,7 +365,7 @@ export class RegisterPaymentRequestDto {
   quote_expiry?: string;
 
   @ApiPropertyOptional({
-    description: 'The payment address that your own code worked out. If ours is different, the payment is refused',
+    description: 'Only with id: the payment address that your own code worked out for it. If ours is different, the payment is refused',
   })
   deposit_address?: string;
 
@@ -466,10 +467,19 @@ export class ForwardListResponseDto {
 }
 
 export class ResolutionRequestDto {
-  @ApiProperty({ type: String, nullable: true, enum: ['marked_paid', 'refunded', 'ignored', null] })
+  @ApiProperty({
+    description: 'null takes an earlier note back',
+    type: String,
+    nullable: true,
+    enum: ['marked_paid', 'refunded', 'ignored', null],
+  })
   resolution!: 'marked_paid' | 'refunded' | 'ignored' | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    description: 'The transaction that paid the customer back. Kept only with `refunded`',
+    type: String,
+    nullable: true,
+  })
   refund_tx_hash?: string | null;
 }
 

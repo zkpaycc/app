@@ -989,15 +989,15 @@
             "type": "string"
           },
           "deposit_address": {
-            "description": "The payment address that your own code worked out. If ours is different, the payment is refused",
+            "description": "Only with id: the payment address that your own code worked out for it. If ours is different, the payment is refused",
             "type": "string"
           },
           "destination": {
-            "description": "The wallet that receives the money. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network. Without an account it is required",
+            "description": "The wallet that receives the money. Required without id if you have no account. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network",
             "type": "string"
           },
           "id": {
-            "description": "An id you created yourself, as the SDK does. Send this or the terms below, not both",
+            "description": "An id you created yourself, as the SDK does. It already holds network, asset, amount, destination and quote_expiry, so send it without them",
             "type": "string"
           },
           "kind": {
@@ -1040,12 +1040,14 @@
       "ResolutionRequestDto": {
         "properties": {
           "refund_tx_hash": {
+            "description": "The transaction that paid the customer back. Kept only with `refunded`",
             "type": [
               "string",
               "null"
             ]
           },
           "resolution": {
+            "description": "null takes an earlier note back",
             "enum": [
               "marked_paid",
               "refunded",
@@ -1484,7 +1486,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping",
@@ -1514,7 +1518,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Delete a webhook endpoint. Nothing more is sent to it",
@@ -1541,7 +1547,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Change the URL, the event types or the envelope version of an endpoint",
@@ -1699,7 +1707,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Send an event again, with another 72 hours of retries",
@@ -1972,7 +1982,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Change how far below the asked amount still counts as paid",
@@ -1992,7 +2004,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Set your destinations, and create starter API keys if you want them, with one signature",
@@ -2030,7 +2044,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Invite a staff wallet. The invite works once, within 24 hours",
@@ -2060,7 +2076,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Remove a staff wallet",
@@ -2166,7 +2184,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Create an API key, test or live. The secret is shown only this once",
@@ -2195,7 +2215,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Revoke an API key. It stops working immediately",
@@ -2246,7 +2268,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Add or replace a destination. The owner signs it, and it applies immediately",
@@ -2295,7 +2319,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Retire a destination immediately. Payments that already use it get a destination_retired_at",
@@ -2409,7 +2435,9 @@
         },
         "security": [
           {
-            "session": []
+            "session": [
+              "owner"
+            ]
           }
         ],
         "summary": "Get the text that the owner wallet signs before a change such as a new destination. It works once",

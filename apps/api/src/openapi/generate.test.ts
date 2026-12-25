@@ -103,6 +103,24 @@ describe('buildOpenApiDocument', () => {
       ]);
     });
 
+    it('lists the changes that only the owner can make, not staff', () => {
+      expect(routesFor(({ session }) => session?.includes('owner') === true)).toEqual([
+        'DELETE /v2/api-keys/{id}',
+        'DELETE /v2/merchants/me/wallets/{id}',
+        'DELETE /v2/webhook-endpoints/{id}',
+        'PATCH /v2/merchant/settings',
+        'PATCH /v2/webhook-endpoints/{id}',
+        'POST /v2/api-keys',
+        'POST /v2/auth/actions',
+        'POST /v2/destinations',
+        'POST /v2/destinations/{id}/retire',
+        'POST /v2/events/{id}/resend',
+        'POST /v2/merchants/me/onboarding',
+        'POST /v2/merchants/me/wallets',
+        'POST /v2/webhook-endpoints',
+      ]);
+    });
+
     it('describes both kinds of token', () => {
       expect(document.components?.securitySchemes).toMatchObject({
         apiKey: { type: 'http', scheme: 'bearer', description: expect.stringContaining('zk_test_') as unknown },

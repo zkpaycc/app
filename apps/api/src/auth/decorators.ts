@@ -30,7 +30,8 @@ export const Owner = (...roles: Role[]): MethodDecorator & ClassDecorator =>
       mode: 'owner',
       roles: roles.length > 0 ? roles : (['owner', 'staff'] as const),
     } satisfies RouteAccessMeta),
-    ApiBearerAuth('session'),
+    // OpenAPI reads a list of roles as "all of them", so only a single one can be named.
+    ApiSecurity('session', roles.length === 1 ? roles : []),
   );
 
 /** Allows API keys carrying EVERY listed scope alongside `@Owner` (or `@Public`). */
