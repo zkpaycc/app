@@ -164,7 +164,6 @@ export default defineConfig(
       '**/dist/**',
       '**/node_modules/**',
       '**/coverage/**',
-      '.nx/**',
       'apps/api/openapi.json',
     ],
   },

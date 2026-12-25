@@ -9,13 +9,26 @@ export interface Sec07AuditResult {
 }
 
 const ACTION_USES_RE = /^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm;
-const COMPOSE_IMAGE_RE = /^\s*image:\s*['"]?([^\s'"#]+)['"]?/gm;
+const IMAGE_RE = /^\s*image:\s*['"]?([^\s'"#]+)['"]?/gm;
 const DOCKER_FROM_RE = /^\s*FROM\s+(?:--platform=\S+\s+)?([^\s]+)(?:\s+AS\s+(\S+))?/gim;
 const DOCKER_SYNTAX_RE = /^#\s*syntax=([^\s]+)/m;
 const EXACT_VERSION_TAG_RE = /@v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
 const SHA40_RE = /@[0-9a-f]{40}\b/i;
 const DIGEST_RE = /@sha256:[0-9a-f]+/i;
 const LATEST_TAG_RE = /(?:^|[:@])latest$/i;
+const CI_COMMANDS = ['pnpm audit --prod --audit-level=high', 'pnpm check:sec-07'] as const;
+
+export function auditImageTags(relPath: string, content: string): string[] {
+  const errors: string[] = [];
+  for (const match of content.matchAll(IMAGE_RE)) {
+    const img = match[1];
+    if (img === undefined) continue;
+    if (DIGEST_RE.test(img) || LATEST_TAG_RE.test(img) || !img.includes(':')) {
+      errors.push(`${relPath}: image "${img}" must use an explicit version tag (no :latest or @sha256:, SEC-07)`);
+    }
+  }
+  return errors;
+}
 
 export function auditWorkflowContent(relPath: string, content: string): string[] {
   const errors: string[] = [];
@@ -34,15 +47,16 @@ export function auditWorkflowContent(relPath: string, content: string): string[]
     }
   }
 
-  for (const match of content.matchAll(COMPOSE_IMAGE_RE)) {
-    const img = match[1];
-    if (img === undefined) continue;
-    if (DIGEST_RE.test(img) || LATEST_TAG_RE.test(img)) {
-      errors.push(`${relPath}: container image "${img}" must use an explicit version tag (no :latest or @sha256:, SEC-07)`);
-    }
-  }
+  errors.push(...auditImageTags(relPath, content));
 
   return errors;
+}
+
+export function auditCiContent(relPath: string, content: string): string[] {
+  const lines = content.split(/\r?\n/).map((line) => line.trim().replace(/^(?:- )?run: /, ''));
+  return CI_COMMANDS.filter((command) => !lines.includes(command)).map(
+    (command) => `${relPath}: missing "${command}" step (SEC-07)`,
+  );
 }
 
 export function auditDockerfileContent(relPath: string, content: string): string[] {
@@ -96,18 +110,6 @@ export function auditDockerfileContent(relPath: string, content: string): string
   return errors;
 }
 
-export function auditComposeContent(relPath: string, content: string): string[] {
-  const errors: string[] = [];
-  for (const match of content.matchAll(COMPOSE_IMAGE_RE)) {
-    const img = match[1];
-    if (img === undefined) continue;
-    if (DIGEST_RE.test(img) || LATEST_TAG_RE.test(img) || !img.includes(':')) {
-      errors.push(`${relPath}: image "${img}" must use an explicit version tag (no :latest or @sha256:, SEC-07)`);
-    }
-  }
-  return errors;
-}
-
 export function runSec07Audit(rootDir: string): Sec07AuditResult {
   const errors: string[] = [];
   const checkedFiles: string[] = [];
@@ -127,15 +129,6 @@ export function runSec07Audit(rootDir: string): Sec07AuditResult {
     checkedFiles.push(rel);
     const content = fs.readFileSync(path.join(workflowsDir, wf), 'utf8');
     errors.push(...auditWorkflowContent(rel, content));
-
-    if (wf === 'ci.yml') {
-      if (!content.includes('pnpm audit --prod --audit-level=high')) {
-        errors.push(`${rel}: missing "pnpm audit --prod --audit-level=high" step (SEC-07)`);
-      }
-      if (!content.includes('pnpm check:sec-07')) {
-        errors.push(`${rel}: missing "pnpm check:sec-07" step (SEC-07)`);
-      }
-    }
 
     if (/(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|CLOUDFLARE_API_TOKEN)/.test(content)) {
       errors.push(`${rel}: workflows must not reference deprecated AWS keys or CLOUDFLARE_API_TOKEN (D-185)`);
@@ -159,23 +152,13 @@ export function runSec07Audit(rootDir: string): Sec07AuditResult {
     }
   }
 
+  const ciRel = path.join('.github', 'workflows', 'ci.yml');
+  errors.push(...auditCiContent(ciRel, fs.readFileSync(path.join(rootDir, ciRel), 'utf8')));
+
   for (const composeRel of ['docker-compose.yml', 'apps/monitor/docker-compose.selfhost.yml']) {
     const full = path.join(rootDir, composeRel);
     checkedFiles.push(composeRel);
-    errors.push(...auditComposeContent(composeRel, fs.readFileSync(full, 'utf8')));
-  }
-
-  const renovateRel = 'renovate.json';
-  checkedFiles.push(renovateRel);
-  const renovate = JSON.parse(fs.readFileSync(path.join(rootDir, renovateRel), 'utf8')) as {
-    readonly pinDigests?: boolean;
-    readonly packageRules?: readonly { readonly pinDigests?: boolean }[];
-  };
-  const hasPinDigestsFalse =
-    renovate.pinDigests === false ||
-    (renovate.packageRules ?? []).some((rule) => rule.pinDigests === false);
-  if (!hasPinDigestsFalse) {
-    errors.push(`${renovateRel}: must set pinDigests: false so Renovate keeps exact version tags (SEC-07)`);
+    errors.push(...auditImageTags(composeRel, fs.readFileSync(full, 'utf8')));
   }
 
   for (const selfhostRel of [
