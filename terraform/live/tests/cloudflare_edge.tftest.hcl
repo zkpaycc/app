@@ -111,6 +111,26 @@ run "www_redirects_to_the_root_domain" {
   }
 }
 
+run "cloudflare_serves_our_pages_as_they_are" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  assert {
+    condition     = cloudflare_ruleset.page_settings.phase == "http_config_settings" && cloudflare_ruleset.page_settings.rules[0].enabled && cloudflare_ruleset.page_settings.rules[0].expression == "true"
+    error_message = "The rule must be on and cover every request."
+  }
+  assert {
+    condition     = cloudflare_ruleset.page_settings.rules[0].action == "set_config" && cloudflare_ruleset.page_settings.rules[0].action_parameters.disable_rum
+    error_message = "The rule must keep Cloudflare's analytics script out."
+  }
+  assert {
+    condition     = cloudflare_ruleset.page_settings.rules[0].action_parameters.email_obfuscation == false
+    error_message = "The rule must leave addresses, and commands like npx zkpay-recover@2.2.0, as they are."
+  }
+}
+
 run "an_inbox_alone_leaves_the_mail_records_as_they_are" {
   command = plan
   module {
