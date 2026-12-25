@@ -10,7 +10,7 @@ Both clouds are managed in one unified live state (`live/`) serving both testnet
 flowchart LR
   subgraph CF["Cloudflare (modules/cloudflare-edge)"]
     DNS["DNS, IP rate limits<br/>origin pull certificate"]
-    PAGES["Pages: pay, dashboard"]
+    PAGES["Pages: homepage, pay,<br/>dashboard, docs"]
     DO["Worker domain: rt.zkpay.cc"]
   end
 
@@ -114,16 +114,48 @@ Nothing in the scripts names a project, region, zone or account:
 | API host for `rollback:live` | `JWT_ISSUER` on the running `zkpay-api` |
 | Account allowed to push to the realtime Worker | `zkpay-worker` in that project |
 
-`live/live.tfvars` holds only choices: `root_domain`, the alert emails and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
+`live/live.tfvars` holds only choices: `root_domain`, the alert emails, the support inbox and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
+
+## Homepage
+
+The Pages project `zkpay-homepage` always exists, so a release can be checked on `zkpay-homepage.pages.dev` first. `manage_apex_homepage` moves the root domain to it. A domain can belong to one Pages project only, and Terraform cannot create a DNS record that is already there. If another project serves the root domain:
+
+1. Take over the record instead of deleting it, because resolvers remember for up to half an hour that a name is gone. Put this in `live/import.tf`, set `manage_apex_homepage = true`, and read the plan. It must import one record.
+
+   ```hcl
+   import {
+     to = module.cloudflare_edge.cloudflare_dns_record.pages["homepage"]
+     id = "<zone id>/<record id>"
+   }
+   ```
+
+2. Remove the domain from the old project in the Cloudflare dashboard and apply right away. The site is down in between.
+3. Delete `live/import.tf`.
+
+Setting the flag back to `false` deletes the record and does not bring the old site back. For that, add the domain to the old project again.
 
 ## Support Mail
 
-Cloudflare forwards `support@<root_domain>` to `support_inbox`, and sends the replies. It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
+Cloudflare forwards `support@<root_domain>` and `security@<root_domain>` to `support_inbox`. **It rejects mail to every other address on the domain**, so move what else is in use there first, such as the addresses of alerts and logins.
+
+It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
 
 1. Set `support_inbox` in `live/live.tfvars`, which is not in git, and apply. Cloudflare mails that inbox a link. Open it.
-2. Delete the MX and SPF records of the old mail provider, set `manage_support_mail = true` and apply right away. Cloudflare refuses while other MX records exist, and nothing arrives between the two.
+2. Delete the MX records and the SPF record of the old mail provider, because Cloudflare refuses while they exist. Set `manage_support_mail = true` and apply right away. The apply stops before it changes any record if the inbox has not agreed yet. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
 
-To go back, set `manage_support_mail = false`, apply, and create the old MX and SPF records again.
+A new inbox works the same way: change `support_inbox`, apply, open the link, apply again. Until then mail goes to the old one.
+
+To go back, set `manage_support_mail = false`, apply, and create the old MX and SPF records again. Cloudflare also adds a DMARC record with `p=reject` if there is none, and leaves it there. Terraform does not notice when somebody turns Email Routing off in the dashboard.
+
+Replies go out through Cloudflare too. In the mail program, add `support@<root_domain>` as a sender with this server:
+
+| Setting | Value |
+| --- | --- |
+| Server and port | `smtp.mx.cloudflare.net`, 465, SSL/TLS |
+| User name | `api_token` |
+| Password | An API token that can only do "Email Sending: Edit" |
+
+Without the Workers Paid plan, Cloudflare sends only to addresses that are confirmed in the account.
 
 ## Creating or Replacing a Workload
 

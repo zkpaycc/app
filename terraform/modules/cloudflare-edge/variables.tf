@@ -56,13 +56,13 @@ variable "manage_apex_homepage" {
 }
 
 variable "support_inbox" {
-  description = "Inbox that support@<root_domain> is forwarded to. Setting it only makes Cloudflare mail that inbox a confirmation link."
+  description = "Inbox that gets the mail to support@<root_domain>. Cloudflare mails it a confirmation link when it is set or changed."
   type        = string
   default     = null
 }
 
 variable "manage_support_mail" {
-  description = "Whether Cloudflare handles the root domain's mail. Turn it on once the inbox is confirmed and the MX and SPF records of the old mail provider are deleted."
+  description = "Whether Cloudflare handles the root domain's mail. Delete the MX and SPF records of the old mail provider first."
   type        = bool
   default     = false
 

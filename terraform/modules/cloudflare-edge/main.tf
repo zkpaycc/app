@@ -4,13 +4,6 @@
 # Zero GCP/AWS/Hetzner dependencies live in this module. Switching the backend
 # compute provider requires ONLY changing `var.api_origin_ip` (and the mTLS CA
 # bundle on the new origin).
-#
-# Ownership boundary:
-# - Terraform owns: DNS records, zone TLS settings, WAF/edge IP rate-limiting
-#   rulesets, Authenticated Origin Pulls (mTLS), Pages project shells & custom
-#   domains, and the `rt.<domain>` Worker custom domain.
-# - Wrangler CD (`web/.github/workflows/*`) owns: Pages build artifacts,
-#   `apps/realtime` Worker bundle, and Durable Object SQLite `[[migrations]]`.
 # =============================================================================
 
 # Export Cloudflare edge IP ranges so the origin firewall / Cloud Armor allows
@@ -20,34 +13,19 @@ data "cloudflare_ip_ranges" "this" {}
 locals {
   pages_projects = merge(
     {
-      pay = {
-        name     = "${var.pages_project_prefix}-pay"
-        hostname = var.pay_hostname
-      }
-      dashboard = {
-        name     = "${var.pages_project_prefix}-dashboard"
-        hostname = var.dashboard_hostname
-      }
-      docs = {
-        name     = "${var.pages_project_prefix}-docs"
-        hostname = var.docs_hostname
-      }
-      homepage = {
-        name     = "${var.pages_project_prefix}-homepage"
-        hostname = var.root_domain
-      }
+      pay       = var.pay_hostname
+      dashboard = var.dashboard_hostname
+      docs      = var.docs_hostname
+      homepage  = var.manage_apex_homepage ? var.root_domain : null
     },
-    var.pos_hostname != null ? {
-      pos = {
-        name     = "${var.pages_project_prefix}-pos"
-        hostname = var.pos_hostname
-      }
-    } : {},
+    var.pos_hostname != null ? { pos = var.pos_hostname } : {},
   )
-  pages_on_their_domain = { for app, project in local.pages_projects : app => project if app != "homepage" || var.manage_apex_homepage }
+  pages_domains = { for app, hostname in local.pages_projects : app => hostname if hostname != null }
 
-  www_hostname  = "www.${var.root_domain}"
-  support_email = "support@${var.root_domain}"
+  www_hostname = "www.${var.root_domain}"
+
+  # Published packages still name security@.
+  support_addresses = toset(["support@${var.root_domain}", "security@${var.root_domain}"])
 
   zone_tls_settings = var.manage_zone_settings ? {
     ssl                      = "strict"
@@ -59,8 +37,7 @@ locals {
 
   aop_validity_hours     = 87600
   manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
-  rate_limit_hostnames   = [var.api_hostname]
-  rate_limit_host_clause = length(local.rate_limit_hostnames) == 1 ? "http.host eq \"${local.rate_limit_hostnames[0]}\"" : "http.host in {${join(" ", [for h in local.rate_limit_hostnames : "\"${h}\""])}}"
+  rate_limit_host_clause = "http.host eq \"${var.api_hostname}\""
   rate_limited_posts     = "http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\""
   rate_limited_nonce     = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
 }
@@ -80,12 +57,12 @@ resource "cloudflare_dns_record" "api" {
 }
 
 resource "cloudflare_dns_record" "pages" {
-  for_each = local.pages_on_their_domain
+  for_each = local.pages_domains
 
   zone_id = var.cloudflare_zone_id
-  name    = each.value.hostname
+  name    = each.value
   type    = "CNAME"
-  content = "${each.value.name}.pages.dev"
+  content = "${var.pages_project_prefix}-${each.key}.pages.dev"
   ttl     = 1
   proxied = true
   comment = "zkpay ${var.environment} Cloudflare Pages (${each.key})"
@@ -251,7 +228,7 @@ resource "cloudflare_pages_project" "apps" {
   for_each = local.pages_projects
 
   account_id        = var.cloudflare_account_id
-  name              = each.value.name
+  name              = "${var.pages_project_prefix}-${each.key}"
   production_branch = "main"
 
   lifecycle {
@@ -264,23 +241,26 @@ resource "cloudflare_pages_project" "apps" {
 }
 
 resource "cloudflare_pages_domain" "apps" {
-  for_each = local.pages_on_their_domain
+  for_each = local.pages_domains
 
   account_id   = var.cloudflare_account_id
   project_name = cloudflare_pages_project.apps[each.key].name
-  name         = each.value.hostname
+  name         = each.value
 }
 
 # ---------------------------------------------------------------------------
-# Mail for support@<domain>: forwarded to an inbox, answered through Cloudflare's SMTP server
+# Support mail: forwarded to an inbox, answered through Cloudflare's SMTP server
 # ---------------------------------------------------------------------------
 
-# Cloudflare forwards nothing until the owner of the inbox opens the link it mails them.
 resource "cloudflare_email_routing_address" "support" {
-  count = var.support_inbox == null ? 0 : 1
+  count = var.support_inbox != null ? 1 : 0
 
   account_id = var.cloudflare_account_id
   email      = var.support_inbox
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "cloudflare_email_routing_dns" "support" {
@@ -288,33 +268,42 @@ resource "cloudflare_email_routing_dns" "support" {
 
   zone_id = var.cloudflare_zone_id
   name    = var.root_domain
+
+  lifecycle {
+    precondition {
+      condition     = cloudflare_email_routing_address.support[0].verified != null
+      error_message = "Cloudflare only forwards to an inbox that agreed. Open the link it mailed to support_inbox, then apply again."
+    }
+  }
 }
 
 resource "cloudflare_email_routing_rule" "support" {
-  count = var.manage_support_mail ? 1 : 0
+  for_each = var.manage_support_mail ? local.support_addresses : toset([])
 
-  depends_on = [cloudflare_email_routing_dns.support, cloudflare_email_routing_address.support]
+  depends_on = [cloudflare_email_routing_dns.support]
 
   zone_id = var.cloudflare_zone_id
-  name    = local.support_email
+  name    = each.key
   enabled = true
   matchers = [
     {
       type  = "literal"
       field = "to"
-      value = local.support_email
+      value = each.key
     }
   ]
   actions = [
     {
       type  = "forward"
-      value = [var.support_inbox]
+      value = [cloudflare_email_routing_address.support[0].email]
     }
   ]
 }
 
 resource "cloudflare_email_sending_subdomain" "support" {
   count = var.manage_support_mail ? 1 : 0
+
+  depends_on = [cloudflare_email_routing_rule.support]
 
   zone_id = var.cloudflare_zone_id
   name    = var.root_domain

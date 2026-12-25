@@ -26,7 +26,7 @@ variable "manage_apex_homepage" {
 }
 
 variable "support_inbox" {
-  description = "Inbox that support@<root_domain> is forwarded to."
+  description = "Inbox that gets the mail to support@<root_domain>."
   type        = string
   default     = null
 }
