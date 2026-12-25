@@ -64,7 +64,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
 | `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
-| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
+| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, the `www` redirect, mail for `support@zkpay.cc`, and `rt.zkpay.cc` Worker custom domain. |
 | `live/` | Single unified stack running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
 
 ## Processes and Network Egress
@@ -83,7 +83,7 @@ All three use Direct VPC egress (`D-186`) with `PRIVATE_RANGES_ONLY`. Cloud Run 
 | --- | --- | --- |
 | Cloud Run services, worker pools, jobs, env vars, IAM, Cloud Build trigger | **Terraform (`pnpm tf:apply`)** | Infrastructure topology, least-privilege IAM, and immutable inline deploy steps |
 | Running backend container image version tag (`<repo>:<version>`) | **GCP Cloud Build (`zkpay-deploy-live`)** | `lifecycle { ignore_changes }` prevents `terraform apply` from reverting deployed releases |
-| Cloudflare DNS, zone TLS, WAF/rate limits, AOP, Pages projects & custom domains, `rt.zkpay.cc` Worker domain | **Terraform (`pnpm tf:apply`)** | Single source of truth synced with origin IP & Cloud Armor CIDRs |
+| Cloudflare DNS, zone TLS, WAF/rate limits, AOP, Pages projects & custom domains, `www` redirect, support mail, `rt.zkpay.cc` Worker domain | **Terraform (`pnpm tf:apply`)** | Single source of truth synced with origin IP & Cloud Armor CIDRs |
 | Cloudflare Pages builds & `web/apps/realtime` Worker bundle + DO SQLite `[[migrations]]` | **Local keyless Wrangler (`web`: `pnpm deploy:all`)** | Zero Cloudflare tokens in GitHub or GCP; preserves Durable Object SQLite migrations |
 | Secret Manager values (`DATABASE_URL`, `JWT_SECRET`, etc.) | **Out-of-band (`gcloud secrets versions add`)** | Zero secret plaintext in git or Terraform state |
 
@@ -116,6 +116,15 @@ Nothing in the scripts names a project, region, zone or account:
 
 `live/live.tfvars` holds only choices: `root_domain`, the alert emails and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
 
+## Support Mail
+
+Cloudflare forwards `support@<root_domain>` to `support_inbox`, and sends the replies. It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
+
+1. Set `support_inbox` in `live/live.tfvars`, which is not in git, and apply. Cloudflare mails that inbox a link. Open it.
+2. Delete the MX and SPF records of the old mail provider, set `manage_support_mail = true` and apply right away. Cloudflare refuses while other MX records exist, and nothing arrives between the two.
+
+To go back, set `manage_support_mail = false`, apply, and create the old MX and SPF records again.
+
 ## Creating or Replacing a Workload
 
 `bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
@@ -126,7 +135,7 @@ Both commands need the Google login in `~/.config/gcloud-zkpay` and a `cf` login
 
 ```bash
 unset CLOUDFLARE_API_TOKEN
-CLOUDFLARE_AUTH_USE_KEYRING=false npx cf@1.3.0 auth create zkpay --scopes account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write
+CLOUDFLARE_AUTH_USE_KEYRING=false npx cf@1.3.0 auth create zkpay --scopes account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write dynamic-redirect.write email-routing-address.write email-routing-rule.write email-sending.write
 ```
 
 The script takes the token from that login and refuses to start when a scope is missing or the token has less than 20 minutes left. Tokens last one hour. `cf` renews an expired one without the browser on its next command, and it can do so until you delete the login, so run `npx cf@1.3.0 auth delete zkpay` when you are done. The Wrangler login cannot replace it, because it has no access to DNS, zone settings, rate limits or origin certificates.

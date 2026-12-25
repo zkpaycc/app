@@ -53,6 +53,112 @@ run "each_pages_app_has_a_proxied_record_and_a_custom_domain" {
     condition     = cloudflare_dns_record.pages["docs"].content == "test-docs.pages.dev" && cloudflare_dns_record.pages["docs"].proxied
     error_message = "The docs hostname must be a proxied CNAME to its Pages project."
   }
+  assert {
+    condition     = cloudflare_pages_project.apps["homepage"].name == "test-homepage"
+    error_message = "The homepage project has to exist before the bare domain moves to it."
+  }
+}
+
+run "the_bare_domain_moves_to_the_homepage_when_asked" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  variables {
+    manage_apex_homepage = true
+  }
+
+  assert {
+    condition     = cloudflare_pages_domain.apps["homepage"].name == "example.test"
+    error_message = "The homepage must be served on the bare domain."
+  }
+  assert {
+    condition     = cloudflare_dns_record.pages["homepage"].name == "example.test" && cloudflare_dns_record.pages["homepage"].content == "test-homepage.pages.dev"
+    error_message = "The bare domain must be a CNAME to the homepage project."
+  }
+}
+
+run "www_redirects_to_the_bare_domain" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.www.name == "www.example.test" && cloudflare_dns_record.www.proxied
+    error_message = "Only a proxied record sends www through the redirect rule."
+  }
+  assert {
+    condition     = cloudflare_ruleset.redirects.rules[0].expression == "http.host eq \"www.example.test\""
+    error_message = "The rule must match www and no other host."
+  }
+  assert {
+    condition     = cloudflare_ruleset.redirects.rules[0].action_parameters.from_value.status_code == 301
+    error_message = "The redirect must be permanent."
+  }
+  assert {
+    condition     = cloudflare_ruleset.redirects.rules[0].action_parameters.from_value.target_url.expression == "concat(\"https://example.test\", http.request.uri.path)" && cloudflare_ruleset.redirects.rules[0].action_parameters.from_value.preserve_query_string
+    error_message = "The redirect must keep the path and the query."
+  }
+}
+
+run "an_inbox_alone_leaves_the_mail_records_as_they_are" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  variables {
+    support_inbox = "inbox@example.org"
+  }
+
+  assert {
+    condition     = cloudflare_email_routing_address.support[0].email == "inbox@example.org"
+    error_message = "Cloudflare has to ask the inbox for permission before mail can move."
+  }
+  assert {
+    condition     = length(cloudflare_email_routing_dns.support) + length(cloudflare_email_routing_rule.support) + length(cloudflare_email_sending_subdomain.support) == 0
+    error_message = "The mail records must not change before the switch."
+  }
+}
+
+run "support_mail_is_forwarded_and_can_be_answered" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  variables {
+    support_inbox       = "inbox@example.org"
+    manage_support_mail = true
+  }
+
+  assert {
+    condition     = cloudflare_email_routing_dns.support[0].name == "example.test" && cloudflare_email_sending_subdomain.support[0].name == "example.test"
+    error_message = "The bare domain must be able to receive and send."
+  }
+  assert {
+    condition     = one(cloudflare_email_routing_rule.support[0].matchers).value == "support@example.test" && one(cloudflare_email_routing_rule.support[0].matchers).type == "literal"
+    error_message = "Only support@ may be forwarded."
+  }
+  assert {
+    condition     = one(cloudflare_email_routing_rule.support[0].actions).value == tolist(["inbox@example.org"]) && one(cloudflare_email_routing_rule.support[0].actions).type == "forward"
+    error_message = "support@ must reach the inbox."
+  }
+}
+
+run "mail_cannot_move_without_an_inbox" {
+  command = plan
+  module {
+    source = "../modules/cloudflare-edge"
+  }
+
+  variables {
+    manage_support_mail = true
+  }
+
+  expect_failures = [var.manage_support_mail]
 }
 
 run "cloudflare_always_presents_a_client_certificate" {

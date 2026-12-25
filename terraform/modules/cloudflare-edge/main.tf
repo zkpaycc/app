@@ -32,6 +32,10 @@ locals {
         name     = "${var.pages_project_prefix}-docs"
         hostname = var.docs_hostname
       }
+      homepage = {
+        name     = "${var.pages_project_prefix}-homepage"
+        hostname = var.root_domain
+      }
     },
     var.pos_hostname != null ? {
       pos = {
@@ -39,13 +43,11 @@ locals {
         hostname = var.pos_hostname
       }
     } : {},
-    var.manage_apex_homepage ? {
-      homepage = {
-        name     = "${var.pages_project_prefix}-homepage"
-        hostname = var.root_domain
-      }
-    } : {},
   )
+  pages_on_their_domain = { for app, project in local.pages_projects : app => project if app != "homepage" || var.manage_apex_homepage }
+
+  www_hostname  = "www.${var.root_domain}"
+  support_email = "support@${var.root_domain}"
 
   zone_tls_settings = var.manage_zone_settings ? {
     ssl                      = "strict"
@@ -78,7 +80,7 @@ resource "cloudflare_dns_record" "api" {
 }
 
 resource "cloudflare_dns_record" "pages" {
-  for_each = local.pages_projects
+  for_each = local.pages_on_their_domain
 
   zone_id = var.cloudflare_zone_id
   name    = each.value.hostname
@@ -87,6 +89,43 @@ resource "cloudflare_dns_record" "pages" {
   ttl     = 1
   proxied = true
   comment = "zkpay ${var.environment} Cloudflare Pages (${each.key})"
+}
+
+# Cloudflare answers for www with the redirect below, so nothing is ever sent to this address.
+resource "cloudflare_dns_record" "www" {
+  zone_id = var.cloudflare_zone_id
+  name    = local.www_hostname
+  type    = "AAAA"
+  content = "100::"
+  ttl     = 1
+  proxied = true
+  comment = "zkpay ${var.environment} redirect to ${var.root_domain}"
+}
+
+resource "cloudflare_ruleset" "redirects" {
+  zone_id     = var.cloudflare_zone_id
+  name        = "zkpay redirects (${var.environment})"
+  description = "Sends www to ${var.root_domain}."
+  kind        = "zone"
+  phase       = "http_request_dynamic_redirect"
+
+  rules = [
+    {
+      action      = "redirect"
+      description = "www to ${var.root_domain}"
+      enabled     = true
+      expression  = "http.host eq \"${local.www_hostname}\""
+      action_parameters = {
+        from_value = {
+          status_code           = 301
+          preserve_query_string = true
+          target_url = {
+            expression = "concat(\"https://${var.root_domain}\", http.request.uri.path)"
+          }
+        }
+      }
+    }
+  ]
 }
 
 # ---------------------------------------------------------------------------
@@ -225,11 +264,60 @@ resource "cloudflare_pages_project" "apps" {
 }
 
 resource "cloudflare_pages_domain" "apps" {
-  for_each = local.pages_projects
+  for_each = local.pages_on_their_domain
 
   account_id   = var.cloudflare_account_id
   project_name = cloudflare_pages_project.apps[each.key].name
   name         = each.value.hostname
+}
+
+# ---------------------------------------------------------------------------
+# Mail for support@<domain>: forwarded to an inbox, answered through Cloudflare's SMTP server
+# ---------------------------------------------------------------------------
+
+# Cloudflare forwards nothing until the owner of the inbox opens the link it mails them.
+resource "cloudflare_email_routing_address" "support" {
+  count = var.support_inbox == null ? 0 : 1
+
+  account_id = var.cloudflare_account_id
+  email      = var.support_inbox
+}
+
+resource "cloudflare_email_routing_dns" "support" {
+  count = var.manage_support_mail ? 1 : 0
+
+  zone_id = var.cloudflare_zone_id
+  name    = var.root_domain
+}
+
+resource "cloudflare_email_routing_rule" "support" {
+  count = var.manage_support_mail ? 1 : 0
+
+  depends_on = [cloudflare_email_routing_dns.support, cloudflare_email_routing_address.support]
+
+  zone_id = var.cloudflare_zone_id
+  name    = local.support_email
+  enabled = true
+  matchers = [
+    {
+      type  = "literal"
+      field = "to"
+      value = local.support_email
+    }
+  ]
+  actions = [
+    {
+      type  = "forward"
+      value = [var.support_inbox]
+    }
+  ]
+}
+
+resource "cloudflare_email_sending_subdomain" "support" {
+  count = var.manage_support_mail ? 1 : 0
+
+  zone_id = var.cloudflare_zone_id
+  name    = var.root_domain
 }
 
 # ---------------------------------------------------------------------------

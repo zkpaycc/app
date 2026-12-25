@@ -1,3 +1,6 @@
 root_domain = "zkpay.cc"
 pager_email = "ops@zkpay.cc"
 team_email  = "team@zkpay.cc"
+
+# support@<root_domain> is forwarded here. See "Support Mail" in ../README.md.
+support_inbox = "inbox@example.com"

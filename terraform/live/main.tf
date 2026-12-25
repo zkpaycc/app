@@ -57,6 +57,8 @@ module "cloudflare_edge" {
   realtime_hostname       = local.realtime_hostname
   pos_hostname            = var.pos_hostname
   manage_apex_homepage    = var.manage_apex_homepage
+  support_inbox           = var.support_inbox
+  manage_support_mail     = var.manage_support_mail
   manage_zone_settings    = true
   manage_edge_rate_limits = true
   api_origin_ip           = module.gcp_network.api_origin_ip
