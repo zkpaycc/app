@@ -36,7 +36,7 @@ import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
 import type { Response } from 'express';
 import type { Redis } from 'ioredis';
 import { AuthService } from '../auth/auth.service.js';
-import { Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
+import { ActionSignatureHeaders, Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
 import { bestEffort } from '../common/best-effort.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { CreateWebhookEndpointRequestDto } from '../openapi/dto.js';
@@ -307,7 +307,7 @@ export class WebhooksController {
   @Owner('owner', 'staff')
   @Get('webhook-endpoints')
   @ApiTags('Webhooks')
-  @ApiOperation({ summary: 'List active/verifying/failing/disabled webhook endpoints' })
+  @ApiOperation({ summary: 'List your webhook endpoints with their status' })
   async listEndpoints(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
     const rows = await listOwnerEndpoints(this.runtime.dataSource.manager, scope);
@@ -320,7 +320,7 @@ export class WebhooksController {
   @Owner('owner')
   @Patch('webhook-endpoints/:id')
   @ApiTags('Webhooks')
-  @ApiOperation({ summary: 'Update endpoint URL, event types, or envelope version' })
+  @ApiOperation({ summary: 'Change the URL, the event types or the envelope version of an endpoint' })
   async patchEndpoint(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
@@ -423,9 +423,8 @@ export class WebhooksController {
   @Delete('webhook-endpoints/:id')
   @ApiTags('Webhooks')
   @HttpCode(204)
-  @ApiOperation({
-    summary: 'Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)',
-  })
+  @ApiOperation({ summary: 'Delete a webhook endpoint. Nothing more is sent to it' })
+  @ActionSignatureHeaders()
   async deleteEndpoint(
     @Req() req: ZkpayRequest,
     @Param('id') endpointId: string,
@@ -627,7 +626,7 @@ export class WebhooksController {
   @Scopes('payments:read')
   @Get('events/:id')
   @ApiTags('Events')
-  @ApiOperation({ summary: 'Read one merchant event, exact rendered bodies, and all delivery attempts' })
+  @ApiOperation({ summary: 'Read one event, with the exact bodies we sent and every delivery attempt' })
   async getEvent(@Req() req: ZkpayRequest, @Param('id') eventId: string) {
     const scope = requireOwnerScope(req);
     const found = await getOwnerEvent(this.runtime.dataSource.manager, scope, eventId);
@@ -689,7 +688,7 @@ export class WebhooksController {
   @Post('events/:id/resend')
   @ApiTags('Events')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Resend an event with a fresh 72-hour delivery window (owner session only)' })
+  @ApiOperation({ summary: 'Send an event again, with another 72 hours of retries' })
   async resendEvent(
     @Req() req: ZkpayRequest,
     @Param('id') eventId: string,

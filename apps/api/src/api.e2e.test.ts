@@ -1435,6 +1435,17 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       });
     });
 
+    it('takes the example body of the API reference', async () => {
+      const { paths } = await buildOpenApiDocument();
+      const { content } = paths['/v2/payments']?.post?.requestBody as {
+        content: { 'application/json': { examples: Record<string, { value: object }> } };
+      };
+      const examples = Object.values(content['application/json'].examples);
+
+      expect(examples).toHaveLength(1);
+      await create(examples[0]?.value ?? {}).expect(201);
+    });
+
     it('takes the ids that payments return', async () => {
       const first = bodyOf<PaymentViewBody>(await create(withWallet).expect(201));
       const { network, asset, amount, destination } = first;

@@ -15,14 +15,18 @@ import {
 export class WebhooksDocsController {
   @ApiWebhook('payment.seen')
   @Post('payment.seen')
-  @ApiOperation({ summary: 'The first transfer was detected but is not final' })
+  @ApiOperation({ summary: 'The first transfer was detected but is not confirmed yet' })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentSeen(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.partial')
   @Post('payment.partial')
-  @ApiOperation({ summary: 'A final transfer left the payment short' })
+  @ApiOperation({
+    summary: 'A confirmed transfer left the payment short',
+    description:
+      'While the total is below the minimum for the coin, this event is not sent and `amount_status` is `below_minimum`',
+  })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentPartial(@Body() _body: PaymentWebhookEnvelopeDto): void {}
@@ -30,7 +34,9 @@ export class WebhooksDocsController {
   @ApiWebhook('payment.confirmed')
   @Post('payment.confirmed')
   @ApiOperation({
-    summary: 'The payment is paid and final. A payment that can be paid many times sends one for each final transfer',
+    summary: 'The payment is paid and confirmed. A payment that can be paid many times sends one for each confirmed transfer',
+    description:
+      'What confirmed means depends on the network. On Base, a confirmed transfer is final about 20 minutes later: https://docs.zkpay.cc/glossary',
   })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })

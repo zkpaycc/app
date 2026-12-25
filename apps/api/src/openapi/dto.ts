@@ -32,7 +32,7 @@ export class ApiErrorEnvelopeDto {
 }
 
 export class ReceivedTotalsDto {
-  @ApiProperty({ example: '100000000' })
+  @ApiProperty({ example: '10000000' })
   confirmed!: string;
 
   @ApiProperty({ example: '0' })
@@ -40,7 +40,7 @@ export class ReceivedTotalsDto {
 }
 
 export class PayerTransferDto implements PayerTransferProjection {
-  @ApiProperty({ example: 'eip155:8453' })
+  @ApiProperty({ example: 'eip155:84532' })
   network!: string;
 
   @ApiProperty({ example: '0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c' })
@@ -49,13 +49,13 @@ export class PayerTransferDto implements PayerTransferProjection {
   @ApiProperty({ example: 'log:12' })
   source!: string;
 
-  @ApiProperty({ example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })
+  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
   asset!: string;
 
-  @ApiProperty({ example: '100000000' })
+  @ApiProperty({ example: '10000000' })
   amount!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: 'eip155:8453:0x2222222222222222222222222222222222222222' })
+  @ApiProperty({ type: String, nullable: true, example: 'eip155:84532:0x2222222222222222222222222222222222222222' })
   from!: string | null;
 
   @ApiProperty({ example: 'confirmed' })
@@ -72,19 +72,19 @@ export class PayerTransferDto implements PayerTransferProjection {
 }
 
 export class PayerSettlementDto implements PayerSettlementProjection {
-  @ApiProperty({ example: 'eip155:8453' })
+  @ApiProperty({ example: 'eip155:84532' })
   network!: string;
 
-  @ApiProperty({ example: '0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c' })
+  @ApiProperty({ example: '0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81' })
   tx_hash!: string;
 
-  @ApiProperty({ example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })
+  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
   asset!: string;
 
-  @ApiProperty({ example: '99500000' })
+  @ApiProperty({ example: '9950000' })
   merchant_amount!: string;
 
-  @ApiProperty({ example: '500000' })
+  @ApiProperty({ example: '50000' })
   fee_amount!: string;
 
   @ApiProperty({ example: 'swept' })
@@ -127,22 +127,22 @@ export class PayerPaymentDto implements PayerPaymentProjection {
   @ApiProperty({ example: 'eip155/1' })
   scheme!: string;
 
-  @ApiProperty({ example: 'eip155:8453' })
+  @ApiProperty({ example: 'eip155:84532' })
   network!: string;
 
   @ApiProperty()
   anchor!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: '0x1111111111111111111111111111111111111111' })
   destination!: string;
 
   @ApiProperty()
   deposit_address!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
   asset!: string;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true, example: '10000000' })
   amount!: string | null;
 
   @ApiProperty({ type: String, nullable: true })
@@ -151,16 +151,16 @@ export class PayerPaymentDto implements PayerPaymentProjection {
   @ApiProperty({ example: 'single' })
   kind!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: false })
   livemode!: boolean;
 
-  @ApiProperty({ example: 'waiting' })
+  @ApiProperty({ example: 'paid' })
   status!: string;
 
-  @ApiProperty({ example: 'waiting' })
+  @ApiProperty({ example: 'paid' })
   amount_status!: string;
 
-  @ApiProperty({ example: 'none' })
+  @ApiProperty({ example: 'forwarded' })
   settlement_status!: string;
 
   @ApiProperty({ type: String, nullable: true })
@@ -200,7 +200,7 @@ export class PaymentWarningDto {
 }
 
 export class PaymentResponseDto extends PayerPaymentDto {
-  @ApiProperty({ example: 'https://pay.zkpay.cc/p/zkpay1...', description: 'Send the payer here' })
+  @ApiProperty({ example: 'https://pay.zkpay.cc/p/zkpay1...', description: 'Send your customer here' })
   checkout_url!: string;
 
   @ApiPropertyOptional({ type: PaymentOwnerBlockDto })
@@ -327,7 +327,8 @@ export class WebhookPingEnvelopeDto {
 
 export class RegisterPaymentRequestDto {
   @ApiPropertyOptional({
-    description: 'An id you created yourself, as the SDK does. Send this or the terms below, not both',
+    description:
+      'An id you created yourself, as the SDK does. It already holds network, asset, amount, destination and quote_expiry, so send it without them',
   })
   id?: string;
 
@@ -345,15 +346,15 @@ export class RegisterPaymentRequestDto {
 
   @ApiPropertyOptional({
     description:
-      "Digits in the asset's smallest unit, never converted. 25 USDC is 25000000 on Base (6 decimals) and 25000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
-    example: '25000000',
+      "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Smart Chain (18 decimals). Leave it out to accept any amount",
+    example: '10000000',
     pattern: '^[1-9][0-9]*$',
   })
   amount?: string;
 
   @ApiPropertyOptional({
     description:
-      'The wallet that receives the money. Required without an API key. With one, it must be a wallet you signed for in the dashboard, and that wallet is the default',
+      'The wallet that receives the money. Required without id if you have no account. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network',
   })
   destination?: string;
 
@@ -363,25 +364,37 @@ export class RegisterPaymentRequestDto {
   })
   quote_expiry?: string;
 
-  @ApiPropertyOptional({ description: 'Deposit address derived locally by caller for mismatch check' })
+  @ApiPropertyOptional({
+    description: 'Only with id: the payment address that your own code worked out for it. If ours is different, the payment is refused',
+  })
   deposit_address?: string;
 
   @ApiPropertyOptional({
-    description: 'Payment kind (open enum; known launch values: single, reusable, per_customer)',
+    description:
+      '`single` is paid once and needs an amount. `reusable` and `per_customer` can be paid many times. Left out, it is `single` with an amount and `reusable` without one',
     example: 'single',
   })
   kind?: string;
 
-  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } })
+  @ApiPropertyOptional({
+    description:
+      'Notes of your own, as text values. Everyone who has the payment id can read them, your customer included, so leave out personal data',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
   metadata?: Record<string, string>;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account',
+  })
   reference_id?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'An https address. Once the payment is paid, the pay page links back to it' })
   redirect_url?: string;
 
-  @ApiPropertyOptional({ description: 'Anonymous callers only; authenticated accounts register webhook endpoints' })
+  @ApiPropertyOptional({
+    description: 'Where the events of this payment go if you have no account. With an account, add a webhook endpoint instead',
+  })
   webhook_url?: string;
 }
 
@@ -454,10 +467,19 @@ export class ForwardListResponseDto {
 }
 
 export class ResolutionRequestDto {
-  @ApiProperty({ type: String, nullable: true, enum: ['marked_paid', 'refunded', 'ignored', null] })
+  @ApiProperty({
+    description: 'null takes an earlier note back',
+    type: String,
+    nullable: true,
+    enum: ['marked_paid', 'refunded', 'ignored', null],
+  })
   resolution!: 'marked_paid' | 'refunded' | 'ignored' | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    description: 'The transaction that paid the customer back. Kept only with `refunded`',
+    type: String,
+    nullable: true,
+  })
   refund_tx_hash?: string | null;
 }
 

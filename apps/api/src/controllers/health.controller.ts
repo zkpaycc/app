@@ -15,7 +15,7 @@ export class HealthController {
   @Public()
   @Get('livez')
   @ApiTags('System')
-  @ApiOperation({ summary: 'Liveness probe' })
+  @ApiOperation({ summary: 'Tells whether the API is running' })
   @ApiResponse({ status: 200 })
   livez(): { readonly status: 'ok'; readonly role: 'api'; readonly version: string } {
     return { status: 'ok', role: 'api', version: this.runtime.config.IMAGE_DIGEST };
@@ -24,7 +24,7 @@ export class HealthController {
   @Public()
   @Get('readyz')
   @ApiTags('System')
-  @ApiOperation({ summary: 'Readiness probe (Postgres + required migration + Redis)' })
+  @ApiOperation({ summary: 'Tells whether the API and its databases can take requests' })
   @ApiResponse({ status: 200 })
   @ApiResponse({ status: 503 })
   async readyz(@Res() res: Response): Promise<void> {
@@ -53,7 +53,7 @@ export class HealthController {
   @Public()
   @Get('v2/registry')
   @ApiTags('Reference')
-  @ApiOperation({ summary: 'Return exact loaded registry snapshot bytes with SHA-256 header' })
+  @ApiOperation({ summary: 'The networks, coins, minimums and contracts that zkpay knows, with a SHA-256 of the file in a header' })
   @ApiResponse({ status: 200 })
   getRegistry(@Res() res: Response): void {
     res

@@ -60,7 +60,7 @@ function parseAmount(body: RequestBody): string | undefined {
   if (typeof amount !== 'string' || !/^[1-9][0-9]*$/.test(amount)) {
     throw invalid(
       'amount',
-      'amount must be a string of digits in the asset\'s smallest unit, with no decimal point. 25 USDC on Base is "25000000", because USDC has 6 decimals there.',
+      'amount must be a string of digits in the asset\'s smallest unit, with no decimal point. 10 USDC on Base is "10000000", because USDC has 6 decimals there.',
     );
   }
   return amount;

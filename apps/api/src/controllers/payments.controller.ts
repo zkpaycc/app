@@ -54,7 +54,7 @@ import {
   type VerifiedAnchor,
 } from '@zkpay/core';
 import type { Response } from 'express';
-import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
+import { OptionalAuth, Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import { bestEffort } from '../common/best-effort.js';
 import { parseCreatePaymentBody, type TermField } from '../common/create-payment-body.js';
 import { createPaymentId } from '../common/create-payment-id.js';
@@ -252,12 +252,24 @@ export class PaymentsController {
   /**
    * `POST /v2/payments` — All 11 checks in exact spec order (`API-05`, `D-173`, `D-175`).
    */
-  @Public()
-  @Scopes('payments:write')
+  @OptionalAuth('payments:write')
   @Post('payments')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
-  @ApiBody({ type: RegisterPaymentRequestDto })
+  @ApiBody({
+    type: RegisterPaymentRequestDto,
+    examples: {
+      terms: {
+        summary: '10 test USDC on Base Sepolia, paid to your wallet',
+        value: {
+          network: 'base-sepolia',
+          asset: 'USDC',
+          amount: '10000000',
+          destination: '0x1111111111111111111111111111111111111111',
+        } satisfies RegisterPaymentRequestDto,
+      },
+    },
+  })
   @ApiResponse({ status: 201, type: PaymentResponseDto })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   async registerPayment(
@@ -895,11 +907,10 @@ export class PaymentsController {
    * `GET /v2/payments/:key` — High-throughput public payer projection (Redis cached + ETag/304,
    * zero Postgres writes!) or private owner view.
    */
-  @Public()
-  @Scopes('payments:read')
+  @OptionalAuth('payments:read')
   @Get('payments/:id')
   @ApiTags('Payments')
-  @ApiOperation({ summary: 'Read a payment by canonical payment ID (zkpay1...)' })
+  @ApiOperation({ summary: 'Read a payment by its id' })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   @ApiResponse({ status: 304, description: 'Not Modified (ETag matches state_version)' })
   async getPayment(
@@ -972,7 +983,7 @@ export class PaymentsController {
   @Post('payments/:id/resolution')
   @ApiTags('Payments')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Record or clear manual merchant resolution (with optional refund_tx_hash)' })
+  @ApiOperation({ summary: 'Note how you closed a payment by hand: marked as paid, refunded or ignored' })
   @ApiBody({ type: ResolutionRequestDto })
   async setResolution(
     @Req() req: ZkpayRequest,
@@ -1109,7 +1120,7 @@ export class PaymentsController {
   @Public()
   @Get('transfers')
   @ApiTags('Payments')
-  @ApiOperation({ summary: 'Look up recorded transfers by (network, tx_hash) without leaking IDs' })
+  @ApiOperation({ summary: 'Look up the transfers we recorded for a transaction hash. It names a payment only by its short reference' })
   @ApiQuery({ name: 'network', required: true })
   @ApiQuery({ name: 'tx_hash', required: true })
   async lookupTransfers(
