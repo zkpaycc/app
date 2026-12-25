@@ -200,16 +200,15 @@ describe('SuiSweepExecutor', () => {
   };
 
   describe('on a network that answers', () => {
+    const resources = new AsyncDisposableStack();
     let coin: TestCoin;
 
     beforeAll(async () => {
-      sui = await SuiNetwork.start();
+      sui = await SuiNetwork.start(resources);
       coin = await TestCoin.issueOn(sui);
     });
 
-    afterAll(async () => {
-      await sui.stop();
-    });
+    afterAll(() => resources.disposeAsync());
 
     describe('sends the merchant what was paid', () => {
       it('in coin objects, into the address balance or both, each in its own transaction', async () => {
@@ -642,13 +641,13 @@ describe('SuiSweepExecutor', () => {
   });
 
   describe('on a network with short epochs', () => {
+    const resources = new AsyncDisposableStack();
+
     beforeAll(async () => {
-      sui = await SuiNetwork.start({ epochMs: 2_000 });
+      sui = await SuiNetwork.start(resources, { epochMs: 2_000 });
     });
 
-    afterAll(async () => {
-      await sui.stop();
-    });
+    afterAll(() => resources.disposeAsync());
 
     it('gives a transaction up when its epochs are over, and signs a new one', async () => {
       const [payment] = await pay({ coins: [ONE_SUI] });

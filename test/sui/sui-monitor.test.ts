@@ -20,12 +20,13 @@ type Payment = Awaited<ReturnType<typeof mintPayment>> & { readonly depositAddre
 describe('the Sui monitor on a real network', () => {
   /** Pays for the sweeps, so that what the bank does leaves their gas alone. */
   const stranger = new Ed25519Keypair();
+  const resources = new AsyncDisposableStack();
   let sui: SuiNetwork;
   let coin: TestCoin;
   let adapter: FamilyAdapter;
 
   beforeAll(async () => {
-    sui = await SuiNetwork.start();
+    sui = await SuiNetwork.start(resources);
     coin = await TestCoin.issueOn(sui);
     const gas = Array.from({ length: 8 }, () => 1_000_000_000n);
     await sui.pay({ to: stranger.toSuiAddress(), coins: gas });
@@ -41,7 +42,7 @@ describe('the Sui monitor on a real network', () => {
 
   afterAll(async () => {
     adapter.close?.();
-    await sui.stop();
+    await resources.disposeAsync();
   });
 
   async function pay({ coin: paidIn, ...money }: Omit<Money, 'to'>): Promise<Payment> {

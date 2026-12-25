@@ -8,7 +8,7 @@ import {
   type WalletActions,
 } from 'viem';
 import { vi } from 'vitest';
-import { runInBackground } from './child-process.js';
+import { findProgram, runInBackground } from './child-process.js';
 import { findFreePort } from './free-port.js';
 
 const STARTS_WITHIN_MS = 15_000;
@@ -24,7 +24,7 @@ export async function startAnvil(
   ...flags: readonly string[]
 ): Promise<Anvil> {
   const port = String(await findFreePort());
-  await runInBackground(resources, 'anvil', ['--port', port, ...flags]);
+  await runInBackground(resources, findAnvil(), ['--port', port, ...flags]);
   const url = `http://127.0.0.1:${port}`;
   const client = createTestClient({
     mode: 'anvil',
@@ -37,4 +37,8 @@ export async function startAnvil(
     .extend(walletActions);
   await vi.waitFor(() => client.getChainId(), { timeout: STARTS_WITHIN_MS });
   return { url, client };
+}
+
+export function findAnvil(): string {
+  return findProgram({ name: 'anvil', release: 'Foundry v1.11.0', folder: '.foundry/bin' });
 }

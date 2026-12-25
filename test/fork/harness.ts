@@ -109,7 +109,7 @@ export class EvmForkHarness {
   }
 
   async stop(): Promise<void> {
-    for (const chain of this.chains) chain.stop();
+    await Promise.all(this.chains.map((chain) => chain.stop()));
     await this.services?.api.close();
     this.webhookReceiver.stop();
     await Promise.allSettled([this.redis.quit(), this.dataSource.destroy()]);
