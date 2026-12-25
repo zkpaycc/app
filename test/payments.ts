@@ -21,7 +21,6 @@ export const NETWORK = 'eip155:8453';
 export const USDC = `${NETWORK}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
 export const ETH = `${NETWORK}/slip44:60`;
 
-/** Opens the test database with nothing in it but the current schema. */
 export async function openEmptyDatabase(): Promise<DataSource> {
   const url =
     process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -37,12 +36,19 @@ export async function insertPayment(
   dataSource: DataSource,
   change: Partial<PaymentEntity> = {},
 ): Promise<PaymentEntity> {
+  const payment = paymentOf(change);
+  const payments = dataSource.getRepository(PaymentEntity);
+  await payments.insert(payment);
+  return payments.findOneByOrFail({ digest: payment.digest });
+}
+
+export function paymentOf(change: Partial<PaymentEntity> = {}) {
   const payload = Buffer.from(decodeId(SAMPLE_ID).payload);
   payload.set(randomBytes(NONCE_LENGTH), NONCE_OFFSET);
   const fields = fieldsOf(encodeId(payload));
   const depositBytes = randomBytes(20);
   const depositAddress = `0x${depositBytes.toString('hex')}`;
-  const payment = {
+  return {
     ...fields,
     network: NETWORK,
     destinationCaip10: `${NETWORK}:0x${fields.destination.toString('hex')}`,
@@ -57,9 +63,6 @@ export async function insertPayment(
     sweepThreshold: '20',
     ...change,
   };
-  const payments = dataSource.getRepository(PaymentEntity);
-  await payments.insert(payment);
-  return payments.findOneByOrFail({ digest: payment.digest });
 }
 
 export async function mintPayment(
@@ -141,7 +144,7 @@ export function sweepOf(
 export function operatorTxOf(
   { network, digest }: PaymentEntity,
   change: Partial<OperatorTxEntity> = {},
-): Partial<OperatorTxEntity> {
+) {
   return {
     network,
     signerAddress: `0x${'0f'.repeat(20)}`,

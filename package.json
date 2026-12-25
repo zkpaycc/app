@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:fork": "vitest run --config vitest.fork.config.ts",
     "test:live": "vitest run --config vitest.live.config.ts",
+    "test:scale": "vitest bench --run --config vitest.scale.config.ts",
     "test:sui": "vitest run --config vitest.sui.config.ts",
     "check:tsconfigs": "node tools/check-tsconfigs.ts",
     "check:no-v1": "node tools/check-no-v1.ts",
