@@ -15,7 +15,7 @@ import {
 } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { DailyGasCap, LocalDevKeyBackend, SigningService } from '../index.js';
-import type { UnsignedEip155SweepTxRequest } from './eip155.js';
+import { eip155SigningDriver, type Eip155SweepRequest } from './eip155.js';
 
 const NETWORK = 'eip155:84532';
 const OPERATOR_KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -61,7 +61,7 @@ const sweepMany = (...items: ReturnType<typeof sweepCallOf>[]): Hex =>
 const id = mintId();
 const call = sweepCallOf(id);
 
-const request: UnsignedEip155SweepTxRequest = {
+const request: Eip155SweepRequest = {
   network: NETWORK,
   to: FACTORY,
   value: 0n,
@@ -93,7 +93,7 @@ describe('signing a sweep on an EVM network', () => {
     ['one deposit', sweep(call)],
     ['several deposits', sweepMany(call, call)],
   ])('signs a sweep of %s for the chain it is meant for', async (_, data) => {
-    const signed = await service.signEip155Sweep({ ...request, data });
+    const signed = await service.signSweep(eip155SigningDriver, { ...request, data });
     const serializedTransaction = signed.rawTxHex as `0x02${string}`;
 
     expect(await recoverTransactionAddress({ serializedTransaction })).toBe(OPERATOR);
@@ -112,7 +112,7 @@ describe('signing a sweep on an EVM network', () => {
 
   const stranger = getAddress(`0x${'22'.repeat(20)}`);
 
-  it.each<[string, Partial<UnsignedEip155SweepTxRequest>, string]>([
+  it.each<[string, Partial<Eip155SweepRequest>, string]>([
     ['calls another contract', { to: stranger }, 'target_not_factory'],
     ['sends money along', { value: 1n }, 'nonzero_value'],
     ['offers more than our highest fee', { maxFeePerGas: 500n * GWEI + 1n }, 'fee_cap_exceeded'],
@@ -144,14 +144,14 @@ describe('signing a sweep on an EVM network', () => {
     ],
     ['is for a network without our contract', { network: 'eip155:999999' }, 'unknown_deployment'],
   ])('refuses a transaction that %s', async (_, change, code) => {
-    await expect(service.signEip155Sweep({ ...request, ...change })).rejects.toMatchObject({ code });
+    await expect(service.signSweep(eip155SigningDriver, { ...request, ...change })).rejects.toMatchObject({ code });
   });
 
   it('counts all that it can cost against the daily cap', async () => {
     const cost = GAS * request.maxFeePerGas;
 
-    await expect(createService(cost).signEip155Sweep(request)).resolves.toBeDefined();
-    await expect(createService(cost - 1n).signEip155Sweep(request)).rejects.toMatchObject({
+    await expect(createService(cost).signSweep(eip155SigningDriver, request)).resolves.toBeDefined();
+    await expect(createService(cost - 1n).signSweep(eip155SigningDriver, request)).rejects.toMatchObject({
       code: 'daily_gas_cap_exceeded',
     });
   });
@@ -170,7 +170,7 @@ describe('signing a replacement', () => {
     maxFeePerGas: 20n * GWEI,
     maxPriorityFeePerGas: GWEI,
   };
-  const replacement: UnsignedEip155SweepTxRequest = {
+  const replacement: Eip155SweepRequest = {
     ...request,
     maxFeePerGas: (20n * GWEI * 1125n) / 1000n,
     maxPriorityFeePerGas: (GWEI * 1125n) / 1000n,
@@ -178,10 +178,10 @@ describe('signing a replacement', () => {
   };
 
   it('signs one that offers an eighth more', async () => {
-    await expect(service.signEip155Sweep(replacement)).resolves.toBeDefined();
+    await expect(service.signSweep(eip155SigningDriver, replacement)).resolves.toBeDefined();
   });
 
-  it.each<[string, Partial<UnsignedEip155SweepTxRequest>, string]>([
+  it.each<[string, Partial<Eip155SweepRequest>, string]>([
     ['raises the fee too little', { maxFeePerGas: 22n * GWEI }, 'replace_bump_too_small'],
     ['raises the tip too little', { maxPriorityFeePerGas: GWEI }, 'replace_bump_too_small'],
     ['has another nonce', { nonce: 8n }, 'replace_nonce_mismatch'],
@@ -202,15 +202,15 @@ describe('signing a replacement', () => {
     ],
   ])('refuses one that %s', async (_, change, code) => {
     await expect(
-      service.signEip155Sweep({ ...replacement, ...change }),
+      service.signSweep(eip155SigningDriver, { ...replacement, ...change }),
     ).rejects.toMatchObject({ code });
   });
 
   it('counts only what it adds against the daily cap, as just one of the two is mined', async () => {
     const added = GAS * (replacement.maxFeePerGas - replaces.maxFeePerGas);
 
-    await expect(createService(added).signEip155Sweep(replacement)).resolves.toBeDefined();
-    await expect(createService(added - 1n).signEip155Sweep(replacement)).rejects.toMatchObject({
+    await expect(createService(added).signSweep(eip155SigningDriver, replacement)).resolves.toBeDefined();
+    await expect(createService(added - 1n).signSweep(eip155SigningDriver, replacement)).rejects.toMatchObject({
       code: 'daily_gas_cap_exceeded',
     });
   });

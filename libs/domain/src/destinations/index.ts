@@ -1,6 +1,6 @@
 import type { AnyFamilyAdapter } from '@zkpay/core';
 import type { Network } from '@zkpay/registry';
-import { getFamilySpec, type DestinationValidationIssue } from '../families/index.js';
+import { FAMILY_SPECS, type DestinationValidationIssue } from '../families/index.js';
 
 export type { DestinationValidationIssue };
 
@@ -25,7 +25,7 @@ export async function validateDestination({
   if (reader === undefined) return { status: 'unread', network: network.caip2 };
 
   const networkRef = networkRefOf(network);
-  const spec = getFamilySpec(network.family);
+  const spec = FAMILY_SPECS.get(network.family);
   const check = await adapter.checkDestination(destination, networkRef, reader);
   if (check.status === 'refused') {
     const refusal = spec?.formatDestinationRefusal?.(check.code) ?? {

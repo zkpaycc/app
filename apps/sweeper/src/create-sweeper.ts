@@ -5,7 +5,7 @@ import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { SweepEconomics, type DualSourcePriceReader } from './economics.js';
-import { getSweeperFamily } from './families/index.js';
+import { SWEEPER_FAMILIES } from './families/index.js';
 import { NetworkSweeper } from './network-sweeper.js';
 import { SweepLease } from './sweep-lease.js';
 import { SweepStore } from './sweep-store.js';
@@ -27,7 +27,7 @@ export interface CreateSweeperOptions {
 export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSweeper {
   const { network, leaseHolder, dataSource, redis, registry, pool, signing, logger } = options;
   const { margin, pollMs, prices } = options;
-  const family = getSweeperFamily(registry.getNetwork(network)?.family ?? '');
+  const family = SWEEPER_FAMILIES.get(registry.getNetwork(network)?.family ?? '');
   if (family === undefined) throw new Error(`No sweeper is known for ${network}`);
   const anchors = deployedAnchors(registry, network);
   if (anchors.length === 0) throw new Error(`No contract is deployed on ${network}`);

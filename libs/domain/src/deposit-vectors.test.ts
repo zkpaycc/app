@@ -15,7 +15,7 @@ import { eip155Adapter } from '@zkpay/sdk/evm';
 import { deriveSolanaAta, parseSolanaAddress, solanaAdapter } from '@zkpay/sdk/solana';
 import { suiAdapter, type SuiObjectMetadata } from '@zkpay/sdk/sui';
 import { describe, expect, it } from 'vitest';
-import { canonicalWatchAddressForFamily, getFamilySpec } from './families/index.js';
+import { FAMILY_SPECS, canonicalWatchAddressForFamily } from './families/index.js';
 
 interface DepositVectorCase {
   readonly name: string;
@@ -179,7 +179,7 @@ describe('the deposit vectors of the spec', () => {
       const doc = JSON.parse(fs.readFileSync(absPath, 'utf8')) as DepositVectorFile;
       expect(doc.fileVersion).toBe(1);
       const family = doc.scheme.split('/')[0] ?? '';
-      const spec = getFamilySpec(family);
+      const spec = FAMILY_SPECS.get(family);
       expect(spec, `missing backend family spec for ${family}`).toBeDefined();
 
       for (const c of doc.cases) {

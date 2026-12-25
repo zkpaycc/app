@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getChainFamily, registerChainFamily, type ChainFamilyDriver } from '@app/chain';
+import { CHAIN_FAMILIES, type ChainFamilyDriver } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess, type RunningWorkerProcess } from '@app/process-host';
@@ -62,8 +62,8 @@ describe('MonitorModule', () => {
   }
 
   it('does not start with a network that it cannot watch', async () => {
-    const driver = getChainFamily('eip155') as ChainFamilyDriver;
-    const unregister = registerChainFamily({ ...driver, family: 'other' });
+    const driver = CHAIN_FAMILIES.get('eip155') as ChainFamilyDriver;
+    const unregister = CHAIN_FAMILIES.add({ ...driver, family: 'other' });
     const snapshot = getSnapshot();
     const [network] = snapshot.networks;
     const networks = [...snapshot.networks, { ...network, caip2: 'other:1', family: 'other' }];

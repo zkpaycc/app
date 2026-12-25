@@ -35,6 +35,7 @@ import {
   DailyGasCap,
   LocalDevKeyBackend,
   SigningService,
+  solanaSigningDriver,
   type SolanaSweepRequest,
 } from '../index.js';
 
@@ -84,7 +85,7 @@ describe('signing a Solana sweep', () => {
   let sweep: Sweep;
 
   beforeAll(async () => {
-    wallet = address(await signing.getSolanaSignerAddress());
+    wallet = address(await signing.getAddress(solanaSigningDriver));
     sweep = await mintSweep('SOL');
   });
 
@@ -140,14 +141,14 @@ describe('signing a Solana sweep', () => {
     change: Partial<SolanaSweepRequest>,
     signer: SigningService = signing,
   ): Promise<unknown> =>
-    signer.signSolanaSweep(request(change)).then(
+    signer.signSweep(solanaSigningDriver, request(change)).then(
       () => 'signed',
       (error: unknown) => (error as { readonly code?: string }).code ?? error,
     );
 
   it('signs exactly the bytes of the message', async () => {
     const signed = request();
-    const { signature, publicKey } = await signing.signSolanaSweep(signed);
+    const { signature, publicKey } = await signing.signSweep(solanaSigningDriver, signed);
 
     expect(formatSolanaAddress(publicKey)).toBe(wallet);
     expect(

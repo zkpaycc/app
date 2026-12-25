@@ -27,7 +27,7 @@ export interface Eip155ReplacementContext {
   readonly maxPriorityFeePerGas: bigint;
 }
 
-export interface UnsignedEip155SweepTxRequest {
+export interface Eip155SweepRequest {
   readonly network: string;
   readonly to: Address;
   readonly value: bigint;
@@ -40,10 +40,7 @@ export interface UnsignedEip155SweepTxRequest {
   readonly replaces?: Eip155ReplacementContext;
 }
 
-export type Eip155EvacuateTxRequest = Omit<
-  UnsignedEip155SweepTxRequest,
-  'data' | 'paymentIds' | 'replaces'
->;
+export type Eip155EvacuationRequest = Omit<Eip155SweepRequest, 'data' | 'paymentIds' | 'replaces'>;
 
 export interface SignedEip155Tx {
   readonly rawTxHex: Hex;
@@ -54,8 +51,9 @@ export interface SignedEip155Tx {
 type SweepTarget = Readonly<Record<'destination' | 'digest', Hex>>;
 
 export const eip155SigningDriver: SigningFamilyDriver<
-  UnsignedEip155SweepTxRequest,
-  SignedEip155Tx
+  Eip155SweepRequest,
+  SignedEip155Tx,
+  Address
 > = {
   family: 'eip155',
   keyEnv: {
@@ -83,7 +81,7 @@ export const eip155SigningDriver: SigningFamilyDriver<
 };
 
 function assertSweepsOnly(
-  { network, to, value, data, paymentIds }: UnsignedEip155SweepTxRequest,
+  { network, to, value, data, paymentIds }: Eip155SweepRequest,
   registry: RegistryClient,
 ): void {
   const factory = registry.getSchemeDeployment(network, 'eip155/1')?.anchor;
@@ -152,7 +150,7 @@ function assertFee(maxFeePerGas: bigint): void {
 
 function assertReplaces(
   previous: Eip155ReplacementContext,
-  next: UnsignedEip155SweepTxRequest,
+  next: Eip155SweepRequest,
   signerAddress: Address,
 ): void {
   const { network, signerAddress: signer, status, nonce } = previous;
@@ -192,7 +190,7 @@ function raisedByAnEighth(price: bigint): bigint {
 /** The daily cap does not hold it back, as a rescue cannot wait for tomorrow. */
 export async function signEip155Evacuation(
   ctx: FamilyKeyContext,
-  request: Eip155EvacuateTxRequest,
+  request: Eip155EvacuationRequest,
   evacuateTo: string | undefined,
 ): Promise<SignedEip155Tx> {
   assertEvacuates(request, evacuateTo);
@@ -202,7 +200,7 @@ export async function signEip155Evacuation(
 }
 
 function assertEvacuates(
-  { to, value }: Eip155EvacuateTxRequest,
+  { to, value }: Eip155EvacuationRequest,
   evacuateTo: string | undefined,
 ): void {
   if (evacuateTo === undefined) {
@@ -224,7 +222,7 @@ function assertEvacuates(
 
 async function signTransaction(
   { backend, keyId }: FamilyKeyContext,
-  request: Omit<UnsignedEip155SweepTxRequest, 'paymentIds' | 'replaces'>,
+  request: Omit<Eip155SweepRequest, 'paymentIds' | 'replaces'>,
   signerAddress: Address,
 ): Promise<SignedEip155Tx> {
   const transaction: TransactionSerializableEIP1559 = {

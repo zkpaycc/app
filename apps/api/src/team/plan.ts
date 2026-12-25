@@ -1,4 +1,4 @@
-import { getChainFamily } from '@app/chain';
+import { CHAIN_FAMILIES } from '@app/chain';
 import {
   getOwnerWallet,
   isWalletLinked,
@@ -26,7 +26,7 @@ export async function planWalletLink(
   { family, address, role }: Pick<z.output<typeof walletLink>, 'family' | 'address' | 'role'>,
   { dataSource }: ApiRuntimeService,
 ): Promise<InvitedWallet> {
-  if (getChainFamily(family) === undefined) {
+  if (CHAIN_FAMILIES.get(family) === undefined) {
     throw new ApiDomainError(
       422,
       API_ERROR_CODES.unsupportedFamily,

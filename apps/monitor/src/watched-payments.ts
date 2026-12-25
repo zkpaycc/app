@@ -1,4 +1,4 @@
-import { getFamilySpec } from '@app/domain';
+import { FAMILY_SPECS } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
 import type { PaymentLookup, WatchedPayment } from './families/adapter.js';
@@ -79,7 +79,7 @@ export class WatchedPayments implements PaymentLookup {
  * the wrong one. Money of a testnet never has to do with a live payment.
  */
 function listNetworksPayableOn({ family, network, registry }: WatchedPaymentsOptions): string[] {
-  const isShared = getFamilySpec(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
+  const isShared = FAMILY_SPECS.get(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
   if (!isShared) return [network];
   const isTestnet = registry.getNetwork(network)?.testnet;
   return registry

@@ -21,9 +21,14 @@ export interface FamilySigningContext extends FamilyKeyContext {
   readonly takeFromDailyCap: (network: string, wallet: string, cost: bigint) => Promise<void>;
 }
 
-export interface SigningFamilyDriver<TReq = unknown, TRes = unknown> {
+export interface SigningFamilyDriver<
+  Request = never,
+  Result = unknown,
+  Wallet extends string = string,
+> {
   readonly family: string;
   readonly keyEnv: FamilySigningKeyEnvSpec;
-  getAddress?(ctx: FamilyKeyContext): Promise<string>;
-  signSweep(ctx: FamilySigningContext, request: TReq): Promise<TRes>;
+  getAddress(context: FamilyKeyContext): Promise<Wallet>;
+  /** Refuses with a `SigningPolicyError` whatever does more than sweep to the wallets of its ids. */
+  signSweep(context: FamilySigningContext, request: Request): Promise<Result>;
 }

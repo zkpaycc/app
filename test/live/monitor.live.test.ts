@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { RegistryProvider, RpcProviderPool, parseRpcConfigJson } from '@app/chain';
 import { createAppDataSource } from '@app/db';
-import { ChainMonitor, createMonitorAdapter } from '@app/monitor';
+import { ChainMonitor, MONITOR_FAMILIES } from '@app/monitor';
 import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest, encodeId } from '@zkpay/core';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { Redis } from 'ioredis';
@@ -75,7 +75,7 @@ describe('the monitor on live testnets', () => {
     async (network, providers) => {
       const family = registry.getNetwork(network)?.family ?? '';
       const pool = new RpcProviderPool({ network, providers });
-      const adapter = createMonitorAdapter(family, { network, pool, registry });
+      const adapter = MONITOR_FAMILIES.get(family)?.createAdapter({ network, pool, registry });
       if (adapter === undefined) throw new Error(`No adapter for ${network}`);
       const url = providers.find(({ transport }) => transport !== 'grpc')?.url ?? '';
       const { height } = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });

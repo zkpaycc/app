@@ -6,11 +6,11 @@ A new chain of a family we already have is data: a registry entry and its RPC pr
 
 | Package | Interface | List to add it to | What it covers |
 | --- | --- | --- | --- |
-| `libs/domain` | `BackendFamilySpec` | `BUILTIN_FAMILY_SPECS` | Address and hash formats, destination checks. No network or database access. |
-| `libs/chain` | `ChainFamilyDriver` | `BUILTIN_CHAIN_FAMILIES` | A reader for the API, wallet sign-in, and whether a provider serves the right chain |
-| `apps/monitor` | `MonitorFamilyFactory` | `BUILTIN_MONITOR_FAMILIES` | Reads blocks and tells which ones are final |
-| `libs/signing` | `SigningFamilyDriver` | `BUILTIN_SIGNING_FAMILIES` | Signs sweeps, with limits on what it signs |
-| `apps/sweeper` | `SweeperFamilyFactory` | `BUILTIN_SWEEPER_FAMILIES` | Builds, sends and follows sweeps |
+| `libs/domain` | `BackendFamilySpec` | `FAMILY_SPECS` | Address and hash formats, destination checks. No network or database access. |
+| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | A reader for the API, wallet sign-in, and whether a provider serves the right chain |
+| `apps/monitor` | `MonitorFamilyFactory` | `MONITOR_FAMILIES` | Reads blocks and tells which ones are final |
+| `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signs sweeps, with limits on what it signs |
+| `apps/sweeper` | `SweeperFamilyFactory` | `SWEEPER_FAMILIES` | Builds, sends and follows sweeps |
 
 Signing is a package of its own because `apps/api` and `apps/monitor` must never hold a key. ESLint refuses the import there.
 
@@ -105,7 +105,7 @@ A family can also list facts that the registry states and the chain can change (
 3. Write the five adapters in `families/<name>.ts` of each package (`executors/<name>.ts` in the sweeper).
 4. Test them, and run `pnpm openapi:generate`.
 
-Each list has a `register...Family` function too, which adds a family while the process runs. The tests use it.
+`test/invented-family.ts` is the smallest complete example. It invents a chain that lives in memory and writes all five adapters for it.
 
 ## What keeps the core free of chains
 
@@ -116,4 +116,4 @@ ESLint refuses these outside `families/` and `executors/`:
 
 A CAIP-2 id written into production code is refused everywhere but in the examples of the API reference (`families/no-hardcoded-network`).
 
-`src/extensibility.test.ts` adds an unknown EVM chain by data alone and sweeps a payment on it, takes a payment of an invented fourth family through the API, the monitor and the sweeper, and checks that the lint rules catch a breach.
+`src/lint-rules.test.ts` checks that ESLint catches each breach. `src/unknown-chains.test.ts` starts the API, the monitor and the sweeper with two networks this code has never seen, an EVM chain that is only data and the invented one, and has a payment forwarded on each.

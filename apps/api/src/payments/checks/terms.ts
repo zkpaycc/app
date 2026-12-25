@@ -1,8 +1,8 @@
 import {
   API_ERROR_CODES,
-  MAX_RFC3339_EPOCH_SECONDS,
+  FAMILY_SPECS,
   PAYMENT_KINDS,
-  getFamilySpec,
+  MAX_RFC3339_EPOCH_SECONDS,
 } from '@app/domain';
 import { toCaip19, type AnyFamilyAdapter, type DecodedId } from '@zkpay/core';
 import type { Asset, Network, RegistryClient } from '@zkpay/registry';
@@ -53,7 +53,7 @@ function findToken(
   const id = toCaip19(family, networkRef, token, client.getSuiNetworkRefMap());
   const asset = id === undefined ? undefined : client.getAsset(id);
   if (asset === undefined) return undefined;
-  const isSameToken = getFamilySpec(family)?.matchesRegistryAsset?.(token, asset) !== false;
+  const isSameToken = FAMILY_SPECS.get(family)?.matchesRegistryAsset?.(token, asset) !== false;
   return isSameToken ? asset : undefined;
 }
 

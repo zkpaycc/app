@@ -3,19 +3,13 @@ import { bytesToHex, serializeSignature, type Address, type Hex } from 'viem';
 import type { DailyGasCap } from './daily-gas-cap.js';
 import {
   eip155SigningDriver,
-  getSigningFamily,
   signEip155Evacuation,
-  solanaSigningDriver,
-  suiSigningDriver,
-  type Eip155EvacuateTxRequest,
+  type Eip155EvacuationRequest,
   type FamilySigningContext,
   type SignedEip155Tx,
   type SigningFamilyDriver,
-  type SolanaSweepRequest,
-  type SuiSweepRequest,
-  type UnsignedEip155SweepTxRequest,
 } from './families/index.js';
-import type { Ed25519SignatureResult, KeyBackend } from './kms.js';
+import type { KeyBackend } from './kms.js';
 import { SigningPolicyError } from './policy-error.js';
 import { computeWebhookDigest, type WebhookSignFields } from './webhook.js';
 
@@ -48,27 +42,10 @@ export class SigningService {
     return this.familyKeyIds.has(family);
   }
 
-  async getFamilyAddress(family: string): Promise<string> {
-    const driver = driverOf(family);
-    if (driver.getAddress === undefined) {
-      throw new SigningPolicyError(
-        'unsupported_signing_family',
-        `Signing family "${family}" has no address`,
-      );
-    }
-    return driver.getAddress(this.contextOf(family));
-  }
-
-  async getEvmSignerAddress(): Promise<Address> {
-    return (await this.getFamilyAddress(eip155SigningDriver.family)) as Address;
-  }
-
-  async getSolanaSignerAddress(): Promise<string> {
-    return this.getFamilyAddress(solanaSigningDriver.family);
-  }
-
-  async getSuiSignerAddress(): Promise<string> {
-    return this.getFamilyAddress(suiSigningDriver.family);
+  async getAddress<Wallet extends string>(
+    driver: SigningFamilyDriver<never, unknown, Wallet>,
+  ): Promise<Wallet> {
+    return driver.getAddress(this.contextOf(driver.family));
   }
 
   async signWebhook(fields: WebhookSignFields): Promise<SignedWebhookEntry[]> {
@@ -94,24 +71,14 @@ export class SigningService {
     return entries.map((e) => `eip712v1,${e.signer},${e.signature}`).join(' ');
   }
 
-  async signSweep<TRes = unknown>(family: string, request: unknown): Promise<TRes> {
-    return (await driverOf(family).signSweep(this.contextOf(family), request)) as TRes;
+  async signSweep<Request, Result>(
+    driver: SigningFamilyDriver<Request, Result>,
+    request: Request,
+  ): Promise<Result> {
+    return driver.signSweep(this.contextOf(driver.family), request);
   }
 
-  async signEip155Sweep(request: UnsignedEip155SweepTxRequest): Promise<SignedEip155Tx> {
-    return eip155SigningDriver.signSweep(this.contextOf(eip155SigningDriver.family), request);
-  }
-
-  async signSolanaSweep(request: SolanaSweepRequest): Promise<Ed25519SignatureResult> {
-    return solanaSigningDriver.signSweep(this.contextOf(solanaSigningDriver.family), request);
-  }
-
-  /** Returns the signature in base64, the way nodes take it. */
-  async signSuiSweep(request: SuiSweepRequest): Promise<string> {
-    return suiSigningDriver.signSweep(this.contextOf(suiSigningDriver.family), request);
-  }
-
-  async signEvacuate(request: Eip155EvacuateTxRequest): Promise<SignedEip155Tx> {
+  async signEvacuate(request: Eip155EvacuationRequest): Promise<SignedEip155Tx> {
     const context = this.contextOf(eip155SigningDriver.family);
     return signEip155Evacuation(context, request, this.options.evacuateTo);
   }
@@ -134,15 +101,4 @@ export class SigningService {
       },
     };
   }
-}
-
-function driverOf(family: string): SigningFamilyDriver {
-  const driver = getSigningFamily(family);
-  if (driver === undefined) {
-    throw new SigningPolicyError(
-      'unsupported_signing_family',
-      `No signing driver registered for family "${family}"`,
-    );
-  }
-  return driver;
 }

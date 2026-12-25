@@ -7,7 +7,7 @@ import {
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
-import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import { LocalDevKeyBackend, SigningService, solanaSigningDriver } from '@app/signing';
 import { address, type Address } from '@solana/kit';
 import { createRegistryClient, getSnapshot, type Asset } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/sdk/solana';
@@ -89,7 +89,7 @@ describe('SolanaSweepExecutor', () => {
   beforeAll(async () => {
     dataSource = await openEmptyDatabase();
     redis = createRedisClient(REDIS_URL);
-    wallet = address(await signing.getSolanaSignerAddress());
+    wallet = address(await signing.getAddress(solanaSigningDriver));
   });
 
   beforeEach(async () => {

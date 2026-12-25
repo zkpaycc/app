@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RegistryProvider, RpcProviderPool, createPoolReaderForFamily } from '@app/chain';
+import { CHAIN_FAMILIES, RegistryProvider, RpcProviderPool } from '@app/chain';
 import { PaymentEntity } from '@app/db';
 import { CORE_TERM_TAGS, decodeId, digest as digestOf, encodeId } from '@zkpay/core';
 import { NETWORKS } from '@zkpay/registry';
@@ -115,7 +115,7 @@ describe('storeWatchList', () => {
     function readersOf(url: string): ReadonlyMap<string, unknown> {
       const providers = [{ name: 'node', url, capabilities: { trace: false } }];
       const pool = new RpcProviderPool({ network: SOLANA_DEVNET, providers });
-      return new Map([[SOLANA_DEVNET, createPoolReaderForFamily('solana', pool)]]);
+      return new Map([[SOLANA_DEVNET, CHAIN_FAMILIES.get('solana')?.createReader(pool)]]);
     }
 
     it('asks once about each', async () => {

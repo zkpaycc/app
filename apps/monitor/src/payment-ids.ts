@@ -1,9 +1,9 @@
 import type { RegistryProvider } from '@app/chain';
 import { idColumnsOf, type PaymentEntity } from '@app/db';
 import {
+  FAMILY_SPECS,
   MAX_RFC3339_EPOCH_SECONDS,
   canonicalWatchAddressForFamily,
-  getFamilySpec,
 } from '@app/domain';
 import {
   decodeId,
@@ -81,7 +81,7 @@ export class PaymentIds {
     const isListed =
       asset !== undefined &&
       (terms.asset === undefined ||
-        getFamilySpec(family)?.matchesRegistryAsset?.(terms.asset, asset) !== false);
+        FAMILY_SPECS.get(family)?.matchesRegistryAsset?.(terms.asset, asset) !== false);
     if (!isListed) throw new Error('the registry does not list the asset it asks for');
     return asset;
   }

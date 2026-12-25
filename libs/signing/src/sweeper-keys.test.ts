@@ -6,7 +6,13 @@ import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import { mintId } from '@zkpay/sdk/mint';
 import { encodeFunctionData, getAddress, toHex, zeroAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
-import { createSweeperSigningService, type SigningService } from './index.js';
+import {
+  createSweeperSigningService,
+  eip155SigningDriver,
+  solanaSigningDriver,
+  suiSigningDriver,
+  type SigningService,
+} from './index.js';
 
 const NETWORK = 'eip155:84532';
 const KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -29,7 +35,7 @@ describe('createSweeperSigningService', () => {
       { network: 'base-sepolia', asset: 'ETH' },
       { destination: OTHER_WALLET },
     );
-    return service.signEip155Sweep({
+    return service.signSweep(eip155SigningDriver, {
       network: NETWORK,
       to: getAddress(schemeConstants().factory),
       value: 0n,
@@ -65,7 +71,7 @@ describe('createSweeperSigningService', () => {
   ])('reads a local key that is written %s', async (_, key) => {
     const service = create({ LOCAL_EVM_PRIVATE_KEY: key });
 
-    expect(await service.getEvmSignerAddress()).toBe(ADDRESS);
+    expect(await service.getAddress(eip155SigningDriver)).toBe(ADDRESS);
   });
 
   it('gives every family the wallet of its own key', async () => {
@@ -75,9 +81,9 @@ describe('createSweeperSigningService', () => {
       LOCAL_SUI_PRIVATE_KEY: KEY,
     });
 
-    expect(await service.getEvmSignerAddress()).toBe(ADDRESS);
-    expect(await service.getSolanaSignerAddress()).toMatch(/^[1-9A-HJ-NP-Za-km-z]{43,44}$/);
-    expect(await service.getSuiSignerAddress()).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(await service.getAddress(eip155SigningDriver)).toBe(ADDRESS);
+    expect(await service.getAddress(solanaSigningDriver)).toMatch(/^[1-9A-HJ-NP-Za-km-z]{43,44}$/);
+    expect(await service.getAddress(suiSigningDriver)).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
   it.each([

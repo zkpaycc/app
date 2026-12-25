@@ -7,7 +7,7 @@ import {
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
-import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import { LocalDevKeyBackend, SigningService, suiSigningDriver } from '@app/signing';
 import {
   DualSourcePriceReader,
   createNetworkSweeper,
@@ -97,7 +97,7 @@ describe('SuiSweepExecutor', () => {
       registry: createRegistryClient(sui.snapshot),
       familyKeyIds: { sui: 'ours' },
     });
-    wallet = await signing.getSuiSignerAddress();
+    wallet = await signing.getAddress(suiSigningDriver);
     await sui.pay({ to: wallet, ...money });
     sweeper = createSweeper();
   }
