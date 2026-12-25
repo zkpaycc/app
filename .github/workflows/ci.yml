@@ -83,13 +83,6 @@ jobs:
           pnpm openapi:generate
           git diff --exit-code apps/api/openapi.json
 
-      - name: Verify that the OpenAPI document only adds to the one on the base branch (API-07, ARCH-05)
-        if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          git show "origin/${{ github.base_ref }}:apps/api/openapi.json" > "$RUNNER_TEMP/openapi-base.json"
-          node apps/api/dist/openapi/compat.js "$RUNNER_TEMP/openapi-base.json" apps/api/openapi.json
-
       - name: Typecheck (prod + tests)
         run: pnpm typecheck
 
@@ -102,13 +95,12 @@ jobs:
       - name: Enforce immutability of already-committed migrations on base branch (OPS-06)
         if: github.event_name == 'pull_request'
         run: |
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          CHANGED=$(git diff --name-status "origin/${{ github.base_ref }}...HEAD" -- libs/db/src/migrations/)
+          CHANGED=$(git diff --name-status HEAD^1 HEAD -- libs/db/src/migrations/)
           if [ -n "$CHANGED" ]; then
             echo "$CHANGED"
             VIOLATIONS=$(printf '%s\n' "$CHANGED" | awk 'NF > 0 && $1 != "A" && !($1 == "M" && ($2 == "libs/db/src/migrations/index.ts" || $2 == "libs/db/src/migrations/1766200001000-CoreV2Schema.ts"))')
             if [ -n "$VIOLATIONS" ]; then
-              echo "ERROR: Existing migrations on ${{ github.base_ref }} must not be modified, renamed, or deleted:"
+              echo "ERROR: Existing migrations on the base branch must not be modified, renamed, or deleted:"
               echo "$VIOLATIONS"
               exit 1
             fi
@@ -131,6 +123,13 @@ jobs:
           fi
           rm -f apps/api/src/__boundary_probe__.ts
           echo "OK: ESLint blocked @app/signing import inside apps/api"
+
+      - name: Fail when a route, schema or field of the API is gone, unless the title says so with "!:" (API-07, ARCH-05)
+        if: github.event_name == 'pull_request'
+        continue-on-error: ${{ contains(github.event.pull_request.title, '!:') }}
+        run: |
+          git show HEAD^1:apps/api/openapi.json > "$RUNNER_TEMP/openapi-base.json"
+          node apps/api/dist/openapi/compat.js "$RUNNER_TEMP/openapi-base.json" apps/api/openapi.json
 
   evm-fork-suite:
     name: TEST-02 EVM fork integration suite (${{ matrix.profile }})
