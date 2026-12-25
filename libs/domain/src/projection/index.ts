@@ -56,7 +56,6 @@ export interface PayerPaymentProjection {
   readonly exceptions: readonly string[];
   readonly metadata: Readonly<Record<string, string>>;
   readonly redirect_url: string | null;
-  readonly order: string | null;
   readonly created_at: string;
   readonly sequence?: number;
 }
@@ -226,7 +225,6 @@ export interface ProjectionSourcePayment {
   readonly exceptions: readonly string[];
   readonly metadata: Readonly<Record<string, string>>;
   readonly redirectUrl: string | null;
-  readonly orderHandle: string | null;
   readonly createdAt: Date;
   readonly sequence?: number;
 }
@@ -340,7 +338,6 @@ export function serializePayerProjection(
     exceptions: [...payment.exceptions],
     metadata: metadataObj,
     redirect_url: payment.redirectUrl,
-    order: payment.orderHandle,
     created_at: formatUtcSeconds(payment.createdAt),
     ...(payment.sequence !== undefined ? { sequence: payment.sequence } : {}),
   };

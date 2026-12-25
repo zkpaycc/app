@@ -7,7 +7,6 @@ import {
   EventEntity,
   MerchantActionEntity,
   MerchantWalletEntity,
-  OrderEntity,
   PaymentEntity,
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
@@ -98,7 +97,7 @@ export interface ListOwnerPaymentsFilter {
   readonly asset?: string;
   readonly kind?: string;
   readonly livemode?: boolean;
-  readonly merchantReference?: string;
+  readonly referenceId?: string;
   readonly hasExceptions?: boolean;
   readonly query?: string;
   readonly from?: Date;
@@ -134,8 +133,8 @@ export async function listOwnerPayments(
   if (filter.kind !== undefined) {
     qb.andWhere('p.kind = :kind', { kind: filter.kind });
   }
-  if (filter.merchantReference !== undefined) {
-    qb.andWhere('p.merchant_reference = :mref', { mref: filter.merchantReference });
+  if (filter.referenceId !== undefined) {
+    qb.andWhere('p.reference_id = :mref', { mref: filter.referenceId });
   }
   if (filter.hasExceptions === true) {
     qb.andWhere('cardinality(p.exceptions) > 0');
@@ -164,7 +163,7 @@ export async function listOwnerPayments(
     }
     const escapedLike = q.replace(/[\\%_]/g, (m) => `\\${m}`);
     qb.andWhere(
-      `(p.ref = :qRef OR p.merchant_reference ILIKE :qLike ESCAPE '\\' OR p.deposit_address ILIKE :qLike ESCAPE '\\' OR encode(p.digest, 'hex') = :qHex)`,
+      `(p.ref = :qRef OR p.reference_id ILIKE :qLike ESCAPE '\\' OR p.deposit_address ILIKE :qLike ESCAPE '\\' OR encode(p.digest, 'hex') = :qHex)`,
       {
         qRef: cleanRef,
         qLike: `%${escapedLike}%`,
@@ -232,7 +231,7 @@ export interface ForwardLedgerItem {
     readonly id: string;
     readonly digest: string;
     readonly ref: string;
-    readonly merchant_reference: string | null;
+    readonly reference_id: string | null;
     readonly merchant_amount: string;
     readonly fee_amount: string;
   }[];
@@ -344,7 +343,7 @@ export async function listOwnerForwards(
       readonly id: string;
       readonly digest: string;
       readonly ref: string;
-      readonly merchant_reference: string | null;
+      readonly reference_id: string | null;
       readonly merchant_amount: string;
       readonly fee_amount: string;
     }>
@@ -359,7 +358,7 @@ export async function listOwnerForwards(
       id_bytes: Buffer;
       digest_hex: string;
       ref: string;
-      merchant_reference: string | null;
+      reference_id: string | null;
       merchant_amount: string;
       fee_amount: string;
     }
@@ -372,7 +371,7 @@ export async function listOwnerForwards(
         p.id_bytes,
         encode(p.digest, 'hex') AS digest_hex,
         p.ref,
-        p.merchant_reference,
+        p.reference_id,
         t.amount::text AS merchant_amount,
         t.fee_amount::text AS fee_amount
       FROM transfers t
@@ -393,7 +392,7 @@ export async function listOwnerForwards(
         id: encodeId(m.id_bytes),
         digest: m.digest_hex,
         ref: `${m.ref.slice(0, 5)}-${m.ref.slice(5, 10)}`,
-        merchant_reference: m.merchant_reference,
+        reference_id: m.reference_id,
         merchant_amount: m.merchant_amount,
         fee_amount: m.fee_amount,
       });
@@ -421,73 +420,6 @@ export async function listOwnerForwards(
       : null;
 
   return { data: items, nextCursor };
-}
-
-export async function listOwnerOrders(
-  manager: EntityManager,
-  scope: OwnerScope,
-  options: { readonly limit?: number; readonly cursor?: string } = {},
-): Promise<{ readonly data: OrderEntity[]; readonly nextCursor: string | null }> {
-  const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
-  const qb = manager
-    .getRepository(OrderEntity)
-    .createQueryBuilder('o')
-    .where('o.merchant_id = :mid', { mid: scope.merchantId });
-
-  const livemode = effectiveLivemodeFilter(scope);
-  if (livemode !== undefined) {
-    qb.andWhere(
-      `EXISTS (SELECT 1 FROM payments p WHERE p.order_handle = o.handle AND p.livemode = :livemode)`,
-      { livemode },
-    );
-  }
-  if (options.cursor !== undefined) {
-    const c = decodeCursor(options.cursor);
-    if (c !== null) {
-      qb.andWhere('(o.created_at < :cTime OR (o.created_at = :cTime AND o.handle < :cId))', {
-        cTime: c.createdAt,
-        cId: c.id,
-      });
-    }
-  }
-
-  const rows = await qb
-    .orderBy('o.created_at', 'DESC')
-    .addOrderBy('o.handle', 'DESC')
-    .limit(limit + 1)
-    .getMany();
-
-  const hasMore = rows.length > limit;
-  const page = hasMore ? rows.slice(0, limit) : rows;
-  const last = page[page.length - 1];
-  const nextCursor =
-    hasMore && last !== undefined
-      ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.handle })
-      : null;
-  return { data: page, nextCursor };
-}
-
-export async function getOwnerOrder(
-  manager: EntityManager,
-  scope: OwnerScope,
-  handle: string,
-): Promise<{ readonly order: OrderEntity; readonly digests: Buffer[] } | null> {
-  const order = await manager
-    .getRepository(OrderEntity)
-    .createQueryBuilder('o')
-    .where('o.merchant_id = :mid', { mid: scope.merchantId })
-    .andWhere('o.handle = :handle', { handle })
-    .getOne();
-  if (order === null) return null;
-
-  const members = await manager
-    .getRepository(PaymentEntity)
-    .createQueryBuilder('p')
-    .where('p.order_handle = :handle', { handle })
-    .orderBy('p.order_position', 'ASC')
-    .getMany();
-
-  return { order, digests: members.map((p) => p.digest) };
 }
 
 export async function listOwnerEndpoints(

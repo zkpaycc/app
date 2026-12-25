@@ -188,7 +188,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
     await dataSource.query(`
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
-        operator_txs, transfers, payments, orders,
+        operator_txs, transfers, payments,
         destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
@@ -639,8 +639,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       txHashCaseInsensitive: false,
       capabilities: {
         sharedWatchSetAcrossNetworks: false,
-        supportsReusableNative: true,
-        supportsWrongNetworkRecovery: false,
       },
       canonicalAccountAddress: (input) => formatMockAddr(parseMockAddr(input)),
       formatAccountDisplay: (stored) => stored.toUpperCase().replace(/^MC1/, 'mc1'),

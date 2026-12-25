@@ -14,12 +14,6 @@ export class MerchantEntity {
   @Column({ name: 'tolerance_bps', type: 'integer', default: 0 })
   toleranceBps!: number;
 
-  @Column({ name: 'fiat_currency', type: 'char', length: 3, default: 'USD' })
-  fiatCurrency!: string;
-
-  @Column({ name: 'price_hold_seconds', type: 'integer', default: 900 })
-  priceHoldSeconds!: number;
-
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 
@@ -172,36 +166,6 @@ export class MerchantActionEntity {
   createdAt!: Date;
 }
 
-@Entity({ name: 'orders' })
-export class OrderEntity {
-  @PrimaryColumn({ type: 'text' })
-  handle!: string;
-
-  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
-  merchantId!: string | null;
-
-  @Column({ type: 'text', nullable: true })
-  label!: string | null;
-
-  @Column({ name: 'line_items', type: 'jsonb', default: () => `'[]'::jsonb` })
-  lineItems!: unknown[];
-
-  @Column({ name: 'fiat_currency', type: 'char', length: 3, nullable: true })
-  fiatCurrency!: string | null;
-
-  @Column({ name: 'fiat_total', type: 'numeric', precision: 24, scale: 4, nullable: true })
-  fiatTotal!: string | null;
-
-  @Column({ type: 'jsonb', nullable: true })
-  customer!: Record<string, unknown> | null;
-
-  @Column({ name: 'due_date', type: 'date', nullable: true })
-  dueDate!: string | null;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-}
-
 @Entity({ name: 'payments' })
 export class PaymentEntity {
   @PrimaryColumn({ type: 'bytea' })
@@ -262,12 +226,6 @@ export class PaymentEntity {
   @Column({ name: 'watch_address', type: 'text' })
   watchAddress!: string;
 
-  @Column({ name: 'order_handle', type: 'text', nullable: true })
-  orderHandle!: string | null;
-
-  @Column({ name: 'order_position', type: 'smallint', nullable: true })
-  orderPosition!: number | null;
-
   @Column({ type: 'char', length: 10 })
   ref!: string;
 
@@ -301,8 +259,8 @@ export class PaymentEntity {
   @Column({ type: 'jsonb', default: () => `'{}'::jsonb` })
   metadata!: Record<string, string>;
 
-  @Column({ name: 'merchant_reference', type: 'text', nullable: true })
-  merchantReference!: string | null;
+  @Column({ name: 'reference_id', type: 'text', nullable: true })
+  referenceId!: string | null;
 
   @Column({ name: 'redirect_url', type: 'text', nullable: true })
   redirectUrl!: string | null;
@@ -594,7 +552,6 @@ export const ALL_V2_ENTITIES = [
   ApiKeyEntity,
   DestinationEntity,
   MerchantActionEntity,
-  OrderEntity,
   PaymentEntity,
   TransferEntity,
   OperatorTxEntity,

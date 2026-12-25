@@ -26,8 +26,8 @@ run "one_rule_covers_every_unauthenticated_write" {
     error_message = "The Free plan allows one rate-limiting rule."
   }
   assert {
-    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].expression == "(http.host eq \"api.example.test\" and ((http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\"}) or (http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\")))"
-    error_message = "The rule must cover payments, orders and the nonce route, on the api host only."
+    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].expression == "(http.host eq \"api.example.test\" and ((http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\") or (http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\")))"
+    error_message = "The rule must cover payments and the nonce route, on the api host only."
   }
   assert {
     condition     = cloudflare_url_normalization_settings.edge[0].type == "cloudflare" && cloudflare_url_normalization_settings.edge[0].scope == "incoming"

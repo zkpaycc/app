@@ -64,7 +64,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
 | `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
-| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `POST /v2/orders`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
+| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
 | `live/` | Single unified stack running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
 
 ## Processes and Network Egress

@@ -564,7 +564,7 @@ export class EvmForkHarness {
     await this.dataSource.query(`
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
-        operator_txs, transfers, payments, orders,
+        operator_txs, transfers, payments,
         destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);

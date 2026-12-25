@@ -11,18 +11,14 @@ import {
   Res,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
-import { getChainFamily } from '@app/chain';
 import {
   MerchantEntity,
-  OrderEntity,
   PaymentEntity,
   TransferEntity,
-  applyTransition,
   buildPayerProjectionFromEntities,
   getCachedAssetPolicy,
   getCachedPayerProjection,
   getOwnerPaymentByDigest,
-  invalidateCachedPayerProjection,
   listOwnerForwards,
   listOwnerPayments,
   setCachedPayerProjection,
@@ -66,6 +62,7 @@ import {
   ForwardListResponseDto,
   PaymentListResponseDto,
   PaymentResponseDto,
+  type PaymentWarningDto,
   RegisterPaymentRequestDto,
   ResolutionRequestDto,
 } from '../openapi/dto.js';
@@ -125,6 +122,27 @@ function parsePaymentIdToDigest(id: string): Buffer {
   }
 }
 
+function registrationWarnings(params: {
+  readonly amount: bigint | undefined;
+  readonly sweepThreshold: bigint;
+  readonly referenceIdDropped: boolean;
+}): PaymentWarningDto[] {
+  const warnings: PaymentWarningDto[] = [];
+  if (params.amount !== undefined && params.amount < params.sweepThreshold) {
+    warnings.push({
+      code: 'below_sweep_threshold',
+      message: `amount ${String(params.amount)} is below ${String(params.sweepThreshold)}, the least zkpay forwards on its own. Amounts are in the asset's smallest unit. A payment this small waits at its address until more arrives or you forward it yourself.`,
+    });
+  }
+  if (params.referenceIdDropped) {
+    warnings.push({
+      code: 'reference_id_not_stored',
+      message: 'reference_id is kept only for calls with an API key. Use metadata instead, which the payer can see.',
+    });
+  }
+  return warnings;
+}
+
 function csvEscape(value: string | null | undefined): string {
   const s = value ?? '';
   if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
@@ -135,19 +153,23 @@ function csvEscape(value: string | null | undefined): string {
 
 type PaymentWithOptionalOwner = PayerPaymentProjection & {
   readonly owner?: {
-    readonly merchant_reference: string | null;
+    readonly reference_id: string | null;
     readonly registered_via: string;
     readonly resolution: string | null;
     readonly refund_tx_hash: string | null;
-    readonly order_customer: Record<string, unknown> | null;
     readonly deliveries_url: string;
   };
 };
 
-@ApiTags('Payments & Forwards')
 @Controller('v2')
 export class PaymentsController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
+
+  private withCheckoutUrl<T extends PayerPaymentProjection>(
+    payment: T,
+  ): T & { readonly checkout_url: string } {
+    return { ...payment, checkout_url: `${this.runtime.config.PAY_ORIGIN}/p/${payment.id}` };
+  }
 
   private async cachePayerProjection(
     digestHex: string,
@@ -160,8 +182,7 @@ export class PaymentsController {
   }
 
   /**
-   * Batched projection hydrator (zero N+1): loads all unified `transfers` (incoming + confirmed
-   * sweeps) in 1 query and (when `includeOwner`) all referenced `orders` customers in 1 query.
+   * Loads the `transfers` of every payment (incoming and confirmed sweeps) in one query.
    */
   private async hydratePayments(
     payments: readonly PaymentEntity[],
@@ -186,34 +207,11 @@ export class PaymentsController {
       else transfersByDigest.set(hex, [t]);
     }
 
-    const orderCustomerByHandle = new Map<string, Record<string, unknown> | null>();
-    if (includeOwner) {
-      const handles = [
-        ...new Set(
-          payments
-            .map((p) => p.orderHandle)
-            .filter((h): h is string => h !== null && h.length > 0),
-        ),
-      ];
-      if (handles.length > 0) {
-        const orders = await mgr
-          .getRepository(OrderEntity)
-          .createQueryBuilder('o')
-          .select(['o.handle', 'o.customer'])
-          .where('o.handle = ANY(:handles)', { handles })
-          .getMany();
-        for (const o of orders) {
-          orderCustomerByHandle.set(o.handle, o.customer);
-        }
-      }
-    }
-
     return payments.map((payment) => {
       const hex = payment.digest.toString('hex');
       const projection = buildPayerProjectionFromEntities(
         payment,
         transfersByDigest.get(hex) ?? [],
-        payment.orderHandle,
       );
       if (!includeOwner) {
         return projection;
@@ -221,14 +219,10 @@ export class PaymentsController {
       return {
         ...projection,
         owner: {
-          merchant_reference: payment.merchantReference,
+          reference_id: payment.referenceId,
           registered_via: payment.registeredVia,
           resolution: payment.resolution,
           refund_tx_hash: payment.refundTxHash,
-          order_customer:
-            payment.orderHandle !== null
-              ? (orderCustomerByHandle.get(payment.orderHandle) ?? null)
-              : null,
           deliveries_url: `/v2/events?payment=${encodeId(payment.idBytes)}`,
         },
       };
@@ -259,6 +253,7 @@ export class PaymentsController {
   @Public()
   @Scopes('payments:write')
   @Post('payments')
+  @ApiTags('Payments')
   @ApiOperation({ summary: 'Register a locally-minted v2 payment ID for monitoring and sweeping' })
   @ApiBody({ type: RegisterPaymentRequestDto })
   @ApiResponse({ status: 201, type: PaymentResponseDto })
@@ -336,20 +331,20 @@ export class PaymentsController {
       metadata = cleanMeta;
     }
 
-    let merchantReference: string | null = null;
-    if (body['merchant_reference'] !== undefined && body['merchant_reference'] !== null) {
+    let referenceId: string | null = null;
+    if (body['reference_id'] !== undefined && body['reference_id'] !== null) {
       if (
-        typeof body['merchant_reference'] !== 'string' ||
-        body['merchant_reference'].length > 128
+        typeof body['reference_id'] !== 'string' ||
+        body['reference_id'].length > 128
       ) {
         throw new ApiDomainError(
           400,
           API_ERROR_CODES.invalidRequest,
-          'merchant_reference must be a string of at most 128 characters.',
-          { param: 'merchant_reference' },
+          'reference_id must be a string of at most 128 characters.',
+          { param: 'reference_id' },
         );
       }
-      merchantReference = body['merchant_reference'];
+      referenceId = body['reference_id'];
     }
 
     let redirectUrl: string | null = null;
@@ -676,22 +671,11 @@ export class PaymentsController {
         { param: 'kind' },
       );
     }
-    const isNativeDisallowedForReusable =
-      decoded.terms.asset === undefined &&
-      familySpec?.capabilities.supportsReusableNative === false;
     if (kind === 'single' && !hasAmount) {
       throw new ApiDomainError(
         422,
         API_ERROR_CODES.kindNotSupported,
         'Kind "single" requires an amount term in the payment ID.',
-        { param: 'kind' },
-      );
-    }
-    if ((kind === 'reusable' || kind === 'per_customer') && isNativeDisallowedForReusable) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.kindNotSupported,
-        `Reusable and per_customer kinds are not supported for native ${family} coin.`,
         { param: 'kind' },
       );
     }
@@ -872,8 +856,6 @@ export class PaymentsController {
           depositBytes: Buffer.from(derivedDeposit.raw),
           depositAddress: derivedDeposit.address,
           watchAddress,
-          orderHandle: null,
-          orderPosition: null,
           ref: rawRef,
           kind,
           livemode,
@@ -883,7 +865,7 @@ export class PaymentsController {
           toleranceBps,
           sweepThreshold: sweepThreshold.toString(10),
           metadata,
-          merchantReference: ownerScope !== null ? merchantReference : null,
+          referenceId: ownerScope !== null ? referenceId : null,
           redirectUrl,
         });
         const inserted = await payments.findOneByOrFail({ digest: digestBytes });
@@ -935,14 +917,19 @@ export class PaymentsController {
       delete (publicProj as { owner?: unknown }).owner;
       await this.cachePayerProjection(digestHex, txOutcome.payment.stateVersion, publicProj);
       res.status(201);
-      return {
-        ...payload,
-        warnings: destResult.warnings.map((w) => ({ code: w.code, message: w.message })),
-      };
+      const warnings: readonly PaymentWarningDto[] = [
+        ...destResult.warnings.map(({ code, message }) => ({ code, message })),
+        ...registrationWarnings({
+          amount: decoded.terms.amount,
+          sweepThreshold,
+          referenceIdDropped: ownerScope === null && referenceId !== null,
+        }),
+      ];
+      return { ...this.withCheckoutUrl(payload), warnings };
     }
 
     res.status(200);
-    return payload;
+    return this.withCheckoutUrl(payload);
   }
 
   /**
@@ -951,13 +938,14 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('payments')
+  @ApiTags('Payments')
   @ApiOperation({ summary: 'List your payments. An API key sees only its own mode, live or test' })
   @ApiQuery({ name: 'status', required: false })
   @ApiQuery({ name: 'network', required: false })
   @ApiQuery({ name: 'asset', required: false })
   @ApiQuery({ name: 'kind', required: false })
   @ApiQuery({ name: 'livemode', required: false })
-  @ApiQuery({ name: 'merchant_reference', required: false })
+  @ApiQuery({ name: 'reference_id', required: false })
   @ApiQuery({ name: 'q', required: false })
   @ApiQuery({ name: 'created_from', required: false })
   @ApiQuery({ name: 'created_to', required: false })
@@ -971,7 +959,7 @@ export class PaymentsController {
     @Query('asset') asset?: string,
     @Query('kind') kind?: string,
     @Query('livemode') livemodeRaw?: string,
-    @Query('merchant_reference') merchantReference?: string,
+    @Query('reference_id') referenceId?: string,
     @Query('q') query?: string,
     @Query('created_from') createdFrom?: string,
     @Query('created_to') createdTo?: string,
@@ -1000,8 +988,8 @@ export class PaymentsController {
         ...(asset !== undefined && asset.length > 0 ? { asset } : {}),
         ...(kind !== undefined && kind.length > 0 ? { kind } : {}),
         ...(livemode !== undefined ? { livemode } : {}),
-        ...(merchantReference !== undefined && merchantReference.length > 0
-          ? { merchantReference }
+        ...(referenceId !== undefined && referenceId.length > 0
+          ? { referenceId }
           : {}),
         ...(query !== undefined && query.length > 0 ? { query } : {}),
         ...(from !== undefined ? { from } : {}),
@@ -1012,7 +1000,7 @@ export class PaymentsController {
     );
 
     const hydrated = await this.hydratePayments(data, true);
-    return { data: hydrated, next_cursor: nextCursor };
+    return { data: hydrated.map((payment) => this.withCheckoutUrl(payment)), next_cursor: nextCursor };
   }
 
   /**
@@ -1022,6 +1010,7 @@ export class PaymentsController {
   @Public()
   @Scopes('payments:read')
   @Get('payments/:id')
+  @ApiTags('Payments')
   @ApiOperation({ summary: 'Read a payment by canonical payment ID (zkpay1...)' })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   @ApiResponse({ status: 304, description: 'Not Modified (ETag matches state_version)' })
@@ -1045,7 +1034,7 @@ export class PaymentsController {
           res.status(304);
           return undefined;
         }
-        return cached.projection;
+        return this.withCheckoutUrl(cached.projection);
       }
     }
 
@@ -1084,7 +1073,7 @@ export class PaymentsController {
       res.setHeader('cache-control', 'private, no-store');
     }
 
-    return hydrated;
+    return this.withCheckoutUrl(hydrated);
   }
 
   /**
@@ -1093,6 +1082,7 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:write')
   @Post('payments/:id/resolution')
+  @ApiTags('Payments')
   @HttpCode(200)
   @ApiOperation({ summary: 'Record or clear manual merchant resolution (with optional refund_tx_hash)' })
   @ApiBody({ type: ResolutionRequestDto })
@@ -1144,140 +1134,10 @@ export class PaymentsController {
     payment.updatedAt = new Date();
     const saved = await this.runtime.dataSource.getRepository(PaymentEntity).save(payment);
     const [hydrated] = await this.hydratePayments([saved], true);
-    return hydrated;
-  }
-
-  /**
-   * `POST /v2/payments/:key/recover` — Wrong-network EVM payment recovery lookup (`MON-05`, `D-126`).
-   */
-  @Owner('owner', 'staff')
-  @Scopes('payments:write')
-  @Post('payments/:id/recover')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Record a wrong-network EVM transfer from chain receipt (never auto-forwards)' })
-  async recoverWrongNetwork(
-    @Req() req: ZkpayRequest,
-    @Param('id') id: string,
-    @Body() body: Record<string, unknown>,
-  ) {
-    const scope = requireOwnerScope(req);
-    const digestBytes = parsePaymentIdToDigest(id);
-    const payment = await getOwnerPaymentByDigest(
-      this.runtime.dataSource.manager,
-      scope,
-      digestBytes,
-    );
-    if (payment === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
+    if (hydrated === undefined) {
+      throw new ApiDomainError(500, API_ERROR_CODES.internalError, 'Failed to hydrate payment.');
     }
-
-    await this.runtime.enforceRateLimit({
-      key: `rl:recover:m:${scope.merchantId}`,
-      limit: 30,
-      windowSeconds: 3_600,
-    });
-
-    const network = typeof body['network'] === 'string' ? body['network'] : '';
-    const txHash = typeof body['tx_hash'] === 'string' ? body['tx_hash'] : '';
-    const regNet = this.runtime.registry.client.getNetwork(network);
-    const chainFamily = getChainFamily(payment.family);
-    if (
-      regNet === undefined ||
-      regNet.family !== payment.family ||
-      chainFamily?.recoverWrongNetworkTransfer === undefined
-    ) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.recoverNetworkInvalid,
-        `Network "${network}" is not a valid ${payment.family} recovery network for this payment.`,
-        { param: 'network' },
-      );
-    }
-
-    const pool = this.runtime.getPool(network);
-    if (pool === undefined) {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        `No RPC provider configured for "${network}".`,
-        { retryAfterSeconds: 10 },
-      );
-    }
-
-    const recoveredResult = await chainFamily.recoverWrongNetworkTransfer({
-      network,
-      txHash,
-      depositAddress: payment.depositAddress,
-      pool,
-      registry: this.runtime.registry.client,
-    });
-
-    const normalizedTxHash = recoveredResult.txHash;
-    const blockNum = recoveredResult.blockNumber;
-    const blockHash = recoveredResult.blockHash;
-    const blockTime = recoveredResult.blockTime;
-    const matchedLogs = recoveredResult.transfers;
-    let recorded = 0;
-
-    await this.runtime.dataSource.transaction(async (mgr) => {
-      for (const item of matchedLogs) {
-        const ins: Array<{ id: string }> = await mgr.query(
-          `
-          INSERT INTO transfers (
-            network, tx_hash, direction, source, block_number, block_hash, block_time,
-            deposit_bytes, from_address, asset, amount, fee_amount, fee_to, method, status, role, match, digest
-          ) VALUES (
-            $1, $2, 'in', $3, $4, $5, $6,
-            $7, $8, $9, $10, 0, NULL, 'log', 'detected', 'payment', $11, $12
-          )
-          ON CONFLICT (network, tx_hash, direction, source) DO NOTHING
-          RETURNING id::text AS id
-          `,
-          [
-            network,
-            normalizedTxHash,
-            item.source,
-            blockNum.toString(10),
-            blockHash,
-            blockTime,
-            payment.depositBytes,
-            item.from,
-            item.asset,
-            item.amount.toString(10),
-            item.match,
-            item.match === 'wrong_network' ? payment.digest : null,
-          ],
-        );
-        if (ins.length > 0) {
-          recorded += 1;
-          if (item.match === 'wrong_network') {
-            await applyTransition(mgr, payment.digest, {
-              kind: 'transfer',
-              network,
-              txHash: normalizedTxHash,
-              source: item.source,
-            });
-          }
-        }
-      }
-    });
-
-    if (recorded > 0) {
-      await invalidateCachedPayerProjection(this.runtime.redis, payment.digest.toString('hex'));
-    }
-
-    return {
-      recorded,
-      transfers: matchedLogs.map((item) => ({
-        network,
-        tx_hash: normalizedTxHash,
-        source: item.source,
-        asset: item.asset,
-        amount: item.amount.toString(10),
-        status: 'detected',
-        match: item.match,
-      })),
-    };
+    return this.withCheckoutUrl(hydrated);
   }
 
   /**
@@ -1286,6 +1146,7 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('forwards')
+  @ApiTags('Payouts and exports')
   @ApiOperation({ summary: 'Owner-scoped Forwards (Payouts) reconciliation ledger (JSON or CSV)' })
   @ApiQuery({ name: 'network', required: false })
   @ApiQuery({ name: 'asset', required: false })
@@ -1362,6 +1223,7 @@ export class PaymentsController {
    */
   @Public()
   @Get('transfers')
+  @ApiTags('Payments')
   @ApiOperation({ summary: 'Look up recorded transfers by (network, tx_hash) without leaking IDs' })
   @ApiQuery({ name: 'network', required: true })
   @ApiQuery({ name: 'tx_hash', required: true })
@@ -1429,6 +1291,7 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('exports')
+  @ApiTags('Payouts and exports')
   @ApiOperation({ summary: 'Export your payments as CSV or JSON' })
   @ApiQuery({ name: 'from', required: false })
   @ApiQuery({ name: 'to', required: false })
@@ -1462,12 +1325,12 @@ export class PaymentsController {
 
     if (format === 'json') {
       const hydrated = await this.hydratePayments(all, true);
-      res.status(200).json({ data: hydrated });
+      res.status(200).json({ data: hydrated.map((payment) => this.withCheckoutUrl(payment)) });
       return;
     }
 
     const header =
-      'id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,merchant_reference,resolution,refund_tx_hash,created_at';
+      'id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,refund_tx_hash,created_at';
     const lines = all.map((p) =>
       [
         csvEscape(encodeId(p.idBytes)),
@@ -1479,7 +1342,7 @@ export class PaymentsController {
         csvEscape(p.status),
         csvEscape(p.settlementStatus),
         p.livemode ? 'true' : 'false',
-        csvEscape(p.merchantReference),
+        csvEscape(p.referenceId),
         csvEscape(p.resolution),
         csvEscape(p.refundTxHash),
         csvEscape(formatUtcSeconds(p.createdAt)),

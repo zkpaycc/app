@@ -11,9 +11,6 @@ import {
   type VerifiedSignInResult,
   type VerifySignInContext,
   type VerifyTextSignatureContext,
-  type WrongNetworkRecoveryContext,
-  type WrongNetworkRecoveryResult,
-  type WrongNetworkRecoveryTransfer,
 } from './contract.js';
 import {
   createPoolEip155Reader,
@@ -57,9 +54,6 @@ export {
   type VerifiedSignInResult,
   type VerifySignInContext,
   type VerifyTextSignatureContext,
-  type WrongNetworkRecoveryContext,
-  type WrongNetworkRecoveryResult,
-  type WrongNetworkRecoveryTransfer,
 };
 
 /**

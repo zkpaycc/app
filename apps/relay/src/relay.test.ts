@@ -88,7 +88,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     await dataSource.query(`
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
-        operator_txs, transfers, payments, orders,
+        operator_txs, transfers, payments,
         destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
@@ -143,7 +143,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       toleranceBps: 0,
       sweepThreshold: '1000000000000000',
       metadata: {},
-      merchantReference: null,
+      referenceId: null,
       redirectUrl: null,
     });
   }

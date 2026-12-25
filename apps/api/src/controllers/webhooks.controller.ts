@@ -76,7 +76,6 @@ function parsePaymentIdFilter(input: string): Buffer {
   }
 }
 
-@ApiTags('Webhooks & Events')
 @Controller('v2')
 export class WebhooksController {
   constructor(
@@ -219,6 +218,7 @@ export class WebhooksController {
 
   @Owner('owner')
   @Post('webhook-endpoints')
+  @ApiTags('Webhooks')
   @ApiOperation({
     summary: 'Register a webhook endpoint. zkpay verifies it with a signed webhook.ping',
   })
@@ -306,6 +306,7 @@ export class WebhooksController {
 
   @Owner('owner', 'staff')
   @Get('webhook-endpoints')
+  @ApiTags('Webhooks')
   @ApiOperation({ summary: 'List active/verifying/failing/disabled webhook endpoints' })
   async listEndpoints(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
@@ -318,6 +319,7 @@ export class WebhooksController {
 
   @Owner('owner')
   @Patch('webhook-endpoints/:id')
+  @ApiTags('Webhooks')
   @ApiOperation({ summary: 'Update endpoint URL, event types, or envelope version' })
   async patchEndpoint(
     @Req() req: ZkpayRequest,
@@ -418,65 +420,8 @@ export class WebhooksController {
   }
 
   @Owner('owner')
-  @Post('webhook-endpoints/:id/enable')
-  @ApiOperation({ summary: 'Re-enable a failing or disabled endpoint after a verification ping' })
-  async enableEndpoint(
-    @Req() req: ZkpayRequest,
-    @Res({ passthrough: true }) res: Response,
-    @Param('id') endpointId: string,
-  ) {
-    const scope = requireOwnerScope(req);
-    const endpoint = await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpointId);
-    if (endpoint === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Webhook endpoint not found.');
-    }
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(
-      req,
-      'webhook_endpoint.enable',
-      { endpoint_id: endpointId },
-    );
-
-    const eventId = await this.runtime.dataSource.transaction(async (mgr) => {
-      await this.authService.recordActionSignature(mgr, actionPayload);
-      endpoint.status = 'verifying';
-      endpoint.updatedAt = new Date();
-      await mgr.getRepository(WebhookEndpointEntity).save(endpoint);
-
-      const evtId = generateEventId();
-      await mgr.query(
-        `
-        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-        VALUES ($1, 'webhook.ping', NULL, $2, $3::jsonb, $4)
-        `,
-        [
-          evtId,
-          scope.merchantId,
-          JSON.stringify({ merchant_id: scope.merchantId, endpoint_id: endpoint.id }),
-          `webhook.ping:${evtId}`,
-        ],
-      );
-      await mgr.query(`NOTIFY zkpay_events`);
-      return evtId;
-    });
-
-    const outcome = await this.waitForRelayPing(eventId);
-    if (outcome !== null && !outcome.ok) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.endpointUnreachable,
-        'Endpoint failed re-enable verification ping.',
-      );
-    }
-
-    const refreshed =
-      (await getOwnerEndpoint(this.runtime.dataSource.manager, scope, endpoint.id)) ?? endpoint;
-    res.status(outcome?.ok === true ? 200 : 202);
-    return this.formatEndpoint(refreshed);
-  }
-
-  @Owner('owner')
   @Delete('webhook-endpoints/:id')
+  @ApiTags('Webhooks')
   @HttpCode(204)
   @ApiOperation({
     summary: 'Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)',
@@ -508,6 +453,7 @@ export class WebhooksController {
 
   @Owner('owner', 'staff')
   @Post('webhook-endpoints/:id/ping')
+  @ApiTags('Webhooks')
   @HttpCode(202)
   @ApiOperation({ summary: 'Send a test webhook.ping event' })
   async sendTestPing(@Req() req: ZkpayRequest, @Param('id') endpointId: string) {
@@ -544,6 +490,7 @@ export class WebhooksController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('events')
+  @ApiTags('Events')
   @ApiOperation({ summary: 'List your events with their delivery status' })
   @ApiQuery({ name: 'payment', required: false })
   @ApiQuery({ name: 'endpoint', required: false })
@@ -679,6 +626,7 @@ export class WebhooksController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get('events/:id')
+  @ApiTags('Events')
   @ApiOperation({ summary: 'Read one merchant event, exact rendered bodies, and all delivery attempts' })
   async getEvent(@Req() req: ZkpayRequest, @Param('id') eventId: string) {
     const scope = requireOwnerScope(req);
@@ -739,6 +687,7 @@ export class WebhooksController {
 
   @Owner('owner')
   @Post('events/:id/resend')
+  @ApiTags('Events')
   @HttpCode(202)
   @ApiOperation({ summary: 'Resend an event with a fresh 72-hour delivery window (owner session only)' })
   async resendEvent(

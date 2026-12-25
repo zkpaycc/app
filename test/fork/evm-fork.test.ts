@@ -1213,6 +1213,66 @@ function defineForkSuiteForProfile(profile: ForkProfile): void {
         await monitor.stop();
       }
     });
+
+    it('16. ETH payment with no amount, paid again after the first forward -> both arrivals reported and forwarded', async () => {
+      const amounts = [100_000_000_000_000_000n, 200_000_000_000_000_000n];
+      const payment = await harness.registerPayment({});
+      const merchantBefore = await harness.readEthBalance(harness.ethUrl, payment.destination);
+      const depositCode = (): Promise<Hex> =>
+        rawRpc<Hex>(harness.ethUrl, 'eth_getCode', [payment.depositAddress, 'latest']);
+      const monitor = harness.createEthMonitor(
+        (await harness.currentBlockNumber(harness.ethUrl)) + 1n,
+      );
+      const sweeper = harness.createEthSweeper();
+
+      const payAndForward = async (amount: bigint): Promise<void> => {
+        const hash = await rawRpc<Hex>(harness.ethUrl, 'eth_sendTransaction', [
+          {
+            from: FORK_TEST_ACCOUNTS.payerAddress,
+            to: payment.depositAddress,
+            value: `0x${amount.toString(16)}`,
+          },
+        ]);
+        expect((await waitForReceipt(harness.ethUrl, hash)).status).toBe('0x1');
+        await harness.mineEmptyBlocks(harness.ethUrl, 1);
+        await monitor.runOnce();
+        await harness.flushRelay();
+
+        const candidates = await selectSweepCandidates(
+          harness.dataSource,
+          harness.redis,
+          harness.registry.client,
+          FORK_CHAIN_PINS.ethereum.caip2,
+        );
+        expect((await sweeper.executeCandidates(candidates)).sweptCount).toBe(1);
+        expect((await sweeper.trackBroadcastTransactions()).included).toBe(1);
+        await harness.mineEmptyBlocks(harness.ethUrl, 1);
+        await monitor.runOnce();
+        await harness.flushRelay();
+      };
+
+      try {
+        expect(await depositCode()).toBe('0x');
+        await payAndForward(amounts[0] ?? 0n);
+        expect(await depositCode()).not.toBe('0x');
+        await payAndForward(amounts[1] ?? 0n);
+
+        await vi.waitFor(() => {
+          const events = harness.webhookReceiver.eventsForPayment(payment.id);
+          const confirmed = events.filter(({ event }) => event.type === 'payment.confirmed');
+          expect(confirmed.map(({ event }) => event.data['transfer'])).toEqual(
+            amounts.map((amount) => expect.objectContaining({ amount: String(amount) }) as unknown),
+          );
+          expect(events.filter(({ event }) => event.type === 'payment.forwarded')).toHaveLength(2);
+        });
+        const received = (await harness.readEthBalance(harness.ethUrl, payment.destination)) - merchantBefore;
+        const total = 300_000_000_000_000_000n;
+        expect(received).toBe(total - (total * 50n) / 10_000n);
+        expect(harness.webhookReceiver.rejected).toEqual([]);
+      } finally {
+        await monitor.stop();
+      }
+    });
   });
 }
 

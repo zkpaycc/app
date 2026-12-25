@@ -37,7 +37,6 @@ const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'overpaid', 'pai
 export function buildPayerProjectionFromEntities(
   payment: PaymentEntity,
   allTransfers: readonly TransferEntity[],
-  orderHandle: string | null = payment.orderHandle,
 ): PayerPaymentProjection {
   const idText = encodeId(payment.idBytes);
   const anchorDisplay = formatFamilyRawBytes(payment.family, payment.anchor);
@@ -71,7 +70,6 @@ export function buildPayerProjectionFromEntities(
       exceptions: payment.exceptions,
       metadata: payment.metadata,
       redirectUrl: payment.redirectUrl,
-      orderHandle,
       createdAt: payment.createdAt,
     },
     incoming.map((t) => ({

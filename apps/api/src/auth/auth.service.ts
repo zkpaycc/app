@@ -856,7 +856,7 @@ export class AuthService {
       return out;
     }
 
-    if (action === 'webhook_endpoint.enable' || action === 'webhook_endpoint.delete') {
+    if (action === 'webhook_endpoint.delete') {
       return { endpoint_id: asText(raw['endpoint_id']) };
     }
 

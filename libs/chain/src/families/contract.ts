@@ -88,30 +88,6 @@ export interface FamilyAuthDriver {
   }): Promise<boolean>;
 }
 
-export interface WrongNetworkRecoveryTransfer {
-  readonly source: string;
-  readonly asset: string;
-  readonly amount: bigint;
-  readonly from: string | null;
-  readonly match: 'wrong_network' | 'unknown_asset';
-}
-
-export interface WrongNetworkRecoveryContext {
-  readonly network: string;
-  readonly txHash: string;
-  readonly depositAddress: string;
-  readonly pool: RpcProviderPool;
-  readonly registry: RegistryClient;
-}
-
-export interface WrongNetworkRecoveryResult {
-  readonly txHash: string;
-  readonly blockNumber: bigint;
-  readonly blockHash: string;
-  readonly blockTime: Date;
-  readonly transfers: readonly WrongNetworkRecoveryTransfer[];
-}
-
 /**
  * Read-only chain, wallet auth, and API helper driver for one blockchain family (`@app/chain`).
  * Holds ZERO signing keys and NEVER imports `@app/signing` (`D-167`).
@@ -121,9 +97,6 @@ export interface ChainFamilyDriver {
   createReader(pool: RpcProviderPool): unknown;
   inferPublicRpcTransport?(url: string): ProviderTransport;
   readonly auth: FamilyAuthDriver;
-  recoverWrongNetworkTransfer?(
-    ctx: WrongNetworkRecoveryContext,
-  ): Promise<WrongNetworkRecoveryResult>;
 }
 
 /**

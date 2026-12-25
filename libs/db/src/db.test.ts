@@ -120,6 +120,41 @@ describe('@app/db on real Postgres 18.6 (API-02, API-03, AUTH-03, D-175)', () =>
     expect(ready2.ok).toBe(true);
   });
 
+  describe('the role the processes sign in as', () => {
+    beforeAll(async () => {
+      await ds.query('CREATE ROLE zkpay_app');
+      await ds.undoLastMigration({ transaction: 'each' });
+      await ds.runMigrations({ transaction: 'each' });
+    });
+
+    afterAll(async () => {
+      await ds.query('DROP OWNED BY zkpay_app; DROP ROLE zkpay_app;');
+    });
+
+    const allowed = async (table: string): Promise<string[]> => {
+      const rows: Array<{ privilege: string }> = await ds.query(
+        `SELECT p AS privilege FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS p
+         WHERE has_table_privilege('zkpay_app', $1, p)`,
+        [`public.${table}`],
+      );
+      return rows.map(({ privilege }) => privilege);
+    };
+
+    it('may read and write every table', async () => {
+      const tables: Array<{ name: string }> = await ds.query(
+        `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'migrations'`,
+      );
+      expect(tables).toHaveLength(11);
+      for (const { name } of tables) {
+        expect(await allowed(name), name).toEqual(['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
+      }
+    });
+
+    it('may only read the migrations table', async () => {
+      expect(await allowed('migrations')).toEqual(['SELECT']);
+    });
+  });
+
   it('refuses remote DATABASE_URL for seed, seeds 6 format vectors idempotently on localhost', async () => {
     expect(() => { assertLocalDatabaseUrl('postgresql://zkpay:pass@prod.db.example.com:5432/zkpay'); },
     ).toThrow(/Refusing to run placeholder seed/);

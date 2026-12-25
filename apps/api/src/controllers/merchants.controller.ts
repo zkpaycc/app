@@ -62,7 +62,7 @@ interface StoredWalletInvite {
   readonly expiresAt: string;
 }
 
-@ApiTags('Merchants & Auth Admin')
+@ApiTags('Account')
 @Controller('v2')
 export class MerchantsController {
   constructor(
@@ -104,8 +104,6 @@ export class MerchantsController {
           displayName,
           status: 'active',
           toleranceBps: 0,
-          fiatCurrency: 'USD',
-          priceHoldSeconds: 900,
         });
         await mgr.getRepository(MerchantWalletEntity).save({
           merchantId: merchant.id,
@@ -179,7 +177,7 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('merchant/settings')
-  @ApiOperation({ summary: 'Read merchant tolerance, fiat currency, and price-hold defaults' })
+  @ApiOperation({ summary: 'Read how far below the asked amount still counts as paid' })
   async getSettings(@Req() req: ZkpayRequest) {
     const scope = requireOwnerScope(req);
     const row = await this.runtime.dataSource
@@ -187,14 +185,12 @@ export class MerchantsController {
       .findOneBy({ id: scope.merchantId });
     return {
       tolerance_bps: row?.toleranceBps ?? 0,
-      fiat_currency: row?.fiatCurrency.trim() ?? 'USD',
-      price_hold_seconds: row?.priceHoldSeconds ?? 900,
     };
   }
 
   @Owner('owner')
   @Patch('merchant/settings')
-  @ApiOperation({ summary: 'Update merchant tolerance, fiat currency, or price-hold defaults' })
+  @ApiOperation({ summary: 'Change how far below the asked amount still counts as paid' })
   async patchSettings(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
     const scope = requireOwnerScope(req);
     const repo = this.runtime.dataSource.getRepository(MerchantEntity);
@@ -215,36 +211,10 @@ export class MerchantsController {
       }
       existing.toleranceBps = val;
     }
-    if (body['fiat_currency'] !== undefined) {
-      const val = typeof body['fiat_currency'] === 'string' ? body['fiat_currency'].trim() : '';
-      if (!/^[A-Z]{3}$/.test(val)) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'fiat_currency must be a 3-letter uppercase ISO 4217 code.',
-          { param: 'fiat_currency' },
-        );
-      }
-      existing.fiatCurrency = val;
-    }
-    if (body['price_hold_seconds'] !== undefined) {
-      const val = Number(body['price_hold_seconds']);
-      if (!Number.isInteger(val) || val < 60 || val > 86_400) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'price_hold_seconds must be an integer between 60 and 86400.',
-          { param: 'price_hold_seconds' },
-        );
-      }
-      existing.priceHoldSeconds = val;
-    }
     existing.updatedAt = new Date();
     const saved = await repo.save(existing);
     return {
       tolerance_bps: saved.toleranceBps,
-      fiat_currency: saved.fiatCurrency.trim(),
-      price_hold_seconds: saved.priceHoldSeconds,
     };
   }
 

@@ -48,12 +48,8 @@ export const API_ERROR_CODES = Object.freeze({
   invalidEnvelopeVersion: 'invalid_envelope_version',
   deliveryInProgress: 'delivery_in_progress',
   endpointInactive: 'endpoint_inactive',
-  recoverNetworkInvalid: 'recover_network_invalid',
-  transactionNotFound: 'transaction_not_found',
-  transactionNotToDeposit: 'transaction_not_to_deposit',
   notFound: 'not_found',
   rateLimited: 'rate_limited',
-  ratesUnavailable: 'rates_unavailable',
   serviceUnavailable: 'service_unavailable',
   internalError: 'internal_error',
 } as const);

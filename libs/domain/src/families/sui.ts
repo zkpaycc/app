@@ -13,8 +13,6 @@ export const suiFamilySpec: BackendFamilySpec = {
   txHashCaseInsensitive: false,
   capabilities: {
     sharedWatchSetAcrossNetworks: false,
-    supportsReusableNative: true,
-    supportsWrongNetworkRecovery: false,
   },
 
   canonicalAccountAddress(input: string): string {

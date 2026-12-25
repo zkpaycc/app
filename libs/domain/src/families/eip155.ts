@@ -38,8 +38,6 @@ export const eip155FamilySpec: BackendFamilySpec = {
   txHashCaseInsensitive: true,
   capabilities: {
     sharedWatchSetAcrossNetworks: true,
-    supportsReusableNative: false,
-    supportsWrongNetworkRecovery: true,
   },
 
   canonicalAccountAddress(input: string): string {
