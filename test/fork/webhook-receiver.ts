@@ -63,7 +63,7 @@ export class VerifiedWebhookReceiver {
       req.on('end', () => {
         const rawBody = Buffer.concat(chunks);
         void verifyWebhook(rawBody, req.headers, {
-          expectedPaymentId: (id) => this.expectedPaymentIds.has(id),
+          isMyPayment: (id) => this.expectedPaymentIds.has(id),
           pinnedDestinations: { eip155: this.pinnedEvmDestinations },
           signers: [this.signerAddress],
         })

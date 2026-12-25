@@ -70,7 +70,7 @@ describe('WH-06 spec webhook conformance vectors in @app/signing', () => {
       const opts = {
         signers: c.signers,
         nowSeconds: c.nowSeconds,
-        expectedPaymentId: c.expectedPaymentId,
+        isMyPayment: (id: string) => id === c.expectedPaymentId,
         pinnedDestinations: pinned,
       };
       if (c.expect.valid) {

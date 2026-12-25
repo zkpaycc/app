@@ -56,6 +56,8 @@ import {
 import type { Response } from 'express';
 import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import { bestEffort } from '../common/best-effort.js';
+import { parseCreatePaymentBody, type TermField } from '../common/create-payment-body.js';
+import { createPaymentId } from '../common/create-payment-id.js';
 import { assertDestinationAccepted } from '../common/destination-input.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import {
@@ -254,7 +256,7 @@ export class PaymentsController {
   @Scopes('payments:write')
   @Post('payments')
   @ApiTags('Payments')
-  @ApiOperation({ summary: 'Register a locally-minted v2 payment ID for monitoring and sweeping' })
+  @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
   @ApiBody({ type: RegisterPaymentRequestDto })
   @ApiResponse({ status: 201, type: PaymentResponseDto })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
@@ -274,131 +276,11 @@ export class PaymentsController {
       });
     }
 
-    // Check 1: Body schema
-    if (typeof body['id'] !== 'string' || body['id'].length === 0 || body['id'].length > 832) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'Field "id" is required and must be at most 832 characters.',
-        { param: 'id' },
-      );
-    }
-    const idInput = body['id'];
-
-    let metadata: Record<string, string> = {};
-    if (body['metadata'] !== undefined) {
-      if (
-        typeof body['metadata'] !== 'object' ||
-        body['metadata'] === null ||
-        Array.isArray(body['metadata'])
-      ) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'metadata must be a flat JSON object with string values.',
-          { param: 'metadata' },
-        );
-      }
-      const entries = Object.entries(body['metadata'] as Record<string, unknown>);
-      if (entries.length > 50) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'metadata may have at most 50 keys.',
-          { param: 'metadata' },
-        );
-      }
-      const cleanMeta: Record<string, string> = {};
-      for (const [k, v] of entries) {
-        if (typeof v !== 'string') {
-          throw new ApiDomainError(
-            400,
-            API_ERROR_CODES.invalidRequest,
-            `metadata["${k}"] must be a string value.`,
-            { param: 'metadata' },
-          );
-        }
-        cleanMeta[k] = v;
-      }
-      if (Buffer.byteLength(JSON.stringify(cleanMeta), 'utf8') > 4_096) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'Serialized metadata must be at most 4,096 UTF-8 bytes.',
-          { param: 'metadata' },
-        );
-      }
-      metadata = cleanMeta;
-    }
-
-    let referenceId: string | null = null;
-    if (body['reference_id'] !== undefined && body['reference_id'] !== null) {
-      if (
-        typeof body['reference_id'] !== 'string' ||
-        body['reference_id'].length > 128
-      ) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'reference_id must be a string of at most 128 characters.',
-          { param: 'reference_id' },
-        );
-      }
-      referenceId = body['reference_id'];
-    }
-
-    let redirectUrl: string | null = null;
-    if (body['redirect_url'] !== undefined && body['redirect_url'] !== null) {
-      if (typeof body['redirect_url'] !== 'string' || body['redirect_url'].length > 2_048) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'redirect_url must be a valid https URL of at most 2,048 characters.',
-          { param: 'redirect_url' },
-        );
-      }
-      let parsedRedirect: URL;
-      try {
-        parsedRedirect = new URL(body['redirect_url']);
-      } catch {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'redirect_url must be a valid https URL.',
-          { param: 'redirect_url' },
-        );
-      }
-      if (parsedRedirect.protocol !== 'https:') {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'redirect_url must use the https scheme.',
-          { param: 'redirect_url' },
-        );
-      }
-      redirectUrl = body['redirect_url'];
-    }
-
-    let inlineWebhookUrl: string | null = null;
-    if (body['webhook_url'] !== undefined && body['webhook_url'] !== null) {
-      if (isAuthenticated) {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.webhookUrlRequiresEndpoint,
-          'Authenticated accounts must register webhook endpoints instead of passing inline webhook_url.',
-          { param: 'webhook_url' },
-        );
-      }
-      if (typeof body['webhook_url'] !== 'string') {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'webhook_url must be a string.',
-          { param: 'webhook_url' },
-        );
-      }
-      inlineWebhookUrl = body['webhook_url'].trim();
-    }
+    const input = parseCreatePaymentBody(body, { isAuthenticated });
+    const { source, metadata, referenceId, redirectUrl, webhookUrl } = input;
+    const idInput =
+      'id' in source ? source.id : await createPaymentId(source.terms, ownerScope, this.runtime);
+    const paramFor = (field: TermField): string => ('id' in source ? 'id' : field);
 
     // Check 2: Strict canonical decodeId
     let decoded: DecodedId;
@@ -446,7 +328,7 @@ export class PaymentsController {
         422,
         API_ERROR_CODES.networkNotActive,
         'Payment ID network is not in the active registry.',
-        { param: 'id' },
+        { param: paramFor('network') },
       );
     }
     if (!this.runtime.registry.isNetworkEnabled(regNetwork.caip2)) {
@@ -454,7 +336,7 @@ export class PaymentsController {
         422,
         API_ERROR_CODES.networkNotActive,
         `Network "${regNetwork.caip2}" is not enabled on this server.`,
-        { param: 'id' },
+        { param: paramFor('network') },
       );
     }
     if (this.runtime.config.issuanceClosedNetworks.includes(regNetwork.caip2)) {
@@ -463,7 +345,7 @@ export class PaymentsController {
         API_ERROR_CODES.networkNotActive,
         `Network "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
         {
-          param: 'id',
+          param: paramFor('network'),
           details: { network: regNetwork.caip2, reason: 'issuance_closed' },
         },
       );
@@ -485,7 +367,7 @@ export class PaymentsController {
           API_ERROR_CODES.schemeIssuanceClosed,
           `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Existing registered payments remain active and sweepable.`,
           {
-            param: 'id',
+            param: paramFor('network'),
             details: {
               scheme: schemeName,
               network: regNetwork.caip2,
@@ -502,7 +384,7 @@ export class PaymentsController {
         API_ERROR_CODES.schemeIssuanceClosed,
         `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Existing registered payments remain active and sweepable.`,
         {
-          param: 'id',
+          param: paramFor('network'),
           details: {
             scheme: schemeName,
             network: regNetwork.caip2,
@@ -516,7 +398,7 @@ export class PaymentsController {
         422,
         API_ERROR_CODES.networkNotActive,
         `Scheme "${schemeName}" is not active on "${regNetwork.caip2}".`,
-        { param: 'id' },
+        { param: paramFor('network') },
       );
     }
 
@@ -621,7 +503,7 @@ export class PaymentsController {
         422,
         API_ERROR_CODES.assetNotSupported,
         'Asset is not in the official registry for this network (custom tokens run permissionlessly in protocol mode via @zkpay/sdk).',
-        { param: 'id' },
+        { param: paramFor('asset') },
       );
     }
 
@@ -632,7 +514,7 @@ export class PaymentsController {
           422,
           API_ERROR_CODES.quoteExpired,
           'quote_expiry must be at least 60 seconds in the future at registration.',
-          { param: 'id' },
+          { param: paramFor('quote_expiry') },
         );
       }
       if (decoded.terms.quoteExpiry > MAX_RFC3339_EPOCH_SECONDS) {
@@ -640,7 +522,7 @@ export class PaymentsController {
           422,
           API_ERROR_CODES.invalidRequest,
           'quote_expiry exceeds RFC 3339 maximum (9999-12-31T23:59:59Z).',
-          { param: 'id', details: { reason: 'quote_expiry_out_of_range' } },
+          { param: paramFor('quote_expiry'), details: { reason: 'quote_expiry_out_of_range' } },
         );
       }
       quoteExpiryDate = new Date(Number(decoded.terms.quoteExpiry) * 1000);
@@ -693,7 +575,7 @@ export class PaymentsController {
       registry: this.runtime.registry.client,
       reader,
     });
-    assertDestinationAccepted(destResult, 'id');
+    assertDestinationAccepted(destResult, paramFor('destination'));
 
     // Check 9: Pinned destination check for authenticated callers (when enabled)
     if (ownerScope !== null && this.runtime.config.REQUIRE_PINNED_DESTINATION) {
@@ -706,7 +588,7 @@ export class PaymentsController {
           422,
           API_ERROR_CODES.destinationNotPinned,
           'Destination is not an active pinned payout destination for this merchant account.',
-          { param: 'id' },
+          { param: paramFor('destination') },
         );
       }
     }
@@ -770,9 +652,9 @@ export class PaymentsController {
     }
 
     // Check 11: SSRF check for anonymous inline webhook_url (outside any DB transaction!)
-    if (inlineWebhookUrl !== null) {
+    if (webhookUrl !== null) {
       try {
-        await validateAndResolveWebhookUrl(inlineWebhookUrl, {
+        await validateAndResolveWebhookUrl(webhookUrl, {
           allowHttpLocalhost: this.runtime.allowHttpWebhookLocalhost,
           nodeEnv: this.runtime.config.NODE_ENV,
         });
@@ -870,14 +752,14 @@ export class PaymentsController {
         });
         const inserted = await payments.findOneByOrFail({ digest: digestBytes });
 
-        if (inlineWebhookUrl !== null) {
+        if (webhookUrl !== null) {
           await mgr.query(
             `
             INSERT INTO webhook_endpoints (merchant_id, payment_digest, url, envelope_version, status)
             VALUES (NULL, $1, $2, 2, 'active')
             ON CONFLICT DO NOTHING
             `,
-            [digestBytes, inlineWebhookUrl],
+            [digestBytes, webhookUrl],
           );
         }
 

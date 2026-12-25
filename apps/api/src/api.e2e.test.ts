@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RegistryProvider } from '@app/chain';
 import {
+  DestinationEntity,
   EventEntity,
   MerchantActionEntity,
   PaymentEntity,
@@ -23,11 +24,13 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   CORE_TERM_TAGS,
   FAMILY_CODES,
+  decodeId,
   encodeId,
   type Eip155Reader,
   type Term,
 } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
+import { anchorFromRegistry } from '@zkpay/sdk/mint';
 import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { NETWORKS, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
@@ -68,10 +71,21 @@ const BASE_SEPOLIA_USDC_ADDR = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 const EVM_FACTORY_ADDRESS = evmSchemeConstants().factory;
 const EVM_FACTORY_BYTES = evmSchemeConstants().factoryBytes;
 
+const OPEN_EVM_NETWORKS = ['eip155:1', 'eip155:56', 'eip155:8453', 'eip155:84532'] as const;
+const SOLANA_DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+const SUI_TESTNET = 'sui:testnet';
+const OPEN_NETWORKS = [...OPEN_EVM_NETWORKS, SOLANA_DEVNET, SUI_TESTNET] as const;
+
+const EMPTY_ACCOUNT_READER = {
+  getAccountInfo: () => Promise.resolve(null),
+  getObject: () => Promise.resolve(null),
+};
+
 interface ErrorBody {
   readonly error: {
     readonly code: string;
     readonly message: string;
+    readonly param?: string;
     readonly request_id: string;
     readonly details?: Readonly<Record<string, unknown>>;
   };
@@ -82,6 +96,10 @@ interface PaymentViewBody {
   readonly checkout_url: string;
   readonly kind: string;
   readonly amount: string | null;
+  readonly network: string;
+  readonly asset: string;
+  readonly destination: string;
+  readonly quote_expiry: string | null;
   readonly warnings?: readonly { readonly code: string; readonly message: string }[];
   readonly digest: string;
   readonly livemode: boolean;
@@ -166,6 +184,14 @@ function createMockEoaEip155Reader(): Eip155Reader {
   };
 }
 
+/** The SDK tests the on-chain contract check. Doing it here would need the whole deployed program. */
+function trustRegistryAnchor(runtime: ApiRuntimeService, family: string, network: string): void {
+  const snapshot = runtime.registry.client.getSnapshot();
+  const anchor = anchorFromRegistry(snapshot, family, 1, network);
+  const anchorHex = Buffer.from(anchor.anchor).toString('hex');
+  runtime.verifiedAnchorCache.set(`${network}\0${family}/1\0${anchorHex}`, anchor);
+}
+
 function buildTestRegistrySnapshotFile(dir: string): string {
   const require = createRequire(import.meta.url);
   const basePath = require.resolve('@zkpay/registry/snapshot.json');
@@ -177,9 +203,8 @@ function buildTestRegistrySnapshotFile(dir: string): string {
     webhookSigners: unknown[];
   };
 
-  const activeEvmChains = new Set(['eip155:1', 'eip155:8453', 'eip155:84532']);
   for (const dep of snap.schemeDeployments) {
-    if (typeof dep['caip2'] === 'string' && activeEvmChains.has(dep['caip2'])) {
+    if (OPEN_EVM_NETWORKS.some((network) => network === dep['caip2'])) {
       dep['status'] = 'active';
       dep['anchor'] = EVM_FACTORY_ADDRESS;
       dep['treasury'] = '0x000000000000000000000000000000000000dEaD';
@@ -308,7 +333,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       REDIS_URL,
       JWT_SECRET: 'e2e-test-jwt-secret-key-minimum-32-characters-long',
       IP_HASH_PEPPER: 'b'.repeat(64),
-      ENABLED_NETWORKS: 'eip155:1,eip155:8453,eip155:84532',
+      ENABLED_NETWORKS: OPEN_NETWORKS.join(','),
       CORS_ORIGINS: ORIGIN,
       PAY_ORIGIN: 'https://pay.zkpay.cc',
       REGISTRY_OVERRIDE_PATH: registryPath,
@@ -328,13 +353,17 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       redis,
       subscriberRedis,
       registry,
-      readerOverrides: {
-        'eip155:1': mockReader,
-        'eip155:8453': mockReader,
-        'eip155:84532': mockReader,
-      },
+      readerOverrides: Object.fromEntries(
+        OPEN_NETWORKS.map((network) => [
+          network,
+          OPEN_EVM_NETWORKS.some((evm) => evm === network) ? mockReader : EMPTY_ACCOUNT_READER,
+        ]),
+      ),
       allowHttpWebhookLocalhost: true,
     });
+
+    trustRegistryAnchor(runtime, 'solana', SOLANA_DEVNET);
+    trustRegistryAnchor(runtime, 'sui', SUI_TESTNET);
 
     app = await createApiNestApp(runtime);
     await app.listen(0, '127.0.0.1');
@@ -1192,25 +1221,33 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       });
     });
 
-    it.each([
-      [
-        'checks a destination on the networks it runs, whatever network the input names',
-        { family: 'eip155', destination: `eip155:56:${REFUSING_DEST}` },
-        'destination_rejects_native',
-      ],
-      [
-        'refuses a destination for a chain with no open network',
-        { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
-        'network_not_active',
-      ],
-    ])('%s', async (_behavior, destination, code) => {
+    it('checks a destination on the networks it runs, whatever network the input names', async () => {
+      const destination = `eip155:11155111:${REFUSING_DEST}`;
       const res = await request(app.getHttpServer())
         .post('/v2/auth/actions')
         .set('Authorization', `Bearer ${ownerAToken}`)
         .set('Origin', ORIGIN)
-        .send({ action: 'destination.set', params: { ...destination, replaces: null } })
+        .send({ action: 'destination.set', params: { family: 'eip155', destination, replaces: null } })
         .expect(422);
-      expect(bodyOf<ErrorBody>(res).error.code).toBe(code);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe('destination_rejects_native');
+    });
+
+    it('refuses a destination for a chain this server cannot read', async () => {
+      const noReader = vi.spyOn(runtime, 'getReader').mockReturnValue(undefined);
+      try {
+        const res = await request(app.getHttpServer())
+          .post('/v2/auth/actions')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Origin', ORIGIN)
+          .send({
+            action: 'destination.set',
+            params: { family: 'eip155', destination: MERCHANT_A_ALT_DEST, replaces: null },
+          })
+          .expect(422);
+        expect(bodyOf<ErrorBody>(res).error.code).toBe('network_not_active');
+      } finally {
+        noReader.mockRestore();
+      }
     });
 
     it('reads no chain for a setup with more destinations than there are families', async () => {
@@ -1339,6 +1376,213 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       const { data } = bodyOf<{ data: PaymentViewBody[] }>(await asMerchant(http.get(list)).expect(200));
       expect(data.find((payment) => payment.id === id)?.checkout_url, list).toBe(checkoutUrl);
     }
+  });
+
+  describe('creating a payment in one call', () => {
+    const SOLANA_WALLET = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
+    const SUI_WALLET = `0x${'5c'.repeat(32)}`;
+    const base = { network: 'base-sepolia', asset: 'USDC', amount: '25000000' };
+    const withWallet = { ...base, destination: MERCHANT_A_ALT_DEST };
+
+    type Caller = 'no key' | 'test key' | 'live key' | 'dashboard';
+    const callers: readonly Caller[] = ['no key', 'test key', 'dashboard'];
+
+    const create = (body: object, caller: Caller = 'no key'): request.Test => {
+      const req = request(app.getHttpServer()).post('/v2/payments').send(body);
+      if (caller === 'test key') return req.set('Authorization', `Bearer ${testKeyA}`);
+      if (caller === 'live key') return req.set('Authorization', `Bearer ${liveKeyA}`);
+      if (caller === 'dashboard') {
+        return req.set('Authorization', `Bearer ${ownerAToken}`).set('Origin', ORIGIN);
+      }
+      return req;
+    };
+
+    const expectRefused = async (
+      req: request.Test,
+      status: number,
+      code: string,
+      param: string,
+    ): Promise<void> => {
+      const { error } = bodyOf<ErrorBody>(await req.expect(status));
+      expect(error).toMatchObject({ code, param });
+    };
+
+    it.each(callers)('puts the wallet, asset and exact amount in the id: %s', async (caller) => {
+      const res = await create(withWallet, caller).expect(201);
+      const payment = bodyOf<PaymentViewBody>(res);
+      const { fields, terms } = decodeId(payment.id);
+      expect(Buffer.from(fields.destination)).toEqual(Buffer.from(hexToBytes(MERCHANT_A_ALT_DEST)));
+      expect(terms.asset).toEqual(hexToBytes(BASE_SEPOLIA_USDC_ADDR));
+      expect(terms.amount).toBe(25_000_000n);
+      expect(payment).toMatchObject({
+        network: 'eip155:84532',
+        destination: `eip155:84532:${MERCHANT_A_ALT_DEST}`,
+        kind: 'single',
+        amount: '25000000',
+        livemode: false,
+        checkout_url: `https://pay.zkpay.cc/p/${payment.id}`,
+        warnings: [],
+      });
+    });
+
+    it.each(['test key', 'dashboard'] as const)('pays the signed wallet by default: %s', async (caller) => {
+      const res = await create({ ...base, reference_id: 'ORD-4411' }, caller).expect(201);
+      expect(bodyOf<PaymentViewBody>(res)).toMatchObject({
+        destination: `eip155:84532:${MERCHANT_A_ALT_DEST}`,
+        owner: { reference_id: 'ORD-4411' },
+        warnings: [],
+      });
+    });
+
+    it('takes the ids that payments return', async () => {
+      const first = bodyOf<PaymentViewBody>(await create(withWallet).expect(201));
+      const { network, asset, amount, destination } = first;
+      const again = await create({ network, asset, amount, destination }).expect(201);
+      expect(bodyOf<PaymentViewBody>(again)).toMatchObject({ network, asset, amount, destination });
+      expect(bodyOf<PaymentViewBody>(again).id).not.toBe(first.id);
+    });
+
+    it.each([
+      ['Base', { network: 'base', amount: '25000000' }],
+      ['BNB Chain', { network: 'bnb', amount: '25000000000000000000' }],
+    ])('keeps 25 USDC exact on %s', async (_name, terms) => {
+      const body = { ...terms, asset: 'USDC', destination: MERCHANT_A_ALT_DEST };
+      const payment = bodyOf<PaymentViewBody>(await create(body).expect(201));
+      expect(payment.amount).toBe(terms.amount);
+      expect(decodeId(payment.id).terms.amount).toBe(BigInt(terms.amount));
+    });
+
+    it.each([
+      ['Solana', { network: 'solana-devnet', asset: 'USDC', destination: SOLANA_WALLET }],
+      ['Sui', { network: 'sui-testnet', asset: 'USDC', destination: SUI_WALLET }],
+      ['Solana, SOL', { network: 'solana-devnet', asset: 'SOL', destination: SOLANA_WALLET }],
+      ['Sui, SUI', { network: 'sui-testnet', asset: 'SUI', destination: SUI_WALLET }],
+    ])('creates a payment on %s', async (_name, terms) => {
+      const res = await create({ ...terms, amount: '25000000' }).expect(201);
+      const payment = bodyOf<PaymentViewBody>(res);
+      expect(payment.destination.endsWith(`:${terms.destination}`)).toBe(true);
+      expect(decodeId(payment.id).terms.amount).toBe(25_000_000n);
+    });
+
+    it.each([
+      ['USDC', 'base-sepolia'],
+      ['ETH', 'base-sepolia'],
+      ['BNB', 'bnb'],
+    ])('takes any amount of %s when amount is left out', async (asset, network) => {
+      const body = { network, asset, destination: MERCHANT_A_ALT_DEST };
+      const res = await create(body).expect(201);
+      expect(bodyOf<PaymentViewBody>(res)).toMatchObject({ kind: 'reusable', amount: null });
+    });
+
+    it('keeps quote_expiry as it was sent', async () => {
+      const quoteExpiry = '2099-01-31T12:00:00Z';
+      const res = await create({ ...withWallet, quote_expiry: quoteExpiry }).expect(201);
+      expect(bodyOf<PaymentViewBody>(res).quote_expiry).toBe(quoteExpiry);
+    });
+
+    it.each([
+      '25.00', 25_000_000, '0', '-1', '1e6', '', ' 25', '025', '0x19', (2n ** 256n).toString(),
+    ])('refuses the amount %j for every caller', async (amount) => {
+      for (const caller of callers) {
+        await expectRefused(create({ ...withWallet, amount }, caller), 400, 'invalid_request', 'amount');
+      }
+    });
+
+    it.each([
+      ['no network', { network: undefined }, 400, 'invalid_request', 'network'],
+      ['a network zkpay does not know', { network: 'dogechain' }, 400, 'invalid_request', 'network'],
+      ['a network this server does not run', { network: 'sepolia' }, 422, 'network_not_active', 'network'],
+      ['no asset', { asset: undefined }, 400, 'invalid_request', 'asset'],
+      ['an unknown asset', { asset: 'DOGE' }, 422, 'asset_not_supported', 'asset'],
+      ['an unlisted token', { asset: `eip155:84532/erc20:0x${'ab'.repeat(20)}` }, 422, 'asset_not_supported', 'asset'],
+      ['a broken wallet', { destination: '0x1234' }, 422, 'destination_invalid', 'destination'],
+      ['a wallet on another network', { destination: `eip155:1:${MERCHANT_A_ALT_DEST}` }, 422, 'destination_invalid', 'destination'],
+      ['a wallet that refuses ETH', { destination: REFUSING_DEST }, 422, 'destination_rejects_native', 'destination'],
+      ['a time without a zone', { quote_expiry: '2099-01-31T12:00:00' }, 400, 'invalid_request', 'quote_expiry'],
+      ['a day that does not exist', { quote_expiry: '2099-02-30T12:00:00Z' }, 400, 'invalid_request', 'quote_expiry'],
+      ['a time in the past', { quote_expiry: '2020-01-31T12:00:00Z' }, 422, 'quote_expired', 'quote_expiry'],
+    ] as const)('refuses %s', async (_name, change, status, code, param) => {
+      await expectRefused(create({ ...withWallet, ...change }), status, code, param);
+    });
+
+    it.each(['network', 'asset', 'amount', 'destination', 'quote_expiry'])(
+      'refuses id together with %s',
+      async (field) => {
+        const body = { id: baseSepoliaPaymentId, [field]: 'x' };
+        await expectRefused(create(body), 400, 'invalid_request', field);
+      },
+    );
+
+    it('needs a destination when there is no key', async () => {
+      await expectRefused(create(base), 400, 'invalid_request', 'destination');
+    });
+
+    it.each(['test key', 'dashboard'] as const)('refuses a wallet the owner did not sign for: %s', async (caller) => {
+      const count = (): Promise<number> => dataSource.getRepository(PaymentEntity).count();
+      const before = await count();
+      const body = { ...base, destination: MERCHANT_B_PAYOUT_DEST };
+      await expectRefused(create(body, caller), 422, 'destination_not_pinned', 'destination');
+      const retired = { ...base, destination: MERCHANT_A_PAYOUT_DEST };
+      await expectRefused(create(retired, caller), 422, 'destination_not_pinned', 'destination');
+      expect(await count()).toBe(before);
+    });
+
+    it('refuses an unsigned wallet even where registering an id does not check it', async () => {
+      const config = runtime.config as { REQUIRE_PINNED_DESTINATION: boolean };
+      config.REQUIRE_PINNED_DESTINATION = false;
+      try {
+        const body = { ...base, destination: MERCHANT_B_PAYOUT_DEST };
+        await expectRefused(create(body, 'test key'), 422, 'destination_not_pinned', 'destination');
+      } finally {
+        config.REQUIRE_PINNED_DESTINATION = true;
+      }
+    });
+
+    it('says to add a wallet when the account has none on that network', async () => {
+      const res = await create({ network: 'solana-devnet', asset: 'USDC' }, 'test key').expect(422);
+      const { error } = bodyOf<ErrorBody>(res);
+      expect(error).toMatchObject({ code: 'destination_not_pinned', param: 'destination' });
+      expect(error.message).toContain('Add one in the dashboard');
+    });
+
+    it('asks which wallet when the account has several', async () => {
+      const destinations = dataSource.getRepository(DestinationEntity);
+      const second = await destinations.save({
+        merchantId: merchantAId,
+        family: 'eip155',
+        destination: Buffer.from(hexToBytes(MERCHANT_B_PAYOUT_DEST)),
+        caip10: `eip155:1:${MERCHANT_B_PAYOUT_DEST}`,
+        status: 'active',
+        ownerSignature: '0x',
+      });
+      try {
+        await expectRefused(create(base, 'test key'), 400, 'invalid_request', 'destination');
+        const body = { ...base, destination: MERCHANT_B_PAYOUT_DEST };
+        await create(body, 'test key').expect(201);
+      } finally {
+        await destinations.remove(second);
+      }
+    });
+
+    it('keeps test and live keys on their own networks', async () => {
+      const mainnet = { ...withWallet, network: 'base' };
+      const refusals = [create(mainnet, 'test key'), create(withWallet, 'live key')];
+      for (const res of await Promise.all(refusals.map((req) => req.expect(403)))) {
+        expect(bodyOf<ErrorBody>(res).error.code).toBe('forbidden');
+      }
+      await create(mainnet, 'live key').expect(201);
+    });
+
+    it.each(callers)('gives the same payment for the same Idempotency-Key: %s', async (caller) => {
+      const key = `one-call-${caller.replace(' ', '-')}`;
+      const send = (amount: string): request.Test =>
+        create({ ...withWallet, amount }, caller).set('Idempotency-Key', key);
+      const first = bodyOf<PaymentViewBody>(await send('25000000').expect(201));
+      const again = await send('25000000').expect(201);
+      expect(bodyOf<PaymentViewBody>(again).id).toBe(first.id);
+      const conflict = await send('26000000').expect(409);
+      expect(bodyOf<ErrorBody>(conflict).error.code).toBe('idempotency_conflict');
+    });
   });
 
   it('caches the payer view before it answers a payment read', async () => {
