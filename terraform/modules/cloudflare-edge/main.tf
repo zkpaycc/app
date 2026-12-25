@@ -105,6 +105,27 @@ resource "cloudflare_ruleset" "redirects" {
   ]
 }
 
+resource "cloudflare_ruleset" "page_settings" {
+  zone_id     = var.cloudflare_zone_id
+  name        = "zkpay page settings (${var.environment})"
+  description = "Keeps Cloudflare from changing our pages. We have no analytics (D-124)."
+  kind        = "zone"
+  phase       = "http_config_settings"
+
+  rules = [
+    {
+      action      = "set_config"
+      description = "No analytics script, no rewritten email addresses"
+      enabled     = true
+      expression  = "true"
+      action_parameters = {
+        disable_rum       = true
+        email_obfuscation = false
+      }
+    }
+  ]
+}
+
 # ---------------------------------------------------------------------------
 # Zone-level TLS Security Baseline
 # ---------------------------------------------------------------------------

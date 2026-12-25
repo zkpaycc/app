@@ -35,6 +35,7 @@ const SCOPES = [
   'account:read',
   'zone.read',
   'zone-settings.write',
+  'config-settings.write',
   'dns.write',
   'zone-waf.write',
   'zone-transform-rules.write',
