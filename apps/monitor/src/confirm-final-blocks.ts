@@ -1,39 +1,47 @@
 import { mapConcurrently, type StructuredLogger } from '@app/domain';
-import type { BlockId, BlockStore } from './block-store.js';
-import type { FinalityProver } from './families/adapter.js';
+import type { BlockStore } from './block-store.js';
+import type { BlockId, FinalityProver, HeaderLookup } from './families/adapter.js';
 
-const MAX_BLOCKS_PER_ROUND = 100;
 const CONCURRENT_PROOFS = 6;
 
 export interface ConfirmOptions {
   readonly finality: FinalityProver;
   readonly store: BlockStore;
+  readonly known: HeaderLookup;
   readonly logger: StructuredLogger;
 }
 
 /**
  * Confirms the stored transfers of every block that the final chain has, and drops those of blocks it
- * left out. A block no node can tell about stays as it is and is asked for again next time.
+ * left out. A block that cannot be proven yet stays as it is and is asked for again next time.
  */
 export async function confirmFinalBlocks(options: ConfirmOptions): Promise<void> {
-  const { finality, store, logger } = options;
+  const { finality, store, known, logger } = options;
   const oldest = await store.oldestPendingHeight();
   if (oldest === undefined) return;
-  const finalHeight = await finality.finalHeight(oldest);
-  const blocks = await store.listPendingBlocks(finalHeight, MAX_BLOCKS_PER_ROUND);
-  if (blocks.length === 0) return;
+  const chain = await finality.readFinalChain(oldest, known);
 
+  const unproven: { readonly block: BlockId; readonly error: unknown }[] = [];
   const settle = async (block: BlockId): Promise<void> => {
     try {
-      const finalHash = await finality.finalBlockHash(block.number);
-      if (finalHash === block.hash) {
-        await store.confirm(block);
-      } else {
-        await store.drop(block);
-      }
+      const isFinal = (await chain.hashAt(block.number)) === block.hash;
+      await (isFinal ? store.confirm(block) : store.drop(block));
     } catch (error) {
-      logger.warn('monitor_block_unconfirmed', { block: block.number.toString(10), error });
+      unproven.push({ block, error });
     }
   };
-  await mapConcurrently(blocks, CONCURRENT_PROOFS, settle);
+  for await (const blocks of store.pendingBlocks(chain.height)) {
+    const failuresBefore = unproven.length;
+    await mapConcurrently(blocks, CONCURRENT_PROOFS, settle);
+    if (unproven.length - failuresBefore === blocks.length) break;
+  }
+
+  const [first] = unproven;
+  if (first !== undefined) {
+    logger.warn('monitor_blocks_unproven', {
+      blocks: unproven.length,
+      newest: first.block.number.toString(10),
+      error: first.error,
+    });
+  }
 }

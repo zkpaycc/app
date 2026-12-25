@@ -10,7 +10,17 @@ import {
 import type { Snapshot } from '@zkpay/registry';
 import { mintId, type MintedId } from '@zkpay/sdk/mint';
 import type { Response } from 'supertest';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import {
   SEPOLIA,
   SOLANA_DEVNET,
@@ -256,9 +266,11 @@ describe('registering a payment id', () => {
     });
 
     it('can be sent again when the chain cannot be asked', async () => {
-      const reader = api.runtime.getReader(SOLANA_DEVNET) as object;
-      const getGenesisHash = () => Promise.reject(new Error('RPC down'));
-      vi.spyOn(api.runtime, 'getReader').mockReturnValue({ ...reader, getGenesisHash });
+      const { solana } = api.nodes;
+      solana.refuse = () => ({ status: 503 });
+      onTestFinished(() => {
+        solana.refuse = undefined;
+      });
       const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
 
       expect((await refusalOf(send(), 503)).code).toBe('service_unavailable');

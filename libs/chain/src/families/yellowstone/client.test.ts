@@ -74,7 +74,7 @@ describe('YellowstoneClient', () => {
 
   beforeEach(async () => {
     servers = await Promise.all([startGrpcServer(), startGrpcServer()]);
-    const capabilities = { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 };
+    const capabilities = { trace: false };
     client = new YellowstoneClient(
       new RpcProviderPool({
         network: 'solana:devnet',
@@ -268,7 +268,7 @@ describe('YellowstoneClient', () => {
     expect(blocks[0]?.transactions).toMatchObject([{ failed: true }]);
   });
 
-  it('delivers a block without a time', async () => {
+  it('gives up on a provider that sends a block without its time', async () => {
     const untimed = SubscribeUpdate.fromBinary(RECORDED_BLOCK_META).update;
     if (untimed.oneofKind !== 'blockMeta') throw new Error('Expected a block header');
     delete untimed.blockMeta.blockTime;
@@ -278,9 +278,8 @@ describe('YellowstoneClient', () => {
       finishResponse(stream, 0);
     });
 
-    await subscribe();
-
-    expect(blocks[0]?.time).toBeNull();
+    await expect(subscribe()).rejects.toThrow('came without its time');
+    expect(blocks).toEqual([]);
   });
 
   it('gives up on a provider that stays silent', async () => {
@@ -726,7 +725,8 @@ describe('YellowstoneClient', () => {
 
       expect(requests).toHaveLength(2);
       const expected = new AccountFilter(20);
-      for (const address of [RECORDED_PROGRAM, SYSTEM_PROGRAM, FIRST, SECOND]) expected.add(address);
+      for (const address of [RECORDED_PROGRAM, SYSTEM_PROGRAM, FIRST, SECOND])
+        expected.add(address);
       const sent = requests[1]?.transactions['deposits0']?.cuckooAccountInclude?.data ?? [];
       expect([...sent]).toEqual([...(expected.toMessages()[0]?.data ?? [])]);
       expect(requests[1]?.fromSlot).toBeUndefined();
@@ -790,29 +790,53 @@ describe('YellowstoneClient', () => {
       expect(blocks).toHaveLength(1);
     });
 
-    it('waits longer between updates of a large filter', async () => {
+    it('sends an account without a wait when the last update was long ago', async () => {
+      vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
       accounts = new AccountFilter(400_000);
       accounts.add(FIRST);
-      const receivedAt: number[] = [];
+      let requests = 0;
       serve(0, (stream) => {
         onRequest(stream, ({ ping }) => {
-          if (ping !== undefined) return;
-          receivedAt.push(Date.now());
-          if (receivedAt.length === 1) accounts.add(SECOND);
+          if (ping === undefined) requests += 1;
         });
       });
 
       const done = subscribe();
-      await vi.waitFor(
-        () => {
-          expect(receivedAt).toHaveLength(2);
-        },
-        { timeout: 5_000 },
-      );
+      while (requests < 1) await new Promise(setImmediate);
+      await vi.advanceTimersByTimeAsync(5_000);
+      accounts.add(SECOND);
+      await vi.advanceTimersByTimeAsync(100);
+      while (requests < 2) await new Promise(setImmediate);
       controller.abort();
       await done;
 
-      expect((receivedAt[1] ?? 0) - (receivedAt[0] ?? 0)).toBeGreaterThan(900);
+      expect(requests).toBe(2);
+    });
+
+    it('lets one update of a large filter arrive before it sends the next', async () => {
+      vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+      accounts = new AccountFilter(400_000);
+      accounts.add(RECORDED_PROGRAM);
+      const encode = vi.spyOn(accounts, 'toMessages');
+      const streams: ServerHttp2Stream[] = [];
+      serve(0, (stream) => {
+        streams.push(stream);
+      });
+      const done = subscribe();
+      while (streams.length === 0) await new Promise(setImmediate);
+      await vi.advanceTimersByTimeAsync(5_000);
+      accounts.add(FIRST);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(encode).toHaveBeenCalledTimes(2);
+
+      accounts.add(SECOND);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(encode).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(encode).toHaveBeenCalledTimes(3);
+
+      controller.abort();
+      await done;
     });
   });
 });

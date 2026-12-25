@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { ApiRuntimeService, createApiNestApp } from '@app/api';
-import { RegistryProvider, RpcProviderPool } from '@app/chain';
+import { RegistryProvider, RpcProviderPool, type ProviderEntry } from '@app/chain';
 import {
   OperatorTxEntity,
   PaymentEntity,
@@ -19,13 +19,12 @@ import {
 } from '@app/sweeper';
 import type { INestApplication } from '@nestjs/common';
 import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
-import { createEip155Reader } from '@zkpay/sdk/evm';
 import { mintId } from '@zkpay/sdk/mint';
 import { Redis } from 'ioredis';
 import request from 'supertest';
 import type { Address } from 'viem';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
-import { providerAt } from '../provider-at.js';
+import { providerAt, rpcConfigOf } from '../provider-at.js';
 import { startRelay } from '../relay.js';
 import { AnvilChain } from './anvil-chain.js';
 import {
@@ -177,10 +176,8 @@ export class EvmForkHarness {
   createMonitor(firstBlock: bigint, chain = this.ethereum): ChainMonitor {
     const { network } = chain;
     const { registry } = this.running;
-    const pool = createPool(chain);
-    const enableTraces = pool.providers.some(({ capabilities }) => capabilities.trace);
     return new ChainMonitor({
-      adapter: createEvmAdapter({ network, pool, registry, enableTraces }),
+      adapter: createEvmAdapter({ network, pool: createPool(chain), registry }),
       dataSource: this.dataSource,
       redis: this.redis,
       registry,
@@ -258,22 +255,24 @@ export class EvmForkHarness {
         JWT_SECRET: 'test02-fork-suite-jwt-secret-minimum-32-chars',
         IP_HASH_PEPPER: 'a'.repeat(64),
         ENABLED_NETWORKS: enabledNetworks.join(','),
+        RPC_CONFIG_JSON: rpcConfigOf(
+          Object.fromEntries(this.chains.map((chain) => [chain.network, [providerOf(chain)]])),
+        ),
       }),
       dataSource: this.dataSource,
       redis: this.redis,
       registry: Object.assign(new RegistryProvider({ nodeEnv: 'test', enabledNetworks }), {
         client: registry,
       }),
-      readerOverrides: Object.fromEntries(
-        this.chains.map(({ network, proxy }) => [network, createEip155Reader(proxy.url)]),
-      ),
       allowHttpWebhookLocalhost: true,
     });
   }
 }
 
-function createPool({ network, proxy, hardfork }: AnvilChain): RpcProviderPool {
-  const provider = providerAt(proxy.url);
-  const capabilities = { ...provider.capabilities, trace: hardfork === 'osaka' };
-  return new RpcProviderPool({ network, providers: [{ ...provider, capabilities }] });
+function createPool(chain: AnvilChain): RpcProviderPool {
+  return new RpcProviderPool({ network: chain.network, providers: [providerOf(chain)] });
+}
+
+function providerOf({ proxy, hardfork }: AnvilChain): ProviderEntry {
+  return providerAt(proxy.url, { capabilities: { trace: hardfork === 'osaka' } });
 }

@@ -122,7 +122,7 @@ describe('SolanaSweepExecutor', () => {
       dataSource,
       redis,
       registry,
-      pool: new RpcProviderPool({ network: NETWORK, providers, jitterMs: 0 }),
+      pool: new RpcProviderPool({ network: NETWORK, providers }),
       signing,
       margin: 1.5,
       pollMs: 5,
@@ -286,8 +286,10 @@ describe('SolanaSweepExecutor', () => {
 
       await sweeper.runPassOnce();
 
-      expect(node.sent.map((call) => call.headers.authorization)).toEqual(['Bearer secret']);
-      expect(other.sent).toHaveLength(1);
+      await vi.waitFor(() => {
+        expect(node.sent.map((call) => call.headers.authorization)).toEqual(['Bearer secret']);
+        expect(other.sent).toHaveLength(1);
+      });
       expect(await listStatuses()).toEqual(['broadcast']);
     });
   });

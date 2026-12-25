@@ -1,11 +1,17 @@
-/** Stops waiting for the work, which itself may go on. */
-export async function withTimeLimit<T>(work: Promise<T>, limitMs: number): Promise<T> {
-  const { promise: isOver, reject } = Promise.withResolvers<never>();
+/** Stops waiting when the time is over, also for work that does not listen to the signal. */
+export async function withTimeLimit<T>(
+  limitMs: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const { promise: timeIsOver, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => {
-    reject(new Error(`Not done after ${String(limitMs)} ms`));
+    const error = new Error(`Not done after ${String(limitMs)} ms`);
+    reject(error);
+    controller.abort(error);
   }, limitMs);
   try {
-    return await Promise.race([work, isOver]);
+    return await Promise.race([work(controller.signal), timeIsOver]);
   } finally {
     clearTimeout(timer);
   }

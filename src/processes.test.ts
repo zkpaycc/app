@@ -10,6 +10,7 @@ import { RelayModule } from '@app/relay';
 import { SweeperModule } from '@app/sweeper';
 import { SNAPSHOT_SHA256 } from '@zkpay/registry';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { startJsonRpcServer } from '../test/json-rpc-server.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -39,11 +40,15 @@ describe('api, monitor and worker together', () => {
 
   it('are alive and ready, and report which release they run', async () => {
     const imageDigest = 'sha256:test-digest';
+    const node = await startJsonRpcServer();
     const baseEnv = {
       NODE_ENV: 'test',
       DATABASE_URL,
       REDIS_URL,
       ENABLED_NETWORKS: 'eip155:84532',
+      RPC_CONFIG_JSON: JSON.stringify({
+        networks: { 'eip155:84532': [{ name: 'node', url: node.url }] },
+      }),
       IMAGE_DIGEST: imageDigest,
     };
 
@@ -61,7 +66,7 @@ describe('api, monitor and worker together', () => {
     const often = { heartbeatMs: 100 };
     const monitor = await startWorkerProcess(
       parseWorkerConfig(workerEnv),
-      [new MonitorModule(workerEnv, { adapterOverrides: {} })],
+      [new MonitorModule(workerEnv)],
       often,
     );
     const worker = await startWorkerProcess(
@@ -94,6 +99,7 @@ describe('api, monitor and worker together', () => {
         monitor.shutdown(),
         worker.shutdown(),
       ]);
+      node.close();
     }
   });
 });

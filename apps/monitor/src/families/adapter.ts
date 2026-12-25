@@ -1,6 +1,12 @@
-export interface BlockHeader {
+import type { RpcProviderPool } from '@app/chain';
+import type { RegistryClient } from '@zkpay/registry';
+
+export interface BlockId {
   readonly number: bigint;
   readonly hash: string;
+}
+
+export interface BlockHeader extends BlockId {
   readonly parentHash: string;
   /** `number - 1`, except on chains that skip heights. */
   readonly parentNumber: bigint;
@@ -21,7 +27,6 @@ export interface WatchedPayment {
 /** Finds the payments behind the addresses of a block. Keys are written as `payments` holds them. */
 export interface PaymentLookup {
   byAddress(addresses: Iterable<string>): Promise<ReadonlyMap<string, WatchedPayment>>;
-  byDigest(digests: Iterable<string>): Promise<ReadonlyMap<string, WatchedPayment>>;
   /** Pages of deposit addresses, for a provider that filters transactions on its side. */
   addressPages(createdSince: Date): AsyncIterable<readonly string[]>;
 }
@@ -36,8 +41,6 @@ export interface CandidateTransfer {
   /** CAIP-19. */
   readonly asset: string;
   readonly amount: bigint;
-  /** Moved by a sweep rather than sent by a payer. */
-  readonly internal: boolean;
   /** How the transfer was found, such as `log`, `tx` or `trace`. */
   readonly method: string;
 }
@@ -58,25 +61,44 @@ export interface ScannedBlock {
   readonly header: BlockHeader;
   readonly candidates: readonly CandidateTransfer[];
   readonly sweepFacts: readonly SweepFact[];
-  /** What the block holds is right, but a part could not be read, so it has to be read again. */
+  /** It was picked from a stream before the provider knew every address, so it has to be read. */
   readonly mayMissPayments?: boolean;
+  /** Contracts can have sent coin in it that only its trace shows. */
+  readonly needsTrace?: boolean;
 }
 
 /** Reads the chain by height. */
 export interface BlockScanner {
   /** The newest height. Asks the next node when one is below `atLeast`. */
   tip(atLeast: bigint): Promise<bigint>;
-  readBlock(height: bigint, payments: PaymentLookup): Promise<ScannedBlock>;
+  /** With a `hash`, only that block will do, as nodes can have different ones at a height. */
+  readBlock(height: bigint, payments: PaymentLookup, hash?: string): Promise<ScannedBlock>;
   /** Lists the heights that have a block, in order. Only for chains that skip heights. */
   listHeights?(from: bigint, to: bigint): Promise<readonly bigint[]>;
 }
 
-/** Tells which blocks can no longer be replaced. */
+/** Finds the payments that a block does not show itself. Few providers can, and not as fast. */
+export interface BlockTracer {
+  traceBlock(block: BlockId, payments: PaymentLookup): Promise<ScannedBlock>;
+}
+
+export interface HeaderLookup {
+  headerAt(height: bigint): BlockHeader | undefined;
+}
+
+/** The part of a chain that can no longer be replaced, up to `height`. */
+export interface FinalChain {
+  readonly height: bigint;
+  /**
+   * The hash of the block at `height`, or `null` when the chain has none there. Asking for the
+   * highest first is the cheapest.
+   */
+  hashAt(height: bigint): Promise<string | null>;
+}
+
 export interface FinalityProver {
-  /** The newest final height. Asks the next node when one is below `atLeast`. */
-  finalHeight(atLeast: bigint): Promise<bigint>;
-  /** The hash of the final chain's block at `height`, or `null` when it has none there. */
-  finalBlockHash(height: bigint): Promise<string | null>;
+  /** Asks the next node when the final chain of one ends below `atLeast`. */
+  readFinalChain(atLeast: bigint, known: HeaderLookup): Promise<FinalChain>;
 }
 
 export interface StreamSession {
@@ -103,9 +125,23 @@ export interface FamilyAdapter {
   /** Every chain has one. With a stream, it reads the blocks that the stream left out. */
   readonly scanner: BlockScanner;
   readonly finality: FinalityProver;
+  readonly tracer?: BlockTracer;
   /** Only when a configured provider can push blocks. Without it, the tip is polled. */
   readonly streamer?: BlockStreamer;
   close?(): void;
+}
+
+/** What the registry says about a chain that the chain itself can change. */
+export interface ChainFact {
+  readonly name: string;
+  readonly expected: unknown;
+  readonly read: () => Promise<unknown>;
+}
+
+export interface MonitorFamilyInput {
+  readonly network: string;
+  readonly pool: RpcProviderPool;
+  readonly registry: RegistryClient;
 }
 
 // Source keys are part of a transfer's identity in the database, so their format is frozen.

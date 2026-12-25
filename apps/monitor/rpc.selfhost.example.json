@@ -4,24 +4,11 @@
       {
         "name": "primary-sepolia",
         "url": "https://rpc.example.invalid/sepolia-primary",
-        "capabilities": {
-          "trace": true,
-          "archive": true,
-          "blockReceipts": true,
-          "maxLogRange": 2000,
-          "maxOrList": 200
-        }
+        "capabilities": { "trace": true }
       },
       {
         "name": "secondary-sepolia",
-        "url": "https://rpc.example.invalid/sepolia-secondary",
-        "capabilities": {
-          "trace": false,
-          "archive": false,
-          "blockReceipts": true,
-          "maxLogRange": 2000,
-          "maxOrList": 200
-        }
+        "url": "https://rpc.example.invalid/sepolia-secondary"
       }
     ]
   }

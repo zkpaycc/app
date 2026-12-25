@@ -1,57 +1,52 @@
 import {
-  RpcProviderPool,
   createPoolReaderForFamily,
-  resolveRpcConfigForNetworks,
-  validateRpcConfigForEnabledNetworks,
-  type RpcConfigFile,
+  createProviderPool,
+  resolveProviders,
+  type NetworkProviders,
 } from '@app/chain';
 import { parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
 import { ChainMonitor } from './chain-monitor.js';
-import { ChainWatchRunner } from './chain-watch.js';
-import type { FamilyAdapter } from './families/adapter.js';
-import { createMonitorAdapter } from './families/index.js';
-import { seedWatchIdsFromFile } from './selfhost.js';
+import { watchChains } from './chain-watch.js';
+import type { MonitorFamilyInput } from './families/adapter.js';
+import { getMonitorFamily, type MonitorFamilyFactory } from './families/index.js';
+import { storeWatchList } from './watch-list.js';
 
-export interface MonitorModuleOverrides {
-  readonly rpcConfig?: RpcConfigFile;
-  readonly adapterOverrides?: Readonly<Record<string, FamilyAdapter>>;
-  readonly pollIntervalMs?: number;
-  readonly disableChainWatch?: boolean;
+interface EnabledNetwork extends MonitorFamilyInput {
+  readonly family: MonitorFamilyFactory;
 }
 
 export class MonitorModule implements ProcessModule {
   readonly role = 'monitor';
-  readonly monitors = new Map<string, ChainMonitor>();
   private readonly config: MonitorConfig;
-  private readonly pools: ReadonlyMap<string, RpcProviderPool>;
-  private chainWatch: ChainWatchRunner | undefined;
+  private readonly providers: NetworkProviders;
+  private readonly monitors = new Map<string, ChainMonitor>();
+  private readonly stopping = new AbortController();
 
-  constructor(
-    env: Readonly<Record<string, string | undefined>>,
-    private readonly overrides: MonitorModuleOverrides = {},
-  ) {
+  constructor(env: Readonly<Record<string, string | undefined>>) {
     this.config = parseMonitorConfig(env);
-    const rpcConfig = overrides.rpcConfig ?? resolveRpcConfigForNetworks(this.config);
-    if (this.config.enabledNetworks.length > 0 && overrides.adapterOverrides === undefined) {
-      assertRpcConfigured(rpcConfig, this.config.enabledNetworks);
-    }
-    this.pools = createProviderPools(rpcConfig, this.config.enabledNetworks);
+    this.providers = resolveProviders(this.config);
   }
 
   async start(context: ModuleContext): Promise<void> {
-    await this.seedWatchIds(context);
-    for (const network of this.config.enabledNetworks) this.startNetwork(network, context);
-    this.startChainWatch(context);
-    context.logger.info('monitor_started', { networks: [...this.monitors.keys()] });
+    const networks = this.config.enabledNetworks.map((id) => this.openNetwork(id, context));
+    await this.storeWatchList(networks, context);
+    for (const network of networks) this.startMonitor(network, context);
+    const chains = networks.map((input) => ({
+      network: input.network,
+      facts: input.family.listFacts?.(input) ?? [],
+    }));
+    void watchChains(chains, context.logger, this.stopping.signal);
+    context.logger.info('monitor_started', { networks: this.config.enabledNetworks });
   }
 
+  /** False while a network stands still, as payments on it would wait without anyone noticing. */
   isReady(): boolean {
-    return true;
+    return [...this.monitors.values()].every((monitor) => monitor.isMakingProgress());
   }
 
   async stop(): Promise<void> {
-    this.chainWatch?.stop();
+    this.stopping.abort();
     await stopAll(
       [...this.monitors].map(([network, monitor]) => ({
         name: `${network} monitor`,
@@ -60,102 +55,45 @@ export class MonitorModule implements ProcessModule {
     );
   }
 
-  private async seedWatchIds(context: ModuleContext): Promise<void> {
-    if (this.config.WATCH_IDS_PATH === undefined) return;
-    const seeded = await seedWatchIdsFromFile({
-      filePath: this.config.WATCH_IDS_PATH,
-      dataSource: context.dataSource,
-      registry: context.registry,
-      readers: this.createReaders(context),
-    });
-    context.logger.info('monitor_watch_ids_seeded', {
-      loaded: seeded.loaded,
-      inserted: seeded.inserted,
-      skipped: seeded.skipped,
-    });
-  }
-
-  private createReaders(context: ModuleContext): ReadonlyMap<string, unknown> {
-    const readers = new Map<string, unknown>();
-    for (const [network, pool] of this.pools) {
-      const family = context.registry.client.getNetwork(network)?.family;
-      const reader = family !== undefined ? createPoolReaderForFamily(family, pool) : undefined;
-      if (reader !== undefined) readers.set(network, reader);
+  private openNetwork(id: string, { registry, logger }: ModuleContext): EnabledNetwork {
+    const network = registry.client.getNetwork(id);
+    const family = getMonitorFamily(network?.family ?? '');
+    const providers = this.providers.get(id);
+    if (network === undefined || family === undefined || providers === undefined) {
+      throw new Error(`No monitor can watch ${id}`);
     }
-    return readers;
+    const pool = createProviderPool({ network, providers, logger });
+    return { network: id, family, pool, registry: registry.client };
   }
 
-  private startNetwork(network: string, context: ModuleContext): void {
-    const family = context.registry.client.getNetwork(network)?.family;
-    if (family === undefined) return;
-    const { adapterOverrides, pollIntervalMs } = this.overrides;
-    const adapter = adapterOverrides?.[network] ?? this.createAdapter(family, network, context);
-    if (adapter === undefined) return;
+  private async storeWatchList(
+    networks: readonly EnabledNetwork[],
+    { dataSource, registry, logger }: ModuleContext,
+  ): Promise<void> {
+    const filePath = this.config.WATCH_IDS_PATH;
+    if (filePath === undefined) return;
+    const readers = networks.map(
+      ({ network, family, pool }) =>
+        [network, createPoolReaderForFamily(family.family, pool)] as const,
+    );
+    const stored = await storeWatchList({
+      filePath,
+      dataSource,
+      registry,
+      readers: new Map(readers),
+    });
+    logger.info('monitor_watch_list_stored', { ...stored });
+  }
 
+  private startMonitor(input: EnabledNetwork, context: ModuleContext): void {
     const monitor = new ChainMonitor({
-      adapter,
+      adapter: input.family.createAdapter(input),
       dataSource: context.dataSource,
       redis: context.redis,
       registry: context.registry.client,
       logger: context.logger,
-      ...(pollIntervalMs !== undefined ? { pollIntervalMs } : {}),
     });
-    this.monitors.set(network, monitor);
+    this.monitors.set(input.network, monitor);
     monitor.start();
   }
-
-  private createAdapter(
-    family: string,
-    network: string,
-    context: ModuleContext,
-  ): FamilyAdapter | undefined {
-    const pool = this.pools.get(network);
-    if (pool === undefined) return undefined;
-    return createMonitorAdapter(family, {
-      network,
-      pool,
-      providers: pool.providers,
-      registry: context.registry.client,
-    });
-  }
-
-  private startChainWatch(context: ModuleContext): void {
-    if (this.overrides.disableChainWatch === true) return;
-    const targets = [...this.pools].flatMap(([network, pool]) => {
-      const family = context.registry.client.getNetwork(network)?.family;
-      const usesRealAdapter = this.overrides.adapterOverrides?.[network] === undefined;
-      return family !== undefined && usesRealAdapter ? [{ network, family, pool }] : [];
-    });
-    this.chainWatch = new ChainWatchRunner({
-      targets,
-      registry: context.registry.client,
-      logger: context.logger.child({ component: 'chain-watch' }),
-    });
-    this.chainWatch.start();
-  }
-}
-
-function assertRpcConfigured(
-  rpcConfig: RpcConfigFile | undefined,
-  enabledNetworks: readonly string[],
-): void {
-  if (rpcConfig === undefined) {
-    throw new Error(
-      `Monitor boot error: RPC_CONFIG_JSON or RPC_CONFIG_PATH is required when ENABLED_NETWORKS is set (${enabledNetworks.join(', ')})`,
-    );
-  }
-  validateRpcConfigForEnabledNetworks(rpcConfig, enabledNetworks);
-}
-
-function createProviderPools(
-  rpcConfig: RpcConfigFile | undefined,
-  enabledNetworks: readonly string[],
-): ReadonlyMap<string, RpcProviderPool> {
-  const pools = new Map<string, RpcProviderPool>();
-  for (const network of enabledNetworks) {
-    const providers = rpcConfig?.networks[network];
-    if (providers === undefined || providers.length === 0) continue;
-    pools.set(network, new RpcProviderPool({ network, providers }));
-  }
-  return pools;
 }

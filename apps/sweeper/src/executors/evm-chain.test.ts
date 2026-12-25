@@ -32,7 +32,7 @@ describe('EvmChain', () => {
     return new EvmChain(
       NETWORK,
       createRegistryClient(getSnapshot()),
-      new RpcProviderPool({ network: NETWORK, providers, jitterMs: 0 }),
+      new RpcProviderPool({ network: NETWORK, providers }),
     );
   }
 

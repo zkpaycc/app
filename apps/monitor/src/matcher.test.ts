@@ -11,14 +11,19 @@ const NATIVE = `${BASE}/slip44:60`;
 describe('matchCandidateTransfer', () => {
   const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
   const digest = Buffer.alloc(32, 1);
-  const payment = { digest, network: BASE, asset: USDC, address: '0x', addressBytes: Buffer.alloc(20) };
+  const payment = {
+    digest,
+    network: BASE,
+    asset: USDC,
+    address: '0x',
+    addressBytes: Buffer.alloc(20),
+  };
   const transfer = (change: Partial<CandidateTransfer> = {}): CandidateTransfer => ({
     txHash: '0x1',
     source: 'log:0',
     payment,
     asset: USDC,
     amount: 1n,
-    internal: false,
     method: 'log',
     ...change,
   });
@@ -46,7 +51,6 @@ describe('matchCandidateTransfer', () => {
       transfer({ asset: 'fake', payment: { ...payment, network: ETHEREUM } }),
       { match: 'unknown_asset', digest: null },
     ],
-    ['money that a sweep moved', transfer({ internal: true }), { match: 'internal', digest }],
   ])('recognizes %s', (_, candidate, decision) => {
     expect(matchCandidateTransfer(candidate, BASE, registry)).toEqual(decision);
   });

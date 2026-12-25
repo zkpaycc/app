@@ -1,8 +1,15 @@
 import { TransferEntity, applyTransitions, toByteaText, unwrapReturningRows } from '@app/db';
 import type { RegistryClient } from '@zkpay/registry';
 import { Any, type DataSource, type EntityManager } from 'typeorm';
-import type { BlockHeader, CandidateTransfer, ScannedBlock, SweepFact } from './families/adapter.js';
-import { matchCandidateTransfer } from './matcher.js';
+import type {
+  BlockHeader,
+  BlockId,
+  CandidateTransfer,
+  ScannedBlock,
+  SweepFact,
+} from './families/adapter.js';
+import { isListed, matchCandidateTransfer } from './matcher.js';
+import { leaveOutExcessUnknownAssets } from './unknown-assets.js';
 
 const KEY_COLUMNS = ['network', 'tx_hash', 'direction', 'source'];
 /** Taken from the block a transfer is in now, as on another fork it can pay another amount. */
@@ -22,10 +29,7 @@ const BLOCK_COLUMNS = [
   'status',
 ];
 
-export interface BlockId {
-  readonly number: bigint;
-  readonly hash: string;
-}
+const PAGE_SIZE = 100;
 
 export interface BlockStoreOptions {
   readonly network: string;
@@ -33,7 +37,11 @@ export interface BlockStoreOptions {
   readonly registry: RegistryClient;
 }
 
-type TransferValues = Readonly<Record<string, string | null>>;
+interface TransferValues {
+  readonly match: string;
+  readonly deposit_bytes: string;
+  readonly [column: string]: string | null;
+}
 
 interface WrittenTransfer {
   readonly id: string;
@@ -46,9 +54,12 @@ export class BlockStore {
 
   /** Stores what a block holds as detected. It counts as paid once `confirm` proves the block final. */
   async save({ header, candidates, sweepFacts }: ScannedBlock): Promise<void> {
+    const { dataSource, registry } = this.options;
+    const arrivals = candidates.map((candidate) => this.toArrival(header, candidate));
+    const sweeps = sweepFacts.filter(({ asset }) => isListed(asset, registry));
     const transfers = [
-      ...candidates.map((candidate) => this.toArrival(header, candidate)),
-      ...sweepFacts.map((sweep) => this.toSweep(header, sweep)),
+      ...(await leaveOutExcessUnknownAssets(dataSource, arrivals)),
+      ...sweeps.map((sweep) => this.toSweep(header, sweep)),
     ];
     if (transfers.length === 0) return;
     await this.change((manager) => upsert(manager, transfers));
@@ -63,15 +74,21 @@ export class BlockStore {
     return row?.height == null ? undefined : BigInt(row.height);
   }
 
-  /** Lists the newest first, so blocks no node can prove do not hold up the others. */
-  async listPendingBlocks(finalHeight: bigint, limit: number): Promise<BlockId[]> {
-    const rows = await this.options.dataSource.query<{ number: string; hash: string }[]>(
-      `SELECT block_number::text AS number, block_hash AS hash FROM transfers
-       WHERE network = $1 AND status = 'detected' AND block_number <= $2::numeric
-       GROUP BY block_number, block_hash ORDER BY block_number DESC LIMIT $3`,
-      [this.options.network, finalHeight.toString(10), limit],
-    );
-    return rows.map(({ number, hash }) => ({ number: BigInt(number), hash }));
+  /** Pages of blocks up to `height`, the newest first. */
+  async *pendingBlocks(height: bigint): AsyncGenerator<readonly BlockId[]> {
+    let below = height + 1n;
+    let blocks: readonly BlockId[];
+    do {
+      const rows = await this.options.dataSource.query<{ number: string; hash: string }[]>(
+        `SELECT block_number::text AS number, block_hash AS hash FROM transfers
+         WHERE network = $1 AND status = 'detected' AND block_number < $2::numeric
+         GROUP BY block_number, block_hash ORDER BY transfers.block_number DESC LIMIT $3`,
+        [this.options.network, below.toString(10), PAGE_SIZE],
+      );
+      blocks = rows.map(({ number, hash }) => ({ number: BigInt(number), hash }));
+      yield blocks;
+      below = blocks.at(-1)?.number ?? 0n;
+    } while (blocks.length === PAGE_SIZE);
   }
 
   /** Counts the transfers of a block that is proven final. */
@@ -159,7 +176,7 @@ export class BlockStore {
     };
   }
 
-  private placeIn({ number, hash, time }: BlockHeader): TransferValues {
+  private placeIn({ number, hash, time }: BlockHeader): Readonly<Record<string, string>> {
     return {
       network: this.options.network,
       block_number: number.toString(10),

@@ -1,23 +1,36 @@
-import type {
-  JsonRpcBatchCall,
-  JsonRpcBatchItemResult,
-  ProviderEntry,
-} from './provider-pool.js';
+import type { ProviderEntry } from './rpc-config.js';
 import {
-  ContractCallError,
-  NodeRefusedError,
   RateLimitedError,
-  isContractFailure,
-  isRateLimitRpcError,
+  describeError,
+  isRateLimit,
   rateLimitedResponse,
+  toError,
   type RpcErrorObject,
 } from './rpc-errors.js';
 
-const INTERNAL_ERROR = -32603;
+const OK = 200;
+const TOO_MANY_REQUESTS = 429;
+/** How providers turn down a batch: bad request, method not allowed, content too large. */
+const BATCH_REFUSALS: readonly number[] = [400, 405, 413];
 
-interface JsonRpcAnswer<T> {
-  readonly result?: T;
-  readonly error?: RpcErrorObject;
+export interface JsonRpcBatchCall {
+  readonly method: string;
+  readonly params: readonly unknown[];
+}
+
+export type JsonRpcBatchItemResult<T = unknown> =
+  | { readonly ok: true; readonly result: T }
+  | { readonly ok: false; readonly error: RpcErrorObject };
+
+/** One answer for each call of a batch, in their order. */
+export type BatchAnswers<Results extends readonly unknown[]> = {
+  readonly [Index in keyof Results]: JsonRpcBatchItemResult<Results[Index]>;
+};
+
+interface JsonRpcAnswer {
+  readonly id?: unknown;
+  readonly result?: unknown;
+  readonly error?: unknown;
 }
 
 export async function callJsonRpc<T>(
@@ -25,52 +38,81 @@ export async function callJsonRpc<T>(
   method: string,
   params: readonly unknown[],
   signal: AbortSignal,
-  fetchFn: typeof fetch = fetch,
 ): Promise<T> {
-  const answer = await askJsonRpc<T>(provider, { method, params }, signal, fetchFn);
+  return resultOf(await askJsonRpc<T>(provider, { method, params }, signal));
+}
+
+export function resultOf<T>(answer: JsonRpcBatchItemResult<T>): T {
   if (answer.ok) return answer.result;
   throw toError(answer.error);
 }
 
-/** The error of the node comes before the HTTP status, as some send both. */
 export async function askJsonRpc<T>(
-  { name, url, headers }: ProviderEntry,
-  { method, params }: JsonRpcBatchCall,
+  provider: ProviderEntry,
+  call: JsonRpcBatchCall,
   signal: AbortSignal,
-  fetchFn: typeof fetch,
 ): Promise<JsonRpcBatchItemResult<T>> {
-  const response = await fetchFn(url, {
+  const { status, body } = await post(provider, toRequest(call, 1), signal);
+  return readAnswer(provider.name, status, body);
+}
+
+/** Resolves to nothing when the provider takes no batches. */
+export async function askJsonRpcBatch<T>(
+  provider: ProviderEntry,
+  calls: readonly JsonRpcBatchCall[],
+  signal: AbortSignal,
+): Promise<JsonRpcBatchItemResult<T>[] | undefined> {
+  const { status, body } = await post(provider, calls.map(toRequest), signal);
+  if (Array.isArray(body)) {
+    const answers = new Map((body as JsonRpcAnswer[]).map((answer) => [answer.id, answer]));
+    return calls.map((_, id) => readAnswer(provider.name, status, answers.get(id)));
+  }
+  const hasError = readError(provider.name, body) !== undefined;
+  if (BATCH_REFUSALS.includes(status) || (status === OK && hasError)) return undefined;
+  throw new Error(`HTTP ${String(status)} without a list of answers`);
+}
+
+function toRequest({ method, params }: JsonRpcBatchCall, id: number): object {
+  return { jsonrpc: '2.0', id, method, params };
+}
+
+async function post(
+  { name, url, headers }: ProviderEntry,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<{ readonly status: number; readonly body: unknown }> {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    body: JSON.stringify(body),
     signal,
   });
-  if (response.status === 429) throw rateLimitedResponse(name, response);
-  const { result, error } = parseAnswer<T>(await response.text());
-  if (error !== undefined) {
-    if (isContractFailure(error) || !isRateLimitRpcError(error)) return { ok: false, error };
-    throw new RateLimitedError(name, describeError(error));
+  const text = await response.text();
+  if (response.status === TOO_MANY_REQUESTS) throw rateLimitedResponse(name, response);
+  return { status: response.status, body: parse(text) };
+}
+
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
   }
-  if (!response.ok) throw new Error(`HTTP ${String(response.status)}`);
+}
+
+/** The error of the node comes before the HTTP status, as some send both. */
+function readAnswer<T>(name: string, status: number, answer: unknown): JsonRpcBatchItemResult<T> {
+  const error = readError(name, answer);
+  if (error !== undefined) return { ok: false, error };
+  if (status !== OK) throw new Error(`HTTP ${String(status)}`);
+  const { result } = (answer ?? {}) as { readonly result?: T };
   if (result === undefined) throw new Error('The node sent no result');
   return { ok: true, result };
 }
 
-function parseAnswer<T>(body: string): JsonRpcAnswer<T> {
-  try {
-    const answer = JSON.parse(body) as JsonRpcAnswer<T> | null;
-    return typeof answer?.error === 'string' ? {} : (answer ?? {});
-  } catch {
-    return {};
-  }
-}
-
-function toError(error: RpcErrorObject): Error {
-  if (isContractFailure(error)) return new ContractCallError(error.message);
-  const text = describeError(error);
-  return error.code === INTERNAL_ERROR ? new Error(text) : new NodeRefusedError(text);
-}
-
-function describeError({ code, message = 'unknown' }: RpcErrorObject): string {
-  return `RPC error ${String(code ?? '')}: ${message}`;
+function readError(name: string, answer: unknown): RpcErrorObject | undefined {
+  const { error } = (answer ?? {}) as JsonRpcAnswer;
+  if (typeof error !== 'object' || error === null) return undefined;
+  if (isRateLimit(error)) throw new RateLimitedError(name, describeError(error));
+  return error;
 }

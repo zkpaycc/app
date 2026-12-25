@@ -64,7 +64,6 @@ describe('the balances that wait to be swept', () => {
     ['is not final yet', { status: 'detected' }],
     ['was dropped by a reorg', { status: 'dropped' }],
     ['arrived on another network', { network: 'eip155:1', match: 'wrong_network' }],
-    ['was moved by a sweep', { match: 'internal' }],
   ])('leave out money that %s', async (_, change) => {
     await record(arrival(change));
 

@@ -14,7 +14,7 @@ import {
   openEmptyDatabase,
   recordTransfers,
 } from '../../../test/payments.js';
-import { providerAt } from '../../../test/provider-at.js';
+import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
 import { SolanaNode } from '../../../test/solana/solana-node.js';
 import { SolanaVm } from '../../../test/solana/solana-vm.js';
 import { DualSourcePriceReader } from './economics.js';
@@ -115,7 +115,7 @@ describe('SweeperModule', () => {
 
   it('refuses a network that no node is known for', () => {
     expect(() => new SweeperModule({ DATABASE_URL, REDIS_URL, ENABLED_NETWORKS: 'eip155:777' })).toThrow(
-      'missing providers for enabled network "eip155:777"',
+      'no provider for eip155:777',
     );
   });
 
@@ -151,10 +151,9 @@ describe('SweeperModule', () => {
         ENABLED_NETWORKS: SOLANA_DEVNET,
         LOCAL_SOLANA_KEYPAIR_JSON: JSON.stringify([...key]),
         SWEEPER_DAILY_GAS_FEE_CAPS_JSON: JSON.stringify({ [SOLANA_DEVNET]: '8000' }),
+        RPC_CONFIG_JSON: rpcConfigOf({ [SOLANA_DEVNET]: [providerAt(node.url)] }),
       };
-      return start(env, {
-        rpcConfig: { networks: { [SOLANA_DEVNET]: [providerAt(node.url)] } },
-      });
+      return start(env);
     }
 
     it('remembers after a restart what it spent today', async () => {
@@ -176,7 +175,12 @@ describe('SweeperModule', () => {
   });
 
   describe('on a mainnet', () => {
-    const env = { ENABLED_NETWORKS: MAINNET, LOCAL_EVM_PRIVATE_KEY: EVM_KEY };
+    const envOf = (network: string) => ({
+      ENABLED_NETWORKS: network,
+      LOCAL_EVM_PRIVATE_KEY: EVM_KEY,
+      RPC_CONFIG_JSON: rpcConfigOf({ [network]: [providerAt('http://127.0.0.1:9')] }),
+    });
+    const env = envOf(MAINNET);
 
     it('refuses to start while nothing limits what sweeps cost', async () => {
       await expect(start(env)).rejects.toThrow(
@@ -197,8 +201,7 @@ describe('SweeperModule', () => {
     it('refuses to start before our contract is there', async () => {
       const network = 'eip155:1';
       const planned = {
-        ...env,
-        ENABLED_NETWORKS: network,
+        ...envOf(network),
         SWEEPER_DAILY_GAS_FEE_CAPS_JSON: JSON.stringify({ [network]: '1000000' }),
       };
 

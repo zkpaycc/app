@@ -70,48 +70,52 @@ describe('the monitor on live testnets', () => {
     );
   }
 
-  it.concurrent.each(publicProviders)('finds and confirms a payment on %s', async (network, providers) => {
-    const family = registry.getNetwork(network)?.family ?? '';
-    const pool = new RpcProviderPool({ network, providers });
-    const adapter = createMonitorAdapter(family, { network, pool, providers, registry });
-    if (adapter === undefined) throw new Error(`No adapter for ${network}`);
-    const url = providers.find(({ transport }) => transport !== 'grpc')?.url ?? '';
-    const transfer = await findTransfer(family, url, await adapter.finality.finalHeight(0n));
-    await watch(network, family, transfer);
+  it.concurrent.each(publicProviders)(
+    'finds and confirms a payment on %s',
+    async (network, providers) => {
+      const family = registry.getNetwork(network)?.family ?? '';
+      const pool = new RpcProviderPool({ network, providers });
+      const adapter = createMonitorAdapter(family, { network, pool, registry });
+      if (adapter === undefined) throw new Error(`No adapter for ${network}`);
+      const url = providers.find(({ transport }) => transport !== 'grpc')?.url ?? '';
+      const { height } = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
+      const transfer = await findTransfer(family, url, height);
+      await watch(network, family, transfer);
 
-    const monitor = new ChainMonitor({
-      adapter,
-      dataSource,
-      redis,
-      registry,
-      firstBlock: transfer.height,
-    });
-    monitor.start();
-    try {
-      await vi.waitFor(
-        async () => {
-          expect(
-            await dataSource.query(
-              `SELECT t.amount, t.block_number, t.status, p.paid_at IS NOT NULL AS is_paid
+      const monitor = new ChainMonitor({
+        adapter,
+        dataSource,
+        redis,
+        registry,
+        firstBlock: transfer.height,
+      });
+      monitor.start();
+      try {
+        await vi.waitFor(
+          async () => {
+            expect(
+              await dataSource.query(
+                `SELECT t.amount, t.block_number, t.status, p.paid_at IS NOT NULL AS is_paid
                FROM transfers t JOIN payments p USING (digest)
                WHERE t.network = $1 AND t.tx_hash = $2`,
-              [network, transfer.txHash],
-            ),
-          ).toEqual([
-            {
-              amount: transfer.amount.toString(10),
-              block_number: transfer.height.toString(10),
-              status: 'confirmed',
-              is_paid: true,
-            },
-          ]);
-        },
-        { timeout: 60_000, interval: 500 },
-      );
-    } finally {
-      await monitor.stop();
-    }
-  });
+                [network, transfer.txHash],
+              ),
+            ).toEqual([
+              {
+                amount: transfer.amount.toString(10),
+                block_number: transfer.height.toString(10),
+                status: 'confirmed',
+                is_paid: true,
+              },
+            ]);
+          },
+          { timeout: 60_000, interval: 500 },
+        );
+      } finally {
+        await monitor.stop();
+      }
+    },
+  );
 });
 
 function bytesOf(amount: bigint): Buffer {

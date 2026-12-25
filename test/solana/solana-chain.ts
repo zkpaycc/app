@@ -1,4 +1,8 @@
-import { RpcProviderPool } from '@app/chain';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { json } from 'node:stream/consumers';
+import { RpcProviderPool, type ProviderEntry } from '@app/chain';
 import type { RpcTransaction } from './solana-vm.js';
 
 interface ChainBlock {
@@ -8,8 +12,6 @@ interface ChainBlock {
 }
 
 interface RpcRequest {
-  /** The name of the provider that was asked. */
-  readonly provider: string;
   readonly method: string;
   readonly params: readonly unknown[];
 }
@@ -19,12 +21,6 @@ export interface SolanaNodeState {
   readonly blocks: ReadonlyMap<number, ChainBlock>;
   readonly tipSlot: number;
   readonly finalizedSlot: number;
-}
-
-interface SolanaPoolOptions {
-  readonly nodes?: readonly string[];
-  readonly grpcUrls?: readonly string[];
-  readonly breakerOpenDurationMs?: number;
 }
 
 const BLOCK_NOT_AVAILABLE = { code: -32004, message: 'Block not available for slot' };
@@ -38,14 +34,12 @@ export function blockSeconds(slot: number): number {
 /** A Solana RPC node serving scripted blocks, with switches for the ways a node falls short. */
 export class SolanaChain {
   finalizedSlot = 0;
-  /** `getBlock` says when a block was made. Real nodes may answer `null`. */
-  hasBlockTimes = true;
   /** `getBlocks` leaves these slots out, like a node that has not caught up. */
   readonly unlisted = new Set<number>();
   /** Parent slots `getBlock` reports for these slots instead of the real ones. */
   readonly wrongParentSlots = new Map<number, number>();
-  /** `getBlock` leaves out the transactions it was asked for. */
-  omitsTransactions = false;
+  /** `getBlock` leaves this field out of its answers. */
+  omittedField: string | undefined;
   /** `getBlock` accepts `transactionDetails: 'full'`. */
   servesFullBlocks = true;
   /** Requests this returns `true` for get HTTP 503. */
@@ -58,7 +52,27 @@ export class SolanaChain {
   private tipSlot = 0;
   private forks = 0;
 
-  constructor(readonly network: string) {}
+  private readonly server = createServer((request, response) => {
+    void json(request).then((body) => {
+      const call = body as RpcRequest;
+      this.requests.push(call);
+      if (this.fails(call)) response.statusCode = 503;
+      response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, ...this.answer(call) }));
+    });
+  });
+
+  private constructor(readonly network: string) {}
+
+  static async start(network: string): Promise<SolanaChain> {
+    const chain = new SolanaChain(network);
+    await once(chain.server.listen(0, '127.0.0.1'), 'listening');
+    return chain;
+  }
+
+  stop(): void {
+    this.server.closeAllConnections();
+    this.server.close();
+  }
 
   /** Adds a block on top of the current tip; slots in between count as skipped. */
   addBlock(slot: number, transactions: readonly RpcTransaction[] = []): void {
@@ -112,13 +126,13 @@ export class SolanaChain {
     const block = blocks.get(slot);
     if (block === undefined) return null;
     const { parentSlot, parentHash, time } = this.placeInChain(slot, block, blocks);
-    return {
+    const response = {
       blockhash: block.hash,
       previousBlockhash: parentHash,
       parentSlot,
       blockHeight: slot,
-      blockTime: this.hasBlockTimes ? time : null,
-      ...(transactionDetails === 'none' || this.omitsTransactions
+      blockTime: time,
+      ...(transactionDetails === 'none'
         ? {}
         : {
             transactions: block.transactions.map(
@@ -126,46 +140,25 @@ export class SolanaChain {
             ),
           }),
     };
+    return Object.fromEntries(
+      Object.entries(response).filter(([field]) => field !== this.omittedField),
+    );
   }
 
-  /** `grpcUrls` are Yellowstone servers to put next to the RPC nodes. */
-  pool({
-    nodes = ['node'],
-    grpcUrls = [],
-    breakerOpenDurationMs = 0,
-  }: SolanaPoolOptions = {}): RpcProviderPool {
-    const capabilities = { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 };
-    return new RpcProviderPool({
-      network: this.network,
-      jitterMs: 0,
-      breakerOpenDurationMs,
-      providers: [
-        ...nodes.map((name) => ({
-          name,
-          url: `https://${name}.example.com`,
-          transport: 'json-rpc' as const,
-          capabilities,
-        })),
-        ...grpcUrls.map((url, i) => ({
-          name: `grpc-${String(i + 1)}`,
-          url,
-          transport: 'grpc' as const,
-          capabilities,
-        })),
-      ],
-      fetchFn: (input, init) => {
-        const provider = new URL(input as string).hostname.split('.')[0] ?? '';
-        const { method, params } = JSON.parse(init?.body as string) as Omit<RpcRequest, 'provider'>;
-        return Promise.resolve(this.respond({ provider, method, params }));
-      },
-    });
+  private get url(): string {
+    const { port } = this.server.address() as AddressInfo;
+    return `http://127.0.0.1:${String(port)}`;
   }
 
-  private respond(request: RpcRequest): Response {
-    this.requests.push(request);
-    return this.fails(request)
-      ? new Response('', { status: 503 })
-      : Response.json({ jsonrpc: '2.0', id: 1, ...this.answer(request) });
+  /** `next` is asked when this node falls short. `grpcUrl` is a Yellowstone server. */
+  pool({ next, grpcUrl }: { next?: SolanaChain; grpcUrl?: string } = {}): RpcProviderPool {
+    const capabilities = { trace: false };
+    const providers: ProviderEntry[] = [
+      { name: 'node', url: this.url, transport: 'json-rpc', capabilities },
+    ];
+    if (next) providers.push({ name: 'next', url: next.url, transport: 'json-rpc', capabilities });
+    if (grpcUrl) providers.push({ name: 'grpc', url: grpcUrl, transport: 'grpc', capabilities });
+    return new RpcProviderPool({ network: this.network, providers });
   }
 
   private answer(request: RpcRequest): object {

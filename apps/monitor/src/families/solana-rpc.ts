@@ -1,55 +1,87 @@
-import type { RpcMethodClass, RpcProviderPool } from '@app/chain';
+import { reachesHeight, type RpcMethodClass, type RpcProviderPool } from '@app/chain';
 
-export interface RpcBlock<Transaction = unknown> {
+interface RpcBlockId {
   readonly blockhash: string;
   readonly previousBlockhash: string;
   readonly parentSlot: number;
-  readonly blockTime?: number | null;
-  readonly transactions?: readonly Transaction[];
 }
+
+export interface RpcBlock<Transaction> extends RpcBlockId {
+  /** In seconds since 1970. */
+  readonly blockTime: number;
+  readonly transactions: readonly Transaction[];
+}
+
+type RpcAnswer<Transaction> = RpcBlockId & Partial<RpcBlock<Transaction>>;
 
 interface ReadOptions {
   readonly commitment: 'finalized' | 'confirmed';
   readonly methodClass: RpcMethodClass;
 }
 
-export const LIVE_READ: ReadOptions = { commitment: 'confirmed', methodClass: 'block' };
+const LIVE_READ: ReadOptions = { commitment: 'confirmed', methodClass: 'block' };
 /** Proofs have their own circuit breaker, so a node that cannot give one still serves new blocks. */
 export const PROOF_READ: ReadOptions = { commitment: 'finalized', methodClass: 'finality' };
+
+const BLOCK_READS = {
+  accounts: LIVE_READ,
+  full: { commitment: 'confirmed', methodClass: 'fullBlock' },
+} as const satisfies Record<string, ReadOptions>;
 
 /** The JSON-RPC calls about slots and blocks. */
 export class SolanaBlockRpc {
   constructor(private readonly pool: RpcProviderPool) {}
 
-  async readSlot(
-    { commitment, methodClass }: ReadOptions,
-    atLeast: bigint,
-  ): Promise<bigint> {
-    const { value: slot } = await this.pool.jsonRpc<number>('getSlot', [{ commitment }], {
-      methodClass,
-      isInconclusive: (answer) => typeof answer === 'number' && answer < atLeast,
-    });
-    return BigInt(slot);
+  readSlot({ commitment, methodClass }: ReadOptions, atLeast: bigint): Promise<bigint> {
+    return this.pool.jsonRpc(
+      'getSlot',
+      [{ commitment }],
+      { methodClass, ...reachesHeight(atLeast) },
+      (slot: number) => BigInt(slot),
+    );
   }
 
   /** An empty list can come from a node that lags, so it only counts when no other node knows more. */
-  async listSlots(from: bigint, to: bigint, options = LIVE_READ): Promise<readonly bigint[]> {
+  listSlots(from: bigint, to: bigint, options = LIVE_READ): Promise<readonly bigint[]> {
     const { commitment, methodClass } = options;
-    const { value } = await this.pool.jsonRpc<readonly number[]>(
+    return this.pool.jsonRpc(
       'getBlocks',
       [Number(from), Number(to), { commitment }],
-      { methodClass, isInconclusive: (slots) => Array.isArray(slots) && slots.length === 0 },
-      (slots) => Array.isArray(slots),
+      { methodClass, isInconclusive: (slots) => slots.length === 0 },
+      (slots: readonly number[]) => slots.map(BigInt),
     );
-    return value.map(BigInt);
   }
 
-  async getBlock<Transaction>(
+  /** The block's place in the chain. A node only answers this for a slot that is final to itself. */
+  readFinalBlockId(slot: bigint): Promise<RpcBlockId> {
+    return this.getBlock(slot, 'none', PROOF_READ, (block: RpcBlockId) => block);
+  }
+
+  readBlock<Transaction, T>(
     slot: bigint,
-    transactionDetails: 'none' | 'accounts' | 'full',
-    { commitment, methodClass } = LIVE_READ,
-  ): Promise<RpcBlock<Transaction>> {
-    const { value } = await this.pool.jsonRpc<RpcBlock<Transaction>>(
+    transactionDetails: keyof typeof BLOCK_READS,
+    parse: (block: RpcBlock<Transaction>) => T,
+  ): Promise<T> {
+    return this.getBlock(
+      slot,
+      transactionDetails,
+      BLOCK_READS[transactionDetails],
+      ({ blockTime, transactions, ...id }: RpcAnswer<Transaction>) => {
+        if (!blockTime || !transactions) {
+          throw new Error(`Block ${slot.toString(10)} came without its time or transactions`);
+        }
+        return parse({ ...id, blockTime, transactions });
+      },
+    );
+  }
+
+  private getBlock<Transaction, T>(
+    slot: bigint,
+    transactionDetails: string,
+    { commitment, methodClass }: ReadOptions,
+    parse: (block: RpcAnswer<Transaction>) => T,
+  ): Promise<T> {
+    return this.pool.jsonRpc(
       'getBlock',
       [
         Number(slot),
@@ -62,9 +94,12 @@ export class SolanaBlockRpc {
         },
       ],
       { methodClass },
-      (block: RpcBlock | null) =>
-        typeof block?.blockhash === 'string' && BigInt(block.parentSlot) < slot,
+      (block: RpcAnswer<Transaction> | null) => {
+        if (block === null) throw new Error(`The node lacks block ${slot.toString(10)}`);
+        const { parentSlot } = block;
+        if (parentSlot < slot) return parse(block);
+        throw new Error(`Block ${slot.toString(10)} names ${String(parentSlot)} as its parent`);
+      },
     );
-    return value;
   }
 }

@@ -11,22 +11,30 @@ describe('withTimeLimit', () => {
   });
 
   it('passes on what the work returns, and waits for nothing after it', async () => {
-    await expect(withTimeLimit(Promise.resolve('done'), 1_000)).resolves.toBe('done');
+    await expect(withTimeLimit(1_000, () => Promise.resolve('done'))).resolves.toBe('done');
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it('passes on why the work failed', async () => {
-    await expect(withTimeLimit(Promise.reject(new Error('refused')), 1_000)).rejects.toThrow(
-      'refused',
-    );
+    await expect(
+      withTimeLimit(1_000, () => Promise.reject(new Error('refused'))),
+    ).rejects.toThrow('refused');
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('fails when the work is not done in time', async () => {
-    const waiting = expect(withTimeLimit(new Promise(() => {}), 1_000)).rejects.toThrow(
-      'Not done after 1000 ms',
-    );
+  it('fails when the work is not done in time, and tells it to stop', async () => {
+    let signal: AbortSignal | undefined;
+    const work = withTimeLimit(1_000, (given) => {
+      signal = given;
+      return new Promise(() => {});
+    });
+    const waiting = expect(work).rejects.toThrow('Not done after 1000 ms');
 
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
     await waiting;
+    expect(signal?.aborted).toBe(true);
   });
 });

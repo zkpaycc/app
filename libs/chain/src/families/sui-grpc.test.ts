@@ -1,38 +1,96 @@
-import { expect, it, vi } from 'vitest';
-import { startGrpcServer, startResponse } from '../../../../test/grpc-server.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  startGrpcServer,
+  startResponse,
+  type GrpcTestServer,
+} from '../../../../test/grpc-server.js';
+import { SuiNode } from '../../../../test/sui/sui-node.js';
 import { RpcProviderPool } from '../provider-pool.js';
-import { SuiGrpcPoolClient } from './sui-grpc.js';
+import type { SuiCheckpoint } from './sui-checkpoint.js';
+import { SuiCheckpointClient } from './sui-grpc.js';
 
-it('gives up on a Sui checkpoint stream that stays silent', async () => {
-  const server = await startGrpcServer();
-  const client = new SuiGrpcPoolClient(
-    new RpcProviderPool({
-      network: 'sui:testnet',
-      providers: [
-        {
-          name: 'silent',
-          url: server.url,
-          transport: 'grpc',
-          capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
-        },
-      ],
-    }),
-  );
-  const opened: string[] = [];
-  server.handle = (stream) => {
-    startResponse(stream);
-    opened.push('stream');
-  };
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+function clientOf(...urls: readonly string[]): SuiCheckpointClient {
+  const providers = urls.map((url, index) => ({
+    name: `node-${String(index)}`,
+    url,
+    transport: 'grpc' as const,
+    capabilities: { trace: false },
+  }));
+  return new SuiCheckpointClient(new RpcProviderPool({ network: 'sui:testnet', providers }));
+}
 
-  const done = expect(
-    client.subscribeCheckpoints(new AbortController().signal, () => Promise.resolve()),
-  ).rejects.toThrow('silent for 30000 ms');
-  while (opened.length === 0) await new Promise(setImmediate);
-  await vi.advanceTimersByTimeAsync(30_000);
-  await done;
+describe('readCheckpoint', () => {
+  let first: SuiNode;
+  let second: SuiNode;
+  let client: SuiCheckpointClient;
+  const read = (): Promise<SuiCheckpoint> => client.readCheckpoint(8n);
 
-  vi.useRealTimers();
-  client.close();
-  await server.close();
+  beforeEach(async () => {
+    first = await SuiNode.start();
+    second = await SuiNode.start();
+    client = clientOf(first.url, second.url);
+  });
+
+  afterEach(async () => {
+    client.close();
+    await first.close();
+    await second.close();
+  });
+
+  it.each([
+    ['lacks the checkpoint', () => undefined],
+    [
+      'leaves out its time',
+      () => {
+        first.addCheckpoint(8n, { summary: { previousDigest: 'digest-7' } });
+      },
+    ],
+    [
+      'sends another one',
+      () => {
+        first.addCheckpoint(9n);
+        first.checkpoints.set(8n, first.checkpoints.get(9n) as never);
+      },
+    ],
+  ])('asks the next node when one %s', async (_, prepare) => {
+    prepare();
+    second.addCheckpoint(8n);
+    expect(await read()).toMatchObject({ sequenceNumber: 8n, digest: 'digest-8' });
+  });
+
+  it('refuses a checkpoint that no node has', async () => {
+    await expect(read()).rejects.toThrow();
+  });
+});
+
+describe('subscribe', () => {
+  let server: GrpcTestServer;
+  let client: SuiCheckpointClient;
+
+  beforeEach(async () => {
+    server = await startGrpcServer();
+    client = clientOf(server.url);
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    client.close();
+    await server.close();
+  });
+
+  it('gives up on a stream that stays silent', async () => {
+    const opened: string[] = [];
+    server.handle = (stream) => {
+      startResponse(stream);
+      opened.push('stream');
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const done = expect(
+      client.subscribe(new AbortController().signal, () => Promise.resolve()),
+    ).rejects.toThrow('silent for 30000 ms');
+    while (opened.length === 0) await new Promise(setImmediate);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await done;
+  });
 });

@@ -23,10 +23,7 @@ export interface RunningApiApp {
   shutdown(): Promise<void>;
 }
 
-export type StartApiProcessOverrides = Pick<
-  ApiRuntimeOptions,
-  'readerOverrides' | 'allowHttpWebhookLocalhost'
->;
+export type StartApiProcessOverrides = Pick<ApiRuntimeOptions, 'allowHttpWebhookLocalhost'>;
 
 export async function startApiProcess(
   env: Readonly<Record<string, string | undefined>> = process.env,

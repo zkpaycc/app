@@ -1,10 +1,6 @@
-import type {
-  SuiNormalizedCheckpoint,
-  SuiNormalizedEvent,
-  SuiNormalizedTransaction,
-} from '@app/chain';
-import { normalizeSuiAddress } from '@zkpay/sdk/sui';
+import type { SuiCheckpoint, SuiTransaction } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
+import { normalizeSuiAddress } from '@zkpay/sdk/sui';
 import {
   buildSuiBalanceSource,
   buildSuiEventSource,
@@ -15,65 +11,58 @@ import {
   type SweepFact,
   type WatchedPayment,
 } from './adapter.js';
+import { encodeSuiCoinCaip19, toFullCoinType } from './sui-coin-type.js';
+import { SuiSweepReader, type SuiSweep } from './sui-sweeps.js';
 
-const NATIVE_COIN_TYPE = '0x2::sui::SUI';
-const NORMALIZED_NATIVE_COIN_TYPE = `${normalizeSuiAddress('0x2')}::sui::SUI`;
-const SWEEP_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
-
-interface Credit {
-  readonly tx: SuiNormalizedTransaction;
-  readonly address: string;
-  readonly coinType: string;
-  readonly amount: bigint;
-}
-
-interface SweptEvent {
-  readonly tx: SuiNormalizedTransaction;
-  readonly index: number;
+interface DepositRecord {
+  readonly tx: Pick<SuiTransaction, 'digest' | 'sender'>;
   readonly deposit: string;
   readonly coinType: string;
-  readonly merchantAmount: bigint;
-  readonly feeAmount: bigint;
 }
 
-interface FailedSweep {
-  readonly tx: SuiNormalizedTransaction;
-  readonly digest: string;
-  readonly coinType: string;
-}
+type Credit = DepositRecord & { readonly amount: bigint };
+type Sweep = DepositRecord & SuiSweep;
+type WithPayment<T> = T & { readonly payment: WatchedPayment };
 
 /** Finds the credits and sweeps of our deposits in a checkpoint. */
 export class SuiRecordReader {
-  private readonly packageId: string | null;
+  private readonly sweepReader: SuiSweepReader | undefined;
 
   constructor(
     private readonly network: string,
     registry: RegistryClient,
   ) {
-    const packageId: unknown = registry.getSchemeDeployment(network, 'sui/1')?.['packageId'];
-    this.packageId =
-      typeof packageId === 'string' && packageId.startsWith('0x')
-        ? normalizeSuiAddress(packageId)
-        : null;
+    const deployment = registry.getSchemeDeployment(network, 'sui/1');
+    if (deployment !== undefined && deployment.status !== 'planned') {
+      this.sweepReader = new SuiSweepReader(deployment);
+    }
   }
 
   async read(
-    checkpoint: SuiNormalizedCheckpoint,
+    { successful, denied, ...checkpoint }: SuiCheckpoint,
     payments: PaymentLookup,
   ): Promise<ScannedBlock> {
-    const successful = checkpoint.transactions.filter(({ succeeded }) => succeeded);
-    const failed = checkpoint.transactions.filter(({ succeeded }) => !succeeded);
-    const credits = successful.flatMap(listCredits);
-    const swept = successful.flatMap((tx) => this.listSweptEvents(tx));
-    const failedSweeps = failed.flatMap((tx) => this.listFailedSweeps(tx));
-
-    const [byAddress, byDigest] = await Promise.all([
-      payments.byAddress([
-        ...credits.map(({ address }) => address),
-        ...swept.map(({ deposit }) => deposit),
-      ]),
-      payments.byDigest(failedSweeps.map(({ digest }) => digest)),
-    ]);
+    const moves = successful.map((tx) => {
+      const sweeps = this.listSweeps(tx);
+      return { sweeps, credits: listCredits(tx, sweeps) };
+    });
+    const sweeps = moves.flatMap((move) => move.sweeps);
+    const credits = moves.flatMap((move) => move.credits);
+    const refusals = denied.flatMap((tx) =>
+      (this.sweepReader?.listRefusedDeposits(tx) ?? []).map((deposit) => ({
+        tx,
+        deposit,
+        coinType: toFullCoinType(tx.coinType),
+      })),
+    );
+    const watched = await payments.byAddress(
+      [...credits, ...sweeps, ...refusals].map(({ deposit }) => deposit),
+    );
+    const ofPayments = <T extends DepositRecord>(records: readonly T[]): WithPayment<T>[] =>
+      records.flatMap((record) => {
+        const payment = watched.get(record.deposit);
+        return payment === undefined ? [] : [{ ...record, payment }];
+      });
     return {
       header: {
         number: checkpoint.sequenceNumber,
@@ -82,43 +71,36 @@ export class SuiRecordReader {
         parentNumber: checkpoint.sequenceNumber - 1n,
         time: checkpoint.time,
       },
-      candidates: credits.flatMap((credit) => {
-        const payment = byAddress.get(credit.address);
-        return payment === undefined ? [] : [this.toCandidate(credit, payment)];
-      }),
+      candidates: ofPayments(credits).map((credit) => this.toCandidate(credit)),
       sweepFacts: [
-        ...swept.flatMap((event) => {
-          const payment = byAddress.get(event.deposit);
-          return payment === undefined ? [] : [this.toSweptFact(event, payment)];
-        }),
-        ...failedSweeps.flatMap((sweep) => {
-          const payment = byDigest.get(sweep.digest);
-          return payment === undefined ? [] : [this.toDeferredFact(sweep, payment)];
-        }),
+        ...ofPayments(sweeps).map((sweep) => this.toSweptFact(sweep)),
+        ...ofPayments(refusals).map((refusal) => this.toDeferredFact(refusal)),
       ],
     };
   }
 
-  private toCandidate({ tx, coinType, amount }: Credit, payment: WatchedPayment): CandidateTransfer {
+  private listSweeps(tx: SuiTransaction): Sweep[] {
+    const sweeps = this.sweepReader?.listSweeps(tx) ?? [];
+    return sweeps.map((sweep) => ({ ...sweep, tx }));
+  }
+
+  private toCandidate({ tx, payment, coinType, amount }: WithPayment<Credit>): CandidateTransfer {
     return {
       txHash: tx.digest,
       source: buildSuiBalanceSource(payment.address, coinType),
       payment,
-      ...(tx.sender !== undefined
-        ? { from: `${this.network}:${normalizeSuiAddress(tx.sender)}` }
-        : {}),
+      from: `${this.network}:${normalizeSuiAddress(tx.sender)}`,
       asset: encodeSuiCoinCaip19(this.network, coinType),
       amount,
-      internal: tx.events.some((event) => this.isSwept(event)),
       method: 'bal',
     };
   }
 
-  private toSweptFact(event: SweptEvent, payment: WatchedPayment): SweepFact {
-    const { tx, index, coinType, merchantAmount, feeAmount } = event;
+  private toSweptFact(sweep: WithPayment<Sweep>): SweepFact {
+    const { eventIndex, merchantAmount, feeAmount } = sweep;
     return {
-      ...this.commonFact(tx, coinType, payment),
-      source: buildSuiEventSource(index),
+      ...this.commonFact(sweep),
+      source: buildSuiEventSource(eventIndex),
       kind: 'swept',
       merchantAmount,
       feeAmount,
@@ -126,104 +108,52 @@ export class SuiRecordReader {
     };
   }
 
-  private toDeferredFact({ tx, coinType }: FailedSweep, payment: WatchedPayment): SweepFact {
+  private toDeferredFact(refusal: WithPayment<DepositRecord>): SweepFact {
     return {
-      ...this.commonFact(tx, coinType, payment),
-      source: buildSuiFailedSweepSource(payment.address, coinType),
+      ...this.commonFact(refusal),
+      source: buildSuiFailedSweepSource(refusal.payment.address, refusal.coinType),
       kind: 'deferred',
       merchantAmount: 0n,
       feeAmount: 0n,
     };
   }
 
-  private commonFact(
-    { digest, sender }: SuiNormalizedTransaction,
-    coinType: string,
-    payment: WatchedPayment,
-  ): Pick<SweepFact, 'txHash' | 'payment' | 'asset' | 'sweptBy'> {
+  private commonFact({
+    tx,
+    payment,
+    coinType,
+  }: WithPayment<DepositRecord>): Pick<SweepFact, 'txHash' | 'payment' | 'asset' | 'sweptBy'> {
     return {
-      txHash: digest,
+      txHash: tx.digest,
       payment,
       asset: encodeSuiCoinCaip19(this.network, coinType),
-      ...(sender !== undefined ? { sweptBy: normalizeSuiAddress(sender) } : {}),
+      sweptBy: normalizeSuiAddress(tx.sender),
     };
   }
+}
 
-  private isSwept({ eventType }: SuiNormalizedEvent): boolean {
-    return (
-      this.packageId !== null &&
-      eventType.toLowerCase().startsWith(`${this.packageId}::deposit::swept`)
-    );
+/**
+ * A deposit gained what its balance grew by plus what the transaction swept out of it. When both are
+ * the same, the chain reports no change at all.
+ */
+function listCredits(tx: SuiTransaction, sweeps: readonly Sweep[]): Credit[] {
+  const changes = [
+    ...tx.balanceChanges.map(({ address, coinType, amount }) => ({
+      deposit: normalizeSuiAddress(address),
+      coinType: toFullCoinType(coinType),
+      amount,
+    })),
+    ...sweeps.map(({ deposit, coinType, merchantAmount, feeAmount }) => ({
+      deposit,
+      coinType,
+      amount: merchantAmount + feeAmount,
+    })),
+  ];
+  const gains = new Map<string, Credit>();
+  for (const { deposit, coinType, amount } of changes) {
+    const key = `${deposit} ${coinType}`;
+    const gained = gains.get(key)?.amount ?? 0n;
+    gains.set(key, { tx, deposit, coinType, amount: gained + amount });
   }
-
-  private listSweptEvents(tx: SuiNormalizedTransaction): SweptEvent[] {
-    return tx.events.flatMap((event, index) => {
-      const { deposit, coin_type: coinType, ...amounts } = event.parsedJson ?? {};
-      if (!this.isSwept(event) || typeof deposit !== 'string') return [];
-      return [
-        {
-          tx,
-          index,
-          deposit: normalizeSuiAddress(deposit),
-          coinType: typeof coinType === 'string' ? coinType : NATIVE_COIN_TYPE,
-          merchantAmount: toAmount(amounts['merchant_amount']),
-          feeAmount: toAmount(amounts['fee_amount']),
-        },
-      ];
-    });
-  }
-
-  /** Lists each asset once, whose payout the chain refused. */
-  private listFailedSweeps(tx: SuiNormalizedTransaction): FailedSweep[] {
-    if (this.packageId === null || isFundsMovedError(tx.errorMessage)) return [];
-    const sweeps = new Map<string, FailedSweep>();
-    for (const call of tx.failedMoveCalls ?? []) {
-      const { module, functionName, digestHex, coinType = NATIVE_COIN_TYPE } = call;
-      const isSweep =
-        module === 'deposit' &&
-        SWEEP_FUNCTIONS.has(functionName) &&
-        normalizeSuiAddress(call.packageId) === this.packageId;
-      if (!isSweep || digestHex === undefined) continue;
-      const digest = digestHex.toLowerCase();
-      const key = `${digest} ${normalizeSuiMoveType(coinType)}`;
-      if (!sweeps.has(key)) sweeps.set(key, { tx, digest, coinType });
-    }
-    return [...sweeps.values()];
-  }
-}
-
-/** Balance changes cover coin objects and address balances alike. */
-function listCredits(tx: SuiNormalizedTransaction): Credit[] {
-  return tx.balanceChanges
-    .map(({ address, coinType, amount }) => ({ tx, address, coinType, amount: BigInt(amount) }))
-    .filter(({ amount }) => amount > 0n)
-    .map((credit) => ({ ...credit, address: normalizeSuiAddress(credit.address) }));
-}
-
-/** The funds were gone when the sweep ran, so nothing is held back. */
-function isFundsMovedError(message = ''): boolean {
-  return (
-    message.includes('MoveAbort') &&
-    (message.includes('funds_accumulator') || message.includes(', 5)'))
-  );
-}
-
-function toAmount(value: unknown): bigint {
-  return typeof value === 'string' || typeof value === 'number' ? BigInt(value) : 0n;
-}
-
-/** Writes every address in a Move type in full, nested ones included, as the SDK does. */
-function normalizeSuiMoveType(coinType: string): string {
-  const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
-  return compact.replace(
-    /(^|[<,])(?:0x)?([0-9a-fA-F]{1,64})(?=::)/g,
-    (_match, separator: string, hex: string) => `${separator}${normalizeSuiAddress(`0x${hex}`)}`,
-  );
-}
-
-export function encodeSuiCoinCaip19(network: string, coinType: string): string {
-  const normalized = normalizeSuiMoveType(coinType);
-  return normalized === NORMALIZED_NATIVE_COIN_TYPE
-    ? `${network}/slip44:784`
-    : `${network}/coin:${encodeURIComponent(normalized)}`;
+  return [...gains.values()].filter(({ amount }) => amount > 0n);
 }

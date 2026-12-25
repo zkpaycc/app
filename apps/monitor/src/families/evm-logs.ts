@@ -34,10 +34,10 @@ export interface SweepLog {
   readonly feeTo?: 'treasury' | 'destination';
 }
 
-/** Returns `null` for anything else, such as an ERC-721 transfer, whose third argument is indexed. */
+/** Returns `null` for anything else, such as an ERC-721 transfer, which carries no data. */
 export function readTransferLog({ address, topics, data }: RpcLog): TransferLog | null {
   const [topic, from, to] = topics;
-  if (topic?.toLowerCase() !== ERC20_TRANSFER_TOPIC || topics.length !== 3) return null;
+  if (topic?.toLowerCase() !== ERC20_TRANSFER_TOPIC) return null;
   if (from?.length !== 66 || to?.length !== 66 || data.length !== 66) return null;
   const amount = BigInt(data);
   if (amount === 0n) return null;

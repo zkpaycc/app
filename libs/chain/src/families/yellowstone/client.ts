@@ -1,5 +1,6 @@
 import { GrpcChannels, GrpcStatusError, type GrpcStream } from '../../grpc/channels.js';
-import type { ProviderEntry, RpcProviderPool } from '../../provider-pool.js';
+import type { RpcProviderPool } from '../../provider-pool.js';
+import type { ProviderEntry } from '../../rpc-config.js';
 import type { AccountFilter } from './account-filter.js';
 import {
   COMMITMENT_CONFIRMED,
@@ -19,7 +20,7 @@ const PATH_SUBSCRIBE = '/geyser.Geyser/Subscribe';
 const BLOCK_TIMEOUT_MS = 15_000;
 /** Every update sends the whole filter again, so accounts added close together share one. */
 const MIN_UPDATE_DELAY_MS = 100;
-/** The upload speed to plan for, about 1 MB a second. A filter of 10 million accounts is 33 MB. */
+/** The upload speed to plan for, about 1 MB a second. The filter of 10 million accounts is 67 MB. */
 const UPLOAD_BYTES_PER_MS = 1_000;
 
 /** A confirmed block with only the transactions that touched a subscribed account. */
@@ -28,7 +29,7 @@ export interface YellowstoneBlock {
   readonly blockhash: string;
   readonly parentSlot: bigint;
   readonly parentBlockhash: string;
-  readonly time: Date | null;
+  readonly time: Date;
   readonly transactions: readonly YellowstoneTransaction[];
   /** An account was added too late for the provider to look for it in this block. */
   readonly filterIsBehind: boolean;
@@ -155,6 +156,9 @@ class BlockAssembler {
     if (this.lastSlot !== undefined && meta.slot <= this.lastSlot) {
       throw new Error(`Solana block ${String(meta.slot)} came after ${String(this.lastSlot)}`);
     }
+    if (meta.blockTime === undefined) {
+      throw new Error(`Solana block ${String(meta.slot)} came without its time`);
+    }
     this.sawSlot(meta.slot);
     const isNew = this.resumedFrom === undefined || meta.slot > this.resumedFrom;
     const isWanted = this.hasStarted && isNew;
@@ -170,7 +174,7 @@ class BlockAssembler {
       blockhash: meta.blockhash,
       parentSlot: meta.parentSlot,
       parentBlockhash: meta.parentBlockhash,
-      time: meta.blockTime ? new Date(Number(meta.blockTime.timestamp) * 1_000) : null,
+      time: new Date(Number(meta.blockTime.timestamp) * 1_000),
       transactions,
     };
   }
@@ -191,6 +195,7 @@ class FilterUpdates {
   private isWaiting = false;
   private isBehind = false;
   private behindThrough = 0n;
+  private sentAt = performance.now();
 
   constructor(
     private readonly stream: GrpcStream,
@@ -200,10 +205,9 @@ class FilterUpdates {
     this.unsubscribe = accounts.onChange(() => {
       this.isWaiting = true;
       this.isBehind = true;
-      this.timer ??= setTimeout(
-        () => { this.send(); },
-        Math.max(MIN_UPDATE_DELAY_MS, this.sentBytes / UPLOAD_BYTES_PER_MS),
-      );
+      this.timer ??= setTimeout(() => {
+        this.send();
+      }, this.untilNextUpdateMs());
     });
   }
 
@@ -226,10 +230,17 @@ class FilterUpdates {
     this.unsubscribe();
   }
 
+  /** The last update may still be on its way. */
+  private untilNextUpdateMs(): number {
+    const arrivesAt = this.sentAt + this.sentBytes / UPLOAD_BYTES_PER_MS;
+    return Math.max(MIN_UPDATE_DELAY_MS, arrivesAt - performance.now());
+  }
+
   private send(): void {
     this.timer = undefined;
     const request = encodeRequest(this.accounts, undefined);
     this.sentBytes = request.length;
+    this.sentAt = performance.now();
     this.lastPingId += 1;
     this.stream.send(request);
     this.stream.send(encodePing(this.lastPingId));

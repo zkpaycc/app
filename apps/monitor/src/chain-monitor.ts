@@ -3,20 +3,24 @@ import { createLogger, repeat, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
+import { BlockCursor } from './block-cursor.js';
 import { BlockFeed } from './block-feed.js';
-import { BlockQueue, type BlockWorker } from './block-queue.js';
+import { BlockQueue, type QueuedBlock } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { confirmFinalBlocks } from './confirm-final-blocks.js';
-import type { BlockStreamer, FamilyAdapter, ScannedBlock } from './families/adapter.js';
+import type { BlockId, BlockStreamer, FamilyAdapter, ScannedBlock } from './families/adapter.js';
+import { KnownHeaders } from './known-headers.js';
+import { TraceReader } from './trace-reader.js';
 import { WatchedPayments } from './watched-payments.js';
 
 const POLL_INTERVAL_MS = 4_000;
 const CONFIRM_INTERVAL_MS = 5_000;
 const MAX_RETRY_DELAY_MS = 30_000;
 const DRAIN_CHECK_MS = 10;
-const CONCURRENT_READS = 6;
 const DEFAULT_REORG_WINDOW = 64;
+/** Every chain makes many blocks in this time. */
+const STANDSTILL_AFTER_MS = 5 * 60_000;
 
 export interface ChainMonitorOptions {
   readonly adapter: FamilyAdapter;
@@ -31,54 +35,50 @@ export interface ChainMonitorOptions {
 }
 
 /**
- * Watches one network. The feed queues new blocks, workers read them and store their transfers as
- * detected, and a loop of its own confirms transfers once their block is proven final. None of the
- * three waits for another.
+ * Watches one network. The feed queues new blocks, which are read several at once and stored with
+ * their transfers as detected. What only their traces show is added later. A loop of its own
+ * confirms transfers once their block is proven final. None of these waits for another.
  */
 export class ChainMonitor {
   private readonly logger: StructuredLogger;
   private readonly payments: WatchedPayments;
   private readonly store: BlockStore;
-  private readonly queue: BlockQueue;
+  private readonly cursor: BlockCursor;
+  private readonly known = new KnownHeaders();
+  private readonly blocks: BlockQueue;
+  private readonly traces: BlockQueue<BlockId> | undefined;
   private readonly feed: BlockFeed;
   private readonly reader: BlockReader;
   private readonly stopping = new AbortController();
-  private worker: BlockWorker | undefined;
   private loops: readonly Promise<void>[] = [];
+  private confirmedAt = performance.now();
 
   constructor(private readonly options: ChainMonitorOptions) {
-    const { adapter, dataSource, redis, registry, firstBlock, retryDelayMs } = options;
-    const { family, network, scanner } = adapter;
+    const { adapter, dataSource, redis, registry, firstBlock } = options;
+    const { family, network, scanner, tracer } = adapter;
     const reorgWindow = registry.getNetwork(network)?.finality.reorgWindow ?? DEFAULT_REORG_WINDOW;
     this.logger = (options.logger ?? createLogger('monitor')).child({ network });
-    this.payments = new WatchedPayments(dataSource, family, network);
+    this.payments = new WatchedPayments({ family, network, dataSource, registry });
     this.store = new BlockStore({ network, dataSource, registry });
-    this.queue = new BlockQueue({
-      network,
-      redis,
-      retryDelayMs,
-      onError: (error) => {
-        this.logger.warn('monitor_queue_failed', { error });
-      },
-    });
+    this.cursor = new BlockCursor(network, redis);
+    const { payments, store, known, cursor, logger } = this;
+    const traceReader = tracer && new TraceReader({ tracer, payments, store, known });
+    this.traces = traceReader && this.openQueue('trace', (block) => traceReader.read(block));
+    this.blocks = this.openQueue('block', ({ number }) => this.reader.read(number));
+    const { blocks, traces } = this;
+    this.reader = new BlockReader({ scanner, blocks, traces, payments, store, known, logger });
     this.feed = new BlockFeed({
       scanner,
-      queue: this.queue,
-      logger: this.logger,
+      queue: blocks,
+      cursor,
+      logger,
       reorgWindow: BigInt(reorgWindow),
       firstBlock,
-    });
-    this.reader = new BlockReader({
-      scanner,
-      payments: this.payments,
-      queue: this.queue,
-      store: this.store,
-      logger: this.logger,
     });
   }
 
   start(): void {
-    this.startWorker();
+    this.startReading();
     const pollIntervalMs = this.options.pollIntervalMs ?? POLL_INTERVAL_MS;
     this.loops = [
       this.repeat('feed', pollIntervalMs, () => this.feedBlocks()),
@@ -88,25 +88,50 @@ export class ChainMonitor {
 
   async stop(): Promise<void> {
     this.stopping.abort();
-    await Promise.all([...this.loops, this.worker?.close()]);
-    await this.queue.close();
+    await Promise.all([...this.loops, ...this.queues.map((queue) => queue.stopReading())]);
+    await Promise.all(this.queues.map((queue) => queue.close()));
     this.options.adapter.close?.();
+  }
+
+  isMakingProgress(): boolean {
+    const since = performance.now() - STANDSTILL_AFTER_MS;
+    return this.reader.lastSavedAt >= since && this.confirmedAt >= since;
   }
 
   /** Reads all new blocks once and confirms what is final, without a stream. */
   async runOnce(): Promise<void> {
-    this.startWorker();
+    this.startReading();
     await this.feed.poll();
-    while ((await this.queue.countReady()) > 0) await sleep(DRAIN_CHECK_MS);
+    for (const queue of this.queues) {
+      while ((await queue.countReady()) > 0) await sleep(DRAIN_CHECK_MS);
+    }
     await this.confirmFinalBlocks();
   }
 
-  private startWorker(): void {
-    this.worker ??= this.queue.startWorker({
-      concurrency: CONCURRENT_READS,
-      process: (height) => this.reader.read(height),
-      onGivenUp: (height, error) => {
-        this.logger.warn('monitor_block_skipped', { block: height.toString(10), error });
+  /** In the order in which a block passes them. */
+  private get queues(): readonly (BlockQueue | BlockQueue<BlockId>)[] {
+    return this.traces === undefined ? [this.blocks] : [this.blocks, this.traces];
+  }
+
+  private startReading(): void {
+    for (const queue of this.queues) queue.startReading();
+  }
+
+  private openQueue<Block extends QueuedBlock>(
+    kind: 'block' | 'trace',
+    read: (block: Block) => Promise<void>,
+  ): BlockQueue<Block> {
+    const { adapter, redis, retryDelayMs } = this.options;
+    return new BlockQueue({
+      name: `zkpay-${kind}s-${adapter.network.replaceAll(':', '-')}`,
+      redis,
+      retryDelayMs,
+      read,
+      onGivenUp: ({ number }, error) => {
+        this.logger.warn(`monitor_${kind}_skipped`, { block: number.toString(10), error });
+      },
+      onError: (error) => {
+        this.logger.warn('monitor_queue_failed', { queue: kind, error });
       },
     });
   }
@@ -124,7 +149,7 @@ export class ChainMonitor {
       await streamer.stream({
         signal,
         payments: this.payments,
-        resumeAfter: () => this.queue.readCursor(),
+        resumeAfter: () => this.cursor.read(),
         onBlock: (block) => this.takeStreamed(block),
       });
     } catch (error) {
@@ -132,18 +157,28 @@ export class ChainMonitor {
     }
   }
 
-  /** A streamed block is stored right away. One that cannot be goes the way of all others. */
+  /** A streamed block is stored right away. One that cannot be, or is not whole, gets read. */
   private async takeStreamed(block: ScannedBlock): Promise<void> {
-    await this.reader.save(block).catch(() => this.queue.add([block.header.number]));
+    const { number } = block.header;
+    let mustBeRead = block.mayMissPayments === true;
+    try {
+      await this.reader.save(block);
+    } catch (error) {
+      this.logger.warn('monitor_streamed_block_unsaved', { block: number.toString(10), error });
+      mustBeRead = true;
+    }
+    if (mustBeRead) await this.blocks.add([{ number }]);
     await this.feed.passStreamed(block);
   }
 
-  private confirmFinalBlocks(): Promise<void> {
-    return confirmFinalBlocks({
+  private async confirmFinalBlocks(): Promise<void> {
+    await confirmFinalBlocks({
       finality: this.options.adapter.finality,
       store: this.store,
+      known: this.known,
       logger: this.logger,
     });
+    this.confirmedAt = performance.now();
   }
 
   private repeat(loop: string, everyMs: number, run: () => Promise<void>): Promise<void> {

@@ -15,11 +15,7 @@ import {
   resolvePrimaryFamilyNetwork,
   type ChainFamilyDriver,
 } from '@app/chain';
-import {
-  PaymentEntity,
-  TransferEntity,
-  createAppDataSource,
-} from '@app/db';
+import { PaymentEntity, TransferEntity, createAppDataSource } from '@app/db';
 import {
   API_ERROR_CODES,
   ApiDomainError,
@@ -57,12 +53,7 @@ import {
   type DueBalance,
   type NetworkSweeper,
 } from '@app/sweeper';
-import {
-  CORE_TERM_TAGS,
-  FAMILY_CODES,
-  encodeId,
-  type AnyFamilyAdapter,
-} from '@zkpay/core';
+import { CORE_TERM_TAGS, FAMILY_CODES, encodeId, type AnyFamilyAdapter } from '@zkpay/core';
 import { issueVerifiedAnchor } from '@zkpay/core/adapter-internal';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
 import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
@@ -72,6 +63,7 @@ import request from 'supertest';
 import type { DataSource } from 'typeorm';
 import type { Address, Hex } from 'viem';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { rpcConfigOf } from '../test/provider-at.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -99,7 +91,11 @@ function findAnvilBinary(): string | null {
   return null;
 }
 
-async function anvilRpc<T>(url: string, method: string, params: readonly unknown[] = []): Promise<T> {
+async function anvilRpc<T>(
+  url: string,
+  method: string,
+  params: readonly unknown[] = [],
+): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -259,7 +255,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           name: 'Sui Customnet',
           testnet: true,
           finality: { kind: 'checkpoint', value: 1 },
-          explorer: { address: 'https://example.invalid/addr/{address}', tx: 'https://example.invalid/tx/{tx}' },
+          explorer: {
+            address: 'https://example.invalid/addr/{address}',
+            tx: 'https://example.invalid/tx/{tx}',
+          },
         },
         {
           caip2: 'solana:CustomCluster1111111111111111111',
@@ -268,7 +267,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           name: 'Solana Customnet',
           testnet: true,
           finality: { kind: 'finalized', value: 1 },
-          explorer: { address: 'https://example.invalid/addr/{address}', tx: 'https://example.invalid/tx/{tx}' },
+          explorer: {
+            address: 'https://example.invalid/addr/{address}',
+            tx: 'https://example.invalid/tx/{tx}',
+          },
         },
       );
       for (const [network, source] of [
@@ -289,9 +291,9 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
 
       // Dynamic Sui networkRef map picks up the new Sui chain automatically
       expect(registry.client.getSuiNetworkRefMap()['deadbeef']).toBe('sui:customnet');
-      expect(
-        resolvePrimaryFamilyNetwork(registry.client, 'sui', true, ['sui:customnet']),
-      ).toBe('sui:customnet');
+      expect(resolvePrimaryFamilyNetwork(registry.client, 'sui', true, ['sui:customnet'])).toBe(
+        'sui:customnet',
+      );
       expect(
         resolvePrimaryFamilyNetwork(registry.client, 'solana', true, [
           'solana:CustomCluster1111111111111111111',
@@ -300,11 +302,15 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
 
       const suiPool = new RpcProviderPool({
         network: 'sui:customnet',
-        providers: [{ name: 'stub-sui', url: 'http://127.0.0.1:9', capabilities: { trace: false, archive: false, maxLogRange: 2000, maxOrList: 200 } }],
+        providers: [
+          { name: 'stub-sui', url: 'http://127.0.0.1:9', capabilities: { trace: false } },
+        ],
       });
       const solPool = new RpcProviderPool({
         network: 'solana:CustomCluster1111111111111111111',
-        providers: [{ name: 'stub-sol', url: 'http://127.0.0.1:9', capabilities: { trace: false, archive: false, maxLogRange: 2000, maxOrList: 200 } }],
+        providers: [
+          { name: 'stub-sol', url: 'http://127.0.0.1:9', capabilities: { trace: false } },
+        ],
       });
 
       // Read-only pool readers, monitor adapters, and sweeper executors build purely from registry + family
@@ -314,13 +320,11 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       const suiMon = createMonitorAdapter('sui', {
         network: 'sui:customnet',
         pool: suiPool,
-        providers: suiPool.providers,
         registry: registry.client,
       });
       const solMon = createMonitorAdapter('solana', {
         network: 'solana:CustomCluster1111111111111111111',
         pool: solPool,
-        providers: solPool.providers,
         registry: registry.client,
       });
       expect(suiMon?.network).toBe('sui:customnet');
@@ -343,193 +347,213 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
   const requireAnvil = process.env['ZKPAY_REQUIRE_ANVIL'] === '1';
   const describeAnvil = anvilBin !== null || requireAnvil ? describe : describe.skip;
 
-  describeAnvil('Goal 1 (live Anvil simulation): brand-new unlisted EVM chain eip155:777777 runs full api -> monitor -> sweeper -> settlement E2E via config only', () => {
-    let anvilProc: ChildProcess | undefined;
-    let tempDir = '';
+  describeAnvil(
+    'Goal 1 (live Anvil simulation): brand-new unlisted EVM chain eip155:777777 runs full api -> monitor -> sweeper -> settlement E2E via config only',
+    () => {
+      let anvilProc: ChildProcess | undefined;
+      let tempDir = '';
 
-    afterAll(() => {
-      if (anvilProc !== undefined) anvilProc.kill('SIGTERM');
-      if (tempDir.length > 0) rmSync(tempDir, { recursive: true, force: true });
-    });
-
-    it('processes a full payment & sweep on unlisted chain eip155:777777 using only REGISTRY_OVERRIDE_PATH + rpcConfig', async () => {
-      if (anvilBin === null) {
-        throw new Error('ZKPAY_REQUIRE_ANVIL=1 set but anvil binary was not found');
-      }
-      await truncateAll();
-
-      const customChainId = 777_777;
-      const customCaip2 = `eip155:${String(customChainId)}`;
-      const customAsset = `${customCaip2}/slip44:60`;
-      const port = 19_645 + Math.floor(Math.random() * 500);
-      const anvilUrl = `http://127.0.0.1:${String(port)}`;
-
-      anvilProc = spawn(
-        anvilBin,
-        ['--host', '127.0.0.1', '--port', String(port), '--chain-id', String(customChainId), '--silent'],
-        { stdio: 'ignore' },
-      );
-      await waitForAnvil(anvilUrl);
-
-      // Deploy canonical factory on chain 777777 via Nick's proxy
-      const deployTx = buildDeployFactoryTx(ANVIL_ADDR_0);
-      const deployHash = await anvilRpc<Hex>(anvilUrl, 'eth_sendTransaction', [
-        { from: ANVIL_ADDR_0, to: deployTx.to, data: deployTx.data, gas: '0x2dc6c0' },
-      ]);
-      const deployReceipt = await waitForReceipt(anvilUrl, deployHash);
-      expect(deployReceipt.status).toBe('0x1');
-      const scheme = evmSchemeConstants();
-
-      // Add brand-new eip155:777777 purely in config (registry snapshot JSON)
-      tempDir = mkdtempSync(join(tmpdir(), 'zkpay-chain-777777-'));
-      const snap = loadMutableBundledSnapshot();
-      snap.networks.push({
-        caip2: customCaip2,
-        family: 'eip155',
-        networkRef: `0x${Buffer.from(encodeMinimalUint(BigInt(customChainId))).toString('hex')}`,
-        name: 'Custom EVM 777777',
-        testnet: true,
-        finality: { kind: 'depth', value: 0, reorgWindow: 16 },
-        explorer: {
-          address: 'https://example.invalid/address/{address}',
-          tx: 'https://example.invalid/tx/{tx}',
-        },
-      });
-      snap.schemeDeployments.push({
-        caip2: customCaip2,
-        scheme: 'eip155/1',
-        status: 'active',
-        anchor: scheme.factory,
-        deployTx: deployHash,
-        deployBlock: Number(BigInt(deployReceipt.blockNumber)),
-        treasury: scheme.treasury,
-      });
-      snap.assets.push({
-        id: customAsset,
-        network: customCaip2,
-        symbol: 'ETH',
-        name: 'Ether',
-        decimals: 18,
-        standard: 'native',
-        contract: null,
-        sweepThreshold: '1000000000000000',
-        minAmount: '2000000000000000',
-      });
-      const snapPath = join(tempDir, 'snapshot-777777.json');
-      writeFileSync(snapPath, JSON.stringify(snap));
-
-      const providers = [
-        {
-          name: 'anvil-777777',
-          url: anvilUrl,
-          capabilities: { trace: false, archive: false, maxLogRange: 2000, maxOrList: 200 },
-        },
-      ] as const;
-
-      const registry = new RegistryProvider({
-        overridePath: snapPath,
-        nodeEnv: 'test',
-        enabledNetworks: [customCaip2],
+      afterAll(() => {
+        if (anvilProc !== undefined) anvilProc.kill('SIGTERM');
+        if (tempDir.length > 0) rmSync(tempDir, { recursive: true, force: true });
       });
 
-      const apiConfig = parseApiConfig({
-        NODE_ENV: 'test',
-        DATABASE_URL,
-        REDIS_URL,
-        PORT: '0',
-        JWT_SECRET: 'z'.repeat(48),
-        IP_HASH_PEPPER: 'b'.repeat(64),
-        ENABLED_NETWORKS: customCaip2,
-        REGISTRY_OVERRIDE_PATH: snapPath,
-      });
-      const runtime = new ApiRuntimeService({
-        config: apiConfig,
-        dataSource,
-        redis,
-        registry,
-        rpcConfig: { networks: { [customCaip2]: [...providers] } },
-      });
-      const apiApp = await createApiNestApp(runtime);
-      const httpServer = apiApp.getHttpServer() as Parameters<typeof request>[0];
+      it('processes a full payment & sweep on unlisted chain eip155:777777 using only REGISTRY_OVERRIDE_PATH + RPC_CONFIG_JSON', async () => {
+        if (anvilBin === null) {
+          throw new Error('ZKPAY_REQUIRE_ANVIL=1 set but anvil binary was not found');
+        }
+        await truncateAll();
 
-      try {
-        // 1. Register payment on brand-new chain 777777 through real API (1.0 ETH so 0.5% fee > gas * 1.5 margin)
-        const amountWei = 1_000_000_000_000_000_000n; // 1.0 ETH
-        const paymentId = encodeId({
-          family: FAMILY_CODES.eip155,
-          scheme: 1,
-          networkRef: encodeMinimalUint(BigInt(customChainId)),
-          anchor: hexToBytes(scheme.factory),
-          destination: hexToBytes(MERCHANT_DEST),
-          nonce: hexToBytes('77'.repeat(16)),
-          terms: [{ tag: CORE_TERM_TAGS.amount, value: encodeMinimalUint(amountWei) }],
-        });
+        const customChainId = 777_777;
+        const customCaip2 = `eip155:${String(customChainId)}`;
+        const customAsset = `${customCaip2}/slip44:60`;
+        const port = 19_645 + Math.floor(Math.random() * 500);
+        const anvilUrl = `http://127.0.0.1:${String(port)}`;
 
-        const regRes = await request(httpServer).post('/v2/payments').send({ id: paymentId });
-        expect(regRes.status).toBe(201);
-        const regBody = regRes.body as { digest: string; deposit_address: string; network: string };
-        expect(regBody.network).toBe(customCaip2);
+        anvilProc = spawn(
+          anvilBin,
+          [
+            '--host',
+            '127.0.0.1',
+            '--port',
+            String(port),
+            '--chain-id',
+            String(customChainId),
+            '--silent',
+          ],
+          { stdio: 'ignore' },
+        );
+        await waitForAnvil(anvilUrl);
 
-        // 2. Pay on Anvil chain 777777 & run monitor built via createMonitorAdapter (zero chain code!)
-        const payHash = await anvilRpc<Hex>(anvilUrl, 'eth_sendTransaction', [
-          { from: ANVIL_PAYER_1, to: regBody.deposit_address, value: `0x${amountWei.toString(16)}` },
+        // Deploy canonical factory on chain 777777 via Nick's proxy
+        const deployTx = buildDeployFactoryTx(ANVIL_ADDR_0);
+        const deployHash = await anvilRpc<Hex>(anvilUrl, 'eth_sendTransaction', [
+          { from: ANVIL_ADDR_0, to: deployTx.to, data: deployTx.data, gas: '0x2dc6c0' },
         ]);
-        const payReceipt = await waitForReceipt(anvilUrl, payHash);
-        expect(payReceipt.status).toBe('0x1');
+        const deployReceipt = await waitForReceipt(anvilUrl, deployHash);
+        expect(deployReceipt.status).toBe('0x1');
+        const scheme = evmSchemeConstants();
 
-        const pool = new RpcProviderPool({ network: customCaip2, providers });
-        const monitorAdapter = createMonitorAdapter('eip155', {
+        // Add brand-new eip155:777777 purely in config (registry snapshot JSON)
+        tempDir = mkdtempSync(join(tmpdir(), 'zkpay-chain-777777-'));
+        const snap = loadMutableBundledSnapshot();
+        snap.networks.push({
+          caip2: customCaip2,
+          family: 'eip155',
+          networkRef: `0x${Buffer.from(encodeMinimalUint(BigInt(customChainId))).toString('hex')}`,
+          name: 'Custom EVM 777777',
+          testnet: true,
+          finality: { kind: 'depth', value: 0, reorgWindow: 16 },
+          explorer: {
+            address: 'https://example.invalid/address/{address}',
+            tx: 'https://example.invalid/tx/{tx}',
+          },
+        });
+        snap.schemeDeployments.push({
+          caip2: customCaip2,
+          scheme: 'eip155/1',
+          status: 'active',
+          anchor: scheme.factory,
+          deployTx: deployHash,
+          deployBlock: Number(BigInt(deployReceipt.blockNumber)),
+          treasury: scheme.treasury,
+        });
+        snap.assets.push({
+          id: customAsset,
           network: customCaip2,
-          pool,
-          providers,
-          registry: registry.client,
+          symbol: 'ETH',
+          name: 'Ether',
+          decimals: 18,
+          standard: 'native',
+          contract: null,
+          sweepThreshold: '1000000000000000',
+          minAmount: '2000000000000000',
         });
-        expect(monitorAdapter).toBeDefined();
+        const snapPath = join(tempDir, 'snapshot-777777.json');
+        writeFileSync(snapPath, JSON.stringify(snap));
 
-        const monitor = new ChainMonitor({
-          adapter: monitorAdapter as FamilyAdapter,
-          dataSource,
-          redis,
-          registry: registry.client,
-          firstBlock: BigInt(payReceipt.blockNumber) - 1n,
+        const providers = [
+          {
+            name: 'anvil-777777',
+            url: anvilUrl,
+            capabilities: { trace: false },
+          },
+        ] as const;
+
+        const registry = new RegistryProvider({
+          overridePath: snapPath,
+          nodeEnv: 'test',
+          enabledNetworks: [customCaip2],
         });
-        await monitor.runOnce();
 
-        const paidRow = await dataSource
-          .getRepository(PaymentEntity)
-          .findOneByOrFail({ digest: Buffer.from(regBody.digest, 'hex') });
-        expect(paidRow.status).toBe('paid');
-
-        const signing = new SigningService({
-          backend: new LocalDevKeyBackend({ secp256k1Keys: { 'local-eip155': ANVIL_KEY_0 }, nodeEnv: 'test' }),
-          registry: registry.client,
-          familyKeyIds: { eip155: 'local-eip155' },
+        const apiConfig = parseApiConfig({
+          NODE_ENV: 'test',
+          DATABASE_URL,
+          REDIS_URL,
+          PORT: '0',
+          JWT_SECRET: 'z'.repeat(48),
+          IP_HASH_PEPPER: 'b'.repeat(64),
+          ENABLED_NETWORKS: customCaip2,
+          REGISTRY_OVERRIDE_PATH: snapPath,
+          RPC_CONFIG_JSON: rpcConfigOf({ [customCaip2]: providers }),
         });
-        const destBefore = BigInt(await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']));
-        await createSweeper(pool, registry, signing).runPassOnce();
+        const runtime = new ApiRuntimeService({ config: apiConfig, dataSource, redis, registry });
+        const apiApp = await createApiNestApp(runtime);
+        const httpServer = apiApp.getHttpServer() as Parameters<typeof request>[0];
 
-        // Mine one confirmation block and verify settlement recorded in unified `transfers` on chain 777777
-        await anvilRpc<string>(anvilUrl, 'evm_mine');
-        await monitor.runOnce();
+        try {
+          // 1. Register payment on brand-new chain 777777 through real API (1.0 ETH so 0.5% fee > gas * 1.5 margin)
+          const amountWei = 1_000_000_000_000_000_000n; // 1.0 ETH
+          const paymentId = encodeId({
+            family: FAMILY_CODES.eip155,
+            scheme: 1,
+            networkRef: encodeMinimalUint(BigInt(customChainId)),
+            anchor: hexToBytes(scheme.factory),
+            destination: hexToBytes(MERCHANT_DEST),
+            nonce: hexToBytes('77'.repeat(16)),
+            terms: [{ tag: CORE_TERM_TAGS.amount, value: encodeMinimalUint(amountWei) }],
+          });
 
-        const destAfter = BigInt(await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']));
-        expect(destAfter - destBefore).toBe(995_000_000_000_000_000n);
+          const regRes = await request(httpServer).post('/v2/payments').send({ id: paymentId });
+          expect(regRes.status).toBe(201);
+          const regBody = regRes.body as {
+            digest: string;
+            deposit_address: string;
+            network: string;
+          };
+          expect(regBody.network).toBe(customCaip2);
 
-        const settlements = await dataSource.getRepository(TransferEntity).find({
-          where: { network: customCaip2, direction: 'sweep', status: 'confirmed' },
-        });
-        expect(settlements.length).toBe(1);
-        expect(settlements[0]?.amount).toBe('995000000000000000');
+          // 2. Pay on Anvil chain 777777 & run monitor built via createMonitorAdapter (zero chain code!)
+          const payHash = await anvilRpc<Hex>(anvilUrl, 'eth_sendTransaction', [
+            {
+              from: ANVIL_PAYER_1,
+              to: regBody.deposit_address,
+              value: `0x${amountWei.toString(16)}`,
+            },
+          ]);
+          const payReceipt = await waitForReceipt(anvilUrl, payHash);
+          expect(payReceipt.status).toBe('0x1');
 
-        const settledPay = await dataSource
-          .getRepository(PaymentEntity)
-          .findOneByOrFail({ digest: Buffer.from(regBody.digest, 'hex') });
-        expect(settledPay.settlementStatus).toBe('forwarded');
-      } finally {
-        await apiApp.close();
-      }
-    });
-  });
+          const pool = new RpcProviderPool({ network: customCaip2, providers });
+          const monitorAdapter = createMonitorAdapter('eip155', {
+            network: customCaip2,
+            pool,
+            registry: registry.client,
+          });
+          expect(monitorAdapter).toBeDefined();
+
+          const monitor = new ChainMonitor({
+            adapter: monitorAdapter as FamilyAdapter,
+            dataSource,
+            redis,
+            registry: registry.client,
+            firstBlock: BigInt(payReceipt.blockNumber) - 1n,
+          });
+          await monitor.runOnce();
+
+          const paidRow = await dataSource
+            .getRepository(PaymentEntity)
+            .findOneByOrFail({ digest: Buffer.from(regBody.digest, 'hex') });
+          expect(paidRow.status).toBe('paid');
+
+          const signing = new SigningService({
+            backend: new LocalDevKeyBackend({
+              secp256k1Keys: { 'local-eip155': ANVIL_KEY_0 },
+              nodeEnv: 'test',
+            }),
+            registry: registry.client,
+            familyKeyIds: { eip155: 'local-eip155' },
+          });
+          const destBefore = BigInt(
+            await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']),
+          );
+          await createSweeper(pool, registry, signing).runPassOnce();
+
+          // Mine one confirmation block and verify settlement recorded in unified `transfers` on chain 777777
+          await anvilRpc<string>(anvilUrl, 'evm_mine');
+          await monitor.runOnce();
+
+          const destAfter = BigInt(
+            await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']),
+          );
+          expect(destAfter - destBefore).toBe(995_000_000_000_000_000n);
+
+          const settlements = await dataSource.getRepository(TransferEntity).find({
+            where: { network: customCaip2, direction: 'sweep', status: 'confirmed' },
+          });
+          expect(settlements.length).toBe(1);
+          expect(settlements[0]?.amount).toBe('995000000000000000');
+
+          const settledPay = await dataSource
+            .getRepository(PaymentEntity)
+            .findOneByOrFail({ digest: Buffer.from(regBody.digest, 'hex') });
+          expect(settledPay.settlementStatus).toBe('forwarded');
+        } finally {
+          await apiApp.close();
+        }
+      });
+    },
+  );
 
   // ---------------------------------------------------------------------------
   // 3. GOAL 2: Brand-new 4th family plugin (`mockchain`) using ONLY interfaces
@@ -555,7 +579,8 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       }
       return hexToBytes(clean.slice(3));
     };
-    const formatMockAddr = (bytes: Uint8Array): string => `mc1${Buffer.from(bytes).toString('hex')}`;
+    const formatMockAddr = (bytes: Uint8Array): string =>
+      `mc1${Buffer.from(bytes).toString('hex')}`;
 
     const mockSdkAdapter: AnyFamilyAdapter = {
       family: MOCK_FAMILY,
@@ -580,7 +605,8 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         // Deterministic 20-byte mock deposit from destination ^ nonce
         const raw = new Uint8Array(20);
         for (let i = 0; i < 20; i += 1) {
-          raw[i] = (id.fields.destination[i] ?? 0) ^ (id.fields.nonce[i % id.fields.nonce.length] ?? 0);
+          raw[i] =
+            (id.fields.destination[i] ?? 0) ^ (id.fields.nonce[i % id.fields.nonce.length] ?? 0);
         }
         return Promise.resolve({
           family: MOCK_FAMILY,
@@ -620,12 +646,15 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       formatAccountDisplay: (stored) => stored.toUpperCase().replace(/^MC1/, 'mc1'),
       formatRawBytes: (raw) => formatMockAddr(raw),
       checkDestinationWarnings: () =>
-        Promise.resolve([{ code: 'mock_new_account', message: 'Mockchain fresh destination notice.' }]),
+        Promise.resolve([
+          { code: 'mock_new_account', message: 'Mockchain fresh destination notice.' },
+        ]),
     };
 
     const mockChainDriver: ChainFamilyDriver = {
       family: MOCK_FAMILY,
       createReader: () => ({ kind: 'mock-pool-reader' }),
+      servesOtherNetwork: () => Promise.resolve(false),
       auth: {
         issueSignInChallenge(ctx) {
           if (ctx.address === undefined || ctx.address.length === 0) {
@@ -648,7 +677,11 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           const text = ctx.stored.text ?? '';
           const expectedSig = createHmac('sha256', MOCK_HMAC_SECRET).update(text).digest('hex');
           if (ctx.body['signature'] !== expectedSig || ctx.stored.address === undefined) {
-            throw new ApiDomainError(401, API_ERROR_CODES.siweInvalid, 'invalid mockchain signature');
+            throw new ApiDomainError(
+              401,
+              API_ERROR_CODES.siweInvalid,
+              'invalid mockchain signature',
+            );
           }
           const chain =
             resolvePrimaryFamilyNetwork(ctx.registry, MOCK_FAMILY, false, ctx.enabledNetworks) ??
@@ -705,8 +738,11 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
             family: MOCK_FAMILY,
             network,
             finality: {
-              finalHeight: () => Promise.resolve(2n),
-              finalBlockHash: (height) => Promise.resolve(`mc-blk-${height.toString(10)}`),
+              readFinalChain: () =>
+                Promise.resolve({
+                  height: 2n,
+                  hashAt: (height) => Promise.resolve(`mc-blk-${height.toString(10)}`),
+                }),
             },
             scanner: {
               tip: () => Promise.resolve(2n),
@@ -735,7 +771,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
                       payment,
                       asset: MOCK_ASSET,
                       amount,
-                      internal: false,
                       method: 'mock-block',
                     },
                   ],
@@ -769,7 +804,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         name: 'MockChain Mainnet',
         testnet: false,
         finality: { kind: 'depth', value: 1, reorgWindow: 4 },
-        explorer: { address: 'https://mock.invalid/a/{address}', tx: 'https://mock.invalid/t/{tx}' },
+        explorer: {
+          address: 'https://mock.invalid/a/{address}',
+          tx: 'https://mock.invalid/t/{tx}',
+        },
       });
       snap.schemeDeployments.push({
         caip2: MOCK_CAIP2,
@@ -805,14 +843,16 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       expect(formatAccountDisplay(MOCK_FAMILY, MOCK_WALLET_ADDR)).toBe(
         `mc1${MOCK_WALLET_HEX.toUpperCase()}`,
       );
-      expect(canonicalTxHashForNetwork(MOCK_CAIP2, 'McTxCaseSensitive01')).toBe('McTxCaseSensitive01');
+      expect(canonicalTxHashForNetwork(MOCK_CAIP2, 'McTxCaseSensitive01')).toBe(
+        'McTxCaseSensitive01',
+      );
 
       // B. API Auth (nonce + session JWT) works automatically for mockchain!
       const providers = [
         {
           name: 'mock-node',
           url: 'http://127.0.0.1:9',
-          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
+          capabilities: { trace: false },
         },
       ] as const;
       const apiConfig = parseApiConfig({
@@ -824,14 +864,9 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         IP_HASH_PEPPER: 'c'.repeat(64),
         ENABLED_NETWORKS: MOCK_CAIP2,
         REGISTRY_OVERRIDE_PATH: snapPath,
+        RPC_CONFIG_JSON: rpcConfigOf({ [MOCK_CAIP2]: providers }),
       });
-      const runtime = new ApiRuntimeService({
-        config: apiConfig,
-        dataSource,
-        redis,
-        registry,
-        rpcConfig: { networks: { [MOCK_CAIP2]: [...providers] } },
-      });
+      const runtime = new ApiRuntimeService({ config: apiConfig, dataSource, redis, registry });
       const apiApp = await createApiNestApp(runtime);
       const httpServer = apiApp.getHttpServer() as Parameters<typeof request>[0];
 
@@ -891,7 +926,6 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         const monitorAdapter = createMonitorAdapter(MOCK_FAMILY, {
           network: MOCK_CAIP2,
           pool,
-          providers,
           registry: registry.client,
         });
         expect(monitorAdapter).toBeDefined();
@@ -919,7 +953,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
 
         // E. Generic SigningService.signSweep enforces allowlist & daily cap for mockchain!
         const signing = new SigningService({
-          backend: new LocalDevKeyBackend({ secp256k1Keys: { 'local-mockchain': ANVIL_KEY_0 }, nodeEnv: 'test' }),
+          backend: new LocalDevKeyBackend({
+            secp256k1Keys: { 'local-mockchain': ANVIL_KEY_0 },
+            nodeEnv: 'test',
+          }),
           registry: registry.client,
           familyKeyIds: { [MOCK_FAMILY]: 'local-mockchain' },
           dailyGasCap: new DailyGasCap({

@@ -4,7 +4,12 @@ export function providerAt(url: string, change: Partial<ProviderEntry> = {}): Pr
   return {
     name: 'node',
     url,
-    capabilities: { trace: false, archive: true, maxLogRange: 1_000, maxOrList: 100 },
+    capabilities: { trace: false },
     ...change,
   };
+}
+
+/** What `RPC_CONFIG_JSON` holds. */
+export function rpcConfigOf(networks: Readonly<Record<string, readonly ProviderEntry[]>>): string {
+  return JSON.stringify({ networks });
 }

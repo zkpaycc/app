@@ -37,7 +37,7 @@ function listNewestTransfers(
          SELECT newest.id FROM unnest(:digests::bytea[]) AS payment (digest)
          CROSS JOIN LATERAL (
            (SELECT id FROM transfers
-            WHERE digest = payment.digest AND direction = 'in' AND match <> 'internal'
+            WHERE digest = payment.digest AND direction = 'in'
             ORDER BY block_time DESC LIMIT :limit)
            UNION ALL
            (SELECT id FROM transfers

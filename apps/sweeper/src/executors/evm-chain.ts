@@ -2,6 +2,7 @@ import {
   NodeRefusedError,
   callJsonRpc,
   finalityOf,
+  type BatchAnswers,
   type Finality,
   type JsonRpcBatchCall,
   type JsonRpcBatchItemResult,
@@ -33,8 +34,7 @@ export class EvmChain {
   async callEach(calls: readonly JsonRpcBatchCall[]): Promise<JsonRpcBatchItemResult<Hex>[]> {
     const answers: JsonRpcBatchItemResult<Hex>[] = [];
     for (const chunk of this.inChunks(calls)) {
-      const { results } = await this.pool.jsonRpcBatch<Hex>(chunk, { methodClass: 'block' });
-      answers.push(...results);
+      answers.push(...(await this.askAtOnce<Hex>(chunk)));
     }
     return answers;
   }
@@ -79,13 +79,13 @@ export class EvmChain {
   async findReceipt(txHashes: readonly string[]): Promise<EvmReceipt | null> {
     const calls = txHashes.map((hash) => ({ method: 'eth_getTransactionReceipt', params: [hash] }));
     for (const chunk of this.inChunks(calls)) {
-      const { results } = await this.pool.jsonRpcBatch<EvmReceipt | null>(chunk, {
-        methodClass: 'block',
-        isInconclusive: (answers) => receiptIn(answers as ReceiptAnswers) === undefined,
-      });
-      const receipt = receiptIn(results);
+      const answers = await this.askAtOnce<EvmReceipt | null>(
+        chunk,
+        (receipts) => receiptIn(receipts) === undefined,
+      );
+      const receipt = receiptIn(answers);
       if (receipt !== undefined) return receipt;
-      const failed = results.find((answer) => !answer.ok);
+      const failed = answers.find((answer) => !answer.ok);
       if (failed) throw new Error(`No node could look up a receipt: ${failed.error.message ?? ''}`);
     }
     return null;
@@ -104,7 +104,15 @@ export class EvmChain {
   }
 
   private async call<T>(method: string, params: readonly unknown[]): Promise<T> {
-    return (await this.pool.jsonRpc<T>(method, params, { methodClass: 'block' })).value;
+    return this.pool.jsonRpc<T>(method, params, { methodClass: 'block' });
+  }
+
+  private askAtOnce<T>(
+    calls: readonly JsonRpcBatchCall[],
+    isInconclusive: (answers: readonly JsonRpcBatchItemResult<T>[]) => boolean = () => false,
+  ): Promise<readonly JsonRpcBatchItemResult<T>[]> {
+    const options = { methodClass: 'block', isInconclusive } as const;
+    return this.pool.jsonRpcBatch(calls, options, (answers: BatchAnswers<readonly T[]>) => answers);
   }
 
   private inChunks(calls: readonly JsonRpcBatchCall[]): JsonRpcBatchCall[][] {
@@ -127,8 +135,8 @@ async function hasTransaction(
   }
 }
 
-type ReceiptAnswers = readonly JsonRpcBatchItemResult<EvmReceipt | null>[];
-
-function receiptIn(answers: ReceiptAnswers): EvmReceipt | undefined {
+function receiptIn(
+  answers: readonly JsonRpcBatchItemResult<EvmReceipt | null>[],
+): EvmReceipt | undefined {
   return answers.flatMap((answer) => (answer.ok && answer.result ? [answer.result] : []))[0];
 }

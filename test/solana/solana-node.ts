@@ -15,6 +15,7 @@ import {
 import { FailedTransactionMetadata, type TransactionMetadata } from 'litesvm';
 import type { SolanaVm } from './solana-vm.js';
 
+const DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 const VALID_FOR_BLOCKS = 150;
 const LAMPORTS_PER_SIGNATURE = 5_000;
 const ERROR_NAMES: Readonly<Record<number, string>> = {
@@ -103,6 +104,8 @@ export class SolanaNode {
   private run(method: string, [first]: readonly unknown[]): unknown {
     const { svm } = this.vm;
     switch (method) {
+      case 'getGenesisHash':
+        return DEVNET_GENESIS_HASH;
       case 'getBlockHeight':
         return this.height;
       case 'getBalance':

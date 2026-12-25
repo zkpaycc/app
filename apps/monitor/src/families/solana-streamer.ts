@@ -58,7 +58,7 @@ export class SolanaStreamer implements BlockStreamer {
       hash: block.blockhash,
       parentHash: block.parentBlockhash,
       parentNumber: block.parentSlot,
-      time: block.time ?? new Date(),
+      time: block.time,
     };
     const transactions = block.transactions
       .filter(({ failed }) => !failed)

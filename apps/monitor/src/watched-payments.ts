@@ -1,8 +1,17 @@
 import { getFamilySpec } from '@app/domain';
+import type { RegistryClient } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
 import type { PaymentLookup, WatchedPayment } from './families/adapter.js';
 
 const PAGE_SIZE = 50_000;
+
+export interface WatchedPaymentsOptions {
+  readonly family: string;
+  readonly network: string;
+  readonly dataSource: DataSource;
+  readonly registry: RegistryClient;
+  readonly pageSize?: number;
+}
 
 interface PaymentRow {
   readonly digest: Buffer;
@@ -14,60 +23,67 @@ interface PaymentRow {
 
 /** The payments a network's blocks are searched for, read from the `payments` table. */
 export class WatchedPayments implements PaymentLookup {
-  /** `null` where one deposit address exists on every network of the family. */
-  private readonly network: string | null;
+  private readonly networks: readonly string[];
 
-  constructor(
-    private readonly dataSource: DataSource,
-    private readonly family: string,
-    network: string,
-    private readonly pageSize = PAGE_SIZE,
-  ) {
-    const isShared = getFamilySpec(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
-    this.network = isShared ? null : network;
+  constructor(private readonly options: WatchedPaymentsOptions) {
+    this.networks = listNetworksPayableOn(options);
   }
 
   async byAddress(addresses: Iterable<string>): Promise<ReadonlyMap<string, WatchedPayment>> {
-    const payments = await this.find('watch_address = ANY($3::text[])', [...new Set(addresses)]);
-    return new Map(payments.map((payment) => [payment.address, payment]));
-  }
-
-  async byDigest(digests: Iterable<string>): Promise<ReadonlyMap<string, WatchedPayment>> {
-    const payments = await this.find(
-      'digest = ANY($3::bytea[])',
-      [...new Set(digests)].map((digest) => Buffer.from(digest, 'hex')),
+    const wanted = [...new Set(addresses)];
+    if (wanted.length === 0) return new Map();
+    const rows: PaymentRow[] = await this.options.dataSource.query(
+      `SELECT digest, network, asset, watch_address, deposit_bytes FROM payments
+       WHERE family = $1 AND network = ANY($2::text[]) AND watch_address = ANY($3::text[])`,
+      [this.options.family, this.networks, wanted],
     );
-    return new Map(payments.map((payment) => [payment.digest.toString('hex'), payment]));
+    return new Map(
+      rows.map((row) => [
+        row.watch_address,
+        {
+          digest: row.digest,
+          network: row.network,
+          asset: row.asset,
+          address: row.watch_address,
+          addressBytes: row.deposit_bytes,
+        },
+      ]),
+    );
   }
 
   async *addressPages(createdSince: Date): AsyncGenerator<readonly string[]> {
-    let after: string | undefined = '';
-    while (after !== undefined) {
-      const rows: Pick<PaymentRow, 'watch_address'>[] = await this.dataSource.query(
-        `SELECT watch_address FROM payments
-         WHERE family = $1 AND ($2::text IS NULL OR network = $2)
-           AND created_at >= $3 AND watch_address > $4
-         ORDER BY watch_address LIMIT $5`,
-        [this.family, this.network, createdSince, after, this.pageSize],
-      );
-      yield rows.map((row) => row.watch_address);
-      after = rows.length < this.pageSize ? undefined : rows.at(-1)?.watch_address;
-    }
+    for (const network of this.networks) yield* this.addressPagesOf(network, createdSince);
   }
 
-  private async find(condition: string, keys: readonly unknown[]): Promise<WatchedPayment[]> {
-    if (keys.length === 0) return [];
-    const rows: PaymentRow[] = await this.dataSource.query(
-      `SELECT digest, network, asset, watch_address, deposit_bytes FROM payments
-       WHERE family = $1 AND ($2::text IS NULL OR network = $2) AND ${condition}`,
-      [this.family, this.network, keys],
-    );
-    return rows.map((row) => ({
-      digest: row.digest,
-      network: row.network,
-      asset: row.asset,
-      address: row.watch_address,
-      addressBytes: row.deposit_bytes,
-    }));
+  private async *addressPagesOf(
+    network: string,
+    createdSince: Date,
+  ): AsyncGenerator<readonly string[]> {
+    const { dataSource, family, pageSize = PAGE_SIZE } = this.options;
+    let after: string | undefined = '';
+    while (after !== undefined) {
+      const rows: Pick<PaymentRow, 'watch_address'>[] = await dataSource.query(
+        `SELECT watch_address FROM payments
+         WHERE family = $1 AND network = $2 AND created_at >= $3 AND watch_address > $4
+         ORDER BY watch_address LIMIT $5`,
+        [family, network, createdSince, after, pageSize],
+      );
+      yield rows.map((row) => row.watch_address);
+      after = rows.length < pageSize ? undefined : rows.at(-1)?.watch_address;
+    }
   }
+}
+
+/**
+ * A family can have one deposit address on all of its networks, so that a payment can be paid on
+ * the wrong one. Money of a testnet never has to do with a live payment.
+ */
+function listNetworksPayableOn({ family, network, registry }: WatchedPaymentsOptions): string[] {
+  const isShared = getFamilySpec(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
+  if (!isShared) return [network];
+  const isTestnet = registry.getNetwork(network)?.testnet;
+  return registry
+    .listNetworks({ family })
+    .filter(({ testnet }) => testnet === isTestnet)
+    .map(({ caip2 }) => caip2);
 }

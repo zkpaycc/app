@@ -401,9 +401,8 @@ export class TransferEntity {
   status!: string;
 
   /**
-   * What the transfer means for its payment. `in`: `expected`, `wrong_asset`, `wrong_network`,
-   * `unknown_asset`, or `internal` for money a sweep moved. `sweep`: `swept`, or `deferred` when the
-   * destination refused the money.
+   * What the transfer means for its payment. `in`: `expected`, `wrong_asset`, `wrong_network` or
+   * `unknown_asset`. `sweep`: `swept`, or `deferred` when the destination refused the money.
    */
   @Column({ type: 'text' })
   match!: string;

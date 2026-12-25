@@ -1,9 +1,4 @@
-import {
-  RpcProviderPool,
-  resolveRpcConfigForNetworks,
-  validateRpcConfigForEnabledNetworks,
-  type RpcConfigFile,
-} from '@app/chain';
+import { createProviderPool, resolveProviders, type NetworkProviders } from '@app/chain';
 import { parseSweeperConfig, type SweeperConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
 import { createSweeperSigningService, type SigningService } from '@app/signing';
@@ -14,14 +9,13 @@ import type { NetworkSweeper } from './network-sweeper.js';
 import { readSpentToday } from './sweep-store.js';
 
 export interface SweeperModuleOverrides {
-  readonly rpcConfig?: RpcConfigFile;
   readonly prices?: DualSourcePriceReader;
 }
 
 export class SweeperModule implements ProcessModule {
   readonly role = 'sweeper';
   private readonly config: SweeperConfig;
-  private readonly rpcConfig: RpcConfigFile;
+  private readonly providers: NetworkProviders;
   private readonly sweepers = new Map<string, NetworkSweeper>();
 
   constructor(
@@ -29,9 +23,7 @@ export class SweeperModule implements ProcessModule {
     private readonly overrides: SweeperModuleOverrides = {},
   ) {
     this.config = parseSweeperConfig(env);
-    this.rpcConfig = overrides.rpcConfig ??
-      resolveRpcConfigForNetworks(this.config) ?? { networks: {} };
-    validateRpcConfigForEnabledNetworks(this.rpcConfig, this.config.enabledNetworks);
+    this.providers = resolveProviders(this.config);
   }
 
   start(context: ModuleContext): Promise<void> {
@@ -86,24 +78,26 @@ export class SweeperModule implements ProcessModule {
   }
 
   private startNetwork(
-    { caip2: network }: Network,
+    network: Network,
     { dataSource, redis, registry, instanceId, logger }: ModuleContext,
     signing: SigningService,
   ): void {
+    const { caip2 } = network;
+    const providers = this.providers.get(caip2) ?? [];
     const sweeper = createNetworkSweeper({
-      network,
+      network: caip2,
       leaseHolder: instanceId,
       dataSource,
       redis,
       registry: registry.client,
-      pool: new RpcProviderPool({ network, providers: this.rpcConfig.networks[network] ?? [] }),
+      pool: createProviderPool({ network, providers, logger }),
       signing,
       margin: this.config.SWEEPER_MARGIN,
       pollMs: this.config.SWEEPER_POLL_MS,
       prices: this.overrides.prices,
       logger,
     });
-    this.sweepers.set(network, sweeper);
+    this.sweepers.set(caip2, sweeper);
     sweeper.start();
   }
 }

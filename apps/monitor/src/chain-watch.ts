@@ -1,94 +1,39 @@
-import type { RpcProviderPool } from '@app/chain';
-import { createLogger, type StructuredLogger } from '@app/domain';
-import type { RegistryClient } from '@zkpay/registry';
-import { probeEvmChainCapabilities, type ChainWatchProbeReport } from './families/evm-probe.js';
-import { getMonitorFamily } from './families/index.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { StructuredLogger } from '@app/domain';
+import type { ChainFact } from './families/adapter.js';
 
-export { probeEvmChainCapabilities, type ChainWatchProbeReport };
+const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 
-export const DEFAULT_CHAIN_WATCH_INTERVAL_MS = 24 * 60 * 60 * 1_000;
-
-export interface ChainWatchTarget {
+export interface WatchedChain {
   readonly network: string;
-  readonly family: string;
-  readonly pool: RpcProviderPool;
+  readonly facts: readonly ChainFact[];
 }
 
-export interface ChainWatchRunnerOptions {
-  readonly targets: readonly ChainWatchTarget[];
-  readonly registry: RegistryClient;
-  readonly logger?: StructuredLogger;
-  readonly intervalMs?: number;
-}
-
-export class ChainWatchRunner {
-  private readonly targets: readonly ChainWatchTarget[];
-  private readonly registry: RegistryClient;
-  private readonly logger: StructuredLogger;
-  private readonly intervalMs: number;
-  private timer: ReturnType<typeof setInterval> | undefined;
-  private running = false;
-
-  constructor(options: ChainWatchRunnerOptions) {
-    this.targets = options.targets;
-    this.registry = options.registry;
-    this.logger = options.logger ?? createLogger('chain-watch');
-    this.intervalMs = options.intervalMs ?? DEFAULT_CHAIN_WATCH_INTERVAL_MS;
+/** Checks the facts of every chain now and then once a day, as a fork of a chain can change them. */
+export async function watchChains(
+  chains: readonly WatchedChain[],
+  logger: StructuredLogger,
+  signal: AbortSignal,
+): Promise<void> {
+  while (!signal.aborted) {
+    await checkChainFacts(chains, logger);
+    await sleep(CHECK_INTERVAL_MS, undefined, { signal }).catch(() => {});
   }
+}
 
-  async runOnce(): Promise<ChainWatchProbeReport[]> {
-    const reports: ChainWatchProbeReport[] = [];
-    for (const target of this.targets) {
-      const factory = getMonitorFamily(target.family);
-      if (factory?.probeCapabilities === undefined) continue;
+export async function checkChainFacts(
+  chains: readonly WatchedChain[],
+  logger: StructuredLogger,
+): Promise<void> {
+  for (const { network, facts } of chains) {
+    for (const { name: fact, expected, read } of facts) {
       try {
-        const report = await factory.probeCapabilities({
-          network: target.network,
-          pool: target.pool,
-          registry: this.registry,
-        });
-        reports.push(report);
-        if (!report.ok) {
-          this.logger.error('chain_watch_mismatch', {
-            network: report.network,
-            family: report.family,
-            discrepancies: report.discrepancies,
-            observed: report.observed,
-            expected: report.expected,
-          });
-        } else {
-          this.logger.info('chain_watch_ok', {
-            network: report.network,
-            family: report.family,
-            observed: report.observed,
-          });
-        }
-      } catch (err) {
-        this.logger.warn('chain_watch_probe_error', {
-          network: target.network,
-          family: target.family,
-          error: err,
-        });
+        const observed = await read();
+        if (observed === expected) logger.info('chain_watch_ok', { network, fact, observed });
+        else logger.error('chain_watch_mismatch', { network, fact, expected, observed });
+      } catch (error) {
+        logger.warn('chain_watch_unchecked', { network, fact, error });
       }
-    }
-    return reports;
-  }
-
-  start(): void {
-    if (this.running || this.targets.length === 0) return;
-    this.running = true;
-    void this.runOnce();
-    this.timer = setInterval(() => {
-      void this.runOnce();
-    }, this.intervalMs);
-    this.timer.unref();
-  }
-
-  stop(): void {
-    this.running = false;
-    if (this.timer !== undefined) {
-      clearInterval(this.timer);
-      this.timer = undefined;
     }
   }
 }

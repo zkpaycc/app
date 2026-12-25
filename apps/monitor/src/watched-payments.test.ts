@@ -1,4 +1,6 @@
+import { RegistryProvider } from '@app/chain';
 import { createAppDataSource } from '@app/db';
+import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { WatchedPayments } from './watched-payments.js';
@@ -22,13 +24,23 @@ describe('WatchedPayments', () => {
 
   beforeEach(async () => {
     await dataSource.query('TRUNCATE payments CASCADE');
-    payments = new WatchedPayments(dataSource, 'solana', MAINNET, 2);
+    payments = watchedPayments(new RegistryProvider({ nodeEnv: 'test' }).client);
   });
 
   afterAll(async () => {
     await dataSource.query('TRUNCATE payments CASCADE');
     await dataSource.destroy();
   });
+
+  function watchedPayments(registry: RegistryClient): WatchedPayments {
+    return new WatchedPayments({
+      family: 'solana',
+      network: MAINNET,
+      dataSource,
+      registry,
+      pageSize: 2,
+    });
+  }
 
   async function addPayments(addresses: string[], network: string, createdAt: Date): Promise<void> {
     await dataSource.query(
@@ -61,15 +73,20 @@ describe('WatchedPayments', () => {
     expect(await readPages(TODAY)).toEqual(['new']);
   });
 
-  it('finds the payments of its network by address and by digest', async () => {
+  it('finds the payments of its network by address', async () => {
     await addPayments(['mine'], MAINNET, TODAY);
     await addPayments(['other'], DEVNET, TODAY);
 
     const byAddress = await payments.byAddress(['mine', 'other', 'unknown']);
     expect([...byAddress.keys()]).toEqual(['mine']);
+  });
 
-    const digests = await dataSource.query<{ digest: Buffer }[]>('SELECT digest FROM payments');
-    const byDigest = await payments.byDigest(digests.map(({ digest }) => digest.toString('hex')));
-    expect([...byDigest.values()]).toEqual([...byAddress.values()]);
+  it('leaves out other mainnets of a family whose addresses differ between networks', async () => {
+    const snapshot = new RegistryProvider({ nodeEnv: 'test' }).client.getSnapshot();
+    const networks = snapshot.networks.map((network) => ({ ...network, testnet: false }));
+    payments = watchedPayments(createRegistryClient({ ...snapshot, networks }));
+    await addPayments(['other'], DEVNET, TODAY);
+
+    expect(await payments.byAddress(['other'])).toEqual(new Map());
   });
 });

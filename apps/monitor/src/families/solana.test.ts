@@ -1,10 +1,7 @@
 import { AccountFilter, RegistryProvider } from '@app/chain';
 import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
-import {
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from '@zkpay/sdk/solana';
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SolanaChain } from '../../../../test/solana/solana-chain.js';
 import {
@@ -19,7 +16,9 @@ import {
   type YellowstoneNode,
 } from '../../../../test/solana/yellowstone-node.js';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
+import { withPlannedDeployments } from '../../../../test/registry.js';
 import type {
+  BlockScanner,
   CandidateTransfer,
   FamilyAdapter,
   PaymentLookup,
@@ -39,6 +38,7 @@ describe('Solana adapter', () => {
   let vm: SolanaVm;
   let usdc: Mint;
   let deposit: ZkpayDeposit;
+  let watched: ZkpayDeposit[];
   let chain: SolanaChain;
   let nextDigest = 1;
 
@@ -53,9 +53,9 @@ describe('Solana adapter', () => {
       registry: registry.client,
     });
 
-  async function scan(tx: RpcTransaction, watch = watching(deposit)): Promise<ScannedBlock> {
-    chain.addBlock(100, [tx]);
-    return newAdapter().scanner.readBlock(100n, watch);
+  async function scan(...transactions: RpcTransaction[]): Promise<ScannedBlock> {
+    chain.addBlock(100, transactions);
+    return newAdapter().scanner.readBlock(100n, watching(...watched));
   }
 
   beforeAll(async () => {
@@ -68,9 +68,14 @@ describe('Solana adapter', () => {
 
   beforeEach(async () => {
     deposit = await newDeposit();
+    watched = [deposit];
     vm.fundWallet(deposit.destination);
-    chain = new SolanaChain(NETWORK);
+    chain = await SolanaChain.start(NETWORK);
     chain.addBlock(99);
+  });
+
+  afterEach(() => {
+    chain.stop();
   });
 
   describe('sweeps', () => {
@@ -155,13 +160,26 @@ describe('Solana adapter', () => {
       ]);
     });
 
-    it('ignores a sweep of a deposit nobody watches', async () => {
-      await vm.run([vm.transferSol(deposit.address, 2_000_000n)]);
+    it('reads none while our program is only planned on the chain', async () => {
+      await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
+      chain.addBlock(100, [await vm.run([vm.sweepNative(deposit)])]);
+      const { scanner } = createSolanaAdapter({
+        network: NETWORK,
+        pool: chain.pool(),
+        registry: withPlannedDeployments(registry.client),
+      });
 
-      const { sweepFacts } = await scan(
-        await vm.run([vm.sweepNative(deposit)]),
-        watching(await newDeposit()),
-      );
+      const { sweepFacts } = await scanner.readBlock(100n, watching(deposit));
+
+      expect(sweepFacts).toEqual([]);
+      expect(chain.countRequests('getBlock')).toBe(1);
+    });
+
+    it('ignores a sweep of a deposit nobody watches', async () => {
+      const unwatched = await newDeposit();
+      await vm.run([vm.transferSol(unwatched.address, 2_000_000n)]);
+
+      const { sweepFacts } = await scan(await vm.run([vm.sweepNative(unwatched)]));
 
       expect(sweepFacts).toEqual([]);
     });
@@ -169,7 +187,7 @@ describe('Solana adapter', () => {
 
   describe('payments', () => {
     const summary = (candidates: readonly CandidateTransfer[]): object[] =>
-      candidates.map(({ source, asset, amount, internal }) => ({ source, asset, amount, internal }));
+      candidates.map(({ source, asset, amount }) => ({ source, asset, amount }));
 
     it('credits SOL and any token without fetching the transaction', async () => {
       const { candidates } = await scan(
@@ -180,12 +198,11 @@ describe('Solana adapter', () => {
       );
 
       expect(summary(candidates)).toEqual([
-        { source: `delta:${deposit.address}`, asset: SOL, amount: 2_000_000n, internal: false },
+        { source: `delta:${deposit.address}`, asset: SOL, amount: 2_000_000n },
         {
           source: `delta:${vm.tokenAccount(deposit.address, usdc)}`,
           asset: tokenAsset(usdc),
           amount: 1_000_000n,
-          internal: false,
         },
       ]);
       expect(chain.countRequests('getBlock')).toBe(1);
@@ -193,6 +210,7 @@ describe('Solana adapter', () => {
 
     it('credits a payment made next to a sweep of another deposit', async () => {
       const swept = await newDeposit();
+      watched.push(swept);
       await vm.run(vm.payToken(swept.address, usdc, 400_000n));
 
       const { candidates, sweepFacts } = await scan(
@@ -200,7 +218,6 @@ describe('Solana adapter', () => {
           vm.sweepToken(swept, usdc),
           ...vm.payToken(deposit.address, usdc, 1_000_000n),
         ]),
-        watching(deposit, swept),
       );
 
       expect(summary(candidates)).toEqual([
@@ -208,7 +225,6 @@ describe('Solana adapter', () => {
           source: `delta:${vm.tokenAccount(deposit.address, usdc)}`,
           asset: tokenAsset(usdc),
           amount: 1_000_000n,
-          internal: false,
         },
       ]);
       expect(sweepFacts).toMatchObject([
@@ -373,11 +389,30 @@ describe('Solana adapter', () => {
   });
 
   describe('when the node falls short', () => {
+    const withoutInnerInstructions = (tx: RpcTransaction): RpcTransaction =>
+      ({ ...tx, meta: { ...tx.meta, innerInstructions: null } }) as unknown as RpcTransaction;
     let sweep: RpcTransaction;
 
     beforeEach(async () => {
       await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
       sweep = await vm.run([vm.transferSol(deposit.address, 2_000_000n), vm.sweepNative(deposit)]);
+    });
+
+    it('reads the sweeps next to a failed transaction that never ran', async () => {
+      const mention = await vm.run([vm.mention(vm.programId)]);
+      const failed = { ...mention, meta: { ...mention.meta, err: 'ProgramAccountNotFound' } };
+
+      const { sweepFacts } = await scan(withoutInnerInstructions(failed), sweep);
+
+      expect(sweepFacts).toMatchObject([{ kind: 'swept' }]);
+    });
+
+    it('reads the sweeps next to an incomplete transaction that cannot hold one', async () => {
+      const other = await vm.run([vm.transferSol(await newWallet(), 1_000_000n)]);
+
+      const { sweepFacts } = await scan(withoutInnerInstructions(other), sweep);
+
+      expect(sweepFacts).toMatchObject([{ kind: 'swept' }]);
     });
 
     it('refuses a block whose sweeps it cannot read', async () => {
@@ -393,19 +428,56 @@ describe('Solana adapter', () => {
         (params[1] as { transactionDetails?: string }).transactionDetails === 'full'
           ? elsewhere
           : undefined;
-      await expect(scan(sweep)).rejects.toThrow('could not be read with its instructions');
+      await expect(scan(sweep)).rejects.toThrow('The node has another block 100');
     });
 
     it('refuses a sweep transaction that came without its inner instructions', async () => {
-      const cut = { ...sweep, meta: { ...sweep.meta, innerInstructions: null } };
-      await expect(scan(cut as unknown as RpcTransaction)).rejects.toThrow(
+      await expect(scan(withoutInnerInstructions(sweep))).rejects.toThrow(
         'Solana transaction has no inner instruction record',
       );
     });
 
-    it('refuses a block that came without its transactions', async () => {
-      chain.omitsTransactions = true;
-      await expect(scan(sweep)).rejects.toThrow('without transactions');
+    it.each(['transactions', 'blockTime'])(
+      'refuses a block that came without its %s',
+      async (field) => {
+        chain.omittedField = field;
+        await expect(scan(sweep)).rejects.toThrow(
+          'Block 100 came without its time or transactions',
+        );
+      },
+    );
+
+    describe('and there is another one', () => {
+      let next: SolanaChain;
+      let scanner: BlockScanner;
+
+      beforeEach(async () => {
+        next = await SolanaChain.start(NETWORK);
+        next.addBlock(99);
+        next.addBlock(100, [sweep]);
+        const pool = chain.pool({ next });
+        ({ scanner } = createSolanaAdapter({
+          network: NETWORK,
+          pool,
+          registry: registry.client,
+        }));
+      });
+
+      afterEach(() => {
+        next.stop();
+      });
+
+      it('asks it for a block that came without a part of a transaction', async () => {
+        chain.addBlock(100, [withoutInnerInstructions(sweep)]);
+
+        const { sweepFacts } = await scanner.readBlock(100n, watching(deposit));
+
+        expect(sweepFacts).toMatchObject([{ kind: 'swept' }]);
+      });
+
+      it('asks it for the slots with a block when the first one knows none', async () => {
+        expect(await scanner.listHeights?.(100n, 105n)).toEqual([100n]);
+      });
     });
 
     it.each([100, 101])('refuses block 100 when it names %i as its parent', async (parentSlot) => {
@@ -423,8 +495,12 @@ describe('Solana adapter', () => {
     expect(await newAdapter().scanner.listHeights?.(98n, 105n)).toEqual([99n, 102n]);
   });
 
-  describe('finalBlockHash', () => {
-    const finalHash = (slot: bigint): Promise<string | null> => newAdapter().finality.finalBlockHash(slot);
+  describe('the hash of a final block', () => {
+    const finalHash = async (slot: bigint): Promise<string | null> => {
+      const { finality } = newAdapter();
+      const chain = await finality.readFinalChain(0n, { headerAt: () => undefined });
+      return chain.hashAt(slot);
+    };
 
     beforeEach(() => {
       for (const slot of [100, 103, 104]) chain.addBlock(slot);
@@ -434,7 +510,11 @@ describe('Solana adapter', () => {
     it('returns the hash of a final block with one request', async () => {
       expect(await finalHash(100n)).toBe('hash-100');
       expect(chain.requests).toMatchObject([
-        { method: 'getBlock', params: [100, { commitment: 'finalized', transactionDetails: 'none' }] },
+        { method: 'getSlot', params: [{ commitment: 'finalized' }] },
+        {
+          method: 'getBlock',
+          params: [100, { commitment: 'finalized', transactionDetails: 'none' }],
+        },
       ]);
     });
 
@@ -479,7 +559,7 @@ describe('Solana adapter', () => {
       node = await startYellowstoneNode(chain, slots);
       adapter = createSolanaAdapter({
         network: NETWORK,
-        pool: chain.pool({ grpcUrls: [node.url] }),
+        pool: chain.pool({ grpcUrl: node.url }),
         registry: registry.client,
       });
       return node;
@@ -501,14 +581,15 @@ describe('Solana adapter', () => {
       return blocks;
     }
 
-    /** `LATER` is registered once the stream is open. */
+    /** `LATER` is registered by a transaction that is still open when the deposits are first read. */
     function withLaterPayment(): PaymentLookup {
       const payments = watching(deposit);
+      const createdAt = new Date(Date.now() - 30_000);
       return {
         ...payments,
         addressPages: async function* (createdSince) {
           yield* payments.addressPages(createdSince);
-          if (createdSince.getTime() > 0) yield [LATER];
+          if (createdSince.getTime() > 0 && createdSince <= createdAt) yield [LATER];
         },
       };
     }

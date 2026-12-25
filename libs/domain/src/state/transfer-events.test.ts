@@ -63,7 +63,6 @@ describe('the events of a transfer', () => {
     [{ match: 'wrong_asset' }, ['payment.wrong_asset']],
     [{ match: 'wrong_network' }, ['payment.wrong_network']],
     [{ match: 'wrong_asset', status: 'detected' }, []],
-    [{ match: 'internal' }, []],
     [{ direction: 'sweep' as const, match: 'swept' }, ['payment.forwarded']],
     [{ direction: 'sweep' as const, match: 'deferred' }, ['payment.deferred']],
     [{ direction: 'sweep' as const, match: 'swept', status: 'detected' }, []],
@@ -116,7 +115,6 @@ describe('the totals of a payment', () => {
     { status: 'dropped' },
     { match: 'wrong_asset' },
     { match: 'wrong_network' },
-    { match: 'internal' },
     { direction: 'sweep' as const, match: 'swept' },
   ])('leave out a transfer with %o', (change) => {
     expect(count(single, 7n, change).received).toEqual({ confirmed: 7n, inTime: 7n, pending: 5n });

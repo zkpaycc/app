@@ -153,10 +153,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         ON payments (family, watch_address)
     `);
     await queryRunner.query(`
-      CREATE INDEX payments_watch_network_idx
-        ON payments (family, network, watch_address)
-    `);
-    await queryRunner.query(`
       CREATE INDEX payments_watch_created_idx
         ON payments (family, created_at DESC)
     `);
@@ -224,6 +220,11 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       CREATE INDEX transfers_pending_block
         ON transfers (network, block_number)
         WHERE status = 'detected'
+    `);
+    await queryRunner.query(`
+      CREATE INDEX transfers_unknown_asset
+        ON transfers (deposit_bytes)
+        WHERE match = 'unknown_asset'
     `);
 
     await queryRunner.query(`

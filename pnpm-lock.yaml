@@ -436,6 +436,9 @@ importers:
       '@app/process-host':
         specifier: workspace:*
         version: link:../../libs/process-host
+      '@mysten/sui':
+        specifier: 3.2.0
+        version: 3.2.0(@typescript/typescript6@6.0.2)
       '@scure/base':
         specifier: 2.5.1
         version: 2.5.1

@@ -112,7 +112,7 @@ describe('SuiSweepExecutor', () => {
       dataSource,
       redis,
       registry: createRegistryClient(sui.snapshot),
-      pool: new RpcProviderPool({ network: NETWORK, providers, jitterMs: 0 }),
+      pool: new RpcProviderPool({ network: NETWORK, providers }),
       signing,
       margin: 1.5,
       pollMs: 5,

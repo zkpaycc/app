@@ -1,31 +1,14 @@
-import type { ProviderEntry, RpcProviderPool } from '@app/chain';
 import type { BackendFamily, PerFamily } from '@app/domain';
-import type { RegistryClient } from '@zkpay/registry';
-import type { FamilyAdapter } from './adapter.js';
-import { probeEvmChainCapabilities, type ChainWatchProbeReport } from './evm-probe.js';
+import type { ChainFact, FamilyAdapter, MonitorFamilyInput } from './adapter.js';
+import { listEvmFacts } from './evm-facts.js';
 import { createEvmAdapter } from './evm.js';
 import { createSolanaAdapter } from './solana.js';
 import { createSuiAdapter } from './sui.js';
 
-export type { ChainWatchProbeReport };
-
-export interface ChainWatchProbeInput {
-  readonly network: string;
-  readonly pool: RpcProviderPool;
-  readonly registry: RegistryClient;
-}
-
-export interface CreateMonitorAdapterInput {
-  readonly network: string;
-  readonly pool: RpcProviderPool;
-  readonly providers: readonly ProviderEntry[];
-  readonly registry: RegistryClient;
-}
-
 export interface MonitorFamilyFactory {
   readonly family: string;
-  createAdapter(input: CreateMonitorAdapterInput): FamilyAdapter;
-  probeCapabilities?(input: ChainWatchProbeInput): Promise<ChainWatchProbeReport>;
+  createAdapter(input: MonitorFamilyInput): FamilyAdapter;
+  listFacts?(input: MonitorFamilyInput): readonly ChainFact[];
 }
 
 /**
@@ -37,17 +20,8 @@ export const BUILTIN_MONITOR_FAMILIES: PerFamily<
 > = Object.freeze({
   eip155: {
     family: 'eip155',
-    createAdapter({ network, pool, providers, registry }) {
-      return createEvmAdapter({
-        network,
-        pool,
-        registry,
-        enableTraces: providers.some((p) => p.capabilities.trace),
-      });
-    },
-    probeCapabilities({ network, pool, registry }) {
-      return probeEvmChainCapabilities(network, pool, registry);
-    },
+    createAdapter: createEvmAdapter,
+    listFacts: listEvmFacts,
   },
   solana: {
     family: 'solana',
@@ -89,7 +63,7 @@ export function getMonitorFamily(family: string): MonitorFamilyFactory | undefin
 
 export function createMonitorAdapter(
   family: string,
-  input: CreateMonitorAdapterInput,
+  input: MonitorFamilyInput,
 ): FamilyAdapter | undefined {
   return getMonitorFamily(family)?.createAdapter(input);
 }
