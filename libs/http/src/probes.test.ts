@@ -27,6 +27,12 @@ describe('startProbeServer', () => {
     return { status: response.status, body: await response.json() };
   }
 
+  it('can be asked from outside the machine, as the platform does', async () => {
+    await ask('/livez', {});
+
+    expect(probes?.server.address()).toMatchObject({ address: '0.0.0.0' });
+  });
+
   it('says that the process is alive', async () => {
     expect(await ask('/livez', {})).toEqual({
       status: 200,

@@ -13,20 +13,27 @@ const OptionalNonEmptyString = z
     return trimmed.length > 0 ? trimmed : undefined;
   });
 
-const MigrateEnvSchema = z.object({
+const AnyEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+});
+
+const MigrateEnvSchema = AnyEnvSchema.extend({
   DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
 });
 
-const BaseEnvSchema = MigrateEnvSchema.extend({
-  NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
+const ReadinessEnvSchema = AnyEnvSchema.extend({
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   REDIS_TLS_CA_CERT: OptionalNonEmptyString,
+  IMAGE_TAG: z.string().min(1).default('dev-local'),
+});
+
+const BaseEnvSchema = MigrateEnvSchema.extend({
+  ...ReadinessEnvSchema.shape,
+  NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
   REGISTRY_OVERRIDE_PATH: z.string().min(1).optional(),
   RPC_CONFIG_PATH: z.string().min(1).optional(),
   RPC_CONFIG_JSON: OptionalNonEmptyString,
   ENABLED_NETWORKS: z.string().default(''),
-  IMAGE_TAG: z.string().min(1).default('dev-local'),
 });
 
 const LocalWebhooksSchema = z
@@ -90,6 +97,7 @@ interface NetworkScope {
 }
 
 export type MigrateConfig = z.infer<typeof MigrateEnvSchema>;
+export type ReadinessConfig = z.infer<typeof ReadinessEnvSchema>;
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & NetworkScope & {
   readonly issuanceClosedNetworks: readonly string[];
   readonly corsOrigins: readonly string[];
@@ -147,7 +155,7 @@ export function parseDailyGasFeeCapsJson(
 }
 
 /** Every process reads its settings through this, so none can skip what production forbids. */
-function parseEnv<Settings extends MigrateConfig>(
+function parseEnv<Settings extends z.infer<typeof AnyEnvSchema>>(
   schema: z.ZodType<Settings>,
   env: Environment,
 ): Settings {
@@ -195,11 +203,15 @@ function assertPublicWebhooksInProduction(parsed: {
   }
 }
 
-export function parseMigrateConfig(env: Environment = process.env): MigrateConfig {
+export function parseMigrateConfig(env: Environment): MigrateConfig {
   return parseEnv(MigrateEnvSchema, env);
 }
 
-export function parseApiConfig(env: Environment = process.env): ApiConfig {
+export function parseReadinessConfig(env: Environment): ReadinessConfig {
+  return parseEnv(ReadinessEnvSchema, env);
+}
+
+export function parseApiConfig(env: Environment): ApiConfig {
   const parsed = parseEnv(ApiEnvSchema, env);
   if (parsed.NODE_ENV === 'production' && parsed.PORT === 0) {
     throw new Error('Config error: PORT must be >= 1 in production');
@@ -213,13 +225,13 @@ export function parseApiConfig(env: Environment = process.env): ApiConfig {
   };
 }
 
-export function parseWorkerConfig(env: Environment = process.env): WorkerConfig {
+export function parseWorkerConfig(env: Environment): WorkerConfig {
   const parsed = parseEnv(WorkerEnvSchema, env);
   assertFixedProbePortInProduction(parsed);
   return { ...parsed, ...parseNetworkScope(parsed, env) };
 }
 
-export function parseMonitorConfig(env: Environment = process.env): MonitorConfig {
+export function parseMonitorConfig(env: Environment): MonitorConfig {
   const parsed = parseEnv(MonitorEnvSchema, env);
   assertFixedProbePortInProduction(parsed);
   return {
@@ -228,7 +240,7 @@ export function parseMonitorConfig(env: Environment = process.env): MonitorConfi
   };
 }
 
-export function parseSweeperConfig(env: Environment = process.env): SweeperConfig {
+export function parseSweeperConfig(env: Environment): SweeperConfig {
   const parsed = parseEnv(SweeperEnvSchema, env);
   assertKmsSignerInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
@@ -240,7 +252,7 @@ export function parseSweeperConfig(env: Environment = process.env): SweeperConfi
   };
 }
 
-export function parseRelayConfig(env: Environment = process.env): RelayConfig {
+export function parseRelayConfig(env: Environment): RelayConfig {
   const parsed = parseEnv(RelayEnvSchema, env);
   assertKmsSignerInProduction(parsed);
   assertPublicWebhooksInProduction(parsed);

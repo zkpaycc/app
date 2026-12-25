@@ -1,9 +1,8 @@
-import 'reflect-metadata';
 import { parseMigrateConfig } from '@app/domain';
 import { createAppDataSource } from './data-source.js';
 import { DATABASE_LIMITS } from './database-limits.js';
 
-const { DATABASE_URL, NODE_ENV } = parseMigrateConfig();
+const { DATABASE_URL, NODE_ENV } = parseMigrateConfig(process.env);
 if (NODE_ENV === 'production') {
   throw new Error('A migration of the production database is never taken back.');
 }

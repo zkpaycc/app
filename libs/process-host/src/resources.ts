@@ -12,10 +12,7 @@ export interface ProcessResources {
 
 export async function openProcessResources(config: WorkerConfig): Promise<ProcessResources> {
   const registry = new RegistryProvider({
-    ...(config.REGISTRY_OVERRIDE_PATH !== undefined
-      ? { overridePath: config.REGISTRY_OVERRIDE_PATH }
-      : {}),
-    nodeEnv: config.NODE_ENV,
+    overridePath: config.REGISTRY_OVERRIDE_PATH,
     enabledNetworks: config.enabledNetworks,
     testnetOnly: config.testnetOnly,
   });
@@ -23,9 +20,7 @@ export async function openProcessResources(config: WorkerConfig): Promise<Proces
   const dataSource = createAppDataSource(config.DATABASE_URL, DATABASE_LIMITS.worker);
   await dataSource.initialize();
 
-  const redis = createRedisClient(config.REDIS_URL, {
-    ...(config.REDIS_TLS_CA_CERT !== undefined ? { caCertPem: config.REDIS_TLS_CA_CERT } : {}),
-  });
+  const redis = createRedisClient(config.REDIS_URL, { caCertPem: config.REDIS_TLS_CA_CERT });
 
   return { registry, dataSource, redis };
 }

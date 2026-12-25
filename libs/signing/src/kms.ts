@@ -169,7 +169,7 @@ export class CloudKmsKeyBackend implements KeyBackend {
 export interface LocalDevKeyConfig {
   readonly secp256k1Keys?: Readonly<Record<string, Hex>>;
   readonly ed25519Seeds?: Readonly<Record<string, Uint8Array>>;
-  readonly nodeEnv?: string;
+  readonly nodeEnv: string;
 }
 
 export class LocalDevKeyBackend implements KeyBackend {
@@ -177,7 +177,7 @@ export class LocalDevKeyBackend implements KeyBackend {
   private readonly ed25519Keys: ReadonlyMap<string, LocalEd25519Key>;
 
   constructor({ nodeEnv, secp256k1Keys = {}, ed25519Seeds = {} }: LocalDevKeyConfig) {
-    if ((nodeEnv ?? process.env['NODE_ENV']) === 'production') {
+    if (nodeEnv === 'production') {
       throw new Error('LocalDevKeyBackend is strictly forbidden when NODE_ENV=production');
     }
     this.secp256k1Keys = new Map(

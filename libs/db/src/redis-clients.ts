@@ -6,7 +6,7 @@ import { TimeLimitedRedis, type RedisClientOptions } from './time-limited-redis.
 const DEFAULT_PORT = 6379;
 
 export interface RedisConnectionConfigOptions {
-  readonly caCertPem?: string;
+  readonly caCertPem?: string | undefined;
 }
 
 export function createRedisClient(

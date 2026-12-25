@@ -34,6 +34,12 @@ const OUR_RULES = {
     refuses: [`Literal[value=${/^get(?:ProgramAccounts|TokenAccountsByOwner)$/}]`],
     message: 'Solana nodes drop this method. Derive the address of the account and read that.',
   },
+  'environment-in-the-entry-points': {
+    files: ['{apps,libs}/**/*.ts'],
+    ignores: [TESTS, 'libs/db/src/{revert-migration,seed/seed}.ts'],
+    refuses: ["MemberExpression[object.name='process'][property.name='env']"],
+    message: 'Take settings from the parsed config. Only the first file of a process reads process.env.',
+  },
   'keys-only-in-the-worker': {
     files: ['apps/{api,monitor}/**/*.ts'],
     refuses: [importOf(/^@app\/signing$|\/libs\/signing\//)],

@@ -149,6 +149,18 @@ describe('the lint rules', () => {
       `import '@mysten/sui/jsonRpc';`,
     ],
     [
+      'a library looks at the environment',
+      'zkpay/environment-in-the-entry-points',
+      'libs/http/src/probes.ts',
+      `export const isProduction = process.env['NODE_ENV'] === 'production';`,
+    ],
+    [
+      'a process looks at the environment by default',
+      'zkpay/environment-in-the-entry-points',
+      MONITOR,
+      `export const start = (env = process.env) => env;`,
+    ],
+    [
       'an EVM chain is read with ethers',
       'zkpay/viem-only',
       MONITOR,
@@ -199,6 +211,21 @@ describe('the lint rules', () => {
       'libs/domain/src/families/eip155.ts',
       `import { eip155Adapter } from '@zkpay/sdk/evm';
        export const isOurs = eip155Adapter.family === 'eip155';`,
+    ],
+    [
+      'the first file of a process hands the environment on',
+      'src/main.ts',
+      `export const start = (run) => run(process.env);`,
+    ],
+    [
+      'a module reads the environment that it was given',
+      MONITOR,
+      `export const urlOf = (options) => options.env['DATABASE_URL'];`,
+    ],
+    [
+      'a database script reads the environment',
+      'libs/db/src/revert-migration.ts',
+      `export const url = process.env['DATABASE_URL'];`,
     ],
     [
       'shared code compares two networks',

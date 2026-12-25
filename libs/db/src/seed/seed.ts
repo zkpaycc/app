@@ -1,7 +1,4 @@
-import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import {
   decodeId,
@@ -17,9 +14,11 @@ import {
   canonicalWatchAddressForFamily,
   depositByteLengthForFamily,
   formatFamilyRawBytes,
+  parseMigrateConfig,
 } from '@app/domain';
 import type { DataSource } from 'typeorm';
 import { createAppDataSource } from '../data-source.js';
+import { DATABASE_LIMITS } from '../database-limits.js';
 import { PaymentEntity } from '../entities/index.js';
 import { idColumnsOf } from '../id-columns.js';
 
@@ -31,20 +30,14 @@ interface FormatVector {
 }
 
 const VECTORS_FILE = new URL('../../seed/format-vectors.json', import.meta.url);
-const ALLOWED_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'postgres']);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'postgres']);
 
-function assertLocalDatabaseUrl(databaseUrl: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(databaseUrl);
-  } catch {
-    throw new Error(`Invalid DATABASE_URL for seed: ${databaseUrl}`);
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (!ALLOWED_LOCAL_HOSTS.has(host)) {
-    throw new Error(
-      `Refusing to run placeholder seed against non-local host "${host}". Seed is restricted to localhost/testcontainers.`,
-    );
+/** The deposits are invented, so they must never reach a database that others use. */
+function assertLocalDatabase(databaseUrl: string): void {
+  const url = URL.parse(databaseUrl);
+  if (url === null) throw new Error('DATABASE_URL is not a URL');
+  if (!LOCAL_HOSTS.has(url.hostname)) {
+    throw new Error(`The seed is only for a database on this machine, not for ${url.hostname}`);
   }
 }
 
@@ -52,7 +45,7 @@ export async function seedFormatVectors(
   dataSource: DataSource,
   databaseUrl: string,
 ): Promise<{ readonly inserted: number; readonly total: number }> {
-  assertLocalDatabaseUrl(databaseUrl);
+  assertLocalDatabase(databaseUrl);
 
   const vectors = JSON.parse(readFileSync(VECTORS_FILE, 'utf8')) as FormatVector[];
   const suiRefMap = createRegistryClient(getSnapshot()).getSuiNetworkRefMap();
@@ -121,31 +114,14 @@ function quoteEndOf(epochSeconds: bigint | undefined): Date | null {
   return new Date(Number(epochSeconds) * 1_000);
 }
 
-async function runCli(): Promise<void> {
-  const databaseUrl = process.env['DATABASE_URL'];
-  if (databaseUrl === undefined || databaseUrl.length === 0) {
-    process.stderr.write('Error: DATABASE_URL is required\n');
-    process.exit(1);
-  }
-  const ds = createAppDataSource(databaseUrl);
-  await ds.initialize();
+if (import.meta.main) {
+  const { DATABASE_URL } = parseMigrateConfig(process.env);
+  const dataSource = createAppDataSource(DATABASE_URL, DATABASE_LIMITS.migrate);
+  await dataSource.initialize();
   try {
-    const res = await seedFormatVectors(ds, databaseUrl);
-    process.stdout.write(
-      `Seeded ${String(res.inserted)} new payment(s) (${String(res.total)} vectors total)\n`,
-    );
+    const { inserted, total } = await seedFormatVectors(dataSource, DATABASE_URL);
+    console.log(`Added ${String(inserted)} of ${String(total)} payments`);
   } finally {
-    await ds.destroy();
+    await dataSource.destroy();
   }
-}
-
-const isDirectExec =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-
-if (isDirectExec) {
-  runCli().catch((err: unknown) => {
-    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-    process.exit(1);
-  });
 }

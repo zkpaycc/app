@@ -2,9 +2,9 @@ import { createRedisClient, writeRedisProcessHeartbeat } from '@app/db';
 import type { WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { REDIS_URL } from '../test/stores.js';
 import { checkWorkerReadiness } from './check-readiness.js';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const RELEASE = 'v2.1.0-check';
 
 describe('checkWorkerReadiness', () => {
@@ -62,6 +62,10 @@ describe('checkWorkerReadiness', () => {
     await reportRoles();
 
     expect(await check('--roles=monitor,relay', '--timeout-ms=1')).toBe(false);
+  });
+
+  it('names the setting that is missing', async () => {
+    await expect(checkWorkerReadiness([], { IMAGE_TAG: RELEASE })).rejects.toThrow(/REDIS_URL/);
   });
 
   it.each([

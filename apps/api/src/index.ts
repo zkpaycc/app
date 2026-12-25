@@ -1,4 +1,3 @@
-import 'reflect-metadata';
 import type { AddressInfo } from 'node:net';
 import { RegistryProvider } from '@app/chain';
 import { DATABASE_LIMITS, createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
@@ -24,16 +23,14 @@ export interface RunningApiApp {
 }
 
 export async function startApiProcess(
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: Readonly<Record<string, string | undefined>>,
 ): Promise<RunningApiApp> {
   const config = parseApiConfig(env);
   const logger = createLogger('api', {
     minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
   });
-  const { REGISTRY_OVERRIDE_PATH: overridePath, REDIS_TLS_CA_CERT: caCertPem } = config;
   const registry = new RegistryProvider({
-    ...(overridePath !== undefined && { overridePath }),
-    nodeEnv: config.NODE_ENV,
+    overridePath: config.REGISTRY_OVERRIDE_PATH,
     enabledNetworks: config.enabledNetworks,
     testnetOnly: config.testnetOnly,
   });
@@ -41,7 +38,7 @@ export async function startApiProcess(
   const dataSource = createAppDataSource(config.DATABASE_URL, DATABASE_LIMITS.api);
   await dataSource.initialize();
   const redis = createIdleRetiringRedisClient(config.REDIS_URL, {
-    ...(caCertPem !== undefined && { caCertPem }),
+    caCertPem: config.REDIS_TLS_CA_CERT,
   });
   redis.on('error', (error: Error) => {
     logger.warn('redis_connection_failed', { error });
