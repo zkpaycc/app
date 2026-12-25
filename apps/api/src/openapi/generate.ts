@@ -91,6 +91,8 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
         'zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money. This is the HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.',
       )
       .setVersion('2.0.0')
+      .setContact('zkpay', 'https://zkpay.cc/support', 'support@zkpay.cc')
+      .setTermsOfService('https://zkpay.cc/terms')
       .setExternalDoc('Guides', 'https://docs.zkpay.cc')
       .addServer(
         'https://api.zkpay.cc',
