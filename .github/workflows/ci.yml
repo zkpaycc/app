@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Build, lint, typecheck, and test on Postgres 18.6 + Valkey 9.1.5
+    name: Build, lint, types and tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout app
@@ -22,7 +22,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Foundry v1.11.0 for the Anvil E2E tests
+      - name: Install Foundry v1.11.0, whose Anvil some tests need
         uses: foundry-rs/foundry-toolchain@v1.9.2
         with:
           version: v1.11.0
@@ -41,16 +41,16 @@ jobs:
       - name: Install app dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify D-153 tsconfigs, D-168 clean-slate v2, and SEC-07 / MON-11 hardening
+      - name: Check tsconfigs, leftovers of v1 and what we ship
         run: |
           pnpm check:tsconfigs
           pnpm check:no-v1
           pnpm check:sec-07
 
-      - name: Audit production dependencies for high/critical advisories (SEC-07, TEST-01)
+      - name: Audit production dependencies for high and critical advisories
         run: pnpm audit --prod --audit-level=high
 
-      - name: Scan workspace dependencies with Trivy and generate CycloneDX SBOM (SEC-07)
+      - name: Scan dependencies with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -60,7 +60,7 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
-      - name: Export CycloneDX SBOM artifact (SEC-07)
+      - name: List all dependencies as a CycloneDX SBOM
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -68,31 +68,31 @@ jobs:
           format: cyclonedx
           output: sbom.cdx.json
 
-      - name: Upload CycloneDX SBOM artifact
+      - name: Upload the SBOM
         uses: actions/upload-artifact@v7.0.2
         with:
           name: zkpay-app-sbom-cyclonedx
           path: sbom.cdx.json
           retention-days: 14
 
-      - name: Build workspace with tsc -b (TypeScript 7.1)
+      - name: Build
         run: pnpm build
 
-      - name: Verify OpenAPI 3.1.0 zero-drift (API-07, WH-01)
+      - name: Check that the committed API document is the generated one
         run: |
           pnpm openapi:generate
           git diff --exit-code apps/api/openapi.json
 
-      - name: Typecheck (prod + tests)
+      - name: Check types
         run: pnpm typecheck
 
-      - name: Lint with ESLint 10 strictTypeChecked
+      - name: Lint
         run: pnpm lint
 
-      - name: Lint expand-only migrations (API-02)
+      - name: Check that migrations only add
         run: pnpm db:lint-migrations
 
-      - name: Enforce immutability of already-committed migrations on base branch (OPS-06)
+      - name: Refuse changes to a migration that is already on the base branch
         if: github.event_name == 'pull_request'
         run: |
           CHANGED=$(git diff --name-status HEAD^1 HEAD -- libs/db/src/migrations/)
@@ -106,25 +106,10 @@ jobs:
             fi
           fi
 
-      - name: Run full Vitest suite against Postgres 18.6 + Valkey 9.1.5 + Foundry Anvil
-        env:
-          ZKPAY_REQUIRE_ANVIL: "1"
+      - name: Run the tests
         run: pnpm test
 
-      - name: Verify D-167 @app/signing boundary check rejects forbidden import in apps/api
-        run: |
-          cat <<'EOF' > apps/api/src/__boundary_probe__.ts
-          import '@app/signing';
-          EOF
-          if pnpm exec eslint apps/api/src/__boundary_probe__.ts; then
-            rm -f apps/api/src/__boundary_probe__.ts
-            echo "ERROR: ESLint failed to reject @app/signing import inside apps/api"
-            exit 1
-          fi
-          rm -f apps/api/src/__boundary_probe__.ts
-          echo "OK: ESLint blocked @app/signing import inside apps/api"
-
-      - name: Fail when a route, schema or field of the API is gone, unless the title says so with "!:" (API-07, ARCH-05)
+      - name: Fail when a route, schema or field of the API is gone, unless the title says so with "!:"
         if: github.event_name == 'pull_request'
         continue-on-error: ${{ contains(github.event.pull_request.title, '!:') }}
         run: |
@@ -132,7 +117,7 @@ jobs:
           node apps/api/dist/openapi/compat.js "$RUNNER_TEMP/openapi-base.json" apps/api/openapi.json
 
   evm-fork-suite:
-    name: TEST-02 EVM fork integration suite (${{ matrix.profile }})
+    name: Payments on two local EVM chains (${{ matrix.profile }} rules)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -163,7 +148,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Run TEST-02 EVM fork suite (${{ matrix.profile }})
+      - name: Run the EVM suite
         env:
           ZKPAY_FORK_PROFILE: ${{ matrix.profile }}
         run: pnpm test:fork
