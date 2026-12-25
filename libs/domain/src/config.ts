@@ -29,6 +29,11 @@ const BaseEnvSchema = MigrateEnvSchema.extend({
   IMAGE_DIGEST: z.string().min(1).default('dev-local'),
 });
 
+const LocalWebhooksSchema = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((v) => v === 'true');
+
 const ApiEnvSchema = BaseEnvSchema.extend({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 bytes'),
@@ -40,6 +45,7 @@ const ApiEnvSchema = BaseEnvSchema.extend({
   PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default('https://pay.zkpay.cc'),
   CORS_ORIGINS: z.string().default('https://pay.zkpay.cc,https://app.zkpay.cc'),
   ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
+  ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
 });
 
 const WorkerEnvSchema = BaseEnvSchema.extend({
@@ -70,10 +76,7 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   KMS_WEBHOOK_KEY_NAMES: z.string().default(''),
   RELAY_SIGNATURES_PER_SECOND: z.coerce.number().int().min(2).max(1000).default(30),
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
-  RELAY_ALLOW_HTTP_LOCALHOST: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((v) => v === 'true'),
+  ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
   REALTIME_PUSH_URL: z.url().optional(),
   REALTIME_PUSH_AUTH_MODE: z.enum(['gcp_oidc', 'none']).default('none'),
   REALTIME_PUSH_AUDIENCE: z.url().optional(),
@@ -183,6 +186,15 @@ function assertKmsSignerInProduction(parsed: {
   }
 }
 
+function assertPublicWebhooksInProduction(parsed: {
+  readonly NODE_ENV: string;
+  readonly ALLOW_LOCAL_WEBHOOKS: boolean;
+}): void {
+  if (parsed.NODE_ENV === 'production' && parsed.ALLOW_LOCAL_WEBHOOKS) {
+    throw new Error('Config error: ALLOW_LOCAL_WEBHOOKS is forbidden in production');
+  }
+}
+
 export function parseMigrateConfig(env: Environment = process.env): MigrateConfig {
   return parseEnv(MigrateEnvSchema, env);
 }
@@ -192,6 +204,7 @@ export function parseApiConfig(env: Environment = process.env): ApiConfig {
   if (parsed.NODE_ENV === 'production' && parsed.PORT === 0) {
     throw new Error('Config error: PORT must be >= 1 in production');
   }
+  assertPublicWebhooksInProduction(parsed);
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
@@ -230,9 +243,7 @@ export function parseSweeperConfig(env: Environment = process.env): SweeperConfi
 export function parseRelayConfig(env: Environment = process.env): RelayConfig {
   const parsed = parseEnv(RelayEnvSchema, env);
   assertKmsSignerInProduction(parsed);
-  if (parsed.NODE_ENV === 'production' && parsed.RELAY_ALLOW_HTTP_LOCALHOST) {
-    throw new Error('Config error: RELAY_ALLOW_HTTP_LOCALHOST is forbidden in production');
-  }
+  assertPublicWebhooksInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
   return {
     ...parsed,

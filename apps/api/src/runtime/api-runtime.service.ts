@@ -11,12 +11,11 @@ import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { unavailable } from '../common/refusals.js';
 
-export interface ApiRuntimeOptions {
+interface ApiRuntimeOptions {
   readonly config: ApiConfig;
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryProvider;
-  readonly allowHttpWebhookLocalhost?: boolean;
 }
 
 export interface RateLimit {
@@ -42,7 +41,6 @@ export class ApiRuntimeService {
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryProvider;
-  readonly allowHttpWebhookLocalhost: boolean;
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
   shuttingDown = false;
   private readonly pools = new Map<string, RpcProviderPool>();
@@ -53,8 +51,6 @@ export class ApiRuntimeService {
     this.dataSource = options.dataSource;
     this.redis = options.redis;
     this.registry = options.registry;
-    this.allowHttpWebhookLocalhost =
-      options.allowHttpWebhookLocalhost === true && options.config.NODE_ENV !== 'production';
 
     const logger = createLogger('api');
     for (const [caip2, providers] of resolveProviders(this.config)) {

@@ -40,23 +40,16 @@ describe('validateWebhookUrlSyntax', () => {
     );
   });
 
-  it('accepts a local receiver over http only where that is switched on', () => {
+  it('accepts a receiver on this machine over http only where that is switched on', () => {
     const url = 'http://127.0.0.1:4321/hook';
-    expect(validateWebhookUrlSyntax(url, { allowHttpLocalhost: true, nodeEnv: 'test' }).port).toBe(
-      '4321',
-    );
-    expect(() => validateWebhookUrlSyntax(url, { nodeEnv: 'test' })).toThrow();
-    expect(() =>
-      validateWebhookUrlSyntax(url, { allowHttpLocalhost: true, nodeEnv: 'production' }),
-    ).toThrow();
+
+    expect(validateWebhookUrlSyntax(url, { allowLocalhost: true }).port).toBe('4321');
+    expect(() => validateWebhookUrlSyntax(url)).toThrow();
   });
 
   it('refuses http to any other host there as well', () => {
     expect(() =>
-      validateWebhookUrlSyntax('http://hooks.example.com/zkpay', {
-        allowHttpLocalhost: true,
-        nodeEnv: 'test',
-      }),
+      validateWebhookUrlSyntax('http://hooks.example.com/zkpay', { allowLocalhost: true }),
     ).toThrow(expect.objectContaining({ code: 'url_not_allowed' }));
   });
 });

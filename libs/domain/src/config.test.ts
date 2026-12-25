@@ -17,6 +17,8 @@ const API_ENV = {
   JWT_SECRET: 'b'.repeat(48),
   IP_HASH_PEPPER: 'c'.repeat(64),
 };
+const RELAY_ENV = { ...STORES, NODE_ENV: 'production', SIGNER_BACKEND: 'kms' };
+const LOCAL_WEBHOOKS = { NODE_ENV: 'development', ALLOW_LOCAL_WEBHOOKS: 'true' };
 
 describe('the configuration of a process', () => {
   it('names the variable that is missing', () => {
@@ -31,18 +33,18 @@ describe('the configuration of a process', () => {
       'SIGNER_BACKEND',
       () => parseSweeperConfig({ ...STORES, NODE_ENV: 'production', SIGNER_BACKEND: 'local-dev' }),
     ],
-    [
-      'RELAY_ALLOW_HTTP_LOCALHOST',
-      () =>
-        parseRelayConfig({
-          ...STORES,
-          NODE_ENV: 'production',
-          SIGNER_BACKEND: 'kms',
-          RELAY_ALLOW_HTTP_LOCALHOST: 'true',
-        }),
-    ],
+    ['ALLOW_LOCAL_WEBHOOKS', () => parseApiConfig({ ...API_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
+    ['ALLOW_LOCAL_WEBHOOKS', () => parseRelayConfig({ ...RELAY_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
   ])('refuses the development setting %s in production', (name, parse) => {
     expect(parse).toThrow(new RegExp(name));
+  });
+
+  it.each([
+    ['api', () => parseApiConfig(API_ENV), () => parseApiConfig({ ...API_ENV, ...LOCAL_WEBHOOKS })],
+    ['relay', () => parseRelayConfig(RELAY_ENV), () => parseRelayConfig({ ...RELAY_ENV, ...LOCAL_WEBHOOKS })],
+  ])('lets webhooks of the %s go to this machine only where that is asked for', (_, usual, local) => {
+    expect(usual().ALLOW_LOCAL_WEBHOOKS).toBe(false);
+    expect(local().ALLOW_LOCAL_WEBHOOKS).toBe(true);
   });
 
   it.each([

@@ -7,13 +7,10 @@ import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 export async function assertWebhookUrlAllowed(
   url: string,
   param: 'url' | 'webhook_url',
-  { allowHttpWebhookLocalhost, config }: ApiRuntimeService,
+  { config }: ApiRuntimeService,
 ): Promise<void> {
   try {
-    await validateAndResolveWebhookUrl(url, {
-      allowHttpLocalhost: allowHttpWebhookLocalhost,
-      nodeEnv: config.NODE_ENV,
-    });
+    await validateAndResolveWebhookUrl(url, { allowLocalhost: config.ALLOW_LOCAL_WEBHOOKS });
   } catch (error) {
     if (!(error instanceof SsrfHttpError)) throw error;
     throw unprocessable(

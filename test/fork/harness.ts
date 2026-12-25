@@ -255,6 +255,7 @@ export class EvmForkHarness {
         JWT_SECRET: 'test02-fork-suite-jwt-secret-minimum-32-chars',
         IP_HASH_PEPPER: 'a'.repeat(64),
         ENABLED_NETWORKS: enabledNetworks.join(','),
+        ALLOW_LOCAL_WEBHOOKS: 'true',
         RPC_CONFIG_JSON: rpcConfigOf(
           Object.fromEntries(this.chains.map((chain) => [chain.network, [providerOf(chain)]])),
         ),
@@ -264,7 +265,6 @@ export class EvmForkHarness {
       registry: Object.assign(new RegistryProvider({ nodeEnv: 'test', enabledNetworks }), {
         client: registry,
       }),
-      allowHttpWebhookLocalhost: true,
     });
   }
 }

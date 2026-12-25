@@ -7,10 +7,10 @@ import type { INestApplication } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { createApiNestApp } from './api-app.js';
-import { ApiRuntimeService, type ApiRuntimeOptions } from './runtime/api-runtime.service.js';
+import { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
 export { createApiNestApp } from './api-app.js';
-export { ApiRuntimeService, type ApiRuntimeOptions } from './runtime/api-runtime.service.js';
+export { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
 export interface RunningApiApp {
   readonly app: INestApplication;
@@ -23,11 +23,8 @@ export interface RunningApiApp {
   shutdown(): Promise<void>;
 }
 
-export type StartApiProcessOverrides = Pick<ApiRuntimeOptions, 'allowHttpWebhookLocalhost'>;
-
 export async function startApiProcess(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  overrides: StartApiProcessOverrides = {},
 ): Promise<RunningApiApp> {
   const config = parseApiConfig(env);
   const logger = createLogger('api', {
@@ -50,7 +47,7 @@ export async function startApiProcess(
     logger.warn('redis_connection_failed', { error });
   });
 
-  const runtime = new ApiRuntimeService({ config, dataSource, redis, registry, ...overrides });
+  const runtime = new ApiRuntimeService({ config, dataSource, redis, registry });
   const app = await createApiNestApp(runtime);
   await app.listen(config.PORT, '0.0.0.0');
   const { port } = app.getHttpServer().address() as AddressInfo;

@@ -42,7 +42,7 @@ describe('Courier', () => {
       registry: createRegistryClient(getSnapshot()),
       webhookKeyIds: ['a'],
     });
-    courier = new Courier({ dataSource, signing, allowHttpLocalhost: true, nodeEnv: 'test' });
+    courier = new Courier({ dataSource, signing, allowLocalhost: true });
     endpoint = await insertEndpoint(dataSource, { url: receiver.url });
     event = await insertEvent(dataSource, { merchantId: endpoint.merchantId });
     key = await insertDelivery(dataSource, event, endpoint);

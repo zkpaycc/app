@@ -50,7 +50,7 @@ describe('SsrfSafeClient', () => {
   });
 
   const open = (options: SsrfSafeClientOptions = {}): void => {
-    client = new SsrfSafeClient({ allowHttpLocalhost: true, nodeEnv: 'test', ...options });
+    client = new SsrfSafeClient({ allowLocalhost: true, ...options });
   };
 
   const post = (signal?: AbortSignal): Promise<{ readonly statusCode: number }> =>
