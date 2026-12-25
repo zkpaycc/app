@@ -2,6 +2,17 @@ import { readFileSync } from 'node:fs';
 import { PROVIDER_AUTH_VARIABLE, type AuthHeaders } from '@app/domain';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
+import {
+  AllProvidersFailedError,
+  ContractCallError,
+  HashDisagreementError,
+  RateLimitedError,
+  ReadOnlyProviderError,
+  isContractFailure,
+  isRateLimitRpcError,
+  rateLimitedResponse,
+  type RpcErrorObject,
+} from './rpc-errors.js';
 
 const RPC_METHOD_CLASSES = [
   'head',
@@ -34,102 +45,6 @@ const FORBIDDEN_WRITE_METHODS = new Set([
   'broadcast_tx_commit',
   'broadcast_tx_async',
 ]);
-
-export class ReadOnlyProviderError extends Error {
-  readonly method: string;
-
-  constructor(method: string) {
-    super(`MON-03 read-only provider pool refuses write/broadcast RPC method "${method}"`);
-    this.name = 'ReadOnlyProviderError';
-    this.method = method;
-  }
-}
-
-export class HashDisagreementError extends Error {
-  readonly network: string;
-  readonly height: bigint;
-
-  constructor(network: string, height: bigint, hashes: readonly string[]) {
-    super(
-      `Head quorum hash disagreement on ${network} at height ${height.toString(10)}: ${hashes.join(' vs ')}`,
-    );
-    this.name = 'HashDisagreementError';
-    this.network = network;
-    this.height = height;
-  }
-}
-
-export class AllProvidersFailedError extends Error {
-  readonly network: string;
-  readonly method: string;
-  readonly errors: readonly string[];
-
-  constructor(network: string, method: string, errors: readonly string[]) {
-    super(
-      `All RPC providers failed for ${network} (${method}): ${errors.join('; ') || 'no healthy providers'}`,
-    );
-    this.name = 'AllProvidersFailedError';
-    this.network = network;
-    this.method = method;
-    this.errors = errors;
-  }
-}
-
-export function isRateLimitRpcError(
-  err: { readonly code?: number; readonly message?: string } | undefined,
-): boolean {
-  if (err === undefined) return false;
-  if (err.code === -32011 || err.code === -32005 || err.code === -32097 || err.code === 429) {
-    return true;
-  }
-  const msg = err.message ?? '';
-  return /rate.?limit|request limit|too many requests|throttle|compute units per second/i.test(msg);
-}
-
-interface RateLimitDetails {
-  readonly retryAfterMs?: number | undefined;
-  /** The provider said only the called method is used up. */
-  readonly methodOnly?: boolean;
-}
-
-export class RateLimitedError extends Error {
-  readonly providerName: string;
-  readonly retryAfterMs: number | undefined;
-  readonly methodOnly: boolean;
-
-  constructor(providerName: string, detail: string, limit: RateLimitDetails = {}) {
-    super(`Rate limited by ${providerName}: ${detail}`);
-    this.name = 'RateLimitedError';
-    this.providerName = providerName;
-    this.retryAfterMs = limit.retryAfterMs;
-    this.methodOnly = limit.methodOnly ?? false;
-  }
-}
-
-function rateLimitedResponse(providerName: string, { headers }: Response): RateLimitedError {
-  const methodCallsLeft = headers.get('x-ratelimit-method-remaining');
-  return new RateLimitedError(providerName, 'HTTP 429', {
-    retryAfterMs: parseRetryAfterMs(headers.get('retry-after')),
-    methodOnly: methodCallsLeft !== null && Number(methodCallsLeft) <= 0,
-  });
-}
-
-export function parseRetryAfterMs(headerVal: string | null): number | undefined {
-  if (headerVal === null || headerVal.trim().length === 0) return undefined;
-  const trimmed = headerVal.trim();
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds > 0) {
-    return Math.min(30_000, Math.max(1_000, Math.ceil(seconds * 1_000)));
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs)) {
-    const delta = dateMs - Date.now();
-    if (delta > 0) {
-      return Math.min(30_000, Math.max(1_000, delta));
-    }
-  }
-  return undefined;
-}
 
 const ProviderCapabilitiesSchema = z
   .object({
@@ -302,14 +217,9 @@ export interface JsonRpcBatchCall {
   readonly params: readonly unknown[];
 }
 
-export interface JsonRpcBatchItemError {
-  readonly code?: number;
-  readonly message?: string;
-}
-
 export type JsonRpcBatchItemResult<T = unknown> =
   | { readonly ok: true; readonly result: T }
-  | { readonly ok: false; readonly error: JsonRpcBatchItemError };
+  | { readonly ok: false; readonly error: RpcErrorObject };
 
 /**
  * Multi-provider read-only RPC pool (`MON-03`):
@@ -601,6 +511,10 @@ export class RpcProviderPool {
         this.recordResult(provider.name, options.methodClass, true);
         return { value, providerName: provider.name };
       } catch (err) {
+        if (err instanceof ContractCallError) {
+          this.recordResult(provider.name, options.methodClass, true);
+          throw err;
+        }
         if (err instanceof RateLimitedError) {
           const limited = err.methodOnly
             ? this.methodLimitKey(provider.name, label)
@@ -687,11 +601,11 @@ export class RpcProviderPool {
         if (!response.ok) {
           throw new Error(`HTTP ${String(response.status)}`);
         }
-        const payload = (await response.json()) as {
-          result?: T;
-          error?: { code?: number; message?: string };
-        };
+        const payload = (await response.json()) as { result?: T; error?: RpcErrorObject };
         if (payload.error !== undefined) {
+          if (isContractFailure(payload.error)) {
+            throw new ContractCallError(payload.error.message ?? 'execution reverted');
+          }
           if (isRateLimitRpcError(payload.error)) {
             throw new RateLimitedError(
               provider.name,
@@ -774,9 +688,9 @@ export class RpcProviderPool {
             typeof parsed === 'object' &&
             parsed !== null &&
             'error' in parsed &&
-            isRateLimitRpcError((parsed as { error?: { code?: number; message?: string } }).error)
+            isRateLimitRpcError((parsed as { error?: RpcErrorObject }).error)
           ) {
-            const errObj = (parsed as { error?: { code?: number; message?: string } }).error;
+            const errObj = (parsed as { error?: RpcErrorObject }).error;
             throw new RateLimitedError(
               provider.name,
               `RPC ${String(errObj?.code ?? '')}: ${errObj?.message ?? 'rate limited'}`,
@@ -788,12 +702,12 @@ export class RpcProviderPool {
 
         const byId = new Map<
           number,
-          { readonly result?: T; readonly error?: { readonly code?: number; readonly message?: string } }
+          { readonly result?: T; readonly error?: RpcErrorObject }
         >();
         for (const item of parsed as Array<{
           readonly id?: number;
           readonly result?: T;
-          readonly error?: { readonly code?: number; readonly message?: string };
+          readonly error?: RpcErrorObject;
         }>) {
           if (typeof item.id === 'number') {
             byId.set(item.id, item);
@@ -853,10 +767,7 @@ export class RpcProviderPool {
       if (!response.ok) {
         throw new Error(`HTTP ${String(response.status)}`);
       }
-      const payload = (await response.json()) as {
-        result?: T;
-        error?: { code?: number; message?: string };
-      };
+      const payload = (await response.json()) as { result?: T; error?: RpcErrorObject };
       if (payload.error !== undefined) {
         if (isRateLimitRpcError(payload.error)) {
           throw new RateLimitedError(

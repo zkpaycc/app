@@ -3,7 +3,8 @@ import http2, {
   type ClientHttp2Stream,
   type IncomingHttpHeaders,
 } from 'node:http2';
-import { RateLimitedError, parseRetryAfterMs, type ProviderEntry } from '../provider-pool.js';
+import type { ProviderEntry } from '../provider-pool.js';
+import { RateLimitedError, parseRetryAfterMs } from '../rpc-errors.js';
 import { FrameReader, encodeFrame } from './frames.js';
 
 /**

@@ -9,6 +9,7 @@ export * from './families/yellowstone/client.js';
 export type * from './families/yellowstone/transaction.js';
 export * from './provider-pool.js';
 export * from './registry.js';
+export * from './rpc-errors.js';
 
 export function resolveRpcConfigForNetworks(
   config: Pick<
