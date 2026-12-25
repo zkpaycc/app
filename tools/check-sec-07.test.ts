@@ -1,17 +1,21 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import {
-  auditComposeContent,
+  auditCiContent,
   auditDockerfileContent,
+  auditImageTags,
   auditWorkflowContent,
   runSec07Audit,
 } from './check-sec-07.js';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 describe('tools/check-sec-07 hardening verifier (SEC-07, MON-11)', () => {
   it('passes on the live repository files', () => {
-    const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-    const result = runSec07Audit(rootDir);
+    const result = runSec07Audit(ROOT);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
   });
@@ -48,6 +52,35 @@ services:
   rd:
     image: redis@sha256:1234
 `;
-    expect(auditComposeContent('docker-compose.yml', badCompose)).toHaveLength(2);
+    expect(auditImageTags('docker-compose.yml', badCompose)).toHaveLength(2);
+  });
+
+  it('rejects an image without a tag in a workflow, as in a compose file', () => {
+    const services = 'services:\n  db:\n    image: postgres\n';
+
+    expect(auditWorkflowContent('ci.yml', services)).toEqual(auditImageTags('ci.yml', services));
+    expect(auditImageTags('ci.yml', services)).toHaveLength(1);
+  });
+
+  it('counts only steps that run, not commented-out ones', () => {
+    const steps = ['- run: pnpm audit --prod --audit-level=high', '- run: |', '    pnpm check:sec-07'];
+
+    expect(auditCiContent('ci.yml', steps.join('\n'))).toEqual([]);
+    expect(auditCiContent('ci.yml', steps.map((line) => `# ${line}`).join('\n'))).toHaveLength(2);
+  });
+
+  it('fails when ci.yml is renamed', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zkpay-sec-07-'));
+    onTestFinished(() => {
+      fs.rmSync(root, { recursive: true });
+    });
+    for (const file of runSec07Audit(ROOT).checkedFiles) {
+      fs.cpSync(path.join(ROOT, file), path.join(root, file));
+    }
+    expect(runSec07Audit(root).errors).toEqual([]);
+
+    fs.renameSync(path.join(root, '.github/workflows/ci.yml'), path.join(root, '.github/workflows/build.yml'));
+
+    expect(() => runSec07Audit(root)).toThrow(/ci\.yml/);
   });
 });

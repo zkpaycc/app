@@ -15,7 +15,7 @@ const REQUIRED_TRUE_FLAGS = [
 
 function collectTsconfigs(dir: string, out: string[]): void {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git' || entry.name === '.nx') {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') {
       continue;
     }
     const full = path.join(dir, entry.name);
