@@ -217,7 +217,7 @@ Each registry also exposes a runtime `register*Family(...)` helper for plugins a
 
 `eslint.config.mjs` enforces four structural invariants across all production code:
 
-- `families/no-family-sdk-import`: Core code outside `families/` and `executors/` cannot import `@zkpay/sdk`.
+- `families/no-family-sdk-import`: Core code outside `families/` and `executors/` cannot import a chain-specific entry such as `@zkpay/sdk/evm`. The root and `@zkpay/sdk/mint` work for every chain and are allowed.
 - `families/no-family-branching`: Core code outside `families/` and `executors/` cannot compare/switch on family names or check family/token prefixes (`eip155:`, `/erc20:`, `/slip44:501`, etc.).
 - `families/no-hardcoded-network`: Production code (except OpenAPI Swagger examples in `apps/api/src/openapi/dto.ts`) cannot import `NETWORKS` from `@zkpay/registry` or hardcode CAIP-2 network IDs.
 - `D-167` (`@app/signing` isolation): `apps/api` and `apps/monitor` can never import `@app/signing`.

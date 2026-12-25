@@ -25,9 +25,9 @@
     "@noble/hashes": "2.5.1",
     "@noble/secp256k1": "3.3.0",
     "@solana/kit": "8.6.0",
-    "@zkpay/core": "2.0.2",
+    "@zkpay/core": "2.1.0",
     "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.1.2",
+    "@zkpay/sdk": "2.2.0",
     "viem": "2.58.14"
   }
 }

@@ -326,8 +326,42 @@ export class WebhookPingEnvelopeDto {
 }
 
 export class RegisterPaymentRequestDto {
-  @ApiProperty({ description: 'Canonical bech32m v2 payment ID (zkpay1...)' })
-  id!: string;
+  @ApiPropertyOptional({
+    description: 'An id you created yourself, as the SDK does. Send this or the terms below, not both',
+  })
+  id?: string;
+
+  @ApiPropertyOptional({
+    description: 'A network name, or the CAIP-2 id that payments return. Required without id',
+    example: 'base-sepolia',
+  })
+  network?: string;
+
+  @ApiPropertyOptional({
+    description: 'A symbol, or the CAIP-19 id that payments return. Required without id',
+    example: 'USDC',
+  })
+  asset?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Digits in the asset's smallest unit, never converted. 25 USDC is 25000000 on Base (6 decimals) and 25000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
+    example: '25000000',
+    pattern: '^[1-9][0-9]*$',
+  })
+  amount?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The wallet that receives the money. Required without an API key. With one, it must be a wallet you signed for in the dashboard, and that wallet is the default',
+  })
+  destination?: string;
+
+  @ApiPropertyOptional({
+    description: 'When the price stops being valid, in UTC',
+    example: '2027-01-31T12:00:00Z',
+  })
+  quote_expiry?: string;
 
   @ApiPropertyOptional({ description: 'Deposit address derived locally by caller for mismatch check' })
   deposit_address?: string;

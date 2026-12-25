@@ -15,6 +15,8 @@ const FAMILY_NAMES = new Set([
   'cosmwasm',
 ]);
 
+const CHAIN_NEUTRAL_SDK_ENTRIES = new Set(['@zkpay/sdk', '@zkpay/sdk/mint']);
+
 const FAMILY_PREFIX_OR_TOKEN_RE =
   /^(?:eip155|solana|sui|tron|tvm|near):|\/(?:erc20|trc20|trc10|jetton|nep141|token-2022|slip44:(?:60|195|501|607|784|397)):?/i;
 
@@ -64,7 +66,11 @@ const familiesPlugin = {
         return {
           ImportDeclaration(node) {
             const source = node.source?.value;
-            if (typeof source === 'string' && source.startsWith('@zkpay/sdk')) {
+            if (
+              typeof source === 'string' &&
+              source.startsWith('@zkpay/sdk') &&
+              !CHAIN_NEUTRAL_SDK_ENTRIES.has(source)
+            ) {
               context.report({ node, messageId: 'forbidden', data: { source } });
             }
           },

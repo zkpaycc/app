@@ -977,12 +977,27 @@
       },
       "RegisterPaymentRequestDto": {
         "properties": {
+          "amount": {
+            "description": "Digits in the asset's smallest unit, never converted. 25 USDC is 25000000 on Base (6 decimals) and 25000000000000000000 on BNB Chain (18 decimals). Leave it out to accept any amount",
+            "example": "25000000",
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "asset": {
+            "description": "A symbol, or the CAIP-19 id that payments return. Required without id",
+            "example": "USDC",
+            "type": "string"
+          },
           "deposit_address": {
             "description": "Deposit address derived locally by caller for mismatch check",
             "type": "string"
           },
+          "destination": {
+            "description": "The wallet that receives the money. Required without an API key. With one, it must be a wallet you signed for in the dashboard, and that wallet is the default",
+            "type": "string"
+          },
           "id": {
-            "description": "Canonical bech32m v2 payment ID (zkpay1...)",
+            "description": "An id you created yourself, as the SDK does. Send this or the terms below, not both",
             "type": "string"
           },
           "kind": {
@@ -996,6 +1011,16 @@
             },
             "type": "object"
           },
+          "network": {
+            "description": "A network name, or the CAIP-2 id that payments return. Required without id",
+            "example": "base-sepolia",
+            "type": "string"
+          },
+          "quote_expiry": {
+            "description": "When the price stops being valid, in UTC",
+            "example": "2027-01-31T12:00:00Z",
+            "type": "string"
+          },
           "redirect_url": {
             "type": "string"
           },
@@ -1007,9 +1032,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
         "type": "object"
       },
       "ResolutionRequestDto": {
@@ -1251,7 +1273,7 @@
             "description": ""
           }
         },
-        "summary": "Register a locally-minted v2 payment ID for monitoring and sweeping",
+        "summary": "Create a payment from plain terms, or register an id you created yourself",
         "tags": [
           "Payments"
         ]

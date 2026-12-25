@@ -23,6 +23,12 @@ const RETENTION_SECONDS = 24 * 60 * 60; // 24-hour idempotency replay window
 
 // Saved responses live in Valkey for a day, so anonymous callers get them only where the Cloudflare
 // rule limits each IP.
+/** The same request can succeed once the caller fixes something outside it, so these are not saved. */
+const FIXABLE_ELSEWHERE: ReadonlySet<string> = new Set([
+  API_ERROR_CODES.endpointUnreachable,
+  API_ERROR_CODES.destinationNotPinned,
+]);
+
 const ANONYMOUS_IDEMPOTENT_PATH = '/v2/payments';
 
 function supportsIdempotency(req: ZkpayRequest): boolean {
@@ -115,11 +121,10 @@ export class IdempotencyInterceptor implements NestInterceptor {
             );
           }),
           catchError((err: unknown) => {
-            // Release lock on 5xx or endpoint_unreachable so caller can retry cleanly (`webhooks.md`)
             const finish =
               !(err instanceof ApiDomainError) ||
               err.status >= 500 ||
-              err.code === API_ERROR_CODES.endpointUnreachable
+              FIXABLE_ELSEWHERE.has(err.code)
                 ? releaseRedisIdempotency(this.runtime.redis, scope, key)
                 : persistRedisIdempotency(
                     this.runtime.redis,
