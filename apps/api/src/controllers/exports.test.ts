@@ -233,6 +233,20 @@ describe('GET /v2/exports', () => {
     });
   });
 
+  it('comes ten times a minute at most, together with files of forwards', async () => {
+    const forwards = '/v2/forwards?format=csv';
+    for (let i = 0; i < 5; i += 1) {
+      await download();
+      expect((await merchant.owner.get(forwards)).status).toBe(200);
+    }
+
+    for (const path of ['/v2/exports', forwards]) {
+      expect(await refusalOf(merchant.owner.get(path), 429)).toMatchObject({ code: 'rate_limited' });
+    }
+    expect((await merchant.owner.get('/v2/forwards')).status).toBe(200);
+    await download('', (await api.openMerchant()).owner);
+  });
+
   it('holds only what the caller may read', async () => {
     const live = await insert();
     const test = await insert({ livemode: false });

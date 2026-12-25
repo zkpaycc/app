@@ -9,7 +9,7 @@ import { Controller, Get, Inject, Query, type StreamableFile } from '@nestjs/com
 import { z } from 'zod';
 import { ApiOperation, ApiTags } from '#openapi-decorators';
 import { CurrentScope, Owner, Scopes } from '../auth/decorators.js';
-import { csvFile, fileName, rangeOfFile, readPages } from '../common/files.js';
+import { csvFile, fileName, limitFiles, rangeOfFile, readPages } from '../common/files.js';
 import { FORWARD_COLUMNS, showForward } from '../forwards/show-forward.js';
 import { ForwardListResponseDto, type ForwardLedgerItemDto } from '../openapi/forwards.dto.js';
 import { ApiFileResponse } from '../openapi/file-response.js';
@@ -41,6 +41,7 @@ export class ForwardsController {
     if (query.format === 'csv') {
       const range = rangeOfFile(query);
       const inRange = { ...filter, from: range.from, before: range.to };
+      await limitFiles(scope, this.runtime);
       return csvFile(
         fileName('forwards', range, 'csv'),
         FORWARD_COLUMNS,

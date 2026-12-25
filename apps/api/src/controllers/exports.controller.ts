@@ -3,7 +3,7 @@ import { Controller, Get, Inject, Query, type StreamableFile } from '@nestjs/com
 import type { z } from 'zod';
 import { ApiOperation, ApiTags } from '#openapi-decorators';
 import { CurrentScope, Owner, Scopes } from '../auth/decorators.js';
-import { csvFile, fileName, jsonFile, rangeOfFile, readPages } from '../common/files.js';
+import { csvFile, fileName, jsonFile, limitFiles, rangeOfFile, readPages } from '../common/files.js';
 import { EXPORT_COLUMNS, toExported } from '../exports/exported-payment.js';
 import { ExportedPaymentListDto } from '../openapi/exports.dto.js';
 import { ApiFileResponse } from '../openapi/file-response.js';
@@ -26,7 +26,7 @@ export class ExportsController {
     description:
       'Every payment that was created in this time. Of a payment with many transactions, the file names the newest 20 and adds up all of them',
   })
-  exportPayments(
+  async exportPayments(
     @CurrentScope() scope: OwnerScope,
     @Query({ schema: exportQuery }) query: z.output<typeof exportQuery>,
   ): Promise<StreamableFile> {
@@ -36,6 +36,7 @@ export class ExportsController {
       createdFrom: range.from,
       createdBefore: range.to,
     };
+    await limitFiles(scope, this.runtime);
     const pages = readPages(async (page) => {
       const { manager } = this.runtime.dataSource;
       const { rows, next } = await listOwnerPayments(manager, scope, filter, page);
