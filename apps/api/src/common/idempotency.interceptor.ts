@@ -23,11 +23,11 @@ const RETENTION_SECONDS = 24 * 60 * 60; // 24-hour idempotency replay window
 
 // Saved responses live in Valkey for a day, so anonymous callers get them only where the Cloudflare
 // rule limits each IP.
-const ANONYMOUS_IDEMPOTENT_PATHS = new Set(['/v2/payments', '/v2/orders']);
+const ANONYMOUS_IDEMPOTENT_PATH = '/v2/payments';
 
 function supportsIdempotency(req: ZkpayRequest): boolean {
   if (req.method.toUpperCase() !== 'POST') return false;
-  return req.auth.kind !== 'anonymous' || ANONYMOUS_IDEMPOTENT_PATHS.has(req.path);
+  return req.auth.kind !== 'anonymous' || req.path === ANONYMOUS_IDEMPOTENT_PATH;
 }
 
 function computeScope(req: ZkpayRequest): string {

@@ -1,21 +1,22 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Clean 12-table v2.0 PostgreSQL 18 schema (`API-02`, `D-167`, `D-168`, `D-175`):
- * 1.  `merchants`          — merchant profile & 1:1 settings (`tolerance_bps`, `fiat_currency`, `price_hold_seconds`)
+ * Clean 11-table v2.0 PostgreSQL 18 schema (`API-02`, `D-167`, `D-168`, `D-175`):
+ * 1.  `merchants`          — merchant profile & 1:1 settings (`tolerance_bps`)
  * 2.  `merchant_wallets`   — owner & staff operational wallets (CAIP-122 verified)
  * 3.  `api_keys`           — hashed `zk_live_`/`zk_test_` server keys + scopes
  * 4.  `destinations`       — owner-signed pinned payout allowlist (`D-101`)
  * 5.  `merchant_actions`   — unified signed audit log (destination changes, wallet/key ops)
- * 6.  `orders`             — multi-payment checkout handles (`/o/<handle>`)
- * 7.  `payments`           — core payment channel keyed by `digest`; includes the indexed
- *                            `watch_address` the monitor looks blocks up by, and nullable `order_handle`/`order_position`
- * 8.  `transfers`          — unified on-chain ledger (`direction IN ('in', 'sweep')`, covers both
+ * 6.  `payments`           — core payment channel keyed by `digest`; includes the indexed
+ *                            `watch_address` the monitor looks blocks up by
+ * 7.  `transfers`          — unified on-chain ledger (`direction IN ('in', 'sweep')`, covers both
  *                            incoming deposits and finalized/pending sweep settlements)
- * 9.  `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & evacuations)
- * 10. `events`             — ACID transactional outbox (BullMQ 6 replays from here if Redis flushes)
- * 11. `webhook_endpoints`  — merchant endpoints + anonymous inline URLs
- * 12. `webhook_deliveries` — append-only attempt audit log (BullMQ 6 owns scheduling & 3-day backoff)
+ * 8.  `operator_txs`       — pre-broadcast KMS signed txs & EVM nonce/RBF tracking (sweeps & evacuations)
+ * 9.  `events`             — ACID transactional outbox (BullMQ 6 replays from here if Redis flushes)
+ * 10. `webhook_endpoints`  — merchant endpoints + anonymous inline URLs
+ * 11. `webhook_deliveries` — append-only attempt audit log (BullMQ 6 owns scheduling & 3-day backoff)
+ *
+ * The api, monitor and worker sign in as `zkpay_app`, which may read and write every table but `migrations`.
  */
 export class CoreV2Schema1766200001000 implements MigrationInterface {
   name = 'CoreV2Schema1766200001000';
@@ -29,8 +30,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         display_name        text,
         status              text        NOT NULL DEFAULT 'active',
         tolerance_bps       integer     NOT NULL DEFAULT 0 CHECK (tolerance_bps BETWEEN 0 AND 1000),
-        fiat_currency       char(3)     NOT NULL DEFAULT 'USD',
-        price_hold_seconds  integer     NOT NULL DEFAULT 900 CHECK (price_hold_seconds BETWEEN 60 AND 86400),
         created_at          timestamptz NOT NULL DEFAULT now(),
         updated_at          timestamptz NOT NULL DEFAULT now()
       )
@@ -132,25 +131,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
 
     await queryRunner.query(`
-      CREATE TABLE orders (
-        handle        text          PRIMARY KEY,
-        merchant_id   uuid          REFERENCES merchants(id),
-        label         text,
-        line_items    jsonb         NOT NULL DEFAULT '[]'::jsonb,
-        fiat_currency char(3),
-        fiat_total    numeric(24,4),
-        customer      jsonb,
-        due_date      date,
-        created_at    timestamptz   NOT NULL DEFAULT now()
-      )
-    `);
-    await queryRunner.query(`
-      CREATE INDEX orders_merchant_list
-        ON orders (merchant_id, created_at DESC, handle DESC)
-        WHERE merchant_id IS NOT NULL
-    `);
-
-    await queryRunner.query(`
       CREATE TABLE payments (
         digest                bytea         PRIMARY KEY CHECK (octet_length(digest) = 32),
         id_bytes              bytea         NOT NULL CHECK (octet_length(id_bytes) BETWEEN 1 AND 512),
@@ -170,8 +150,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         deposit_bytes         bytea         NOT NULL,
         deposit_address       text          NOT NULL,
         watch_address         text          NOT NULL,
-        order_handle          text          REFERENCES orders(handle),
-        order_position        smallint,
         ref                   char(10)      NOT NULL,
         kind                  text          NOT NULL CHECK (kind IN ('single', 'reusable', 'per_customer')),
         livemode              boolean       NOT NULL,
@@ -183,7 +161,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         resolution            text          CHECK (resolution IS NULL OR resolution IN ('marked_paid', 'refunded', 'ignored')),
         refund_tx_hash        text,
         metadata              jsonb         NOT NULL DEFAULT '{}'::jsonb,
-        merchant_reference    text,
+        reference_id          text,
         redirect_url          text,
         status                text          NOT NULL DEFAULT 'waiting',
         amount_status         text          NOT NULL DEFAULT 'waiting',
@@ -211,11 +189,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE INDEX payments_watch_created_idx
         ON payments (family, created_at DESC)
-    `);
-    await queryRunner.query(`
-      CREATE INDEX payments_order_idx
-        ON payments (order_handle, order_position)
-        WHERE order_handle IS NOT NULL
     `);
     await queryRunner.query(`
       CREATE INDEX payments_merchant_list
@@ -393,16 +366,49 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       CREATE INDEX webhook_deliveries_endpoint_idx
         ON webhook_deliveries (endpoint_id, created_at DESC)
     `);
+
+    await queryRunner.query(`
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zkpay_app') THEN
+          GRANT USAGE ON SCHEMA public TO zkpay_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO zkpay_app;
+          IF to_regclass('public.migrations') IS NOT NULL THEN
+            REVOKE INSERT, UPDATE, DELETE ON TABLE public.migrations FROM zkpay_app;
+          END IF;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zkpay_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO zkpay_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO zkpay_app;
+        END IF;
+      END
+      $$;
+    `);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zkpay_app') THEN
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM zkpay_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            REVOKE USAGE, SELECT ON SEQUENCES FROM zkpay_app;
+          REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM zkpay_app;
+          REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM zkpay_app;
+          REVOKE USAGE ON SCHEMA public FROM zkpay_app;
+        END IF;
+      END
+      $$;
+    `);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_deliveries CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_endpoints CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS transfers CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS payments CASCADE`);
-    await queryRunner.query(`DROP TABLE IF EXISTS orders CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS destinations CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS api_keys CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS merchant_wallets CASCADE`);

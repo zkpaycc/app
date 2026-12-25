@@ -8,14 +8,9 @@ import {
   type SignInChallengeContext,
   type SolanaSignInInput,
   type StoredSignInNonce,
-  type TransactionRequestContext,
-  type TransactionRequestResult,
   type VerifiedSignInResult,
   type VerifySignInContext,
   type VerifyTextSignatureContext,
-  type WrongNetworkRecoveryContext,
-  type WrongNetworkRecoveryResult,
-  type WrongNetworkRecoveryTransfer,
 } from './contract.js';
 import {
   createPoolEip155Reader,
@@ -56,14 +51,9 @@ export {
   type SignInChallengeContext,
   type SolanaSignInInput,
   type StoredSignInNonce,
-  type TransactionRequestContext,
-  type TransactionRequestResult,
   type VerifiedSignInResult,
   type VerifySignInContext,
   type VerifyTextSignatureContext,
-  type WrongNetworkRecoveryContext,
-  type WrongNetworkRecoveryResult,
-  type WrongNetworkRecoveryTransfer,
 };
 
 /**
@@ -118,10 +108,4 @@ export function createPoolReaderForFamily(
   pool: RpcProviderPool,
 ): unknown {
   return getChainFamily(family)?.createReader(pool);
-}
-
-export function getChainFamilyByTxRequestChannel(
-  channel: string,
-): ChainFamilyDriver | undefined {
-  return listChainFamilies().find((d) => d.transactionRequestChannel === channel);
 }

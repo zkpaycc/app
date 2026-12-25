@@ -32,16 +32,12 @@
               "payment_already_registered",
               "quote_expired",
               "rate_limited",
-              "rates_unavailable",
-              "recover_network_invalid",
               "request_too_large",
               "role_not_allowed",
               "scheme_issuance_closed",
               "service_unavailable",
               "siwe_chain_unsupported",
               "siwe_invalid",
-              "transaction_not_found",
-              "transaction_not_to_deposit",
               "unauthorized",
               "unknown_term",
               "unsupported_anchor",
@@ -141,51 +137,6 @@
         },
         "required": [
           "display_name"
-        ],
-        "type": "object"
-      },
-      "CreateOrderRequestDto": {
-        "properties": {
-          "customer": {
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "type": "object"
-          },
-          "due_date": {
-            "type": "string"
-          },
-          "fiat": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "label": {
-            "type": "string"
-          },
-          "line_items": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "payments": {
-            "description": "1 to 10 registered canonical payment IDs (zkpay1...)",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "payments"
         ],
         "type": "object"
       },
@@ -435,133 +386,23 @@
           "merchant_amount": {
             "type": "string"
           },
-          "merchant_reference": {
+          "ref": {
+            "type": "string"
+          },
+          "reference_id": {
             "type": [
               "string",
               "null"
             ]
-          },
-          "ref": {
-            "type": "string"
           }
         },
         "required": [
           "id",
           "digest",
           "ref",
-          "merchant_reference",
+          "reference_id",
           "merchant_amount",
           "fee_amount"
-        ],
-        "type": "object"
-      },
-      "OrderFiatDto": {
-        "properties": {
-          "currency": {
-            "example": "USD",
-            "type": "string"
-          },
-          "total": {
-            "example": "25.00",
-            "type": "string"
-          }
-        },
-        "required": [
-          "currency",
-          "total"
-        ],
-        "type": "object"
-      },
-      "OrderListResponseDto": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/OrderResponseDto"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "data",
-          "next_cursor"
-        ],
-        "type": "object"
-      },
-      "OrderResponseDto": {
-        "properties": {
-          "created_at": {
-            "type": "string"
-          },
-          "customer": {
-            "additionalProperties": true,
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "due_date": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "fiat": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OrderFiatDto"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "handle": {
-            "example": "01H9X3Y5Z7K2",
-            "type": "string"
-          },
-          "label": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "line_items": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "payments": {
-            "items": {
-              "$ref": "#/components/schemas/PaymentResponseDto"
-            },
-            "type": "array"
-          },
-          "short_url": {
-            "example": "https://pay.zkpay.cc/o/01H9X3Y5Z7K2",
-            "type": "string"
-          },
-          "status": {
-            "example": "open",
-            "type": "string"
-          }
-        },
-        "required": [
-          "handle",
-          "status",
-          "label",
-          "line_items",
-          "fiat",
-          "due_date",
-          "payments",
-          "short_url",
-          "created_at"
         ],
         "type": "object"
       },
@@ -754,15 +595,6 @@
             "example": "eip155:8453",
             "type": "string"
           },
-          "order": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "owner": {
-            "$ref": "#/components/schemas/PaymentOwnerBlockDto"
-          },
           "quote_expiry": {
             "type": [
               "string",
@@ -813,12 +645,6 @@
               "$ref": "#/components/schemas/PayerTransferDto"
             },
             "type": "array"
-          },
-          "warnings": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
           }
         },
         "required": [
@@ -846,7 +672,6 @@
           "exceptions",
           "metadata",
           "redirect_url",
-          "order",
           "created_at",
           "sequence"
         ],
@@ -879,17 +704,10 @@
             "example": "/v2/events?payment=zkpay1...",
             "type": "string"
           },
-          "merchant_reference": {
+          "reference_id": {
             "example": "order-4411",
             "type": [
               "string",
-              "null"
-            ]
-          },
-          "order_customer": {
-            "additionalProperties": true,
-            "type": [
-              "object",
               "null"
             ]
           },
@@ -913,11 +731,10 @@
           }
         },
         "required": [
-          "merchant_reference",
+          "reference_id",
           "registered_via",
           "resolution",
           "refund_tx_hash",
-          "order_customer",
           "deliveries_url"
         ],
         "type": "object"
@@ -938,6 +755,11 @@
             "type": "string"
           },
           "asset": {
+            "type": "string"
+          },
+          "checkout_url": {
+            "description": "Send the payer here",
+            "example": "https://pay.zkpay.cc/p/zkpay1...",
             "type": "string"
           },
           "created_at": {
@@ -983,12 +805,6 @@
           "network": {
             "example": "eip155:8453",
             "type": "string"
-          },
-          "order": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "owner": {
             "$ref": "#/components/schemas/PaymentOwnerBlockDto"
@@ -1041,8 +857,9 @@
             "type": "array"
           },
           "warnings": {
+            "description": "Only on a new payment",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/PaymentWarningDto"
             },
             "type": "array"
           }
@@ -1072,8 +889,24 @@
           "exceptions",
           "metadata",
           "redirect_url",
-          "order",
-          "created_at"
+          "created_at",
+          "checkout_url"
+        ],
+        "type": "object"
+      },
+      "PaymentWarningDto": {
+        "properties": {
+          "code": {
+            "example": "below_sweep_threshold",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
         ],
         "type": "object"
       },
@@ -1157,9 +990,6 @@
             "example": "single",
             "type": "string"
           },
-          "merchant_reference": {
-            "type": "string"
-          },
           "metadata": {
             "additionalProperties": {
               "type": "string"
@@ -1167,6 +997,9 @@
             "type": "object"
           },
           "redirect_url": {
+            "type": "string"
+          },
+          "reference_id": {
             "type": "string"
           },
           "webhook_url": {
@@ -1202,25 +1035,6 @@
         },
         "required": [
           "resolution"
-        ],
-        "type": "object"
-      },
-      "ValidateDestinationRequestDto": {
-        "properties": {
-          "assets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "destination": {
-            "example": "eip155:8453:0x1111111111111111111111111111111111111111",
-            "type": "string"
-          }
-        },
-        "required": [
-          "destination",
-          "assets"
         ],
         "type": "object"
       },
@@ -1292,340 +1106,209 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/solana/tx/{id}": {
+    "/v2/payments": {
       "get": {
-        "operationId": "OrdersAndPublicController_getSolanaTxMeta",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Solana Pay Transaction Request metadata by canonical payment ID (zkpay1...)",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      },
-      "post": {
-        "operationId": "OrdersAndPublicController_postSolanaTx",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Build Solana Pay Transaction Request response for registered Solana payment ID",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/livez": {
-      "get": {
-        "operationId": "HealthController_livez",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Liveness probe",
-        "tags": [
-          "System"
-        ]
-      }
-    },
-    "/o/{handle}": {
-      "get": {
-        "operationId": "OrdersAndPublicController_redirectOrder",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "handle",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "302 redirect from short order handle to hosted /o#<id1>,<id2>,...",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/readyz": {
-      "get": {
-        "operationId": "HealthController_readyz",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "503": {
-            "description": ""
-          }
-        },
-        "summary": "Readiness probe (Postgres + required migration + Redis)",
-        "tags": [
-          "System"
-        ]
-      }
-    },
-    "/v2/api-keys": {
-      "get": {
-        "operationId": "MerchantsController_listApiKeys",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "List API keys (never returns secrets)",
-        "tags": [
-          "Merchants & Auth Admin"
-        ]
-      },
-      "post": {
-        "operationId": "MerchantsController_createApiKey",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateApiKeyRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "summary": "Create a scoped zk_live_ or zk_test_ API key (shown once)",
-        "tags": [
-          "Merchants & Auth Admin"
-        ]
-      }
-    },
-    "/v2/api-keys/{id}": {
-      "delete": {
-        "operationId": "MerchantsController_revokeApiKey",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "summary": "Revoke an API key immediately (idempotent)",
-        "tags": [
-          "Merchants & Auth Admin"
-        ]
-      }
-    },
-    "/v2/auth/actions": {
-      "post": {
-        "operationId": "AuthController_createActionChallenge",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateActionChallengeRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Issue a fresh single-use challenge for an owner-signed sensitive action",
-        "tags": [
-          "Auth"
-        ]
-      }
-    },
-    "/v2/auth/nonce": {
-      "get": {
-        "operationId": "AuthController_getNonce",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "family",
-            "required": false,
-            "schema": {
-              "example": "eip155",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "origin",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "address",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Issue a single-use CAIP-122 sign-in nonce (eip155, solana, sui)",
-        "tags": [
-          "Auth"
-        ]
-      }
-    },
-    "/v2/auth/session": {
-      "delete": {
-        "operationId": "AuthController_deleteSession",
-        "parameters": [],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "summary": "Log out and revoke the session token",
-        "tags": [
-          "Auth"
-        ]
-      },
-      "post": {
-        "operationId": "AuthController_createSession",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateSessionRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Exchange a signed CAIP-122 message for a Bearer session token",
-        "tags": [
-          "Auth"
-        ]
-      }
-    },
-    "/v2/destinations": {
-      "get": {
-        "operationId": "MerchantsController_listDestinations",
+        "operationId": "PaymentsController_listPayments",
         "parameters": [
           {
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
-              "enum": [
-                "active",
-                "retired"
-              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentListResponseDto"
+                }
+              }
+            },
             "description": ""
           }
         },
-        "summary": "List pinned payout destinations for this merchant",
+        "summary": "List your payments. An API key sees only its own mode, live or test",
         "tags": [
-          "Merchants & Auth Admin"
+          "Payments"
         ]
       },
       "post": {
-        "operationId": "MerchantsController_setDestination",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "summary": "Add or immediately replace a pinned payout destination (owner action signature required)",
-        "tags": [
-          "Merchants & Auth Admin"
-        ]
-      }
-    },
-    "/v2/destinations/changes": {
-      "get": {
-        "operationId": "MerchantsController_listDestinationChanges",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "List append-only destination change audit history",
-        "tags": [
-          "Merchants & Auth Admin"
-        ]
-      }
-    },
-    "/v2/destinations/validate": {
-      "post": {
-        "operationId": "OrdersAndPublicController_validateDest",
+        "operationId": "PaymentsController_registerPayment",
         "parameters": [],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ValidateDestinationRequestDto"
+                "$ref": "#/components/schemas/RegisterPaymentRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Register a locally-minted v2 payment ID for monitoring and sweeping",
+        "tags": [
+          "Payments"
+        ]
+      }
+    },
+    "/v2/payments/{id}": {
+      "get": {
+        "operationId": "PaymentsController_getPayment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "304": {
+            "description": "Not Modified (ETag matches state_version)"
+          }
+        },
+        "summary": "Read a payment by canonical payment ID (zkpay1...)",
+        "tags": [
+          "Payments"
+        ]
+      }
+    },
+    "/v2/payments/{id}/resolution": {
+      "post": {
+        "operationId": "PaymentsController_setResolution",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolutionRequestDto"
               }
             }
           },
@@ -1636,15 +1319,107 @@
             "description": ""
           }
         },
-        "summary": "Validate a payout destination and asset list per family",
+        "summary": "Record or clear manual merchant resolution (with optional refund_tx_hash)",
         "tags": [
-          "Orders, Validation & Public Utilities"
+          "Payments"
         ]
       }
     },
-    "/v2/destinations/{id}/retire": {
+    "/v2/transfers": {
+      "get": {
+        "operationId": "PaymentsController_lookupTransfers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tx_hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Look up recorded transfers by (network, tx_hash) without leaking IDs",
+        "tags": [
+          "Payments"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints": {
+      "get": {
+        "operationId": "WebhooksController_listEndpoints",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List active/verifying/failing/disabled webhook endpoints",
+        "tags": [
+          "Webhooks"
+        ]
+      },
       "post": {
-        "operationId": "MerchantsController_retireDestination",
+        "operationId": "WebhooksController_createEndpoint",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookEndpointRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints/{id}": {
+      "delete": {
+        "operationId": "WebhooksController_deleteEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)",
+        "tags": [
+          "Webhooks"
+        ]
+      },
+      "patch": {
+        "operationId": "WebhooksController_patchEndpoint",
         "parameters": [
           {
             "in": "path",
@@ -1660,9 +1435,33 @@
             "description": ""
           }
         },
-        "summary": "Retire a payout destination immediately and flag existing IDs with destination_retired_at",
+        "summary": "Update endpoint URL, event types, or envelope version",
         "tags": [
-          "Merchants & Auth Admin"
+          "Webhooks"
+        ]
+      }
+    },
+    "/v2/webhook-endpoints/{id}/ping": {
+      "post": {
+        "operationId": "WebhooksController_sendTestPing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "summary": "Send a test webhook.ping event. A 2xx answer turns a failing or disabled endpoint back on",
+        "tags": [
+          "Webhooks"
         ]
       }
     },
@@ -1718,7 +1517,7 @@
         },
         "summary": "List your events with their delivery status",
         "tags": [
-          "Webhooks & Events"
+          "Events"
         ]
       }
     },
@@ -1742,7 +1541,7 @@
         },
         "summary": "Read one merchant event, exact rendered bodies, and all delivery attempts",
         "tags": [
-          "Webhooks & Events"
+          "Events"
         ]
       }
     },
@@ -1766,51 +1565,37 @@
         },
         "summary": "Resend an event with a fresh 72-hour delivery window (owner session only)",
         "tags": [
-          "Webhooks & Events"
+          "Events"
         ]
       }
     },
-    "/v2/exports": {
+    "/v2/registry": {
       "get": {
-        "operationId": "PaymentsController_exportPayments",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "to",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "format",
-            "required": false,
-            "schema": {
-              "enum": [
-                "csv",
-                "json"
-              ],
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "HealthController_getRegistry",
+        "parameters": [],
         "responses": {
           "200": {
             "description": ""
           }
         },
-        "summary": "Export your payments as CSV or JSON",
+        "summary": "Return exact loaded registry snapshot bytes with SHA-256 header",
         "tags": [
-          "Payments & Forwards"
+          "Reference"
+        ]
+      }
+    },
+    "/v2/openapi.json": {
+      "get": {
+        "operationId": "HealthController_getOpenApiDocument",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "This OpenAPI document",
+        "tags": [
+          "Reference"
         ]
       }
     },
@@ -1901,50 +1686,51 @@
         },
         "summary": "Owner-scoped Forwards (Payouts) reconciliation ledger (JSON or CSV)",
         "tags": [
-          "Payments & Forwards"
+          "Payouts and exports"
         ]
       }
     },
-    "/v2/incidents/address-mismatch": {
-      "post": {
-        "operationId": "OrdersAndPublicController_reportAddressMismatch",
-        "parameters": [],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "summary": "Report a checkout address cross-check mismatch (logged, not stored)",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/v2/merchant/settings": {
+    "/v2/exports": {
       "get": {
-        "operationId": "MerchantsController_getSettings",
-        "parameters": [],
+        "operationId": "PaymentsController_exportPayments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
           }
         },
-        "summary": "Read merchant tolerance, fiat currency, and price-hold defaults",
+        "summary": "Export your payments as CSV or JSON",
         "tags": [
-          "Merchants & Auth Admin"
-        ]
-      },
-      "patch": {
-        "operationId": "MerchantsController_patchSettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Update merchant tolerance, fiat currency, or price-hold defaults",
-        "tags": [
-          "Merchants & Auth Admin"
+          "Payouts and exports"
         ]
       }
     },
@@ -1969,7 +1755,7 @@
         },
         "summary": "Create a merchant account for the signed-in operational owner wallet",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
         ]
       }
     },
@@ -1984,7 +1770,35 @@
         },
         "summary": "Read current merchant profile and operational wallet role",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
+        ]
+      }
+    },
+    "/v2/merchant/settings": {
+      "get": {
+        "operationId": "MerchantsController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read how far below the asked amount still counts as paid",
+        "tags": [
+          "Account"
+        ]
+      },
+      "patch": {
+        "operationId": "MerchantsController_patchSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Change how far below the asked amount still counts as paid",
+        "tags": [
+          "Account"
         ]
       }
     },
@@ -1999,7 +1813,7 @@
         },
         "summary": "Batch-pin initial payout destinations and optional starter test+live API keys in one signature",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
         ]
       }
     },
@@ -2014,7 +1828,7 @@
         },
         "summary": "List active operational wallets linked to this merchant",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
         ]
       },
       "post": {
@@ -2027,7 +1841,7 @@
         },
         "summary": "Create a 24h single-use invite to link a staff operational wallet",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
         ]
       }
     },
@@ -2051,510 +1865,7 @@
         },
         "summary": "Remove a staff wallet (action signature sent in headers)",
         "tags": [
-          "Merchants & Auth Admin"
-        ]
-      }
-    },
-    "/v2/minimums": {
-      "get": {
-        "operationId": "HealthController_getMinimums",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "network",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Effective sweep thresholds and guidance minimums per (network, asset)",
-        "tags": [
-          "System"
-        ]
-      }
-    },
-    "/v2/openapi.json": {
-      "get": {
-        "operationId": "HealthController_getOpenApiDocument",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "This OpenAPI document",
-        "tags": [
-          "System"
-        ]
-      }
-    },
-    "/v2/orders": {
-      "get": {
-        "operationId": "OrdersAndPublicController_listOrders",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderListResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "summary": "List caller merchant orders",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      },
-      "post": {
-        "operationId": "OrdersAndPublicController_createOrder",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateOrderRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "summary": "Group 1 to 10 registered payment IDs under a 12-char Crockford handle",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/v2/orders/{handle}": {
-      "get": {
-        "operationId": "OrdersAndPublicController_getOrder",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "handle",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "summary": "Read public order view by handle (customer visible to owner only)",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/v2/payments": {
-      "get": {
-        "operationId": "PaymentsController_listPayments",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "network",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "asset",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "kind",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "livemode",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "merchant_reference",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "created_from",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "created_to",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentListResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "summary": "List your payments. An API key sees only its own mode, live or test",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      },
-      "post": {
-        "operationId": "PaymentsController_registerPayment",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterPaymentRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentResponseDto"
-                }
-              }
-            },
-            "description": ""
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "summary": "Register a locally-minted v2 payment ID for monitoring and sweeping",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      }
-    },
-    "/v2/payments/{id}": {
-      "get": {
-        "operationId": "PaymentsController_getPayment",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentResponseDto"
-                }
-              }
-            },
-            "description": ""
-          },
-          "304": {
-            "description": "Not Modified (ETag matches state_version)"
-          }
-        },
-        "summary": "Read a payment by canonical payment ID (zkpay1...)",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      }
-    },
-    "/v2/payments/{id}/recover": {
-      "post": {
-        "operationId": "PaymentsController_recoverWrongNetwork",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Record a wrong-network EVM transfer from chain receipt (never auto-forwards)",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      }
-    },
-    "/v2/payments/{id}/resolution": {
-      "post": {
-        "operationId": "PaymentsController_setResolution",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolutionRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Record or clear manual merchant resolution (with optional refund_tx_hash)",
-        "tags": [
-          "Payments & Forwards"
-        ]
-      }
-    },
-    "/v2/quotes": {
-      "get": {
-        "operationId": "OrdersAndPublicController_getQuotes",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "fiat",
-            "required": true,
-            "schema": {
-              "example": "USD",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "amount",
-            "required": true,
-            "schema": {
-              "example": "25.00",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "assets",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Fiat-to-asset quotes (USD stablecoins 1:1 peg first; 503 rates_unavailable if oracle down)",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/v2/registry": {
-      "get": {
-        "operationId": "HealthController_getRegistry",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Return exact loaded registry snapshot bytes with SHA-256 header",
-        "tags": [
-          "System"
-        ]
-      }
-    },
-    "/v2/risk/destination": {
-      "get": {
-        "operationId": "OrdersAndPublicController_checkDestinationRisk",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "family",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "address",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Look up a destination in public scam lists. Answers from a cache and never blocks a payment",
-        "tags": [
-          "Orders, Validation & Public Utilities"
-        ]
-      }
-    },
-    "/v2/transfers": {
-      "get": {
-        "operationId": "PaymentsController_lookupTransfers",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "network",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tx_hash",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Look up recorded transfers by (network, tx_hash) without leaking IDs",
-        "tags": [
-          "Payments & Forwards"
+          "Account"
         ]
       }
     },
@@ -2578,7 +1889,7 @@
         },
         "summary": "Read a pending staff wallet invite for the signed-in wallet",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
         ]
       }
     },
@@ -2602,32 +1913,32 @@
         },
         "summary": "Accept a pending staff wallet invite with a fresh wallet signature",
         "tags": [
-          "Merchants & Auth Admin"
+          "Account"
         ]
       }
     },
-    "/v2/webhook-endpoints": {
+    "/v2/api-keys": {
       "get": {
-        "operationId": "WebhooksController_listEndpoints",
+        "operationId": "MerchantsController_listApiKeys",
         "parameters": [],
         "responses": {
           "200": {
             "description": ""
           }
         },
-        "summary": "List active/verifying/failing/disabled webhook endpoints",
+        "summary": "List API keys (never returns secrets)",
         "tags": [
-          "Webhooks & Events"
+          "Account"
         ]
       },
       "post": {
-        "operationId": "WebhooksController_createEndpoint",
+        "operationId": "MerchantsController_createApiKey",
         "parameters": [],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateWebhookEndpointRequestDto"
+                "$ref": "#/components/schemas/CreateApiKeyRequestDto"
               }
             }
           },
@@ -2638,15 +1949,15 @@
             "description": ""
           }
         },
-        "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping",
+        "summary": "Create a scoped zk_live_ or zk_test_ API key (shown once)",
         "tags": [
-          "Webhooks & Events"
+          "Account"
         ]
       }
     },
-    "/v2/webhook-endpoints/{id}": {
+    "/v2/api-keys/{id}": {
       "delete": {
-        "operationId": "WebhooksController_deleteEndpoint",
+        "operationId": "MerchantsController_revokeApiKey",
         "parameters": [
           {
             "in": "path",
@@ -2662,13 +1973,71 @@
             "description": ""
           }
         },
-        "summary": "Soft-delete a webhook endpoint and cancel pending deliveries (action signature in headers)",
+        "summary": "Revoke an API key immediately (idempotent)",
         "tags": [
-          "Webhooks & Events"
+          "Account"
+        ]
+      }
+    },
+    "/v2/destinations": {
+      "get": {
+        "operationId": "MerchantsController_listDestinations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "retired"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List pinned payout destinations for this merchant",
+        "tags": [
+          "Account"
         ]
       },
-      "patch": {
-        "operationId": "WebhooksController_patchEndpoint",
+      "post": {
+        "operationId": "MerchantsController_setDestination",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Add or immediately replace a pinned payout destination (owner action signature required)",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/destinations/changes": {
+      "get": {
+        "operationId": "MerchantsController_listDestinationChanges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List append-only destination change audit history",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/destinations/{id}/retire": {
+      "post": {
+        "operationId": "MerchantsController_retireDestination",
         "parameters": [
           {
             "in": "path",
@@ -2684,57 +2053,146 @@
             "description": ""
           }
         },
-        "summary": "Update endpoint URL, event types, or envelope version",
+        "summary": "Retire a payout destination immediately and flag existing IDs with destination_retired_at",
         "tags": [
-          "Webhooks & Events"
+          "Account"
         ]
       }
     },
-    "/v2/webhook-endpoints/{id}/enable": {
-      "post": {
-        "operationId": "WebhooksController_enableEndpoint",
+    "/v2/auth/nonce": {
+      "get": {
+        "operationId": "AuthController_getNonce",
         "parameters": [
           {
-            "in": "path",
-            "name": "id",
-            "required": true,
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "example": "eip155",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "address",
+            "required": false,
             "schema": {
               "type": "string"
             }
           }
         ],
         "responses": {
-          "201": {
+          "200": {
             "description": ""
           }
         },
-        "summary": "Re-enable a failing or disabled endpoint after a verification ping",
+        "summary": "Issue a single-use CAIP-122 sign-in nonce (eip155, solana, sui)",
         "tags": [
-          "Webhooks & Events"
+          "Sign-in"
         ]
       }
     },
-    "/v2/webhook-endpoints/{id}/ping": {
-      "post": {
-        "operationId": "WebhooksController_sendTestPing",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+    "/v2/auth/session": {
+      "delete": {
+        "operationId": "AuthController_deleteSession",
+        "parameters": [],
         "responses": {
-          "202": {
+          "204": {
             "description": ""
           }
         },
-        "summary": "Send a test webhook.ping event",
+        "summary": "Log out and revoke the session token",
         "tags": [
-          "Webhooks & Events"
+          "Sign-in"
+        ]
+      },
+      "post": {
+        "operationId": "AuthController_createSession",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Exchange a signed CAIP-122 message for a Bearer session token",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/v2/auth/actions": {
+      "post": {
+        "operationId": "AuthController_createActionChallenge",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateActionChallengeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Issue a fresh single-use challenge for an owner-signed sensitive action",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/livez": {
+      "get": {
+        "operationId": "HealthController_livez",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "HealthController_readyz",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "summary": "Readiness probe (Postgres + required migration + Redis)",
+        "tags": [
+          "System"
         ]
       }
     }
@@ -2745,7 +2203,40 @@
       "url": "https://api.zkpay.cc"
     }
   ],
-  "tags": [],
+  "tags": [
+    {
+      "description": "Create payments and read their state",
+      "name": "Payments"
+    },
+    {
+      "description": "Endpoints that receive signed events",
+      "name": "Webhooks"
+    },
+    {
+      "description": "What zkpay sent, and sending it again",
+      "name": "Events"
+    },
+    {
+      "description": "Networks, assets, decimals and this document",
+      "name": "Reference"
+    },
+    {
+      "description": "What reached your wallets, and files for your books",
+      "name": "Payouts and exports"
+    },
+    {
+      "description": "Merchant, payout wallets, API keys and team",
+      "name": "Account"
+    },
+    {
+      "description": "Wallet sign-in for the dashboard",
+      "name": "Sign-in"
+    },
+    {
+      "description": "Health checks",
+      "name": "System"
+    }
+  ],
   "webhooks": {
     "destination.changed": {
       "post": {

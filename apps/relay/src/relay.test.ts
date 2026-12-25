@@ -88,7 +88,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     await dataSource.query(`
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
-        operator_txs, transfers, payments, orders,
+        operator_txs, transfers, payments,
         destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
@@ -143,7 +143,7 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
       toleranceBps: 0,
       sweepThreshold: '1000000000000000',
       metadata: {},
-      merchantReference: null,
+      referenceId: null,
       redirectUrl: null,
     });
   }
@@ -472,6 +472,54 @@ describe('apps/relay on BullMQ 6 (WH-02, WH-03, WH-05, D-167, D-173)', () => {
     } finally {
       await receiver.close();
     }
+  });
+
+  it.each([
+    { answer: 204, before: 'failing', after: 'active' },
+    { answer: 204, before: 'disabled', after: 'active' },
+    { answer: 500, before: 'disabled', after: 'disabled' },
+  ])('leaves a $before endpoint $after when its ping is answered $answer', async ({ answer, before, after }) => {
+    const receiver = await startLocalReceiver((_req, respond) => {
+      respond(answer);
+    });
+    const merchant = await dataSource.getRepository(MerchantEntity).save({
+      displayName: 'Ping',
+      status: 'active',
+    });
+    const stoppedAt = new Date('2026-01-01T00:00:00Z');
+    const endpoints = dataSource.getRepository(WebhookEndpointEntity);
+    const { id } = await endpoints.save({
+      merchantId: merchant.id,
+      url: receiver.url,
+      envelopeVersion: 2,
+      status: before,
+      failingSince: stoppedAt,
+      disabledAt: before === 'disabled' ? stoppedAt : null,
+    });
+    const eventId = generateEventId();
+    await dataSource.query(
+      `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+       VALUES ($1, 'webhook.ping', NULL, $2, $3::jsonb, $1)`,
+      [eventId, merchant.id, JSON.stringify({ merchant_id: merchant.id, endpoint_id: id })],
+    );
+    const engine = new RelayEngine({
+      dataSource,
+      redis,
+      signingService,
+      allowHttpLocalhost: true,
+      nodeEnv: 'test',
+    });
+    try {
+      const { queuedJobs } = await engine.fanOutEvents();
+      expect(queuedJobs).toHaveLength(1);
+      for (const job of queuedJobs) await engine.processWebhookJob(job, 1);
+    } finally {
+      await receiver.close();
+    }
+
+    const pinged = await endpoints.findOneByOrFail({ id });
+    expect(pinged.status).toBe(after);
+    expect(pinged.disabledAt).toEqual(after === 'active' ? null : stoppedAt);
   });
 
   it('has started while its first fan-out is still running', async () => {

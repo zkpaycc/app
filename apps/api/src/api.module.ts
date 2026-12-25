@@ -7,7 +7,6 @@ import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
 import { AuthController } from './controllers/auth.controller.js';
 import { HealthController } from './controllers/health.controller.js';
 import { MerchantsController } from './controllers/merchants.controller.js';
-import { OrdersAndPublicController } from './controllers/orders-and-public.controller.js';
 import { PaymentsController } from './controllers/payments.controller.js';
 import { WebhooksController } from './controllers/webhooks.controller.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from './runtime/api-runtime.service.js';
@@ -22,7 +21,6 @@ export class ApiModule {
         AuthController,
         MerchantsController,
         PaymentsController,
-        OrdersAndPublicController,
         WebhooksController,
       ],
       providers: [

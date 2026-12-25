@@ -173,7 +173,7 @@ describe('Solana & Sui Sweeper Executors (SWP-07, SWP-09)', () => {
     await dataSource.query(`
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
-        operator_txs, transfers, payments, orders,
+        operator_txs, transfers, payments,
         destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);

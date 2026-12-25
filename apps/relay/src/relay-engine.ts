@@ -754,31 +754,19 @@ export class RelayEngine {
       });
 
       if (params.isPing) {
-        if (params.endpoint.pendingUrl !== null) {
-          await mgr.query(
-            `
-            UPDATE webhook_endpoints
-            SET url = pending_url,
-                pending_url = NULL,
-                status = 'active',
-                failing_since = NULL,
-                updated_at = $2
-            WHERE id = $1
-            `,
-            [params.endpoint.id, now],
-          );
-        } else {
-          await mgr.query(
-            `
-            UPDATE webhook_endpoints
-            SET status = 'active',
-                failing_since = NULL,
-                updated_at = $2
-            WHERE id = $1
-            `,
-            [params.endpoint.id, now],
-          );
-        }
+        await mgr.query(
+          `
+          UPDATE webhook_endpoints
+          SET url = COALESCE(pending_url, url),
+              pending_url = NULL,
+              status = 'active',
+              failing_since = NULL,
+              disabled_at = NULL,
+              updated_at = $2
+          WHERE id = $1
+          `,
+          [params.endpoint.id, now],
+        );
       } else if (params.endpoint.merchantId !== null) {
         await mgr.query(
           `

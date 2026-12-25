@@ -7,7 +7,6 @@ import {
 import type { SolanaAccountInfo, SolanaReader } from '@zkpay/core';
 import {
   createSolanaRpcReader,
-  formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/sdk/solana';
 import type { ProviderEntry, RpcProviderPool } from '../provider-pool.js';
@@ -200,7 +199,6 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
 
 export const solanaChainFamily: ChainFamilyDriver = {
   family: 'solana',
-  transactionRequestChannel: 'solana',
 
   createReader(pool: RpcProviderPool): SolanaReader {
     return createPoolSolanaReader(pool);
@@ -296,37 +294,5 @@ export const solanaChainFamily: ChainFamilyDriver = {
         return Promise.resolve(false);
       }
     },
-  },
-
-  async buildTransactionRequest(ctx) {
-    const { value: bhRes } = await ctx.pool.jsonRpc<{ value?: { blockhash?: string } }>(
-      'getLatestBlockhash',
-      [{ commitment: 'confirmed' }],
-      { methodClass: 'head' },
-    );
-    const blockhash = bhRes.value?.blockhash;
-    if (blockhash === undefined) {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        'Unable to obtain recent Solana blockhash.',
-        { retryAfterSeconds: 5 },
-      );
-    }
-
-    return {
-      transaction: Buffer.from(
-        JSON.stringify({
-          payer: ctx.payerAccount,
-          deposit: ctx.depositAddress,
-          asset: ctx.asset,
-          amount: ctx.amount,
-          reference: formatSolanaAddress(ctx.digestBytes),
-          recentBlockhash: blockhash,
-        }),
-        'utf8',
-      ).toString('base64'),
-      message: `Pay to zkpay deposit ${ctx.depositAddress}`,
-    };
   },
 };

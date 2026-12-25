@@ -58,6 +58,8 @@ const OWNER_B_KEY =
 
 const MERCHANT_A_PAYOUT_DEST = '0x1111111111111111111111111111111111111111';
 const MERCHANT_A_ALT_DEST = '0x2222222222222222222222222222222222222222';
+const REFUSING_DEST = `0x${'be'.repeat(20)}`;
+const UNREADABLE_DEST = `0x${'dd'.repeat(20)}`;
 const MERCHANT_B_PAYOUT_DEST = '0x3333333333333333333333333333333333333333';
 
 const BASE_MAINNET_USDC_ADDR = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
@@ -76,11 +78,16 @@ interface ErrorBody {
 }
 
 interface PaymentViewBody {
+  readonly id: string;
+  readonly checkout_url: string;
+  readonly kind: string;
+  readonly amount: string | null;
+  readonly warnings?: readonly { readonly code: string; readonly message: string }[];
   readonly digest: string;
   readonly livemode: boolean;
   readonly destination_retired_at?: string | null;
   readonly owner?: {
-    readonly merchant_reference: string | null;
+    readonly reference_id: string | null;
     readonly resolution: string | null;
     readonly refund_tx_hash: string | null;
   };
@@ -150,7 +157,12 @@ function createMockEoaEip155Reader(): Eip155Reader {
   return {
     getBalance: () => Promise.resolve(0n),
     getCode: () => Promise.resolve(new Uint8Array(0)),
-    call: () => Promise.resolve(Uint8Array.from([0x01])),
+    call: ({ stateOverride }) => {
+      const probe = Object.values(stateOverride ?? {})[0]?.code ?? new Uint8Array(0);
+      const probeHex = Buffer.from(probe).toString('hex');
+      if (probeHex.includes(UNREADABLE_DEST.slice(2))) return Promise.reject(new Error('RPC down'));
+      return Promise.resolve(Uint8Array.of(probeHex.includes(REFUSING_DEST.slice(2)) ? 0x00 : 0x01));
+    },
   };
 }
 
@@ -280,7 +292,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     await dataSource.query(`
       TRUNCATE TABLE
         webhook_deliveries, events, webhook_endpoints,
-        operator_txs, transfers, payments, orders,
+        operator_txs, transfers, payments,
         destinations, api_keys, merchant_wallets, merchant_actions, merchants
       RESTART IDENTITY CASCADE
     `);
@@ -432,6 +444,10 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       'webhook.ping',
     ]);
 
+    const paths = Object.keys(freshDoc.paths);
+    expect(paths.slice(0, 2)).toEqual(['/v2/payments', '/v2/payments/{id}']);
+    expect(paths.slice(-2)).toEqual(['/livez', '/readyz']);
+
     expect(checkOpenApiCompat(docRecord, docRecord)).toEqual([]);
 
     const broken = structuredClone(docRecord) as {
@@ -479,9 +495,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   });
 
   // -------------------------------------------------------------------------
-  // 3. System Health, Registry, Minimums, Headers, 16 KiB Body Cap
+  // 3. System Health, Registry, Headers, 16 KiB Body Cap
   // -------------------------------------------------------------------------
-  it('serves /livez, /readyz, /v2/registry (SHA-256 verified), /v2/minimums, helmet headers, and 413 cap', async () => {
+  it('serves /livez, /readyz, /v2/registry (SHA-256 verified), helmet headers, and 413 cap', async () => {
     const live = await request(app.getHttpServer()).get('/livez').expect(200);
     const liveBody = bodyOf<{ status: string; role: string; version: string }>(live);
     expect(liveBody.status).toBe('ok');
@@ -506,13 +522,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     const shaHeader = reg.headers['x-zkpay-registry-sha256'];
     const computedSha = createHash('sha256').update(reg.text, 'utf8').digest('hex');
     expect(shaHeader).toBe(computedSha);
-
-    const minsRes = await request(app.getHttpServer())
-      .get('/v2/minimums?network=eip155:8453')
-      .expect(200);
-    const mins = bodyOf<{ data: unknown[] }>(minsRes);
-    expect(Array.isArray(mins.data)).toBe(true);
-    expect(mins.data.length).toBeGreaterThanOrEqual(2);
 
     const oversizedRes = await request(app.getHttpServer())
       .post('/v2/payments')
@@ -906,14 +915,14 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('Idempotency-Key', 'idem-live-001')
       .send({
         id: baseMainnetPaymentId,
-        merchant_reference: 'INV-1001',
+        reference_id: 'INV-1001',
         metadata: { plan: 'pro' },
       })
       .expect(201);
     const regLive = bodyOf<PaymentViewBody>(regLiveRes);
     baseMainnetDigest = regLive.digest;
     expect(regLive.livemode).toBe(true);
-    expect(regLive.owner?.merchant_reference).toBe('INV-1001');
+    expect(regLive.owner?.reference_id).toBe('INV-1001');
 
     // Idempotency replay returns identical response + Idempotent-Replayed: true
     const replayLiveRes = await request(app.getHttpServer())
@@ -922,7 +931,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('Idempotency-Key', 'idem-live-001')
       .send({
         id: baseMainnetPaymentId,
-        merchant_reference: 'INV-1001',
+        reference_id: 'INV-1001',
         metadata: { plan: 'pro' },
       })
       .expect(201);
@@ -934,7 +943,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .post('/v2/payments')
       .set('Authorization', `Bearer ${liveKeyA}`)
       .set('Idempotency-Key', 'idem-live-001')
-      .send({ id: baseMainnetPaymentId, merchant_reference: 'OTHER' })
+      .send({ id: baseMainnetPaymentId, reference_id: 'OTHER' })
       .expect(409);
     expect(bodyOf<ErrorBody>(idemConflictRes).error.code).toBe('idempotency_conflict');
 
@@ -942,7 +951,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     const regTestRes = await request(app.getHttpServer())
       .post('/v2/payments')
       .set('Authorization', `Bearer ${testKeyA}`)
-      .send({ id: baseSepoliaPaymentId, merchant_reference: 'TEST-1' })
+      .send({ id: baseSepoliaPaymentId, reference_id: 'TEST-1' })
       .expect(201);
     const regTest = bodyOf<PaymentViewBody>(regTestRes);
     baseSepoliaDigest = regTest.digest;
@@ -1140,9 +1149,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   });
 
   // -------------------------------------------------------------------------
-  // 7. Redis Payer Cache + ETag/304 + Orders + Redirects + Quotes + Risk + Incidents
+  // 7. Redis Payer Cache + ETag/304
   // -------------------------------------------------------------------------
-  it('API-06/08/10/12: public GET serves Redis cache with ETag/304, plus orders/redirects/quotes/risk/incidents', async () => {
+  it('API-06: public GET serves Redis cache with ETag/304', async () => {
     const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`);
     expect(firstGet.status).toBe(200);
     const etag = firstGet.headers.get('etag');
@@ -1157,107 +1166,179 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     });
     expect(notMod.status).toBe(304);
 
-    const longestCustomerName = 'n'.repeat(200);
-    const orderRes = await request(app.getHttpServer())
-      .post('/v2/orders')
-      .set('Authorization', `Bearer ${liveKeyA}`)
-      .send({
-        payments: [baseMainnetPaymentId],
-        label: 'Pro Subscription',
-        fiat: { currency: 'USD', total: '25.00' },
-        customer: { name: `  ${longestCustomerName}  ` },
-      })
-      .expect(201);
-    const orderBody = bodyOf<{ handle: string; customer?: Record<string, unknown> }>(orderRes);
-    const handle = orderBody.handle;
-    expect(handle).toMatch(/^[0-9A-HJKMNP-TV-Z]{12}$/);
-    expect(orderBody.customer).toEqual({ name: longestCustomerName });
-
-    const publicOrderRes = await request(app.getHttpServer())
-      .get(`/v2/orders/${handle}`)
-      .expect(200);
-    expect(bodyOf<{ customer?: unknown }>(publicOrderRes).customer).toBeUndefined();
-
     await request(app.getHttpServer()).get(`/r/${baseMainnetDigest}`).expect(404);
-
-    const oRedirect = await request(app.getHttpServer()).get(`/o/${handle}`).expect(302);
-    expect(oRedirect.headers['location']).toBe(`https://pay.zkpay.cc/o#${baseMainnetPaymentId}`);
-
-    // Quotes (1:1 USD USDC peg vs 503 ETH), Risk fail-open, Incidents
-    const quoteOkRes = await request(app.getHttpServer())
-      .get(
-        `/v2/quotes?fiat=USD&amount=25.00&assets=${encodeURIComponent(`eip155:8453/erc20:${BASE_MAINNET_USDC_ADDR}`)}`,
-      )
-      .expect(200);
-    const quoteOk = bodyOf<{ quotes: Array<{ amount: string; source: string }> }>(quoteOkRes);
-    expect(quoteOk.quotes[0]?.amount).toBe('25000000');
-    expect(quoteOk.quotes[0]?.source).toBe('peg');
-
-    const quoteEthRes = await request(app.getHttpServer())
-      .get(`/v2/quotes?fiat=USD&amount=25.00&assets=${encodeURIComponent('eip155:8453/slip44:60')}`)
-      .expect(503);
-    expect(bodyOf<ErrorBody>(quoteEthRes).error.code).toBe('rates_unavailable');
-
-    const riskRes = await request(app.getHttpServer())
-      .get(`/v2/risk/destination?family=eip155&address=${MERCHANT_A_PAYOUT_DEST}`)
-      .expect(200);
-    expect(bodyOf<{ flagged: boolean }>(riskRes).flagged).toBe(false);
-
-    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'eip155', network: 'eip155:8453', source: 'factory' })
-      .expect(204);
-    const logged = stdout.mock.calls.map(([line]) => String(line)).join('');
-    stdout.mockRestore();
-    expect(logged).toContain('address_mismatch_reported');
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'eip155', network: 'eip155:8453', source: 'factory', secret_id: 'nope' })
-      .expect(400);
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'eip155', network: 'eip155:made-up', source: 'factory' })
-      .expect(400);
-    await request(app.getHttpServer())
-      .post('/v2/incidents/address-mismatch')
-      .send({ family: 'solana', network: 'eip155:8453', source: 'factory' })
-      .expect(400);
   });
 
-  describe('order customer', () => {
-    const createOrder = (customer: unknown, apiKey?: string): request.Test => {
-      const req = request(app.getHttpServer()).post('/v2/orders');
-      if (apiKey !== undefined) void req.set('Authorization', `Bearer ${apiKey}`);
-      return req.send({ payments: [baseMainnetPaymentId], customer });
-    };
+  describe('pinning a destination that cannot take the native coin', () => {
+    const refused = { family: 'eip155', destination: REFUSING_DEST };
 
     it.each([
-      ['an email', { email: 'buyer@example.com' }],
-      ['an email next to a name', { name: 'Ada', email: 'buyer@example.com' }],
-      ['any other key', { name: 'Ada', phone: '555' }],
-      ['no name', {}],
-      ['a blank name', { name: '   ' }],
-      ['a name over 200 characters', { name: 'n'.repeat(201) }],
-      ['a name that is not a string', { name: 42 }],
-      ['a list', [{ name: 'Ada' }]],
-      ['a plain string', 'Ada'],
-    ])('rejects %s', async (_label, customer) => {
-      const res = await createOrder(customer, liveKeyA).expect(400);
+      ['destination.set', { ...refused, replaces: null }],
+      ['onboarding.setup', { destinations: [refused], create_starter_keys: false }],
+      [
+        'onboarding.setup',
+        { destinations: [{ family: 'eip155', destination: `eip155:8453:${REFUSING_DEST}` }] },
+      ],
+    ])('refuses to issue a %s challenge', async (action, params) => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ action, params })
+        .expect(422);
       expect(bodyOf<ErrorBody>(res).error).toMatchObject({
-        code: 'invalid_request',
-        param: 'customer',
+        code: 'destination_rejects_native',
+        param: 'destination',
       });
     });
 
-    it('rejects a valid name on an anonymous order', async () => {
-      const res = await createOrder({ name: 'Ada' }).expect(400);
-      expect(bodyOf<ErrorBody>(res).error).toMatchObject({
-        code: 'invalid_request',
-        param: 'customer',
-        message: 'Anonymous orders cannot carry customer data.',
-      });
+    it.each([
+      [
+        'checks a destination on the networks it runs, whatever network the input names',
+        { family: 'eip155', destination: `eip155:56:${REFUSING_DEST}` },
+        'destination_rejects_native',
+      ],
+      [
+        'refuses a destination for a chain with no open network',
+        { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+        'network_not_active',
+      ],
+    ])('%s', async (_behavior, destination, code) => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ action: 'destination.set', params: { ...destination, replaces: null } })
+        .expect(422);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe(code);
     });
+
+    it('reads no chain for a setup with more destinations than there are families', async () => {
+      const getReader = vi.spyOn(runtime, 'getReader');
+      const destinations = Array.from({ length: 11 }, () => refused);
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({ action: 'onboarding.setup', params: { destinations } })
+        .expect(400);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe('invalid_request');
+      expect(getReader).not.toHaveBeenCalled();
+      getReader.mockRestore();
+    });
+
+    it('asks the owner to retry when the chain cannot be read', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/v2/auth/actions')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Origin', ORIGIN)
+        .send({
+          action: 'destination.set',
+          params: { family: 'eip155', destination: UNREADABLE_DEST, replaces: null },
+        })
+        .expect(503);
+      expect(bodyOf<ErrorBody>(res).error.code).toBe('service_unavailable');
+    });
+  });
+
+  it.each([
+    ['an ERC-20 token', { chainIdHex: '0x2105', tokenAddress: BASE_MAINNET_USDC_ADDR, nonceByte: 0x91 }],
+    ['ETH on Base', { chainIdHex: '0x2105', nonceByte: 0x92 }],
+    ['ETH on Ethereum', { chainIdHex: '0x01', nonceByte: 0x93 }],
+  ])('accepts a payment with no amount in %s', async (_asset, terms) => {
+    const id = mintTestEvmPaymentId({ destination: MERCHANT_A_PAYOUT_DEST, ...terms });
+    const res = await request(app.getHttpServer()).post('/v2/payments').send({ id }).expect(201);
+    expect(bodyOf<PaymentViewBody>(res)).toMatchObject({ kind: 'reusable', amount: null, warnings: [] });
+  });
+
+  describe('warnings on a new payment', () => {
+    const create = async (
+      amount: bigint,
+      nonceByte: number,
+      body: Record<string, unknown> = {},
+      apiKey?: string,
+    ): Promise<string[]> => {
+      const id = mintTestEvmPaymentId({
+        chainIdHex: '0x2105',
+        destination: MERCHANT_A_ALT_DEST,
+        tokenAddress: BASE_MAINNET_USDC_ADDR,
+        amount,
+        nonceByte,
+      });
+      const req = request(app.getHttpServer()).post('/v2/payments');
+      if (apiKey !== undefined) void req.set('Authorization', `Bearer ${apiKey}`);
+      const res = await req.send({ id, ...body }).expect(201);
+      return (bodyOf<PaymentViewBody>(res).warnings ?? []).map(({ code }) => code);
+    };
+
+    it('says when the amount is too small to be forwarded', async () => {
+      expect(await create(99_999n, 0x94)).toEqual(['below_sweep_threshold']);
+      expect(await create(100_000n, 0x95)).toEqual([]);
+    });
+
+    it('says when reference_id is dropped because there is no account', async () => {
+      const body = { reference_id: 'ORD-1' };
+      expect(await create(100_000n, 0x96, body)).toEqual(['reference_id_not_stored']);
+      expect(await create(100_000n, 0x97, body, liveKeyA)).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['post', '/v2/orders'],
+    ['get', '/v2/orders'],
+    ['get', '/v2/orders/abc'],
+    ['get', '/v2/quotes'],
+    ['get', '/v2/minimums'],
+    ['get', '/v2/risk/destination'],
+    ['post', '/v2/payments/abc/recover'],
+    ['post', '/v2/webhook-endpoints/abc/enable'],
+  ] as const)('has no %s %s', async (method, path) => {
+    const http = request(app.getHttpServer());
+    await http[method](path).set('Authorization', `Bearer ${liveKeyA}`).expect(404);
+  });
+
+  it('keeps the tolerance as the only merchant setting', async () => {
+    const settings = (req: request.Test): request.Test =>
+      req.set('Authorization', `Bearer ${ownerAToken}`).set('Origin', ORIGIN).expect(200);
+    const http = request(app.getHttpServer());
+
+    const patched = await settings(
+      http.patch('/v2/merchant/settings').send({ tolerance_bps: 50, fiat_currency: 'EUR' }),
+    );
+    expect(patched.body).toEqual({ tolerance_bps: 50 });
+    expect((await settings(http.get('/v2/merchant/settings'))).body).toEqual({ tolerance_bps: 50 });
+
+    await settings(http.patch('/v2/merchant/settings').send({ tolerance_bps: 0 }));
+  });
+
+  it('gives the checkout link on create, read, list and export', async () => {
+    const id = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_A_ALT_DEST,
+      nonceByte: 0x98,
+    });
+    const checkoutUrl = `https://pay.zkpay.cc/p/${id}`;
+    const asMerchant = (req: request.Test): request.Test =>
+      req.set('Authorization', `Bearer ${liveKeyA}`);
+    const http = request(app.getHttpServer());
+
+    for (const status of [201, 200]) {
+      const created = await asMerchant(http.post('/v2/payments')).send({ id }).expect(status);
+      expect(bodyOf<PaymentViewBody>(created).checkout_url).toBe(checkoutUrl);
+    }
+
+    const path = `/v2/payments/${id}`;
+    const owned = await asMerchant(http.get(path)).expect(200);
+    expect(bodyOf<PaymentViewBody>(owned).checkout_url).toBe(checkoutUrl);
+    for (const source of ['database', 'cache']) {
+      const anonymous = await http.get(path).expect(200);
+      expect(bodyOf<PaymentViewBody>(anonymous).checkout_url, source).toBe(checkoutUrl);
+    }
+
+    for (const list of ['/v2/payments', '/v2/exports?format=json']) {
+      const { data } = bodyOf<{ data: PaymentViewBody[] }>(await asMerchant(http.get(list)).expect(200));
+      expect(data.find((payment) => payment.id === id)?.checkout_url, list).toBe(checkoutUrl);
+    }
   });
 
   it('caches the payer view before it answers a payment read', async () => {
@@ -1498,9 +1579,9 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
   // -------------------------------------------------------------------------
   // 9. Payment ID Hardening Regressions (quote_expiry overflow, kind validation,
-  //    concurrent registration, order duplicates, EIP-55 asset & Crockford/zkpay1 search)
+  //    concurrent registration, EIP-55 asset & Crockford/zkpay1 search)
   // -------------------------------------------------------------------------
-  it('ID-hardening: rejects >9999 quote_expiry cleanly, non-string kind, duplicate order digests, handles concurrent register & canonical filters', async () => {
+  it('ID-hardening: rejects >9999 quote_expiry cleanly, non-string kind, handles concurrent register & canonical filters', async () => {
     // 1. quote_expiry = 2^64 - 1 (exceeds RFC 3339 9999-12-31T23:59:59Z) -> clean 422, never 500
     const maxU64ExpiryId = mintTestEvmPaymentId({
       chainIdHex: '0x2105',
@@ -1553,19 +1634,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     ]);
     expect([race1.status, race2.status].sort((a, b) => a - b)).toEqual([200, 201]);
 
-    await request(app.getHttpServer())
-      .post('/v2/orders')
-      .set('Authorization', `Bearer ${liveKeyA}`)
-      .send({ payments: [raceId, raceId] })
-      .expect(400);
-
-    await request(app.getHttpServer())
-      .post('/v2/orders')
-      .set('Authorization', `Bearer ${liveKeyA}`)
-      .send({ payments: [baseMainnetPaymentId] })
-      .expect(409);
-
-    // 5. EIP-55 checksummed ?asset= filter matches lowercase stored ERC-20 asset
+    // 4. EIP-55 checksummed ?asset= filter matches lowercase stored ERC-20 asset
     const checksumUsdc = 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
     const byChecksumAsset = await request(app.getHttpServer())
       .get(`/v2/payments?asset=${encodeURIComponent(checksumUsdc)}`)
@@ -1575,7 +1644,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       bodyOf<{ data: Array<{ digest: string }> }>(byChecksumAsset).data.map((p) => p.digest),
     ).toContain(baseMainnetDigest);
 
-    // 6. ?q=<full zkpay1...> resolves cleanly by digest
+    // 5. ?q=<full zkpay1...> resolves cleanly by digest
     const byFullId = await request(app.getHttpServer())
       .get(`/v2/payments?q=${encodeURIComponent(baseMainnetPaymentId)}`)
       .set('Authorization', `Bearer ${liveKeyA}`)
@@ -1584,7 +1653,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       bodyOf<{ data: Array<{ digest: string }> }>(byFullId).data.map((p) => p.digest),
     ).toEqual([baseMainnetDigest]);
 
-    // 7. ?q=<Crockford ref with spaces and lowercase> resolves cleanly
+    // 6. ?q=<Crockford ref with spaces and lowercase> resolves cleanly
     const detail = await request(app.getHttpServer())
       .get(`/v2/payments/${baseMainnetPaymentId}`)
       .set('Authorization', `Bearer ${liveKeyA}`)
@@ -1599,7 +1668,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       bodyOf<{ data: Array<{ digest: string }> }>(byCrockford).data.map((p) => p.digest),
     ).toEqual([baseMainnetDigest]);
 
-    // 8. ENABLED_NETWORKS="" fails closed (isNetworkEnabled === false for all networks)
+    // 7. ENABLED_NETWORKS="" fails closed (isNetworkEnabled === false for all networks)
     const emptyCfg = parseApiConfig({
       NODE_ENV: 'test',
       PORT: '0',
@@ -1838,7 +1907,7 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   describe('client identity behind Cloudflare', () => {
     const isReplayed = async (key: string, headers: Record<string, string>): Promise<boolean> => {
       const res = await request(app.getHttpServer())
-        .post('/v2/orders')
+        .post('/v2/payments')
         .set({ 'Idempotency-Key': key, ...headers })
         .send({})
         .expect(400);
@@ -1858,20 +1927,16 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       expect(await isReplayed(key, { 'CF-Connecting-IP': '198.51.100.8' })).toBe(false);
     });
 
-    it('saves anonymous Idempotency-Key responses only on the routes Cloudflare limits', async () => {
+    it('saves anonymous Idempotency-Key responses only on the route Cloudflare limits', async () => {
       const post = (path: string): request.Test =>
         request(app.getHttpServer()).post(path).set('Idempotency-Key', `anon-${path}`).send({});
 
-      for (const path of ['/v2/payments', '/v2/orders']) {
-        await post(path).expect(400);
-        const replay = await post(path).expect(400);
-        expect(replay.headers['idempotent-replayed']).toBe('true');
-      }
-      for (const path of ['/v2/auth/session', '/v2/destinations/validate']) {
-        await post(path);
-        const repeat = await post(path);
-        expect(repeat.headers['idempotent-replayed']).toBeUndefined();
-      }
+      await post('/v2/payments').expect(400);
+      const replay = await post('/v2/payments').expect(400);
+      expect(replay.headers['idempotent-replayed']).toBe('true');
+      await post('/v2/auth/session');
+      const repeat = await post('/v2/auth/session');
+      expect(repeat.headers['idempotent-replayed']).toBeUndefined();
     });
 
     it('counts every address of one IPv6 /64 as the same visitor', async () => {

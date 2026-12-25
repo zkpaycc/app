@@ -99,7 +99,7 @@ export class PayerSettlementDto implements PayerSettlementProjection {
 
 export class PaymentOwnerBlockDto {
   @ApiProperty({ type: String, nullable: true, example: 'order-4411' })
-  merchant_reference!: string | null;
+  reference_id!: string | null;
 
   @ApiProperty({ example: 'api_key:Ab3dE6gH' })
   registered_via!: string;
@@ -110,14 +110,11 @@ export class PaymentOwnerBlockDto {
   @ApiProperty({ type: String, nullable: true, example: null })
   refund_tx_hash!: string | null;
 
-  @ApiProperty({ type: 'object', nullable: true, additionalProperties: true })
-  order_customer!: Record<string, unknown> | null;
-
   @ApiProperty({ example: '/v2/events?payment=zkpay1...' })
   deliveries_url!: string;
 }
 
-export class PaymentResponseDto implements PayerPaymentProjection {
+export class PayerPaymentDto implements PayerPaymentProjection {
   @ApiProperty()
   id!: string;
 
@@ -190,20 +187,30 @@ export class PaymentResponseDto implements PayerPaymentProjection {
   @ApiProperty({ type: String, nullable: true })
   redirect_url!: string | null;
 
-  @ApiProperty({ type: String, nullable: true })
-  order!: string | null;
-
   @ApiProperty()
   created_at!: string;
+}
+
+export class PaymentWarningDto {
+  @ApiProperty({ example: 'below_sweep_threshold' })
+  code!: string;
+
+  @ApiProperty()
+  message!: string;
+}
+
+export class PaymentResponseDto extends PayerPaymentDto {
+  @ApiProperty({ example: 'https://pay.zkpay.cc/p/zkpay1...', description: 'Send the payer here' })
+  checkout_url!: string;
 
   @ApiPropertyOptional({ type: PaymentOwnerBlockDto })
   owner?: PaymentOwnerBlockDto;
 
-  @ApiPropertyOptional({ type: [Object] })
-  warnings?: Array<{ code: string; message: string }>;
+  @ApiPropertyOptional({ type: [PaymentWarningDto], description: 'Only on a new payment' })
+  warnings?: PaymentWarningDto[];
 }
 
-export class PaymentEventPaymentDto extends PaymentResponseDto {
+export class PaymentEventPaymentDto extends PayerPaymentDto {
   @ApiProperty({ example: 3 })
   sequence!: number;
 }
@@ -335,7 +342,7 @@ export class RegisterPaymentRequestDto {
   metadata?: Record<string, string>;
 
   @ApiPropertyOptional()
-  merchant_reference?: string;
+  reference_id?: string;
 
   @ApiPropertyOptional()
   redirect_url?: string;
@@ -352,80 +359,6 @@ export class PaymentListResponseDto {
   next_cursor!: string | null;
 }
 
-export class CreateOrderRequestDto {
-  @ApiProperty({ type: [String], description: '1 to 10 registered canonical payment IDs (zkpay1...)' })
-  payments!: string[];
-
-  @ApiPropertyOptional()
-  label?: string;
-
-  @ApiPropertyOptional({ type: [Object] })
-  line_items?: unknown[];
-
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
-  fiat?: { currency: string; total: string };
-
-  @ApiProperty({
-    type: 'object',
-    selfRequired: false,
-    properties: { name: { type: 'string', minLength: 1, maxLength: 200 } },
-    required: ['name'],
-    additionalProperties: false,
-  })
-  customer?: { name: string };
-
-  @ApiPropertyOptional()
-  due_date?: string;
-}
-
-export class OrderFiatDto {
-  @ApiProperty({ example: 'USD' })
-  currency!: string;
-
-  @ApiProperty({ example: '25.00' })
-  total!: string;
-}
-
-export class OrderResponseDto {
-  @ApiProperty({ example: '01H9X3Y5Z7K2' })
-  handle!: string;
-
-  @ApiProperty({ example: 'open' })
-  status!: string;
-
-  @ApiProperty({ type: String, nullable: true })
-  label!: string | null;
-
-  @ApiProperty({ type: [Object] })
-  line_items!: unknown[];
-
-  @ApiProperty({ type: OrderFiatDto, nullable: true })
-  fiat!: OrderFiatDto | null;
-
-  @ApiProperty({ type: String, nullable: true })
-  due_date!: string | null;
-
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true, nullable: true })
-  customer?: Record<string, unknown> | null;
-
-  @ApiProperty({ type: [PaymentResponseDto] })
-  payments!: PaymentResponseDto[];
-
-  @ApiProperty({ example: 'https://pay.zkpay.cc/o/01H9X3Y5Z7K2' })
-  short_url!: string;
-
-  @ApiProperty()
-  created_at!: string;
-}
-
-export class OrderListResponseDto {
-  @ApiProperty({ type: [OrderResponseDto] })
-  data!: OrderResponseDto[];
-
-  @ApiProperty({ type: String, nullable: true })
-  next_cursor!: string | null;
-}
-
 export class ForwardPaymentItemDto {
   @ApiProperty()
   id!: string;
@@ -437,7 +370,7 @@ export class ForwardPaymentItemDto {
   ref!: string;
 
   @ApiProperty({ type: String, nullable: true })
-  merchant_reference!: string | null;
+  reference_id!: string | null;
 
   @ApiProperty()
   merchant_amount!: string;
@@ -484,14 +417,6 @@ export class ForwardListResponseDto {
 
   @ApiProperty({ type: String, nullable: true })
   next_cursor!: string | null;
-}
-
-export class ValidateDestinationRequestDto {
-  @ApiProperty({ example: 'eip155:8453:0x1111111111111111111111111111111111111111' })
-  destination!: string;
-
-  @ApiProperty({ type: [String] })
-  assets!: string[];
 }
 
 export class ResolutionRequestDto {

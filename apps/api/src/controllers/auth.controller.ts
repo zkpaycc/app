@@ -9,7 +9,7 @@ import {
   CreateSessionRequestDto,
 } from '../openapi/dto.js';
 
-@ApiTags('Auth')
+@ApiTags('Sign-in')
 @Controller('v2/auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}

@@ -18,14 +18,9 @@ import type {
   ChainFamilyDriver,
   StoredSignInNonce,
   VerifiedSignInResult,
-  WrongNetworkRecoveryContext,
-  WrongNetworkRecoveryResult,
-  WrongNetworkRecoveryTransfer,
 } from './contract.js';
 
 const EIP7702_DESIGNATOR_PREFIX = Uint8Array.from([0xef, 0x01, 0x00]);
-const ERC20_TRANSFER_TOPIC =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 function hexToUint8Array(hex: string): Uint8Array {
   const clean = hex.startsWith('0x') ? hex.slice(2) : hex;
@@ -284,103 +279,6 @@ export async function verifyEip155SignIn(params: {
   };
 }
 
-interface EvmReceipt {
-  readonly status?: string;
-  readonly blockNumber?: string;
-  readonly blockHash?: string;
-  readonly logs?: readonly {
-    readonly address?: string;
-    readonly topics?: readonly string[];
-    readonly data?: string;
-  }[];
-}
-
-async function recoverEip155WrongNetworkTransfer(
-  ctx: WrongNetworkRecoveryContext,
-): Promise<WrongNetworkRecoveryResult> {
-  const txHash = ctx.txHash.toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(txHash)) {
-    throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, 'Invalid EVM tx_hash.', {
-      param: 'tx_hash',
-    });
-  }
-
-  let receipt: EvmReceipt | null;
-  try {
-    const res = await ctx.pool.jsonRpc<EvmReceipt | null>(
-      'eth_getTransactionReceipt',
-      [txHash],
-      { methodClass: 'block' },
-    );
-    receipt = res.value;
-  } catch {
-    receipt = null;
-  }
-
-  if (receipt === null || receipt.blockNumber === undefined || receipt.blockHash === undefined) {
-    throw new ApiDomainError(
-      404,
-      API_ERROR_CODES.transactionNotFound,
-      'Transaction receipt not found on target network.',
-    );
-  }
-  if (receipt.status !== '0x1') {
-    throw new ApiDomainError(
-      422,
-      API_ERROR_CODES.transactionNotToDeposit,
-      'Transaction reverted on chain.',
-    );
-  }
-
-  const depLower = ctx.depositAddress.toLowerCase();
-  const depTopic = `0x000000000000000000000000${depLower.slice(2)}`;
-  const transfers: WrongNetworkRecoveryTransfer[] = [];
-
-  const logs = receipt.logs ?? [];
-  for (let i = 0; i < logs.length; i += 1) {
-    const log = logs[i];
-    if (
-      log?.topics?.length === 3 &&
-      log.topics[0]?.toLowerCase() === ERC20_TRANSFER_TOPIC &&
-      log.topics[2]?.toLowerCase() === depTopic &&
-      typeof log.address === 'string' &&
-      typeof log.data === 'string' &&
-      log.data.length === 66
-    ) {
-      const tokenCaip19 = `${ctx.network}/erc20:${log.address.toLowerCase()}`;
-      const regAsset = ctx.registry.getAsset(tokenCaip19);
-      const fromHex = log.topics[1];
-      const fromAddr =
-        fromHex !== undefined && fromHex.length === 66
-          ? `${ctx.network}:0x${fromHex.slice(26).toLowerCase()}`
-          : null;
-      transfers.push({
-        source: `log:${String(i)}`,
-        asset: regAsset?.id ?? tokenCaip19,
-        amount: BigInt(log.data),
-        from: fromAddr,
-        match: regAsset !== undefined ? 'wrong_network' : 'unknown_asset',
-      });
-    }
-  }
-
-  if (transfers.length === 0) {
-    throw new ApiDomainError(
-      422,
-      API_ERROR_CODES.transactionNotToDeposit,
-      'Transaction did not credit this payment deposit address.',
-    );
-  }
-
-  return {
-    txHash,
-    blockNumber: BigInt(receipt.blockNumber),
-    blockHash: receipt.blockHash.toLowerCase(),
-    blockTime: new Date(),
-    transfers,
-  };
-}
-
 export const eip155ChainFamily: ChainFamilyDriver = {
   family: 'eip155',
 
@@ -491,6 +389,4 @@ export const eip155ChainFamily: ChainFamilyDriver = {
       }
     },
   },
-
-  recoverWrongNetworkTransfer: recoverEip155WrongNetworkTransfer,
 };

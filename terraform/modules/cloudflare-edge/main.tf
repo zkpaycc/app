@@ -59,7 +59,7 @@ locals {
   manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
   rate_limit_hostnames   = [var.api_hostname]
   rate_limit_host_clause = length(local.rate_limit_hostnames) == 1 ? "http.host eq \"${local.rate_limit_hostnames[0]}\"" : "http.host in {${join(" ", [for h in local.rate_limit_hostnames : "\"${h}\""])}}"
-  rate_limited_posts     = "http.request.method eq \"POST\" and http.request.uri.path in {\"/v2/payments\" \"/v2/orders\" \"/v2/incidents/address-mismatch\"}"
+  rate_limited_posts     = "http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\""
   rate_limited_nonce     = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
 }
 

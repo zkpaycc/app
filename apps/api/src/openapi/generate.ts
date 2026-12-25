@@ -12,6 +12,36 @@ import { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { ApiErrorEnvelopeDto } from './dto.js';
 import { OpenApiDocsModule } from './openapi-docs.module.js';
 
+type PathsObject = OpenAPIObject['paths'];
+type PathItemObject = PathsObject[string];
+
+const TAGS = [
+  ['Payments', 'Create payments and read their state'],
+  ['Webhooks', 'Endpoints that receive signed events'],
+  ['Events', 'What zkpay sent, and sending it again'],
+  ['Reference', 'Networks, assets, decimals and this document'],
+  ['Payouts and exports', 'What reached your wallets, and files for your books'],
+  ['Account', 'Merchant, payout wallets, API keys and team'],
+  ['Sign-in', 'Wallet sign-in for the dashboard'],
+  ['System', 'Health checks'],
+] as const;
+
+function tagRank(pathItem: PathItemObject): number {
+  const [tag] = pathItem.get?.tags ?? pathItem.post?.tags ?? pathItem.delete?.tags ?? [];
+  const rank = TAGS.findIndex(([name]) => name === tag);
+  if (rank === -1) throw new Error(`No place in the OpenAPI document for tag "${String(tag)}"`);
+  return rank;
+}
+
+/** Within a tag, paths keep the order the controllers declare them in. */
+function orderPathsByTag(declared: PathsObject, sorted: PathsObject): PathsObject {
+  return Object.fromEntries(
+    Object.keys(declared)
+      .map((path) => [path, sorted[path] ?? {}] as const)
+      .sort(([, a], [, b]) => tagRank(a) - tagRank(b)),
+  );
+}
+
 function sortObjectKeysDeep(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sortObjectKeysDeep);
@@ -54,7 +84,7 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
     logger: false,
   });
   try {
-    const docConfig = new DocumentBuilder()
+    const builder = new DocumentBuilder()
       .setOpenAPIVersion('3.1.0')
       .setTitle('zkpay API v2')
       .setDescription(
@@ -66,11 +96,13 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
         type: 'http',
         scheme: 'bearer',
         description: 'Merchant API key (`zk_live_...` / `zk_test_...`) or operational wallet session JWT',
-      })
-      .build();
+      });
+    for (const [name, description] of TAGS) builder.addTag(name, description);
+    const docConfig = builder.build();
 
     const doc = SwaggerModule.createDocument(app, docConfig, {
       extraModels: [ApiErrorEnvelopeDto],
+      autoTagControllers: false,
     });
 
     // Attach open-enum `x-known-values` metadata for additive compatibility checks (`ARCH-05`, `API-07`)
@@ -84,7 +116,8 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       payWebhook.properties['type']['x-known-values'] = [...KNOWN_EVENT_TYPES].sort();
     }
 
-    return sortObjectKeysDeep(doc) as OpenAPIObject;
+    const sorted = sortObjectKeysDeep(doc) as OpenAPIObject;
+    return { ...sorted, paths: orderPathsByTag(doc.paths, sorted.paths) };
   } finally {
     await app.close();
   }

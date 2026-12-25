@@ -64,7 +64,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
 | `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
-| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `POST /v2/orders`, `POST /v2/incidents/address-mismatch`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
+| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
 | `live/` | Single unified stack running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
 
 ## Processes and Network Egress
@@ -191,9 +191,9 @@ Set the project and region first, from the `app` repo, and check the line it pri
 source scripts/gcp-login.sh
 ```
 
-Run this after each release that edits `CoreV2Schema` in place, once it is live. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. The release itself runs on both.
+Run this right after deploying a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. A release that renames or drops a column fails on the old schema until the reset is done, so get approval for the reset before you deploy it.
 
-This permanently deletes every merchant, API key, webhook endpoint, order and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 5. Never run it once mainnet is enabled.
+This permanently deletes every merchant, API key, webhook endpoint and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 5. Never run it once mainnet is enabled.
 
 1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
 

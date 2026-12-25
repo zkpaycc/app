@@ -103,7 +103,6 @@ export const KNOWN_ACTIONS = new Set([
   'api_key.create',
   'webhook_endpoint.create',
   'webhook_endpoint.update',
-  'webhook_endpoint.enable',
   'webhook_endpoint.delete',
   'destination.set',
   'destination.retire',
@@ -185,11 +184,6 @@ export function buildActionSigningText(input: {
       if (p['envelope_version'] !== undefined) {
         actionLines.push(`New envelope version: ${asText(p['envelope_version'])}`);
       }
-      break;
-    }
-    case 'webhook_endpoint.enable': {
-      title = 're-enable a webhook endpoint';
-      actionLines.push(`Endpoint id: ${asText(p['endpoint_id'])}`);
       break;
     }
     case 'webhook_endpoint.delete': {

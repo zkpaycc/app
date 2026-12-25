@@ -39,7 +39,6 @@ const ApiEnvSchema = BaseEnvSchema.extend({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
-  RISK_API_URL: z.url().optional(),
 });
 
 const WorkerEnvSchema = BaseEnvSchema.extend({

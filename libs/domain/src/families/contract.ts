@@ -20,13 +20,6 @@ export interface FamilyCapabilities {
    * a deposit address on the wrong chain within the same family are automatically detected (`MON-05`).
    */
   readonly sharedWatchSetAcrossNetworks: boolean;
-  /**
-   * Whether `reusable` and `per_customer` payment kinds are supported for the family's native coin.
-   * (`false` for EVM: once its first sweep deploys code, a deposit rejects a 21,000-gas send, `D-39`.)
-   */
-  readonly supportsReusableNative: boolean;
-  /** Whether the family supports operator-initiated wrong-network receipt recovery (`POST /v2/payments/:key/recover`). */
-  readonly supportsWrongNetworkRecovery: boolean;
 }
 
 export interface DestinationValidationIssue {

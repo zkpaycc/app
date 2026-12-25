@@ -17,6 +17,7 @@ import {
 import jwt from 'jsonwebtoken';
 import { generateSiweNonce } from 'viem/siwe';
 import { bestEffort } from '../common/best-effort.js';
+import { assertDestinationInputAccepted } from '../common/destination-input.js';
 import type { ApiKeyScope, RequestAuth, Role, ZkpayRequest } from '../common/http.types.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import {
@@ -33,6 +34,7 @@ import {
 const API_KEY_RE = /^zk_(live|test)_([0-9A-Za-z]{8})_([0-9A-Za-z]{32})$/;
 const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const NONCE_TTL_SECONDS = 300;
+const MAX_DESTINATIONS_PER_ACTION = 10;
 const ACTION_NONCE_TTL_SECONDS = 300;
 const LAST_USED_REFRESH_MS = 60_000;
 const DEFAULT_AUTH_FAMILY = BACKEND_FAMILIES[0];
@@ -596,6 +598,7 @@ export class AuthService {
     }
 
     const normalizedParams = this.normalizeActionParams(action, rawParams);
+    await this.assertActionDestinationsAccepted(action, normalizedParams);
     const { hashHex } = hashCanonicalActionParams(normalizedParams);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + ACTION_NONCE_TTL_SECONDS * 1000);
@@ -641,6 +644,35 @@ export class AuthService {
     }
 
     return { nonce, text, expires_at: formatUtcSeconds(expiresAt) };
+  }
+
+  /**
+   * Pinning needs a signed challenge for these exact params, so refusing the challenge refuses the
+   * destination before the owner signs anything.
+   */
+  private async assertActionDestinationsAccepted(
+    action: string,
+    params: Record<string, unknown>,
+  ): Promise<void> {
+    const pinned =
+      action === 'destination.set'
+        ? [params]
+        : action === 'onboarding.setup'
+          ? (params['destinations'] as Array<Record<string, unknown>>)
+          : [];
+    if (pinned.length > MAX_DESTINATIONS_PER_ACTION) {
+      throw new ApiDomainError(
+        400,
+        API_ERROR_CODES.invalidRequest,
+        `destinations may have at most ${String(MAX_DESTINATIONS_PER_ACTION)} entries.`,
+        { param: 'destinations' },
+      );
+    }
+    await Promise.all(
+      pinned.map(({ family, destination }) =>
+        assertDestinationInputAccepted(asText(family), asText(destination), this.runtime),
+      ),
+    );
   }
 
   /**
@@ -833,7 +865,7 @@ export class AuthService {
       return out;
     }
 
-    if (action === 'webhook_endpoint.enable' || action === 'webhook_endpoint.delete') {
+    if (action === 'webhook_endpoint.delete') {
       return { endpoint_id: asText(raw['endpoint_id']) };
     }
 

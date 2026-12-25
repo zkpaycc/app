@@ -180,7 +180,6 @@ function renderPaymentProjection(p: PayerPaymentProjection & { readonly sequence
     `,"exceptions":${exceptionsJson}` +
     `,"metadata":${renderMetadata(p.metadata)}` +
     `,"redirect_url":${jNullableStr(p.redirect_url)}` +
-    `,"order":${jNullableStr(p.order)}` +
     `,"created_at":${jStr(p.created_at)}` +
     `,"sequence":${String(p.sequence)}}`
   );

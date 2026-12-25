@@ -13,7 +13,6 @@ export interface DestinationValidationResult {
   readonly readerFailed: boolean;
   readonly errors: readonly DestinationValidationIssue[];
   readonly warnings: readonly DestinationValidationIssue[];
-  readonly payableAssets: readonly string[];
 }
 
 function hexToBytes(hex: string): Uint8Array {
@@ -57,7 +56,6 @@ export async function validateDestination(params: {
       readerFailed: false,
       errors: [{ code: 'network_not_active', message: `Unknown network "${params.network}"` }],
       warnings: [],
-      payableAssets: [],
     };
   }
 
@@ -70,7 +68,6 @@ export async function validateDestination(params: {
       readerFailed: false,
       errors: [{ code: 'unsupported_family', message: `Unsupported family "${net.family}"` }],
       warnings: [],
-      payableAssets: [],
     };
   }
 
@@ -90,7 +87,6 @@ export async function validateDestination(params: {
         },
       ],
       warnings: [],
-      payableAssets: [],
     };
   }
 
@@ -128,7 +124,6 @@ export async function validateDestination(params: {
   }
 
   // 3. Resolve requested assets against registry for this network (`D-140`)
-  const payableAssets: string[] = [];
   for (const assetId of params.assets) {
     const found = params.registry.getAsset(assetId);
     if (found === undefined || found.network !== params.network) {
@@ -136,17 +131,13 @@ export async function validateDestination(params: {
         code: 'asset_not_supported',
         message: `Asset "${assetId}" is not in the official registry for "${params.network}"`,
       });
-    } else {
-      payableAssets.push(found.id);
     }
   }
 
-  const valid = errors.length === 0 && !readerFailed;
   return {
-    valid,
+    valid: errors.length === 0 && !readerFailed,
     readerFailed,
     errors,
     warnings,
-    payableAssets: valid ? payableAssets : [],
   };
 }

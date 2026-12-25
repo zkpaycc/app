@@ -119,7 +119,7 @@ describe('MON-11 self-hosted monitor packaging & zero-secret production boot', (
       await ds.query(`
         TRUNCATE TABLE
           webhook_deliveries, events, webhook_endpoints,
-          operator_txs, transfers, payments, orders,
+          operator_txs, transfers, payments,
           destinations, api_keys, merchant_wallets, merchant_actions, merchants
         RESTART IDENTITY CASCADE
       `);
