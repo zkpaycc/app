@@ -141,11 +141,13 @@ Cloudflare forwards `support@<root_domain>` and `security@<root_domain>` to `sup
 It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
 
 1. Set `support_inbox` in `live/live.tfvars`, which is not in git, and apply. Cloudflare mails that inbox a link. Open it.
-2. Delete the MX records of the old mail provider, because Cloudflare refuses while they exist, and its SPF record, because Cloudflare adds its own only if there is none. Set `manage_support_mail = true` and apply right away. The apply stops before it changes any record if the inbox has not agreed yet. If the apply fails, set the flag back to `false`, apply, and put the old records back before you look for the cause, because the domain gets no mail without them. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
+2. Delete the MX records of the old mail provider, because Cloudflare refuses while they exist, and its SPF record, because Cloudflare adds its own only if there is none. Set `manage_support_mail = true` and apply right away. If the domain has a DMARC record, import it in the same apply. [Homepage](#homepage) shows how, and the target is `module.cloudflare_edge.cloudflare_dns_record.dmarc[0]`. With two of them, other mail servers ignore both. The apply stops before it changes any record if the inbox has not agreed yet. If the apply fails, delete `live/import.tf`, set the flag back to `false`, apply, and put the old records back before you look for the cause, because the domain gets no mail without them. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
 
 A new inbox works the same way: change `support_inbox`, apply, open the link, apply again. Until then mail goes to the old one.
 
-To go back, set `manage_support_mail = false`, apply, and create the old MX and SPF records again. Cloudflare also adds a DMARC record with `p=reject` if there is none, and leaves it there. Terraform does not notice when somebody turns Email Routing off in the dashboard.
+The DMARC record then tells other mail servers to refuse mail that only claims to come from the domain. Anything besides Cloudflare that sends as the domain has to sign its mail with a DKIM key of the domain first, or that mail is refused too. `dmarc_report_address` gets the reports of those mail servers. Use the one that Cloudflare shows under Email > DMARC Management, because an address outside the domain gets none until its own domain agrees in DNS, and Cloudflare's does. Turn that page on before step 2, because it adds a DMARC record or changes the one that is there.
+
+To go back, set `manage_support_mail = false`, apply, and create the old MX, SPF and DMARC records again. Terraform does not notice when somebody turns Email Routing off in the dashboard.
 
 Replies go out through Cloudflare too. In the mail program, add `support@<root_domain>` as a sender with this server:
 

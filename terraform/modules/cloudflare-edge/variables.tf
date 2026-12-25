@@ -72,6 +72,12 @@ variable "manage_support_mail" {
   }
 }
 
+variable "dmarc_report_address" {
+  description = "Address that gets the reports of other mail servers about mail from the root domain, without mailto:."
+  type        = string
+  default     = null
+}
+
 variable "manage_zone_settings" {
   description = "Whether to manage the zone-level TLS settings."
   type        = bool
