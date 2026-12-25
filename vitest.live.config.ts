@@ -1,11 +1,13 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, mergeConfig } from 'vitest/config';
+import base from './vitest.base.js';
 
-export default defineConfig({
-  test: {
-    globalSetup: './test/containers.ts',
-    include: ['test/live/**/*.test.ts'],
-    exclude: ['**/node_modules/**', '**/dist/**'],
-    testTimeout: 90_000,
-    hookTimeout: 60_000,
-  },
-});
+export default mergeConfig(
+  base,
+  defineConfig({
+    test: {
+      include: ['test/live/**/*.test.ts'],
+      testTimeout: 90_000,
+      hookTimeout: 60_000,
+    },
+  }),
+);
