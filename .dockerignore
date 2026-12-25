@@ -10,8 +10,9 @@ libs/*/dist
 apps/*/*.tsbuildinfo
 libs/*/*.tsbuildinfo
 coverage
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+apps/monitor/rpc.selfhost.json
+apps/monitor/watch-ids.txt
 *.log
 .DS_Store

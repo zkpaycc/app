@@ -4,6 +4,9 @@ coverage/
 *.tsbuildinfo
 .env
 .env.local
+apps/monitor/.env.selfhost
+apps/monitor/rpc.selfhost.json
+apps/monitor/watch-ids.txt
 tmp/
 .DS_Store
 
