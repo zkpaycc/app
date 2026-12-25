@@ -222,7 +222,7 @@ resource "google_monitoring_alert_policy" "kms_errors" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/sweeper-and-signing.md#1-stuck-sweeps\n\nWithout signatures, sweeps and webhooks wait. Causes are a used up quota (50 HSM signatures a second), a lost role or a disabled key."
+    content   = "Runbook: ${var.runbook_base_url}/sweeper-and-signing.md#1-stuck-sweeps\n\nWithout signatures, sweeps and webhooks wait. Causes are a used up quota (`hsm_usage`, 4,500 tokens per signature), a lost role or a disabled key."
   }
 }
 

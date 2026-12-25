@@ -4,6 +4,7 @@ locals {
     "certificatemanager.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudkms.googleapis.com",
+    "cloudquotas.googleapis.com",
     "compute.googleapis.com",
     "containeranalysis.googleapis.com",
     "integrations.googleapis.com",
