@@ -20,7 +20,19 @@ variable "pos_hostname" {
 }
 
 variable "manage_apex_homepage" {
-  description = "Whether Terraform manages the apex zkpay.cc homepage Pages project (leave false while existing homepage stays untouched)."
+  description = "Whether the root domain points to the homepage project of the web repo."
+  type        = bool
+  default     = false
+}
+
+variable "support_inbox" {
+  description = "Inbox that gets the mail to support@<root_domain>."
+  type        = string
+  default     = null
+}
+
+variable "manage_support_mail" {
+  description = "Whether Cloudflare handles the root domain's mail."
   type        = bool
   default     = false
 }

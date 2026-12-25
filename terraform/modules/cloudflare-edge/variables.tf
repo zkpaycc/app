@@ -50,9 +50,26 @@ variable "pos_hostname" {
 }
 
 variable "manage_apex_homepage" {
-  description = "Whether to manage the apex domain homepage Pages project."
+  description = "Whether the root domain points to the homepage project. The project itself always exists."
   type        = bool
   default     = false
+}
+
+variable "support_inbox" {
+  description = "Inbox that gets the mail to support@<root_domain>. Cloudflare mails it a confirmation link when it is set or changed."
+  type        = string
+  default     = null
+}
+
+variable "manage_support_mail" {
+  description = "Whether Cloudflare handles the root domain's mail. Delete the MX and SPF records of the old mail provider first."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.manage_support_mail || var.support_inbox != null
+    error_message = "Set support_inbox before Cloudflare takes over the mail."
+  }
 }
 
 variable "manage_zone_settings" {

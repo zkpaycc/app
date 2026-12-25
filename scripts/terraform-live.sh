@@ -22,7 +22,7 @@ fi
 
 CF_CLI=(env -u CF_API_TOKEN CLOUDFLARE_AUTH_USE_KEYRING=false npx --yes cf@1.3.0)
 CF_PROFILE="${CF_PROFILE:-zkpay}"
-CF_SCOPES=(account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write)
+CF_SCOPES=(account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write dynamic-redirect.write email-routing-address.write email-routing-rule.write email-sending.write)
 MIN_LOGIN_SECONDS=1200
 
 fail_cloudflare_login() {

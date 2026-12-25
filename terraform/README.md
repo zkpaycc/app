@@ -10,7 +10,7 @@ Both clouds are managed in one unified live state (`live/`) serving both testnet
 flowchart LR
   subgraph CF["Cloudflare (modules/cloudflare-edge)"]
     DNS["DNS, IP rate limits<br/>origin pull certificate"]
-    PAGES["Pages: pay, dashboard"]
+    PAGES["Pages: homepage, pay,<br/>dashboard, docs"]
     DO["Worker domain: rt.zkpay.cc"]
   end
 
@@ -64,7 +64,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
 | `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
 | `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
-| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, and `rt.zkpay.cc` Worker custom domain. |
+| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, the `www` redirect, mail for `support@zkpay.cc`, and `rt.zkpay.cc` Worker custom domain. |
 | `live/` | Single unified stack running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
 
 ## Processes and Network Egress
@@ -83,7 +83,7 @@ All three use Direct VPC egress (`D-186`) with `PRIVATE_RANGES_ONLY`. Cloud Run 
 | --- | --- | --- |
 | Cloud Run services, worker pools, jobs, env vars, IAM, Cloud Build trigger | **Terraform (`pnpm tf:apply`)** | Infrastructure topology, least-privilege IAM, and immutable inline deploy steps |
 | Running backend container image version tag (`<repo>:<version>`) | **GCP Cloud Build (`zkpay-deploy-live`)** | `lifecycle { ignore_changes }` prevents `terraform apply` from reverting deployed releases |
-| Cloudflare DNS, zone TLS, WAF/rate limits, AOP, Pages projects & custom domains, `rt.zkpay.cc` Worker domain | **Terraform (`pnpm tf:apply`)** | Single source of truth synced with origin IP & Cloud Armor CIDRs |
+| Cloudflare DNS, zone TLS, WAF/rate limits, AOP, Pages projects & custom domains, `www` redirect, support mail, `rt.zkpay.cc` Worker domain | **Terraform (`pnpm tf:apply`)** | Single source of truth synced with origin IP & Cloud Armor CIDRs |
 | Cloudflare Pages builds & `web/apps/realtime` Worker bundle + DO SQLite `[[migrations]]` | **Local keyless Wrangler (`web`: `pnpm deploy:all`)** | Zero Cloudflare tokens in GitHub or GCP; preserves Durable Object SQLite migrations |
 | Secret Manager values (`DATABASE_URL`, `JWT_SECRET`, etc.) | **Out-of-band (`gcloud secrets versions add`)** | Zero secret plaintext in git or Terraform state |
 
@@ -114,7 +114,48 @@ Nothing in the scripts names a project, region, zone or account:
 | API host for `rollback:live` | `JWT_ISSUER` on the running `zkpay-api` |
 | Account allowed to push to the realtime Worker | `zkpay-worker` in that project |
 
-`live/live.tfvars` holds only choices: `root_domain`, the alert emails and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
+`live/live.tfvars` holds only choices: `root_domain`, the alert emails, the support inbox and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
+
+## Homepage
+
+The Pages project `zkpay-homepage` always exists, so a release can be checked on `zkpay-homepage.pages.dev` first. `manage_apex_homepage` moves the root domain to it. A domain can belong to one Pages project only, and Terraform cannot create a DNS record that is already there. If another project serves the root domain:
+
+1. Take over the record instead of deleting it, because resolvers remember for up to half an hour that a name is gone. Put this in `live/import.tf`, set `manage_apex_homepage = true`, and read the plan. It must import one record.
+
+   ```hcl
+   import {
+     to = module.cloudflare_edge.cloudflare_dns_record.pages["homepage"]
+     id = "<zone id>/<record id>"
+   }
+   ```
+
+2. Remove the domain from the old project in the Cloudflare dashboard and apply right away. The site is down in between.
+3. Delete `live/import.tf`.
+
+Setting the flag back to `false` deletes the record and does not bring the old site back. For that, add the domain to the old project again.
+
+## Support Mail
+
+Cloudflare forwards `support@<root_domain>` and `security@<root_domain>` to `support_inbox`. **It rejects mail to every other address on the domain**, so move what else is in use there first, such as the addresses of alerts and logins.
+
+It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
+
+1. Set `support_inbox` in `live/live.tfvars`, which is not in git, and apply. Cloudflare mails that inbox a link. Open it.
+2. Delete the MX records and the SPF record of the old mail provider, because Cloudflare refuses while they exist. Set `manage_support_mail = true` and apply right away. The apply stops before it changes any record if the inbox has not agreed yet. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
+
+A new inbox works the same way: change `support_inbox`, apply, open the link, apply again. Until then mail goes to the old one.
+
+To go back, set `manage_support_mail = false`, apply, and create the old MX and SPF records again. Cloudflare also adds a DMARC record with `p=reject` if there is none, and leaves it there. Terraform does not notice when somebody turns Email Routing off in the dashboard.
+
+Replies go out through Cloudflare too. In the mail program, add `support@<root_domain>` as a sender with this server:
+
+| Setting | Value |
+| --- | --- |
+| Server and port | `smtp.mx.cloudflare.net`, 465, SSL/TLS |
+| User name | `api_token` |
+| Password | An API token that can only do "Email Sending: Edit" |
+
+Without the Workers Paid plan, Cloudflare sends only to addresses that are confirmed in the account.
 
 ## Creating or Replacing a Workload
 
@@ -126,7 +167,7 @@ Both commands need the Google login in `~/.config/gcloud-zkpay` and a `cf` login
 
 ```bash
 unset CLOUDFLARE_API_TOKEN
-CLOUDFLARE_AUTH_USE_KEYRING=false npx cf@1.3.0 auth create zkpay --scopes account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write
+CLOUDFLARE_AUTH_USE_KEYRING=false npx cf@1.3.0 auth create zkpay --scopes account:read zone.read zone-settings.write dns.write zone-waf.write zone-transform-rules.write sanitize.write ssl-and-certificates.write pages:write workers_scripts:write dynamic-redirect.write email-routing-address.write email-routing-rule.write email-sending.write
 ```
 
 The script takes the token from that login and refuses to start when a scope is missing or the token has less than 20 minutes left. Tokens last one hour. `cf` renews an expired one without the browser on its next command, and it can do so until you delete the login, so run `npx cf@1.3.0 auth delete zkpay` when you are done. The Wrangler login cannot replace it, because it has no access to DNS, zone settings, rate limits or origin certificates.

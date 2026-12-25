@@ -42,6 +42,10 @@ const SCOPES = [
   'ssl-and-certificates.write',
   'pages:write',
   'workers_scripts:write',
+  'dynamic-redirect.write',
+  'email-routing-address.write',
+  'email-routing-rule.write',
+  'email-sending.write',
 ];
 
 /** Terraform lets the last value win, so the login has to come after live.tfvars. */
