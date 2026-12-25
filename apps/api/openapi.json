@@ -1310,14 +1310,14 @@
           }
         },
         "security": [
-          {
-            "session": []
-          },
           {},
           {
             "apiKey": [
               "payments:write"
             ]
+          },
+          {
+            "session": []
           }
         ],
         "summary": "Create a payment from plain terms, or register an id you created yourself",
@@ -1355,14 +1355,14 @@
           }
         },
         "security": [
-          {
-            "session": []
-          },
           {},
           {
             "apiKey": [
               "payments:read"
             ]
+          },
+          {
+            "session": []
           }
         ],
         "summary": "Read a payment by its id",
@@ -1499,12 +1499,29 @@
     },
     "/v2/webhook-endpoints/{id}": {
       "delete": {
-        "description": "Send the signature of the owner wallet in the `x-zkpay-action-nonce` and `x-zkpay-action-signature` headers. `POST /v2/auth/actions` gives you the text to sign",
         "operationId": "WebhooksController_deleteEndpoint",
         "parameters": [
           {
             "in": "path",
             "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nonce` that `POST /v2/auth/actions` gives you",
+            "in": "header",
+            "name": "x-zkpay-action-nonce",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The owner wallet's signature of the `text` that `POST /v2/auth/actions` gives you",
+            "in": "header",
+            "name": "x-zkpay-action-signature",
             "required": true,
             "schema": {
               "type": "string"
@@ -2057,12 +2074,29 @@
     },
     "/v2/merchants/me/wallets/{id}": {
       "delete": {
-        "description": "Send the signature of the owner wallet in the `x-zkpay-action-nonce` and `x-zkpay-action-signature` headers. `POST /v2/auth/actions` gives you the text to sign",
         "operationId": "MerchantsController_removeWallet",
         "parameters": [
           {
             "in": "path",
             "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nonce` that `POST /v2/auth/actions` gives you",
+            "in": "header",
+            "name": "x-zkpay-action-nonce",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The owner wallet's signature of the `text` that `POST /v2/auth/actions` gives you",
+            "in": "header",
+            "name": "x-zkpay-action-signature",
             "required": true,
             "schema": {
               "type": "string"

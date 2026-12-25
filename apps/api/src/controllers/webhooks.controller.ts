@@ -36,7 +36,7 @@ import { decodeId, digest as computeDigest, encodeId } from '@zkpay/core';
 import type { Response } from 'express';
 import type { Redis } from 'ioredis';
 import { AuthService } from '../auth/auth.service.js';
-import { Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
+import { ActionSignatureHeaders, Owner, Scopes, requireOwnerScope } from '../auth/decorators.js';
 import { bestEffort } from '../common/best-effort.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { CreateWebhookEndpointRequestDto } from '../openapi/dto.js';
@@ -423,11 +423,8 @@ export class WebhooksController {
   @Delete('webhook-endpoints/:id')
   @ApiTags('Webhooks')
   @HttpCode(204)
-  @ApiOperation({
-    summary: 'Delete a webhook endpoint. Nothing more is sent to it',
-    description:
-      'Send the signature of the owner wallet in the `x-zkpay-action-nonce` and `x-zkpay-action-signature` headers. `POST /v2/auth/actions` gives you the text to sign',
-  })
+  @ApiOperation({ summary: 'Delete a webhook endpoint. Nothing more is sent to it' })
+  @ActionSignatureHeaders()
   async deleteEndpoint(
     @Req() req: ZkpayRequest,
     @Param('id') endpointId: string,

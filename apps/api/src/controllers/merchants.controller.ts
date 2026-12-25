@@ -39,7 +39,7 @@ import {
 } from '@app/domain';
 import { generateSiweNonce } from 'viem/siwe';
 import { AuthService, generateApiKeyToken } from '../auth/auth.service.js';
-import { Owner, Session, requireOwnerScope } from '../auth/decorators.js';
+import { ActionSignatureHeaders, Owner, Session, requireOwnerScope } from '../auth/decorators.js';
 import { verifyFamilyTextSignature } from '../auth/verifiers.js';
 import { parseDestinationInput } from '../common/destination-input.js';
 import type { ApiKeyScope, ZkpayRequest } from '../common/http.types.js';
@@ -503,11 +503,8 @@ export class MerchantsController {
   @Owner('owner')
   @Delete('merchants/me/wallets/:id')
   @HttpCode(204)
-  @ApiOperation({
-    summary: 'Remove a staff wallet',
-    description:
-      'Send the signature of the owner wallet in the `x-zkpay-action-nonce` and `x-zkpay-action-signature` headers. `POST /v2/auth/actions` gives you the text to sign',
-  })
+  @ApiOperation({ summary: 'Remove a staff wallet' })
+  @ActionSignatureHeaders()
   async removeWallet(@Req() req: ZkpayRequest, @Param('id') walletId: string): Promise<void> {
     const scope = requireOwnerScope(req);
     const wallet = await getOwnerWallet(this.runtime.dataSource.manager, scope, walletId);

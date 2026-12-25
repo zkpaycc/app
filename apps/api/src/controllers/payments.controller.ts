@@ -10,7 +10,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiSecurity, ApiTags } from '#openapi-decorators';
+import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import {
   MerchantEntity,
   PaymentEntity,
@@ -54,7 +54,7 @@ import {
   type VerifiedAnchor,
 } from '@zkpay/core';
 import type { Response } from 'express';
-import { Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
+import { OptionalAuth, Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
 import { bestEffort } from '../common/best-effort.js';
 import { parseCreatePaymentBody, type TermField } from '../common/create-payment-body.js';
 import { createPaymentId } from '../common/create-payment-id.js';
@@ -252,10 +252,7 @@ export class PaymentsController {
   /**
    * `POST /v2/payments` — All 11 checks in exact spec order (`API-05`, `D-173`, `D-175`).
    */
-  @Public()
-  @Scopes('payments:write')
-  @ApiSecurity({})
-  @ApiBearerAuth('session')
+  @OptionalAuth('payments:write')
   @Post('payments')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
@@ -910,10 +907,7 @@ export class PaymentsController {
    * `GET /v2/payments/:key` — High-throughput public payer projection (Redis cached + ETag/304,
    * zero Postgres writes!) or private owner view.
    */
-  @Public()
-  @Scopes('payments:read')
-  @ApiSecurity({})
-  @ApiBearerAuth('session')
+  @OptionalAuth('payments:read')
   @Get('payments/:id')
   @ApiTags('Payments')
   @ApiOperation({ summary: 'Read a payment by its id' })

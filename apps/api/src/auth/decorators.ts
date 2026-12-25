@@ -1,7 +1,7 @@
 import { applyDecorators, SetMetadata } from '@nestjs/common';
 import { createOwnerScope, type OwnerScope } from '@app/db';
 import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
-import { ApiBearerAuth, ApiSecurity } from '#openapi-decorators';
+import { ApiHeader, ApiSecurity } from '#openapi-decorators';
 import type { ApiKeyScope, Role, ZkpayRequest } from '../common/http.types.js';
 
 export const AUTH_ACCESS_META_KEY = 'zkpay:auth:access';
@@ -20,7 +20,7 @@ export const Public = (): MethodDecorator & ClassDecorator =>
 export const Session = (): MethodDecorator & ClassDecorator =>
   applyDecorators(
     SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'session' } satisfies RouteAccessMeta),
-    ApiBearerAuth('session'),
+    ApiSecurity('session'),
   );
 
 /** Authenticated merchant session holding one of `roles` (or an API key if `@Scopes` is also set). */
@@ -37,6 +37,25 @@ export const Owner = (...roles: Role[]): MethodDecorator & ClassDecorator =>
 /** Allows API keys carrying EVERY listed scope alongside `@Owner` (or `@Public`). */
 export const Scopes = (...scopes: ApiKeyScope[]): MethodDecorator & ClassDecorator =>
   applyDecorators(SetMetadata(AUTH_SCOPES_META_KEY, scopes), ApiSecurity('apiKey', scopes));
+
+/** Anyone may call the route. A session, or an API key with `scope`, is used when it is sent. */
+export const OptionalAuth = (scope: ApiKeyScope): MethodDecorator & ClassDecorator =>
+  applyDecorators(Public(), ApiSecurity({}), Scopes(scope), ApiSecurity('session'));
+
+/** Documents the owner's action signature on a route that has no body to carry it. */
+export const ActionSignatureHeaders = (): MethodDecorator & ClassDecorator =>
+  applyDecorators(
+    ApiHeader({
+      name: 'x-zkpay-action-nonce',
+      required: true,
+      description: 'The `nonce` that `POST /v2/auth/actions` gives you',
+    }),
+    ApiHeader({
+      name: 'x-zkpay-action-signature',
+      required: true,
+      description: "The owner wallet's signature of the `text` that `POST /v2/auth/actions` gives you",
+    }),
+  );
 
 /**
  * Extracts a branded `OwnerScope` from a verified request (`AUTH-03`).

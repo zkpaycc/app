@@ -35,97 +35,75 @@ describe('buildOpenApiDocument', () => {
     ]);
   });
 
-  describe('what a caller needs for each route', () => {
-    type Requirement = Record<string, string[]>;
-    let requirements: Map<string, Requirement[]>;
+  it('says for each route what a caller needs', () => {
+    const routes = Object.entries(document.paths).flatMap(([path, methods]) =>
+      Object.entries(methods as Record<string, { security?: Record<string, string[]>[] }>).map(
+        ([method, { security = [{}] }]) => ({ route: `${method.toUpperCase()} ${path}`, access: JSON.stringify(security) }),
+      ),
+    );
+    const byAccess = Object.groupBy(routes, ({ access }) => access);
+    const routesWith = (...security: Record<string, string[]>[]): string[] | undefined =>
+      byAccess[JSON.stringify(security)]?.map(({ route }) => route).sort();
+    const nothing = {};
+    const signIn = { session: [] };
+    const owner = { session: ['owner'] };
+    const key = (scope: string): Record<string, string[]> => ({ apiKey: [scope] });
 
-    beforeAll(() => {
-      requirements = new Map(
-        Object.entries(document.paths).flatMap(([path, methods]) =>
-          Object.entries(methods as Record<string, { security?: Requirement[] }>).map(
-            ([method, { security }]) => [`${method.toUpperCase()} ${path}`, security ?? [{}]] as const,
-          ),
-        ),
-      );
-    });
+    expect(routesWith(nothing)).toEqual([
+      'GET /livez',
+      'GET /readyz',
+      'GET /v2/auth/nonce',
+      'GET /v2/openapi.json',
+      'GET /v2/registry',
+      'GET /v2/transfers',
+      'POST /v2/auth/session',
+    ]);
+    expect(routesWith(nothing, key('payments:read'), signIn)).toEqual(['GET /v2/payments/{id}']);
+    expect(routesWith(nothing, key('payments:write'), signIn)).toEqual(['POST /v2/payments']);
+    expect(routesWith(key('payments:read'), signIn)).toEqual([
+      'GET /v2/events',
+      'GET /v2/events/{id}',
+      'GET /v2/exports',
+      'GET /v2/forwards',
+      'GET /v2/payments',
+    ]);
+    expect(routesWith(key('payments:write'), signIn)).toEqual(['POST /v2/payments/{id}/resolution']);
+    expect(routesWith(signIn)).toEqual([
+      'DELETE /v2/auth/session',
+      'GET /v2/api-keys',
+      'GET /v2/destinations',
+      'GET /v2/destinations/changes',
+      'GET /v2/merchant/settings',
+      'GET /v2/merchants/me',
+      'GET /v2/merchants/me/wallets',
+      'GET /v2/wallet-invites/{id}',
+      'GET /v2/webhook-endpoints',
+      'POST /v2/merchants',
+      'POST /v2/wallet-invites/{id}/accept',
+      'POST /v2/webhook-endpoints/{id}/ping',
+    ]);
+    expect(routesWith(owner)).toEqual([
+      'DELETE /v2/api-keys/{id}',
+      'DELETE /v2/merchants/me/wallets/{id}',
+      'DELETE /v2/webhook-endpoints/{id}',
+      'PATCH /v2/merchant/settings',
+      'PATCH /v2/webhook-endpoints/{id}',
+      'POST /v2/api-keys',
+      'POST /v2/auth/actions',
+      'POST /v2/destinations',
+      'POST /v2/destinations/{id}/retire',
+      'POST /v2/events/{id}/resend',
+      'POST /v2/merchants/me/onboarding',
+      'POST /v2/merchants/me/wallets',
+      'POST /v2/webhook-endpoints',
+    ]);
+    expect(Object.keys(byAccess)).toHaveLength(7);
+  });
 
-    function routesFor(accepts: (requirement: Requirement) => boolean): string[] {
-      return [...requirements]
-        .filter(([, alternatives]) => alternatives.some(accepts))
-        .map(([route]) => route)
-        .sort();
-    }
-
-    it('lists the routes that work without a token', () => {
-      expect(routesFor((requirement) => Object.keys(requirement).length === 0)).toEqual([
-        'GET /livez',
-        'GET /readyz',
-        'GET /v2/auth/nonce',
-        'GET /v2/openapi.json',
-        'GET /v2/payments/{id}',
-        'GET /v2/registry',
-        'GET /v2/transfers',
-        'POST /v2/auth/session',
-        'POST /v2/payments',
-      ]);
-    });
-
-    it('lists the routes that take an API key, with the scope the key needs', () => {
-      expect(routesFor(({ apiKey }) => apiKey?.join() === 'payments:read')).toEqual([
-        'GET /v2/events',
-        'GET /v2/events/{id}',
-        'GET /v2/exports',
-        'GET /v2/forwards',
-        'GET /v2/payments',
-        'GET /v2/payments/{id}',
-      ]);
-      expect(routesFor(({ apiKey }) => apiKey?.join() === 'payments:write')).toEqual([
-        'POST /v2/payments',
-        'POST /v2/payments/{id}/resolution',
-      ]);
-      expect(routesFor(({ apiKey }) => apiKey !== undefined)).toHaveLength(8);
-    });
-
-    it('takes a wallet sign-in everywhere else, and also where a key works', () => {
-      const withoutSignIn = [...requirements]
-        .filter(([, alternatives]) => !alternatives.some(({ session }) => session !== undefined))
-        .map(([route]) => route)
-        .sort();
-
-      expect(withoutSignIn).toEqual([
-        'GET /livez',
-        'GET /readyz',
-        'GET /v2/auth/nonce',
-        'GET /v2/openapi.json',
-        'GET /v2/registry',
-        'GET /v2/transfers',
-        'POST /v2/auth/session',
-      ]);
-    });
-
-    it('lists the changes that only the owner can make, not staff', () => {
-      expect(routesFor(({ session }) => session?.includes('owner') === true)).toEqual([
-        'DELETE /v2/api-keys/{id}',
-        'DELETE /v2/merchants/me/wallets/{id}',
-        'DELETE /v2/webhook-endpoints/{id}',
-        'PATCH /v2/merchant/settings',
-        'PATCH /v2/webhook-endpoints/{id}',
-        'POST /v2/api-keys',
-        'POST /v2/auth/actions',
-        'POST /v2/destinations',
-        'POST /v2/destinations/{id}/retire',
-        'POST /v2/events/{id}/resend',
-        'POST /v2/merchants/me/onboarding',
-        'POST /v2/merchants/me/wallets',
-        'POST /v2/webhook-endpoints',
-      ]);
-    });
-
-    it('describes both kinds of token', () => {
-      expect(document.components?.securitySchemes).toMatchObject({
-        apiKey: { type: 'http', scheme: 'bearer', description: expect.stringContaining('zk_test_') as unknown },
-        session: { type: 'http', scheme: 'bearer', description: expect.stringContaining('sign-in') as unknown },
-      });
+  it('describes both kinds of token', () => {
+    expect(document.components?.securitySchemes).toMatchObject({
+      apiKey: { type: 'http', scheme: 'bearer', description: expect.stringContaining('zk_test_') as unknown },
+      session: { type: 'http', scheme: 'bearer', description: expect.stringContaining('sign-in') as unknown },
     });
   });
 
