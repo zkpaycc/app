@@ -9,7 +9,8 @@ import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { verifyWebhook } from '@zkpay/sdk/webhooks';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openEmptyDatabase } from '../../../test/payments.js';
+import { eventually } from '../../../test/eventually.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import { startWebhookReceiver, type WebhookReceiver } from '../../../test/webhook-receiver.js';
 import {
   insertDelivery,
@@ -189,7 +190,7 @@ describe('Courier', () => {
   it('gives a delivery back that is cut off because the process stops', async () => {
     receiver.answerWith(null);
     const delivering = deliverNext();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(receiver.received).toHaveLength(1);
     });
 

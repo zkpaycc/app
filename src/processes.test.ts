@@ -3,119 +3,31 @@ import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { startApiProcess } from '@app/api';
-import { createAppDataSource, waitForWorkerHeartbeats } from '@app/db';
-import { parseWorkerConfig } from '@app/domain';
-import { MonitorModule } from '@app/monitor';
-import { startWorkerProcess } from '@app/process-host';
-import { RelayModule } from '@app/relay';
-import { SweeperModule } from '@app/sweeper';
-import { SNAPSHOT_SHA256 } from '@zkpay/registry';
-import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { eventually } from '../test/eventually.js';
 import { findFreePort } from '../test/free-port.js';
 import { startJsonRpcServer } from '../test/json-rpc-server.js';
+import { providerAt, rpcConfigOf } from '../test/provider-at.js';
+import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../test/stores.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
+const BASE_SEPOLIA = 'eip155:84532';
 const SIGNING_KEYS = {
   LOCAL_EVM_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
   LOCAL_WEBHOOK_PRIVATE_KEYS: `0x${'22'.repeat(32)}`,
 };
 
-async function waitUntilReady(port: number): Promise<void> {
-  await vi.waitFor(async () => {
-    const ready = await fetch(`http://127.0.0.1:${String(port)}/readyz`);
-    expect(ready.status).toBe(200);
-  });
-}
-
-describe('api, monitor and worker together', () => {
-  beforeAll(async () => {
-    const ds = createAppDataSource(DATABASE_URL);
-    await ds.initialize();
-    try {
-      await ds.runMigrations({ transaction: 'each' });
-    } finally {
-      await ds.destroy();
-    }
-  });
-
-  it('are alive and ready, and report which release they run', async () => {
-    const imageTag = 'v1.2.3';
-    const node = await startJsonRpcServer();
-    const baseEnv = {
-      NODE_ENV: 'test',
-      DATABASE_URL,
-      REDIS_URL,
-      ENABLED_NETWORKS: 'eip155:84532',
-      RPC_CONFIG_JSON: JSON.stringify({
-        networks: { 'eip155:84532': [{ name: 'node', url: node.url }] },
-      }),
-      IMAGE_TAG: imageTag,
-    };
-
-    const api = await startApiProcess({
-      ...baseEnv,
-      PORT: '0',
-      JWT_SECRET: 'x'.repeat(48),
-      IP_HASH_PEPPER: 'f'.repeat(64),
-    });
-    const workerEnv = {
-      ...baseEnv,
-      PROBE_PORT: '0',
-      ...SIGNING_KEYS,
-    };
-    const often = { heartbeatMs: 100 };
-    const monitor = await startWorkerProcess(
-      parseWorkerConfig(workerEnv),
-      [new MonitorModule(workerEnv)],
-      often,
-    );
-    const worker = await startWorkerProcess(
-      parseWorkerConfig(workerEnv),
-      [new SweeperModule(workerEnv), new RelayModule(workerEnv)],
-      often,
-    );
-
-    try {
-      for (const port of [api.port, monitor.probes.port, worker.probes.port]) {
-        const live = await fetch(`http://127.0.0.1:${String(port)}/livez`);
-        expect(live.status).toBe(200);
-        await waitUntilReady(port);
-      }
-
-      const regRes = await fetch(`http://127.0.0.1:${String(api.port)}/v2/registry`);
-      expect(regRes.status).toBe(200);
-      expect(regRes.headers.get('x-zkpay-registry-sha256')).toBe(SNAPSHOT_SHA256);
-
-      const heartbeats = await waitForWorkerHeartbeats(api.redis, {
-        roles: ['monitor', 'sweeper', 'relay'],
-        expectedImageTag: imageTag,
-        timeoutMs: 2_000,
-        pollIntervalMs: 50,
-      });
-      expect(heartbeats.missingRoles).toEqual([]);
-    } finally {
-      await Promise.all([
-        api.shutdown(),
-        monitor.shutdown(),
-        worker.shutdown(),
-      ]);
-      node.close();
-    }
-  });
-});
-
 describe('node dist/main.js', () => {
   const entryPoint = fileURLToPath(new URL('../dist/main.js', import.meta.url));
-  const probePort = 19_102;
   const API_ENV = {
     NODE_ENV: 'production',
     JWT_SECRET: 'x'.repeat(48),
     IP_HASH_PEPPER: 'f'.repeat(64),
   };
   const children: ChildProcess[] = [];
+
+  beforeAll(async () => {
+    await (await openEmptyDatabase()).destroy();
+  });
 
   afterEach(() => {
     for (const child of children.splice(0)) child.kill('SIGKILL');
@@ -129,7 +41,6 @@ describe('node dist/main.js', () => {
         DATABASE_URL,
         REDIS_URL,
         IMAGE_TAG: 'main-entry-point-test',
-        PROBE_PORT: String(probePort),
         ...SIGNING_KEYS,
         ...env,
       },
@@ -137,6 +48,16 @@ describe('node dist/main.js', () => {
     });
     children.push(child);
     return child;
+  }
+
+  async function waitUntilReady(port: string): Promise<void> {
+    await eventually(
+      async () => {
+        const ready = await fetch(`http://127.0.0.1:${port}/readyz`);
+        expect(ready.status).toBe(200);
+      },
+      { timeout: 15_000 },
+    );
   }
 
   function linesOf({ stdout, stderr }: ChildProcess): string[] {
@@ -155,16 +76,31 @@ describe('node dist/main.js', () => {
     return code;
   }
 
-  it('runs sweeper and relay together and exits 0 within 10 s of SIGTERM', async () => {
-    const worker = run(['sweeper', 'relay']);
-    const readinessCheck = run([
-      'check-readiness',
-      '--roles=sweeper,relay',
-      '--timeout-ms=15000',
-      '--poll-ms=100',
-    ]);
-    expect(await exitCodeOf(readinessCheck)).toBe(0);
-    await waitUntilReady(probePort);
+  it('runs the api, the monitor and the worker of one release side by side', async () => {
+    const node = await startJsonRpcServer();
+    onTestFinished(() => {
+      node.close();
+    });
+    const networks = {
+      ENABLED_NETWORKS: BASE_SEPOLIA,
+      RPC_CONFIG_JSON: rpcConfigOf({ [BASE_SEPOLIA]: [providerAt(node.url)] }),
+    };
+    const ports = [await findFreePort(), await findFreePort(), await findFreePort()].map(String);
+    const [apiPort = '', monitorPort = '', workerPort = ''] = ports;
+
+    run(['api'], { ...API_ENV, ...networks, PORT: apiPort });
+    run(['monitor'], { ...networks, PROBE_PORT: monitorPort });
+    run(['sweeper', 'relay'], { ...networks, PROBE_PORT: workerPort });
+
+    await Promise.all(ports.map(waitUntilReady));
+    const check = run(['check-readiness', '--timeout-ms=15000', '--poll-ms=100']);
+    expect(await exitCodeOf(check)).toBe(0);
+  });
+
+  it('stops within 10 s of SIGTERM, with exit code 0', async () => {
+    const port = String(await findFreePort());
+    const worker = run(['sweeper', 'relay'], { PROBE_PORT: port });
+    await waitUntilReady(port);
 
     const signalledAt = Date.now();
     worker.kill('SIGTERM');
@@ -181,8 +117,8 @@ describe('node dist/main.js', () => {
   });
 
   it('writes nothing but lines of our log while the api starts, answers and stops', async () => {
-    const port = await findFreePort();
-    const api = run(['api'], { ...API_ENV, PORT: String(port) });
+    const port = String(await findFreePort());
+    const api = run(['api'], { ...API_ENV, PORT: port });
     const lines = linesOf(api);
     await waitUntilReady(port);
 

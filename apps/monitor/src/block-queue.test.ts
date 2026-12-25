@@ -1,8 +1,8 @@
 import { Redis } from 'ioredis';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { REDIS_URL } from '../../../test/stores.js';
 import { BlockQueue, type QueuedBlock } from './block-queue.js';
-
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
 describe('BlockQueue', () => {
   let redis: Redis;
@@ -37,12 +37,12 @@ describe('BlockQueue', () => {
     });
     await queue.add([{ number: 101n }, { number: 101n }]);
     queue.startReading();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(reads).toHaveLength(1);
     });
 
     await queue.add([{ number: 101n }, { number: 101n, hash: '0xb' }]);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(reads).toHaveLength(2);
     });
     isRead.resolve(undefined);

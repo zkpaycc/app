@@ -3,7 +3,9 @@ import type { StructuredLogger } from '@app/domain';
 import { encodeId } from '@zkpay/core';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { insertPayment, openEmptyDatabase } from '../../../test/payments.js';
+import { eventually } from '../../../test/eventually.js';
+import { insertPayment } from '../../../test/payments.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import { startWebhookReceiver, type WebhookReceiver } from '../../../test/webhook-receiver.js';
 import { insertEvent } from '../../../test/webhooks.js';
 import { LiveUpdates } from './live-updates.js';
@@ -127,7 +129,7 @@ describe('LiveUpdates', () => {
     updates.add([await change(), await change(await insertPayment(dataSource))]);
     const startedAt = performance.now();
     const sending = updates.send();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(realtime.received).toHaveLength(2);
     });
 
@@ -144,7 +146,7 @@ describe('LiveUpdates', () => {
     realtime.answerWith(null);
     updates.add([await change()]);
     const sending = updates.send();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(realtime.received).toHaveLength(1);
     });
     const startedAt = performance.now();

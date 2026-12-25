@@ -13,24 +13,24 @@ import { createRegistryClient, getSnapshot, type Asset } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/sdk/solana';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../../test/eventually.js';
 import {
   arrivalAt,
   insertPayment,
   mintPayment,
-  openEmptyDatabase,
   recordTransfers,
 } from '../../../../test/payments.js';
 import { providerAt } from '../../../../test/provider-at.js';
 import { HOOK_WITHOUT_PROGRAM, PAUSABLE } from '../../../../test/solana/mint-extensions.js';
 import { SolanaNode } from '../../../../test/solana/solana-node.js';
 import { SolanaVm, type Mint } from '../../../../test/solana/solana-vm.js';
+import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
 import { createNetworkSweeper, type CreateSweeperOptions } from '../create-sweeper.js';
 import { DualSourcePriceReader } from '../economics.js';
 import type { NetworkSweeper } from '../network-sweeper.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
 interface SweeperOptions extends Partial<CreateSweeperOptions> {
   readonly providers?: readonly ProviderEntry[];
@@ -286,7 +286,7 @@ describe('SolanaSweepExecutor', () => {
 
       await sweeper.runPassOnce();
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(node.sent.map((call) => call.headers.authorization)).toEqual(['Bearer secret']);
         expect(other.sent).toHaveLength(1);
       });
@@ -563,9 +563,9 @@ describe('SolanaSweepExecutor', () => {
     for (let i = 0; i < 20; i += 1) await pay(SOL, 10_000_000n);
     node.answerAfterMs = 50;
     sweeper.start();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(node.sent.length).toBeGreaterThan(0);
-    }, 20_000);
+    }, { timeout: 20_000 });
 
     await sweeper.stop();
 

@@ -1,9 +1,9 @@
 import { createRedisClient } from '@app/db';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { REDIS_URL } from '../../../test/stores.js';
 import { SweepLease } from './sweep-lease.js';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const NETWORK = 'eip155:8453';
 const KEY = `zkpay:lease:sweeper:${NETWORK}`;
 

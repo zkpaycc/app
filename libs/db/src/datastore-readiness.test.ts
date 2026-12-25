@@ -2,10 +2,9 @@ import type { StructuredLogger } from '@app/domain';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openEmptyDatabase } from '../../../test/payments.js';
+import { REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { ALL_V2_MIGRATIONS, checkDatastores, createAppDataSource, createRedisClient } from './index.js';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const NOBODY = '127.0.0.1:1';
 
 describe('checkDatastores', () => {

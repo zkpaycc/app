@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { RpcProviderPool } from '../provider-pool.js';
 import { createPoolSolanaReader } from './solana-reader.js';
 
@@ -19,11 +20,10 @@ describe('createPoolSolanaReader', () => {
   });
 
   const readBalance = (): Promise<bigint> => {
-    const capabilities = { trace: false };
     const providers = [
-      { name: 'stream', url: 'http://127.0.0.1:1', transport: 'grpc' as const, capabilities },
-      { name: 'first', url: first.url, headers: { 'x-api-key': 'key' }, capabilities },
-      { name: 'second', url: second.url, capabilities },
+      providerAt('http://127.0.0.1:1', { name: 'stream', transport: 'grpc' }),
+      providerAt(first.url, { name: 'first', headers: { 'x-api-key': 'key' } }),
+      providerAt(second.url, { name: 'second' }),
     ];
     const pool = new RpcProviderPool({ network: 'solana:devnet', providers });
     return createPoolSolanaReader(pool).getBalance(ADDRESS);

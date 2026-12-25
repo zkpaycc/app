@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILY_SPECS } from './index.js';
+import { FAMILY_SPECS, canonicalTxHashForNetwork } from './index.js';
 
 describe('the assets of a family', () => {
   it('reads an EVM token in the letter case the database holds', () => {
@@ -27,5 +27,15 @@ describe('the assets of a family', () => {
     const assetTerm = Uint8Array.from([program, ...new Uint8Array(32).fill(0x11)]);
 
     expect(FAMILY_SPECS.get('solana')?.matchesRegistryAsset?.(assetTerm, token)).toBe(expected);
+  });
+});
+
+describe('the transaction hash of a network', () => {
+  it.each([
+    ['eip155:777777', '0xAbCd', '0xabcd'],
+    ['solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', '5VERv8NMvzbJMEkV', '5VERv8NMvzbJMEkV'],
+    ['sui:testnet', '9mZ3Xk', '9mZ3Xk'],
+  ])('on %s, %s is stored as %s', (network, written, stored) => {
+    expect(canonicalTxHashForNetwork(network, written)).toBe(stored);
   });
 });

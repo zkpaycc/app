@@ -7,9 +7,10 @@ import { schemeConstants } from '@zkpay/sdk/evm';
 import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
 import { parseEther, type Address } from 'viem';
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from 'viem/accounts';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startAnvil, type Anvil } from '../test/anvil.js';
 import { DASHBOARD_ORIGIN, bodyOf, startApi, type TestApi } from '../test/api.js';
+import { eventually } from '../test/eventually.js';
 import {
   INVENTED_COIN,
   INVENTED_NETWORK,
@@ -115,7 +116,7 @@ describe('chains that this code has never seen', () => {
   }
 
   function waitUntilForwarded(id: string): Promise<unknown> {
-    return vi.waitFor(
+    return eventually(
       async () => {
         const payment = await bodyOf(api.anonymous.get(`/v2/payments/${id}`), 200);
         expect(payment).toMatchObject({ status: 'paid', settlement_status: 'forwarded' });

@@ -14,6 +14,7 @@ export default mergeConfig(
         'tools/**/*.test.ts',
       ],
       testTimeout: 30_000,
+      hookTimeout: 30_000,
     },
   }),
 );

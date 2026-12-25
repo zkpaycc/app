@@ -26,14 +26,9 @@ import type { Address } from 'viem';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 import { providerAt, rpcConfigOf } from '../provider-at.js';
 import { startRelay } from '../relay.js';
+import { DATABASE_URL, REDIS_URL } from '../stores.js';
 import { AnvilChain } from './anvil-chain.js';
-import {
-  FORK_CHAINS,
-  FORK_DATABASE_URL,
-  FORK_REDIS_URL,
-  FORK_TEST_ACCOUNTS,
-  type ForkProfile,
-} from './config.js';
+import { FORK_CHAINS, FORK_TEST_ACCOUNTS, type ForkProfile } from './config.js';
 import { buildForkSnapshot, listedToken } from './fork-snapshot.js';
 import { deployTestContracts, type DeployedTestContracts } from './test-contracts.js';
 import { VerifiedWebhookReceiver } from './webhook-receiver.js';
@@ -80,8 +75,8 @@ export class EvmForkHarness {
   readonly ethereum: AnvilChain;
   readonly base = new AnvilChain(FORK_CHAINS.base);
   readonly webhookReceiver = new VerifiedWebhookReceiver(operatorAddress);
-  readonly dataSource = createAppDataSource(FORK_DATABASE_URL);
-  private readonly redis = new Redis(FORK_REDIS_URL, { maxRetriesPerRequest: 1 });
+  readonly dataSource = createAppDataSource(DATABASE_URL);
+  private readonly redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
   private readonly chains: readonly AnvilChain[];
   private services: Services | undefined;
   private relay: RelayModule | undefined;
@@ -250,8 +245,8 @@ export class EvmForkHarness {
       config: parseApiConfig({
         NODE_ENV: 'test',
         PORT: '0',
-        DATABASE_URL: FORK_DATABASE_URL,
-        REDIS_URL: FORK_REDIS_URL,
+        DATABASE_URL,
+        REDIS_URL,
         JWT_SECRET: 'test02-fork-suite-jwt-secret-minimum-32-chars',
         IP_HASH_PEPPER: 'a'.repeat(64),
         ENABLED_NETWORKS: enabledNetworks.join(','),
@@ -262,7 +257,7 @@ export class EvmForkHarness {
       }),
       dataSource: this.dataSource,
       redis: this.redis,
-      registry: Object.assign(new RegistryProvider({ nodeEnv: 'test', enabledNetworks }), {
+      registry: Object.assign(new RegistryProvider({ enabledNetworks }), {
         client: registry,
       }),
     });

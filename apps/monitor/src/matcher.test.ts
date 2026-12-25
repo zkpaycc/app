@@ -9,7 +9,7 @@ const USDC = `${BASE}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
 const NATIVE = `${BASE}/slip44:60`;
 
 describe('matchCandidateTransfer', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   const digest = Buffer.alloc(32, 1);
   const payment = {
     digest,

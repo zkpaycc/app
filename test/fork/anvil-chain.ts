@@ -10,6 +10,7 @@ import {
 import { vi } from 'vitest';
 import { findAnvil } from '../anvil.js';
 import { runInBackground } from '../child-process.js';
+import { eventually } from '../eventually.js';
 import { findFreePort } from '../free-port.js';
 import { FORK_TEST_ACCOUNTS, type ForkChain, type ForkProfile } from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
@@ -54,7 +55,7 @@ export class AnvilChain {
     const port = String(await findFreePort());
     this.url = `http://127.0.0.1:${port}`;
     await runInBackground(this.resources, findAnvil(), this.listArguments(port));
-    await vi.waitFor(() => this.rpc('eth_chainId'), { timeout: 15_000 });
+    await eventually(() => this.rpc('eth_chainId'), { timeout: 15_000 });
     await this.proxy.start(this.url);
     await this.deployZkpay();
   }

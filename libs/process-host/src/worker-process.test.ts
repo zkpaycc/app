@@ -6,12 +6,11 @@ import {
 import { parseWorkerConfig, type WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
 import type { ModuleContext, ProcessModule } from './process-module.js';
 import { startWorkerProcess, type RunningWorkerProcess } from './worker-process.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const IMAGE_TAG = 'process-host-test';
 
 const config = parseWorkerConfig({
@@ -48,7 +47,7 @@ class FakeModule implements ProcessModule {
 
 async function expectConnectionsClosed(module: FakeModule): Promise<void> {
   expect(module.context?.dataSource.isInitialized).toBe(false);
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(module.context?.redis.status).toBe('end');
   });
 }
@@ -99,7 +98,7 @@ describe('startWorkerProcess', () => {
     try {
       const response = await fetch(`http://127.0.0.1:${String(running.probes.port)}/readyz`);
       expect(response.status).toBe(200);
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect((await readHeartbeats()).readyRoles).toEqual(['sweeper', 'relay']);
       });
     } finally {
@@ -116,7 +115,7 @@ describe('startWorkerProcess', () => {
       expect(await response.json()).toMatchObject({
         checks: { postgres: { ok: true }, redis: { ok: true }, sweeper: { ok: true }, relay: { ok: false } },
       });
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect((await readHeartbeats()).readyRoles).toEqual(['sweeper']);
       });
     } finally {

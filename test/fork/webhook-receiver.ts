@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { buffer } from 'node:stream/consumers';
 import { verifyWebhook, type VerifiedWebhook } from '@zkpay/sdk/webhooks';
 import { hexToBytes, type Address } from 'viem';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
+import { eventually } from '../eventually.js';
 
 type WebhookEvent = VerifiedWebhook['event'];
 
@@ -41,13 +42,10 @@ export class VerifiedWebhookReceiver {
   }
 
   async waitForEvent(type: string, paymentId: string): Promise<void> {
-    await vi.waitFor(
-      () => {
-        expect(this.rejected).toEqual([]);
-        expect(this.eventsOf(paymentId).map((event) => event.type)).toContain(type);
-      },
-      { timeout: 10_000 },
-    );
+    await eventually(() => {
+      expect(this.rejected).toEqual([]);
+      expect(this.eventsOf(paymentId).map((event) => event.type)).toContain(type);
+    });
   }
 
   private async receive(request: IncomingMessage): Promise<number> {

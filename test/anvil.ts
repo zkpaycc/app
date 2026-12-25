@@ -7,8 +7,9 @@ import {
   type TestClient,
   type WalletActions,
 } from 'viem';
-import { vi } from 'vitest';
+import { } from 'vitest';
 import { findProgram, runInBackground } from './child-process.js';
+import { eventually } from './eventually.js';
 import { findFreePort } from './free-port.js';
 
 const STARTS_WITHIN_MS = 15_000;
@@ -35,7 +36,7 @@ export async function startAnvil(
   })
     .extend(publicActions)
     .extend(walletActions);
-  await vi.waitFor(() => client.getChainId(), { timeout: STARTS_WITHIN_MS });
+  await eventually(() => client.getChainId(), { timeout: STARTS_WITHIN_MS });
   return { url, client };
 }
 

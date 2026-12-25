@@ -12,7 +12,7 @@ const BASE = 'eip155:8453';
 const SEPOLIA = 'eip155:11155111';
 
 describe('EvmScanner.readBlock', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   const DEPOSIT = `0x${'33'.repeat(20)}`;
   const PAYER: Hex = `0x${'12'.repeat(20)}`;
   const TOKEN = `0x${'44'.repeat(20)}`;

@@ -1,5 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CHAIN_FAMILIES, RegistryProvider, RpcProviderPool } from '@app/chain';
 import { PaymentEntity } from '@app/db';
@@ -9,7 +8,10 @@ import { mintId } from '@zkpay/sdk/mint';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startJsonRpcServer } from '../../../test/json-rpc-server.js';
-import { insertPayment, openEmptyDatabase } from '../../../test/payments.js';
+import { insertPayment } from '../../../test/payments.js';
+import { providerAt } from '../../../test/provider-at.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
+import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { storeWatchList } from './watch-list.js';
 
 const { SEPOLIA, BASE_SEPOLIA, SOLANA_DEVNET } = NETWORKS;
@@ -20,23 +22,21 @@ const DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 const FIRST_TAG_TO_UNDERSTAND = 0x80;
 
 describe('storeWatchList', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' });
+  const registry = new RegistryProvider();
+  const resources = new AsyncDisposableStack();
   let dataSource: DataSource;
   let folder: string;
 
   beforeAll(async () => {
-    dataSource = await openEmptyDatabase();
-    folder = await mkdtemp(join(tmpdir(), 'watch-list-'));
+    dataSource = resources.adopt(await openEmptyDatabase(), (opened) => opened.destroy());
+    folder = await openTemporaryFolder(resources);
   });
 
   beforeEach(async () => {
     await dataSource.query('TRUNCATE payments CASCADE');
   });
 
-  afterAll(async () => {
-    await rm(folder, { recursive: true });
-    await dataSource.destroy();
-  });
+  afterAll(() => resources.disposeAsync());
 
   function mint(amount?: bigint, network: string = SEPOLIA): ReturnType<typeof mintId> {
     const destination = network === SOLANA_DEVNET ? SOLANA_MERCHANT : MERCHANT;
@@ -113,8 +113,7 @@ describe('storeWatchList', () => {
 
   describe('on a chain that has to be asked about contracts', () => {
     function readersOf(url: string): ReadonlyMap<string, unknown> {
-      const providers = [{ name: 'node', url, capabilities: { trace: false } }];
-      const pool = new RpcProviderPool({ network: SOLANA_DEVNET, providers });
+      const pool = new RpcProviderPool({ network: SOLANA_DEVNET, providers: [providerAt(url)] });
       return new Map([[SOLANA_DEVNET, CHAIN_FAMILIES.get('solana')?.createReader(pool)]]);
     }
 

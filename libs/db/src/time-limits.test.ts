@@ -2,14 +2,11 @@ import { createServer, Socket, type AddressInfo } from 'node:net';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
 import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { createAppDataSource } from './data-source.js';
 import { DATABASE_LIMITS } from './database-limits.js';
 import { createRedisClient } from './redis-clients.js';
-
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
 describe('a Postgres connection', () => {
   let network: UnreliableNetwork;

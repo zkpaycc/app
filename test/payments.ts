@@ -3,7 +3,6 @@ import {
   PaymentEntity,
   TransferEntity,
   applyTransitions,
-  createAppDataSource,
   idColumnsOf,
   type OperatorTxEntity,
 } from '@app/db';
@@ -17,17 +16,6 @@ import { GOLDEN_PAYMENT_ROW, NETWORK, USDC } from './golden-payment.js';
 export { NETWORK, USDC };
 export const ETH = `${NETWORK}/slip44:60`;
 const { fields: SAMPLE_FIELDS } = decodePayload(GOLDEN_PAYMENT_ROW.idBytes);
-
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-
-export async function openEmptyDatabase(url = DATABASE_URL): Promise<DataSource> {
-  const dataSource = createAppDataSource(url);
-  await dataSource.initialize();
-  await dataSource.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
-  await dataSource.runMigrations();
-  return dataSource;
-}
 
 /** Registers a payment of 100 with a threshold of 20 and an id of its own. */
 export async function insertPayment(

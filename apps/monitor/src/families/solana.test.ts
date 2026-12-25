@@ -2,7 +2,8 @@ import { AccountFilter, RegistryProvider } from '@app/chain';
 import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../../test/eventually.js';
 import { SolanaChain } from '../../../../test/solana/solana-chain.js';
 import {
   SolanaVm,
@@ -32,7 +33,7 @@ const SOL = `${NETWORK}/slip44:501`;
 const watching = (...deposits: ZkpayDeposit[]): PaymentLookup =>
   lookupOf(...deposits.map(({ address }) => watchedPayment(NETWORK, address)));
 
-const registry = new RegistryProvider({ nodeEnv: 'test' });
+const registry = new RegistryProvider();
 
 describe('Solana adapter', () => {
   let vm: SolanaVm;
@@ -661,7 +662,7 @@ describe('Solana adapter', () => {
         },
       });
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(requests).toHaveLength(2);
       });
 

@@ -9,6 +9,7 @@ import {
 } from 'node:net';
 import tls, { type ConnectionOptions } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import type { DnsRecord } from './dns.js';
 import { SsrfSafeClient, type SsrfSafeClientOptions } from './ssrf-safe-client.js';
 
@@ -310,7 +311,7 @@ describe('SsrfSafeClient', () => {
       await post();
       const [connection] = connections;
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(connection?.destroyed).toBe(true);
       });
     });
@@ -322,7 +323,7 @@ describe('SsrfSafeClient', () => {
 
       client.close();
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(connection?.destroyed).toBe(true);
       });
     });

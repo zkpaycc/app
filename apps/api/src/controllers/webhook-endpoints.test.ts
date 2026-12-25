@@ -1,7 +1,7 @@
 import { MerchantActionEntity, WebhookEndpointEntity } from '@app/db';
 import type { RelayModule } from '@app/relay';
 import type { Response } from 'supertest';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   bodyOf,
   refusalOf,
@@ -11,6 +11,7 @@ import {
   type TestMerchant,
 } from '../../../../test/api.js';
 import { sendDuring } from '../../../../test/concurrent-writers.js';
+import { eventually } from '../../../../test/eventually.js';
 import { startRelay } from '../../../../test/relay.js';
 import { startWebhookReceiver, type WebhookReceiver } from '../../../../test/webhook-receiver.js';
 import {
@@ -332,7 +333,7 @@ describe('webhook endpoints', () => {
         endpoint_id: id,
         status: 'queued',
       });
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect(await list()).toMatchObject([
           { status: 'active', failing_since: null, disabled_at: null },
         ]);
@@ -345,7 +346,7 @@ describe('webhook endpoints', () => {
 
       await sendPing(id);
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(listReceivedTypes()).toEqual(['webhook.ping']);
       });
       expect(await list()).toMatchObject([{ pending_url: 'https://hooks.example.com/next' }]);

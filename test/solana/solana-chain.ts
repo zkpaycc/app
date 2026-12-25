@@ -2,7 +2,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { json } from 'node:stream/consumers';
-import { RpcProviderPool, type ProviderEntry } from '@app/chain';
+import { RpcProviderPool } from '@app/chain';
+import { providerAt } from '../provider-at.js';
 import type { RpcTransaction } from './solana-vm.js';
 
 interface ChainBlock {
@@ -27,7 +28,7 @@ const BLOCK_NOT_AVAILABLE = { code: -32004, message: 'Block not available for sl
 const SLOT_SKIPPED = { code: -32007, message: 'Slot was skipped, or missing' };
 
 /** When the block of `slot` was made, in seconds since 1970. */
-export function blockSeconds(slot: number): number {
+function blockSeconds(slot: number): number {
   return 1_766_200_000 + slot;
 }
 
@@ -152,12 +153,9 @@ export class SolanaChain {
 
   /** `next` is asked when this node falls short. `grpcUrl` is a Yellowstone server. */
   pool({ next, grpcUrl }: { next?: SolanaChain; grpcUrl?: string } = {}): RpcProviderPool {
-    const capabilities = { trace: false };
-    const providers: ProviderEntry[] = [
-      { name: 'node', url: this.url, transport: 'json-rpc', capabilities },
-    ];
-    if (next) providers.push({ name: 'next', url: next.url, transport: 'json-rpc', capabilities });
-    if (grpcUrl) providers.push({ name: 'grpc', url: grpcUrl, transport: 'grpc', capabilities });
+    const providers = [providerAt(this.url)];
+    if (next) providers.push(providerAt(next.url, { name: 'next' }));
+    if (grpcUrl) providers.push(providerAt(grpcUrl, { name: 'grpc', transport: 'grpc' }));
     return new RpcProviderPool({ network: this.network, providers });
   }
 

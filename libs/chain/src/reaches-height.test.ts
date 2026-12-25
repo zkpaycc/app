@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { providerAt } from '../../../test/provider-at.js';
 import { RpcProviderPool } from './provider-pool.js';
 import { reachesHeight } from './reaches-height.js';
 
@@ -9,11 +10,7 @@ describe('reachesHeight', () => {
   function readHeight(heights: Readonly<Record<string, bigint>>): Promise<bigint> {
     const pool = new RpcProviderPool({
       network: 'eip155:8453',
-      providers: Object.keys(heights).map((name) => ({
-        name,
-        url: 'http://127.0.0.1:1',
-        capabilities: { trace: false },
-      })),
+      providers: Object.keys(heights).map((name) => providerAt('http://127.0.0.1:1', { name })),
     });
     return pool.read('height', { methodClass: 'head', ...reachesHeight(HEIGHT) }, ({ name }) =>
       Promise.resolve(heights[name] ?? 0n),

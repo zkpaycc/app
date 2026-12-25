@@ -12,6 +12,7 @@ import type { FamilyAdapter, ScannedBlock } from '../../apps/monitor/src/familie
 import { createSuiAdapter } from '../../apps/monitor/src/families/sui.js';
 import { lookupOf, watchedPayment } from '../payment-lookup.js';
 import { mintPayment } from '../payments.js';
+import { providerAt } from '../provider-at.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import { TestCoin } from './test-coin.js';
 
@@ -32,9 +33,7 @@ describe('the Sui monitor on a real network', () => {
     await sui.pay({ to: stranger.toSuiAddress(), coins: gas });
     const pool = new RpcProviderPool({
       network: NETWORK,
-      providers: [
-        { name: 'local', url: sui.url, transport: 'grpc', capabilities: { trace: false } },
-      ],
+      providers: [providerAt(sui.url, { transport: 'grpc' })],
     });
     const registry = createRegistryClient(sui.snapshot);
     adapter = createSuiAdapter({ network: NETWORK, pool, registry });

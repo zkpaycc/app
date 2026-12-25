@@ -32,11 +32,6 @@ export const FORK_TEST_ACCOUNTS = {
   merchantDestination: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
 } as const;
 
-export const FORK_DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-
-export const FORK_REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
-
 export function resolveSelectedForkProfiles(): readonly ForkProfile[] {
   const raw = process.env['ZKPAY_FORK_PROFILE']?.trim().toLowerCase();
   if (raw === undefined || raw.length === 0 || raw === 'all') {

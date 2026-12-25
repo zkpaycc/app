@@ -11,12 +11,13 @@ import {
 import { generateEventId } from '@app/domain';
 import { Client } from 'pg';
 import type { DataSource } from 'typeorm';
+import { DATABASE_URL } from './stores.js';
 
 const DELIVERY_WINDOW_MS = 72 * 3_600_000;
 
 /** How often the work tells the relay that there is something to send. */
 export async function countWakeUps(work: () => Promise<unknown>): Promise<number> {
-  const listener = new Client({ connectionString: process.env['DATABASE_URL'] });
+  const listener = new Client({ connectionString: DATABASE_URL });
   let count = 0;
   listener.on('notification', () => {
     count += 1;

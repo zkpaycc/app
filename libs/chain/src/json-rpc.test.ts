@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { json } from 'node:stream/consumers';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { providerAt } from '../../../test/provider-at.js';
 import { askJsonRpcBatch, callJsonRpc } from './json-rpc.js';
 import type { ProviderEntry } from './rpc-config.js';
 import { ContractCallError, NodeRefusedError, RateLimitedError } from './rpc-errors.js';
@@ -23,12 +24,7 @@ describe('JSON-RPC', () => {
     });
     await once(server.listen(0, '127.0.0.1'), 'listening');
     const { port } = server.address() as AddressInfo;
-    provider = {
-      name: 'node',
-      url: `http://127.0.0.1:${String(port)}`,
-      headers: { 'x-api-key': 'key' },
-      capabilities: { trace: false },
-    };
+    provider = providerAt(`http://127.0.0.1:${String(port)}`, { headers: { 'x-api-key': 'key' } });
   });
 
   afterEach(() => {

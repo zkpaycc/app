@@ -9,6 +9,7 @@ import {
   type Body,
   type TestApi,
 } from '../../../test/api.js';
+import { DATABASE_URL } from '../../../test/stores.js';
 import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 
 const OTHER_SITE = 'https://shop.example';
@@ -18,7 +19,7 @@ describe('the api while Postgres is away', () => {
   let api: TestApi;
 
   beforeAll(async () => {
-    const proxied = await UnreliableNetwork.before(process.env['DATABASE_URL'] ?? '');
+    const proxied = await UnreliableNetwork.before(DATABASE_URL);
     network = proxied.network;
     api = await startApi({ DATABASE_URL: proxied.url });
   });

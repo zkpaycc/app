@@ -1,6 +1,7 @@
 import { RegistryProvider, RpcProviderPool } from '@app/chain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { KnownHeaders } from '../known-headers.js';
 import type { FinalityProver } from './adapter.js';
 import { EvmFinality } from './evm-finality.js';
@@ -30,7 +31,7 @@ function hashAt(height: bigint): string {
 }
 
 describe('EvmFinality', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   let node: JsonRpcTestServer;
   let backup: JsonRpcTestServer;
   let known: KnownHeaders;
@@ -43,11 +44,7 @@ describe('EvmFinality', () => {
       ETHEREUM,
       new RpcProviderPool({
         network: ETHEREUM,
-        providers: [node, backup].map(({ url }, index) => ({
-          name: `node ${String(index)}`,
-          url,
-          capabilities: { trace: false },
-        })),
+        providers: [providerAt(node.url), providerAt(backup.url, { name: 'backup' })],
       }),
       registry,
     );

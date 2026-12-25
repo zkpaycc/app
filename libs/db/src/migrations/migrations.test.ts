@@ -1,12 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import {
-  arrivalAt,
-  insertPayment,
-  openEmptyDatabase,
-  operatorTxOf,
-} from '../../../../test/payments.js';
+import { arrivalAt, insertPayment, operatorTxOf } from '../../../../test/payments.js';
+import { openEmptyDatabase } from '../../../../test/stores.js';
 import {
   ALL_V2_MIGRATIONS,
   OperatorTxEntity,

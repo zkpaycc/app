@@ -1,6 +1,7 @@
 import { RpcProviderPool } from '@app/chain';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../../test/eventually.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
 import { providerAt } from '../../../../test/provider-at.js';
 import { EvmChain } from './evm-chain.js';
@@ -98,7 +99,7 @@ describe('EvmChain', () => {
       expect(await connectTo(node, other).send('0x02', TX_HASH)).toMatchObject({
         reception: 'accepted',
       });
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect([...node.requests, ...other.requests]).toMatchObject([
           { method: 'eth_sendRawTransaction', headers: { 'x-api-key': 'key 0' } },
           { method: 'eth_sendRawTransaction', headers: { 'x-api-key': 'key 1' } },

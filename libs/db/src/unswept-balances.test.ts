@@ -5,12 +5,12 @@ import {
   USDC,
   arrivalAt,
   insertPayment,
-  openEmptyDatabase,
   operatorTxOf,
   recordTransfers,
   refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import {
   OperatorTxEntity,
   UnsweptBalanceEntity,

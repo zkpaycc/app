@@ -1,6 +1,7 @@
 import { WORKER_ROLES, type WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { REDIS_URL } from '../../../test/stores.js';
 import { waitForWorkerHeartbeats, writeRedisProcessHeartbeat } from './heartbeats.js';
 import { createRedisClient } from './index.js';
 
@@ -10,7 +11,7 @@ describe('worker heartbeats', () => {
   let redis: Redis;
 
   beforeAll(() => {
-    redis = createRedisClient(process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379');
+    redis = createRedisClient(REDIS_URL);
   });
 
   beforeEach(async () => {

@@ -17,6 +17,7 @@ import {
   type TestApi,
   type TestMerchant,
 } from '../../../../test/api.js';
+import { eventually } from '../../../../test/eventually.js';
 import { insertPayment } from '../../../../test/payments.js';
 import { startRelay } from '../../../../test/relay.js';
 import { startWebhookReceiver } from '../../../../test/webhook-receiver.js';
@@ -243,14 +244,11 @@ describe('events', () => {
     const event = await addEvent();
     await wakeRelay(api.dataSource.manager);
 
-    const shown = await vi.waitFor(
-      async () => {
-        const found = await bodyOf<ShownEvent>(merchant.owner.get(`/v2/events/${event.id}`), 200);
-        expect(found.deliveries).toMatchObject([{ status: 'delivered' }]);
-        return found;
-      },
-      { timeout: 5_000 },
-    );
+    const shown = await eventually(async () => {
+      const found = await bodyOf<ShownEvent>(merchant.owner.get(`/v2/events/${event.id}`), 200);
+      expect(found.deliveries).toMatchObject([{ status: 'delivered' }]);
+      return found;
+    });
     await relay.stop();
     await receiver.close();
 
@@ -322,15 +320,15 @@ describe('events', () => {
       const event = await addEvent({ fannedOutAt: new Date() });
 
       const { deliveries } = await bodyOf<{ deliveries: string[] }>(resend(event), 202);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(receiver.received).toHaveLength(1);
-      }, 5_000);
-      await vi.waitFor(async () => {
+      });
+      await eventually(async () => {
         await bodyOf(resend(event), 202);
-      }, 5_000);
-      await vi.waitFor(() => {
+      });
+      await eventually(() => {
         expect(receiver.received).toHaveLength(2);
-      }, 5_000);
+      });
       await relay.stop();
       await receiver.close();
 

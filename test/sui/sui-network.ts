@@ -14,8 +14,9 @@ import {
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
 import { findProgram, runInBackground } from '../child-process.js';
+import { eventually } from '../eventually.js';
 import { findFreePort } from '../free-port.js';
 import { openTemporaryFolder } from '../temporary-folder.js';
 import type { TestCoin } from './test-coin.js';
@@ -149,10 +150,10 @@ export class SuiNetwork {
 
   /** The node answers a little earlier than it knows who owns what. */
   private async waitUntilReady(): Promise<void> {
-    await vi.waitFor(async () => {
+    await eventually(async () => {
       const { inCoins } = await this.readBalance(this.bank.toSuiAddress());
       expect(inCoins).toBeGreaterThan(0n);
-    }, READY_WITHIN_MS);
+    }, { timeout: READY_WITHIN_MS });
   }
 
   private async deployContract(): Promise<void> {

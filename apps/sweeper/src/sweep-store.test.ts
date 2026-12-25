@@ -9,11 +9,11 @@ import {
   USDC,
   arrivalAt,
   insertPayment,
-  openEmptyDatabase,
   paymentOf,
   recordTransfers,
   sweepOf,
 } from '../../../test/payments.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import {
   SweepStore,
   readSpentToday,

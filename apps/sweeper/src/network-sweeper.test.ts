@@ -4,14 +4,10 @@ import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import { setTimeout as wait } from '../../../test/fast-timers.js';
-import {
-  NETWORK,
-  arrivalAt,
-  insertPayment,
-  openEmptyDatabase,
-  recordTransfers,
-} from '../../../test/payments.js';
+import { NETWORK, arrivalAt, insertPayment, recordTransfers } from '../../../test/payments.js';
+import { REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { SweepEconomics } from './economics.js';
 import type { CanSign, SweepExecutor } from './executors/contract.js';
 import { NetworkSweeper } from './network-sweeper.js';
@@ -20,7 +16,6 @@ import { SweepStore, type DueBalance } from './sweep-store.js';
 
 vi.mock('node:timers/promises', () => import('../../../test/fast-timers.js'));
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const LEASE_KEY = `zkpay:lease:sweeper:${NETWORK}`;
 const WORTH_A_SWEEP = '2000000';
 
@@ -135,7 +130,7 @@ describe('NetworkSweeper', () => {
       trackInFlight.mockRejectedValueOnce(new Error('no node answers'));
       sweeper.start();
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(sweep).toHaveBeenCalled();
       });
       await sweeper.stop();
@@ -154,7 +149,7 @@ describe('NetworkSweeper', () => {
       await pass.started;
       await redis.pexpire(LEASE_KEY, 5_000);
 
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect(await redis.pttl(LEASE_KEY)).toBeGreaterThan(5_000);
       });
 

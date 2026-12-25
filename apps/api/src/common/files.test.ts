@@ -5,7 +5,8 @@ import type { StreamableFile } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../../test/eventually.js';
 import { csvFile, jsonFile, readPages, type Columns } from './files.js';
 
 interface Row {
@@ -139,7 +140,7 @@ describe('a file that is sent while it is read', () => {
       });
     });
 
-    await vi.waitFor(async () => {
+    await eventually(async () => {
       const before = read;
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(read).toBe(before);

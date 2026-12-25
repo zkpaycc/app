@@ -8,13 +8,12 @@ import { schemeConstants } from '@zkpay/sdk/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import type { BlockStreamer } from './families/adapter.js';
 import { ScriptedChain, type ScriptedTransfer } from '../../../test/scripted-chain.js';
+import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
 import { ChainMonitor } from './chain-monitor.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const BASE = 'eip155:8453';
 const ETHEREUM = 'eip155:1';
 const BASE_SEPOLIA = 'eip155:84532';
@@ -33,7 +32,7 @@ interface StoredPayment {
 }
 
 describe('ChainMonitor', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   let dataSource: DataSource;
   let redis: Redis;
   let chain: ScriptedChain;
@@ -144,14 +143,11 @@ describe('ChainMonitor', () => {
     );
 
   /** Runs rounds until `check` passes, as blocks are read again with a delay. */
-  const eventually = (check: () => Promise<void> | void): Promise<void> =>
-    vi.waitFor(
-      async () => {
-        await monitor.runOnce().catch(() => undefined);
-        await check();
-      },
-      { timeout: 10_000, interval: 20 },
-    );
+  const roundsUntil = (check: () => Promise<void> | void): Promise<void> =>
+    eventually(async () => {
+      await monitor.runOnce().catch(() => undefined);
+      await check();
+    });
 
   const expectStatus = async (status: string): Promise<void> => {
     expect(await statusOf()).toBe(status);
@@ -389,7 +385,7 @@ describe('ChainMonitor', () => {
       chain.addBlock(111n, [pay('0xb')]);
       chain.addBlocks(112n, 601n);
 
-      await eventually(async () => {
+      await roundsUntil(async () => {
         expect(await listTransfers()).toMatchObject([
           { tx_hash: '0xa' },
           { tx_hash: '0xb', block: 111 },
@@ -421,7 +417,7 @@ describe('ChainMonitor', () => {
 
     const expectPaid = async (): Promise<void> => {
       chain.final = chain.tipHeight;
-      await eventually(() => expectStatus('paid'));
+      await roundsUntil(() => expectStatus('paid'));
     };
 
     it('finds the payment after the first new block could not be read', async () => {
@@ -454,7 +450,7 @@ describe('ChainMonitor', () => {
       await lock.query('SELECT FROM payments FOR UPDATE');
       chain.addBlock(102n, [pay('0xb')]);
       const storesOldBlock = monitor.runOnce();
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         const waiting = await dataSource.query<object[]>(
           `SELECT FROM pg_stat_activity
            WHERE datname = current_database() AND wait_event_type = 'Lock'`,
@@ -465,7 +461,7 @@ describe('ChainMonitor', () => {
       chain.addBlock(102n, [pay('0xc')]);
       chain.addBlock(103n);
       const readsNextBlock = monitor.runOnce();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(chain.reads).toContain(103n);
       });
       await sleep(50);
@@ -473,7 +469,7 @@ describe('ChainMonitor', () => {
       await lock.release();
       await Promise.all([storesOldBlock, readsNextBlock]);
 
-      await eventually(async () => {
+      await roundsUntil(async () => {
         expect((await listTransfers()).at(-1)).toMatchObject({ tx_hash: '0xc' });
       });
     });
@@ -488,21 +484,21 @@ describe('ChainMonitor', () => {
       });
       chain.addBlock(102n, [pay('0xb')]);
       const readsOldBlock = monitor.runOnce();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(chain.reads).toContain(102n);
       });
       chain.rollBackTo(101n);
       chain.addBlock(102n, [pay('0xc')]);
       chain.addBlock(103n, [pay('0xd')]);
       const readsNextBlock = monitor.runOnce();
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect(await listTransfers()).toHaveLength(2);
       });
 
       isSent.resolve(undefined);
       await Promise.all([readsOldBlock, readsNextBlock]);
 
-      await eventually(async () => {
+      await roundsUntil(async () => {
         expect(await listTransfers()).toMatchObject([
           { tx_hash: '0xa' },
           { tx_hash: '0xc' },
@@ -706,14 +702,14 @@ describe('ChainMonitor', () => {
 
       chain.unreadable.clear();
 
-      await eventually(() => expectStatus('seen'));
+      await roundsUntil(() => expectStatus('seen'));
     });
 
     it('gives up after a few attempts and never comes back to it', async () => {
       chain.addBlocks(101n, 102n);
       chain.unreadable.add(101n);
 
-      await eventually(() => {
+      await roundsUntil(() => {
         expect(logs).toMatchObject([{ message: 'monitor_block_skipped', block: '101' }]);
       });
       await monitor.runOnce();
@@ -730,14 +726,14 @@ describe('ChainMonitor', () => {
       chain.unreadable.clear();
       monitor = newMonitor();
 
-      await eventually(() => expectStatus('seen'));
+      await roundsUntil(() => expectStatus('seen'));
     });
 
     it('is not held up by one that cannot be stored', async () => {
       chain.addBlock(101n, [pay('0xbad', { amount: -1n })]);
       chain.addBlock(102n, [pay()]);
 
-      await eventually(() => {
+      await roundsUntil(() => {
         expect(messages()).toContain('monitor_block_skipped');
       });
 
@@ -759,7 +755,7 @@ describe('ChainMonitor', () => {
 
       chain.addBlock(102n, [pay()]);
 
-      await vi.waitFor(() => expectStatus('seen'));
+      await eventually(() => expectStatus('seen'));
       slow.resolve(undefined);
     });
   });
@@ -783,7 +779,7 @@ describe('ChainMonitor', () => {
       await monitor.runOnce().catch(() => undefined);
       outage.mockRestore();
 
-      await eventually(() => expectStatus('seen'));
+      await roundsUntil(() => expectStatus('seen'));
     });
 
     it('goes on where it was after a restart', async () => {
@@ -825,12 +821,12 @@ describe('ChainMonitor', () => {
       await monitor.runOnce();
       chain.addBlock(101n, [pay()]);
 
-      await eventually(() => expectStatus('seen'));
+      await roundsUntil(() => expectStatus('seen'));
     });
 
     it('reads blocks that are made long after a node named them as its tip', async () => {
       chain.tipHeight = 150n;
-      await eventually(() => {
+      await roundsUntil(() => {
         expect(messages().filter((name) => name === 'monitor_block_skipped')).toHaveLength(50);
       });
       chain.tipHeight = 100n;
@@ -839,7 +835,7 @@ describe('ChainMonitor', () => {
       chain.addBlocks(101n, 119n);
       chain.addBlock(120n, [pay()]);
 
-      await eventually(() => expectStatus('seen'));
+      await roundsUntil(() => expectStatus('seen'));
     });
 
     it.each([150n, 50_000n])(
@@ -849,7 +845,7 @@ describe('ChainMonitor', () => {
         await monitor.runOnce();
         chain.addBlock(101n, [pay()]);
 
-        await eventually(() => expectStatus('seen'));
+        await roundsUntil(() => expectStatus('seen'));
       },
     );
   });
@@ -908,7 +904,7 @@ describe('ChainMonitor', () => {
 
       chain.untraceable.clear();
 
-      await eventually(async () => {
+      await roundsUntil(async () => {
         expect(await paymentOf()).toMatchObject({ received: '3', pending: '0' });
       });
     });
@@ -925,13 +921,13 @@ describe('ChainMonitor', () => {
         });
       chain.addBlock(101n, [sentByContract()]);
       const readsOldBlock = monitor.runOnce();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(slowTrace).toHaveBeenCalledTimes(1);
       });
       chain.rollBackTo(100n);
       chain.addBlocks(101n, 102n);
       const readsNewBlocks = monitor.runOnce();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(messages()).toContain('monitor_reorg');
       });
 
@@ -946,7 +942,7 @@ describe('ChainMonitor', () => {
       for (const height of [101n, 102n, 103n]) chain.untraceable.add(height);
       const trace = vi.spyOn(chain, 'traceBlock');
 
-      await eventually(() => {
+      await roundsUntil(() => {
         expect(countOf('monitor_trace_skipped')).toBe(3);
       });
 
@@ -962,14 +958,14 @@ describe('ChainMonitor', () => {
       });
       monitor.start();
       chain.addBlocks(101n, 1_000n);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(chain.reads).toHaveLength(901);
-      }, 20_000);
+      }, { timeout: 20_000 });
 
       chain.addBlocks(1_001n, 1_200n);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(chain.reads).toHaveLength(1_101);
-      }, 20_000);
+      }, { timeout: 20_000 });
 
       expect(new Set(messages())).toEqual(new Set(['monitor_trace_skipped']));
     });
@@ -1011,7 +1007,7 @@ describe('ChainMonitor', () => {
       chain.final = 103n;
       monitor.start();
 
-      await vi.waitFor(
+      await eventually(
         async () => {
           expect(await Promise.all([DEPOSIT, early, live].map(statusOf))).toEqual([
             'paid',
@@ -1036,7 +1032,7 @@ describe('ChainMonitor', () => {
       };
       monitor.start();
 
-      await vi.waitFor(() => expectStatus('seen'));
+      await eventually(() => expectStatus('seen'));
       expect(logs).toMatchObject([
         {
           message: 'monitor_streamed_block_unsaved',
@@ -1064,7 +1060,7 @@ describe('ChainMonitor', () => {
       };
       monitor.start();
 
-      await vi.waitFor(() => expectStatus('seen'));
+      await eventually(() => expectStatus('seen'));
       expect(chain.reads.toSorted()).toEqual([100n, 101n, 102n]);
     });
 
@@ -1081,7 +1077,7 @@ describe('ChainMonitor', () => {
       };
       monitor.start();
 
-      await vi.waitFor(() => expectStatus('seen'), 5_000);
+      await eventually(() => expectStatus('seen'));
     });
 
     it('goes on polling at the same pace while streams keep breaking', async () => {
@@ -1091,11 +1087,11 @@ describe('ChainMonitor', () => {
       monitor = newMonitor({ pollIntervalMs: 20 });
       monitor.start();
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(opened.mock.calls.length).toBeGreaterThan(12);
-      }, 3_000);
+      });
       chain.addBlock(101n, [pay()]);
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect(await statusOf()).toBe('seen');
       });
     });

@@ -4,6 +4,7 @@ import { createLogger } from '@app/domain';
 import { SweepStore, type DueBalance } from '@app/sweeper';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ETH, NETWORK, USDC } from '../payments.js';
+import { DATABASE_URL } from '../stores.js';
 import {
   blockThatPays,
   blockThatSweeps,
@@ -17,7 +18,7 @@ const DUE = 5_000;
 const PER_PASS = 50;
 
 describe('the sweeper after a year of payments', () => {
-  const dataSource = createAppDataSource(process.env['DATABASE_URL'] ?? '');
+  const dataSource = createAppDataSource(DATABASE_URL);
   const store = new SweepStore(dataSource, NETWORK, createLogger('test', { sink: () => {} }));
   let due: PaymentEntity[];
 

@@ -11,9 +11,11 @@ import type { RelayModule } from '@app/relay';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
 import type { Redis } from 'ioredis';
 import { IsNull, type DataSource } from 'typeorm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { insertPayment, openEmptyDatabase } from '../../../test/payments.js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { insertPayment } from '../../../test/payments.js';
 import { startRelay, type TestRelayOptions } from '../../../test/relay.js';
+import { REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { startWebhookReceiver, type WebhookReceiver } from '../../../test/webhook-receiver.js';
 import {
@@ -24,8 +26,7 @@ import {
   readDelivery,
 } from '../../../test/webhooks.js';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
-const LOOKS_ONLY_WHEN_TOLD = { RELAY_POLL_MS: '10000' };
+const LOOKS_AGAIN_AFTER_MS = 10_000;
 
 describe('RelayModule', () => {
   let dataSource: DataSource;
@@ -63,7 +64,7 @@ describe('RelayModule', () => {
     const module = await startRelay({
       dataSource,
       redis,
-      env: { ...LOOKS_ONLY_WHEN_TOLD, ...env },
+      env: { RELAY_POLL_MS: String(LOOKS_AGAIN_AFTER_MS), ...env },
       onLog: (line) => lines.push(line),
       ...overrides,
     });
@@ -73,7 +74,7 @@ describe('RelayModule', () => {
 
   const startReady = async (...args: Parameters<typeof start>): Promise<RelayModule> => {
     const module = await start(...args);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(module.isReady()).toBe(true);
     });
     return module;
@@ -96,8 +97,12 @@ describe('RelayModule', () => {
   const listReceivedIds = (from = receiver): unknown[] =>
     from.received.map(({ headers }) => headers['webhook-id']);
 
-  const waitForWebhooks = async (count: number, timeout = 5_000): Promise<void> => {
-    await vi.waitFor(() => {
+  /** Without a longer limit, only what the relay was told about can come in time. */
+  const waitForWebhooks = async (
+    count: number,
+    timeout = LOOKS_AGAIN_AFTER_MS / 2,
+  ): Promise<void> => {
+    await eventually(() => {
       expect(receiver.received).toHaveLength(count);
     }, { timeout });
   };
@@ -108,7 +113,7 @@ describe('RelayModule', () => {
       await startReady();
 
       const [event] = await announce(endpoint);
-      await waitForWebhooks(1, 2_000);
+      await waitForWebhooks(1);
 
       expect(listReceivedIds()).toEqual([event?.id]);
     });
@@ -133,9 +138,9 @@ describe('RelayModule', () => {
 
       await start();
 
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect(await dataSource.manager.countBy(EventEntity, { fannedOutAt: IsNull() })).toBe(0);
-      }, 5_000);
+      });
     });
 
     it('sends pings, which come without a new event', async () => {
@@ -143,7 +148,7 @@ describe('RelayModule', () => {
       await startReady();
 
       const ping = await openPing(dataSource.manager, endpoint, endpoint.url);
-      await waitForWebhooks(1, 2_000);
+      await waitForWebhooks(1);
 
       expect(listReceivedIds()).toEqual([ping.eventId]);
     });
@@ -159,9 +164,9 @@ describe('RelayModule', () => {
       );
       await wakeRelay(dataSource.manager);
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(receiver.received).toHaveLength(10);
-      }, 5_000);
+      });
     });
 
     it('sends at once what a pass of the sweeper brings, at the live pace', async () => {
@@ -184,14 +189,14 @@ describe('RelayModule', () => {
       await waitForWebhooks(1);
       receiver.answerWith(204);
 
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         await dataSource.query(
           `UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'retrying'`,
         );
         expect(receiver.received).toHaveLength(2);
       });
 
-      await vi.waitFor(async () => {
+      await eventually(async () => {
         expect(await dataSource.manager.countBy(WebhookAttemptEntity, { attempt: 2 })).toBe(1);
       });
     });
@@ -227,12 +232,12 @@ describe('RelayModule', () => {
       for (let i = 0; i < 10; i += 1) await addEndpoint({ merchantId, url: silent.url });
       await startReady();
       await announce({ merchantId }, 10);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(silent.received).toHaveLength(40);
       });
 
       await announce(await addEndpoint());
-      await waitForWebhooks(1, 2_000);
+      await waitForWebhooks(1);
 
       await silent.close();
     });
@@ -247,7 +252,7 @@ describe('RelayModule', () => {
 
       network.goDown();
       await announce(endpoint, 5);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(lines.join('\n')).toContain('"pass":"dispatch"');
       });
       expect(receiver.received).toEqual([]);
@@ -263,7 +268,7 @@ describe('RelayModule', () => {
       const endpoint = await addEndpoint();
       await startReady({ RELAY_POLL_MS: '100', RELAY_SIGNATURES_PER_SECOND: '50' });
       const events = await announce(endpoint, 60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(receiver.received).not.toEqual([]);
       });
 
@@ -293,13 +298,13 @@ describe('RelayModule', () => {
       const [event] = await announce(await addEndpoint());
       const signing = new SigningService({
         backend: new LocalDevKeyBackend({ secp256k1Keys: {}, nodeEnv: 'test' }),
-        registry: new RegistryProvider({ nodeEnv: 'test' }).client,
+        registry: new RegistryProvider().client,
         webhookKeyIds: ['gone'],
       });
 
       await start({}, { signing });
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(lines.join('\n')).toMatch(/webhook_turn_failed.*"cause".*gone/);
       });
       const [endpoint] = await dataSource.manager.find(WebhookEndpointEntity);
@@ -316,7 +321,7 @@ describe('RelayModule', () => {
       const { digest } = await insertPayment(dataSource);
       await insertEvent(dataSource, { digest, type: 'payment.state_changed' });
       await wakeRelay(dataSource.manager);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(realtime.received.map(({ path }) => path)).toEqual([
           expect.stringMatching(/^\/internal\/publish\/zkpay1/),
         ]);
@@ -334,7 +339,7 @@ describe('RelayModule', () => {
       const module = await start();
       expect(module.isReady()).toBe(false);
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(module.isReady()).toBe(true);
       });
     });
@@ -361,7 +366,7 @@ describe('RelayModule', () => {
 
       await module.stop();
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(receiver.connections.every(({ destroyed }) => destroyed)).toBe(true);
       });
     });
@@ -388,7 +393,7 @@ describe('RelayModule', () => {
       const payments = Array.from({ length: 100 }, () => insertPayment(dataSource));
       for (const { digest } of await Promise.all(payments)) await insertEvent(dataSource, { digest });
       const module = await start({ REALTIME_PUSH_URL: realtime.url });
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(realtime.received).not.toEqual([]);
       });
 
