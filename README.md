@@ -2,20 +2,22 @@
 
 zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money.
 
-This is the backend, built from one image and run as three processes (`api`, `monitor`, `worker`) on Node 26, NestJS 12, TypeScript 7.1, TypeORM 1.1, BullMQ 6, Postgres 18.6, and Valkey 9.1 over the Redis protocol (`D-153`, `D-167`, `D-168`, `D-169`, `D-181`, `D-186`).
+This is the backend: one image that runs as three processes, on Node 26 with NestJS, TypeORM, BullMQ, Postgres 18 and Valkey 9.1.
 
-## Architecture
+## What is where
 
-- `apps/api`: HTTP API v2, payment reads with `ETag`/`304`, auth (CAIP-122 + HS256 JWT + scoped `zk_live_`/`zk_test_` API keys). Zero Cloud KMS permissions; ESLint bans importing `@app/signing`.
-- `apps/monitor`: Registry-driven chain workers (`eip155`, `solana`, `sui`), transfer store + matcher, ledger of forwards from finalized sweep events. Zero Cloud KMS permissions; ESLint bans importing `@app/signing`.
-- `apps/sweeper`: Work selection, sweep economics, EVM/Solana/Sui sweep execution via `@app/signing`.
-- `apps/relay`: Postgres outbox poller, live updates pushed to the `zkpay-realtime` Cloudflare Worker (`apps/realtime` in the web repo), EIP-712 signed webhook delivery via `@app/signing` + `@app/http` SSRF-safe client.
-- `libs/domain`: Config schemas, known-example secret guard, IP HMAC, account canonicalization, payment state rules (`computeState`), what a payer sees of a payment (`projectPayment`), webhook bodies (`renderEvent`), destination validation.
-- `libs/db`: TypeORM 1.1 `DataSource`, v2 entities, the migration and its linter, the one place that moves payments on (`applyTransitions`), `OwnerScope` owner-scoped query helpers (`AUTH-03`).
-- `libs/http`: SSRF-safe HTTP client (`WH-04`) and the `/livez` + `/readyz` probe server.
-- `libs/process-host`: Runs one or more worker modules in one process on one Postgres pool, one Redis client, one registry, one probe server and one shutdown.
-- `libs/chain`: Hash-verified `RegistryProvider` and multi-provider RPC pool (`MON-03`).
-- `libs/signing`: `@app/signing` Cloud KMS + local-dev signer with strict tx allow-list and gas/fee caps (`SWP-03`).
+- `apps/api`: the HTTP API. People sign in with their wallet, servers with an API key (`zk_live_`, `zk_test_`).
+- `apps/monitor`: reads the chains, and stores the payments that arrive and the forwards that leave. A payment is confirmed once its block is final.
+- `apps/sweeper`: forwards what has arrived, with one transaction for many deposits where the chain allows it.
+- `apps/relay`: sends signed webhooks to merchants, and live updates to the Cloudflare Worker `apps/realtime` in the web repo.
+- `libs/domain`: the settings, what a payment is and how it moves from one state to the next, and what payers and webhooks see of it.
+- `libs/db`: the tables, `applyTransitions`, which is the only code that moves payments on, and the queries of the API. Those for the rows of a merchant take an `OwnerScope`.
+- `libs/chain`: the registry of networks and tokens, and the pool that asks one RPC provider after the other.
+- `libs/signing`: signs webhooks and sweeps with keys in Cloud KMS, and refuses every other transaction.
+- `libs/http`: an HTTP client that reaches no private address, and the server for `/livez` and `/readyz`.
+- `libs/process-host`: runs one or more modules as one process.
+
+Only the worker can sign. The service accounts of `api` and `monitor` have no right to use a key, and ESLint refuses the import of `@app/signing` there. [docs/extending-chains-and-families.md](docs/extending-chains-and-families.md) says how to add a chain.
 
 ## Processes
 
@@ -54,7 +56,17 @@ pnpm build
 pnpm test
 ```
 
-The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running, and some need the `anvil` of Foundry `v1.11.0`. Set `DATABASE_URL` and `REDIS_URL` to use other databases. `pnpm test:fork` runs the whole payment flow on two local Anvil chains that stand in for Ethereum and Base. `pnpm test:sui` sweeps deposits on a Sui network that it starts on your machine, for which it needs the Sui CLI `mainnet-v1.86.1`. `pnpm test:live` takes a recent transfer from each public testnet, watches its recipient, and checks that the monitor confirms the payment. It needs no key or funds, and CI leaves it out because public nodes can be down. `pnpm test:scale` measures our reads and writes on a database of the live size that holds a year of payments. It writes 200,000 of them first (`SCALE_PAYMENTS` changes the number), and a database that you name keeps them for the next run. For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
+The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. With `DATABASE_URL` and `REDIS_URL` they use yours, and empty them.
+
+| Command | What it does | Needs |
+| --- | --- | --- |
+| `pnpm test` | Tests every package | `anvil` of Foundry `v1.11.0` |
+| `pnpm test:fork` | Takes payments from the API to the webhook, on two local Anvil chains that stand in for Ethereum and Base | `anvil` of Foundry `v1.11.0` |
+| `pnpm test:sui` | Sweeps deposits on a Sui network that it starts on your machine | Sui CLI `mainnet-v1.86.1` |
+| `pnpm test:scale` | Measures reads and writes in a database of the live size that holds a year of payments. It writes 200,000 of them first, or `SCALE_PAYMENTS`, and a database that you name keeps them for the next run | A few minutes |
+| `pnpm test:live` | Takes a recent transfer from each public testnet and checks that the monitor confirms the payment. CI leaves it out, because public nodes can be down | Nothing |
+
+For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
 
 ## Deploy
 

@@ -1,29 +1,14 @@
-# =============================================================================
-# GCP Global External Application Load Balancer, Cloud Armor & ALB mTLS (OPS-02)
-#
-# - Cloud Armor allows ONLY live Cloudflare edge IPv4/IPv6 ranges (chunked into
-#   rules of <= 10 CIDRs per Cloud Armor rule limit) and denies all direct
-#   internet traffic to the ALB IP with 403.
-# - ALB mTLS (`TrustConfig` + `ServerTlsPolicy`) verifies Cloudflare's
-#   Authenticated Origin Pulls client certificate against our generated CA.
-# - TLS policy enforces TLS >= 1.2 (MODERN) + HTTP -> HTTPS 301 redirect.
-# =============================================================================
-
 locals {
   name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 
-  # Cloud Armor allows up to 10 CIDR ranges per srcIpRanges rule.
+  # A Cloud Armor rule takes at most 10 ranges.
   cloudflare_cidr_chunks = chunklist(concat(var.cloudflare_ipv4_cidrs, var.cloudflare_ipv6_cidrs), 10)
 }
-
-# ---------------------------------------------------------------------------
-# Cloud Armor: allow Cloudflare edge CIDRs only
-# ---------------------------------------------------------------------------
 
 resource "google_compute_security_policy" "api_edge" {
   project     = var.project_id
   name        = "${local.name_prefix}-api-armor"
-  description = "Strictly allow only Cloudflare edge IP ranges; deny all direct origin traffic (OPS-02, D-167)."
+  description = "Lets in the addresses of Cloudflare and nobody else"
 
   dynamic "rule" {
     for_each = { for idx, cidrs in local.cloudflare_cidr_chunks : idx => cidrs }
@@ -40,7 +25,6 @@ resource "google_compute_security_policy" "api_edge" {
     }
   }
 
-  # Default deny blocks direct origin IP requests bypassing Cloudflare
   rule {
     action      = "deny(403)"
     priority    = 2147483647
@@ -53,10 +37,6 @@ resource "google_compute_security_policy" "api_edge" {
     }
   }
 }
-
-# ---------------------------------------------------------------------------
-# Serverless NEG + Backend Service pointing to Cloud Run `api`
-# ---------------------------------------------------------------------------
 
 resource "google_compute_region_network_endpoint_group" "api_neg" {
   project               = var.project_id
@@ -85,10 +65,6 @@ resource "google_compute_backend_service" "api" {
     sample_rate = 1.0
   }
 }
-
-# ---------------------------------------------------------------------------
-# TLS Policy (>= TLS 1.2 MODERN) + Certificate Manager Managed Cert
-# ---------------------------------------------------------------------------
 
 resource "google_compute_ssl_policy" "modern" {
   project         = var.project_id
@@ -130,15 +106,11 @@ resource "google_certificate_manager_certificate_map_entry" "api" {
   labels       = var.labels
 }
 
-# ---------------------------------------------------------------------------
-# ALB mTLS verifying Cloudflare Authenticated Origin Pulls CA
-# ---------------------------------------------------------------------------
-
 resource "google_certificate_manager_trust_config" "cloudflare_aop" {
   project     = var.project_id
   name        = "${local.name_prefix}-cf-aop-trust"
   location    = "global"
-  description = "Trust store verifying Cloudflare Authenticated Origin Pulls client certs (OPS-02)."
+  description = "The CA that signs the certificate Cloudflare shows us"
   labels      = var.labels
 
   trust_stores {
@@ -152,7 +124,7 @@ resource "google_network_security_server_tls_policy" "cloudflare_aop" {
   project     = var.project_id
   name        = "${local.name_prefix}-cf-aop-mtls"
   location    = "global"
-  description = "Enforce mTLS on API ALB using Cloudflare Authenticated Origin Pulls (OPS-02)."
+  description = "Refuses connections without the certificate of our Cloudflare zone"
   allow_open  = false
   labels      = var.labels
 
@@ -161,10 +133,6 @@ resource "google_network_security_server_tls_policy" "cloudflare_aop" {
     client_validation_trust_config = "projects/${var.project_id}/locations/global/trustConfigs/${google_certificate_manager_trust_config.cloudflare_aop.name}"
   }
 }
-
-# ---------------------------------------------------------------------------
-# URL Maps, Target Proxies & Forwarding Rules (HTTPS + HTTP->HTTPS 301)
-# ---------------------------------------------------------------------------
 
 resource "google_compute_url_map" "api_https" {
   project         = var.project_id
@@ -218,16 +186,12 @@ resource "google_compute_global_forwarding_rule" "http_redirect" {
   ip_address            = var.api_origin_address_self_link
 }
 
-# ---------------------------------------------------------------------------
-# Cloud Logging 90-day retention bucket for ALB access logs (OPS-02)
-# ---------------------------------------------------------------------------
-
 resource "google_logging_project_bucket_config" "alb_logs" {
   project        = var.project_id
   location       = "global"
   bucket_id      = "${local.name_prefix}-alb-logs"
   retention_days = var.log_retention_days
-  description    = "90-day retention bucket for API External ALB access logs (OPS-02)."
+  description    = "Access logs of the load balancer"
 }
 
 resource "google_logging_project_sink" "alb_logs" {

@@ -40,7 +40,7 @@ variable "bootstrap_app_image_tag" {
 
   validation {
     condition     = var.bootstrap_app_image_tag != "latest" && !can(regex("@sha256:", var.bootstrap_app_image_tag))
-    error_message = "Image tag must be an explicit immutable version tag (never latest or @sha256 digest, D-177)."
+    error_message = "Name a release, not latest and not a digest."
   }
 }
 
@@ -122,7 +122,7 @@ variable "valkey_server_ca_pem" {
 }
 
 variable "enabled_networks" {
-  description = "Comma-separated CAIP-2 network IDs enabled in this environment (3 EVM chains + Solana + Sui, D-178)."
+  description = "The CAIP-2 ids of the networks we serve, separated by commas."
   type        = string
 }
 

@@ -44,7 +44,7 @@ variable "aop_ca_cert_pem" {
 }
 
 variable "log_retention_days" {
-  description = "Cloud Logging retention window in days for ALB access logs (OPS-02)."
+  description = "How many days the access logs of the load balancer are kept."
   type        = number
   default     = 90
 }

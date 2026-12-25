@@ -1,10 +1,3 @@
-# =============================================================================
-# Unified Live Root Stack on zkpay.cc (GCP + Cloudflare, D-178, D-181, D-182)
-#
-# One stack serves both testnets and mainnets (Phase 1: 5 launch testnets with
-# NETWORK_ENV=testnet; Phase 2: mainnets + testnets together with NETWORK_ENV=all).
-# =============================================================================
-
 locals {
   environment = "live"
 
@@ -31,7 +24,6 @@ data "cloudflare_zone" "root" {
   }
 }
 
-# 1. GCP VPC, Subnet, PSA, Valkey PSC Policy, Worker Egress Firewall & Global Static API IP
 module "gcp_network" {
   source = "../modules/gcp/network"
 
@@ -42,7 +34,6 @@ module "gcp_network" {
   depends_on = [google_project_service.apis]
 }
 
-# 2. Cloud-Agnostic Cloudflare Edge (DNS, Zone TLS, WAF Rate Limits, Pages, Workers DO)
 module "cloudflare_edge" {
   source = "../modules/cloudflare-edge"
 
@@ -67,7 +58,6 @@ module "cloudflare_edge" {
   pages_project_prefix    = "zkpay"
 }
 
-# 3. Cloud KMS Operator Keys (secp256k1 HSM for EVM+Sui, Ed25519 software for Solana)
 module "gcp_kms" {
   source = "../modules/gcp/kms-operator"
 
@@ -81,7 +71,6 @@ module "gcp_kms" {
   depends_on = [google_project_service.apis]
 }
 
-# 4. Data Stores: Cloud SQL PostgreSQL 18 + Memorystore Valkey 9.1 (noeviction) + Secret Manager
 module "gcp_data" {
   source = "../modules/gcp/data"
 
@@ -103,7 +92,6 @@ module "gcp_data" {
   labels                       = local.labels
 }
 
-# 5. Backend Compute: Artifact Registry + Cloud Run api, monitor, worker + Jobs
 module "gcp_compute" {
   source = "../modules/gcp/compute"
 
@@ -141,7 +129,6 @@ module "gcp_compute" {
   depends_on = [google_project_service.apis]
 }
 
-# 6. GCP External ALB + Cloud Armor (strict Cloudflare CIDRs) + ALB mTLS + Cert Manager
 module "gcp_edge" {
   source = "../modules/gcp/edge"
 
@@ -157,7 +144,6 @@ module "gcp_edge" {
   labels                       = local.labels
 }
 
-# Automated cross-cloud Certificate Manager DNS validation CNAME in Cloudflare
 resource "cloudflare_dns_record" "gcp_cert_dns_auth" {
   zone_id = data.cloudflare_zone.root.zone_id
   name    = trimsuffix(module.gcp_edge.certificate_dns_auth_record[0].name, ".")
@@ -168,7 +154,6 @@ resource "cloudflare_dns_record" "gcp_cert_dns_auth" {
   comment = "Google Certificate Manager DNS-01 validation for ${local.api_hostname}"
 }
 
-# 7. Observability: Uptime Checks & Runbook-Linked Alert Policies
 module "gcp_observability" {
   source = "../modules/gcp/observability"
 
@@ -185,7 +170,6 @@ module "gcp_observability" {
   team_email               = var.team_email
 }
 
-# 8. Cloud Build Inline CD Trigger (Google-2FA approval gate on main push, D-185)
 module "gcp_cloudbuild" {
   count  = var.cloudbuild_github_connection_name != null ? 1 : 0
   source = "../modules/gcp/cloudbuild"

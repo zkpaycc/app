@@ -75,19 +75,19 @@ variable "runtime_service_account_emails" {
 }
 
 variable "docker_cli_image" {
-  description = "Pinned Docker CLI image for Cloud Build build/push steps (no :latest or @sha256:)."
+  description = "Image with the Docker CLI, which builds and pushes ours."
   type        = string
   default     = "docker:29.10.2-cli"
 }
 
 variable "trivy_image" {
-  description = "Pinned Trivy image for CRITICAL vulnerability scanning before push."
+  description = "Image with Trivy, which scans ours before it is pushed."
   type        = string
   default     = "aquasec/trivy:0.77.0"
 }
 
 variable "gcloud_cli_image" {
-  description = "Pinned Google Cloud CLI image for Cloud Run rollouts and live verification."
+  description = "Image with the Google Cloud CLI, which rolls ours out and checks it."
   type        = string
   default     = "gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.1-slim"
 }

@@ -25,7 +25,6 @@ terraform {
   }
 }
 
-# GCP credentials come from local ADC (gcloud keyless OAuth); never static keys.
 provider "google" {
   project = var.project_id
   region  = var.region
@@ -36,5 +35,4 @@ provider "google-beta" {
   region  = var.region
 }
 
-# Cloudflare credentials come from an ephemeral keyless OAuth token at apply time; never stored in CI or committed.
 provider "cloudflare" {}
