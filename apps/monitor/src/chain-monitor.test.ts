@@ -100,10 +100,11 @@ describe('ChainMonitor', () => {
     );
     await dataSource.query(
       `INSERT INTO payments (digest, id_bytes, family, scheme, network_ref, network, anchor,
-         destination, destination_caip10, nonce, asset, amount, deposit_bytes, deposit_address,
-         watch_address, ref, kind, livemode, registered_via)
+         destination, destination_caip10, nonce, terms, asset, amount, deposit_bytes,
+         deposit_address, watch_address, ref, kind, livemode, registered_via)
        VALUES ($1, $2, 'eip155', 1, '\\x01', $3, '\\x01', '\\x01', 'to',
-         decode(repeat('00', 16), 'hex'), $4, $5, $6, $7, $7, 'ref', 'single', true, 'anonymous')`,
+         decode(repeat('00', 16), 'hex'), '\\x', $4, $5, $6, $7, $7, 'ref', 'single', true,
+         'anonymous')`,
       [
         Buffer.from(digest(payload)),
         Buffer.from(payload),

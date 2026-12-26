@@ -44,10 +44,10 @@ describe('WatchedPayments', () => {
   async function addPayments(addresses: string[], network: string, createdAt: Date): Promise<void> {
     await dataSource.query(
       `INSERT INTO payments (digest, id_bytes, family, scheme, network_ref, network, anchor,
-         destination, destination_caip10, nonce, deposit_bytes, deposit_address, watch_address,
-         asset, amount, ref, kind, livemode, registered_via, created_at)
+         destination, destination_caip10, nonce, terms, deposit_bytes, deposit_address,
+         watch_address, asset, amount, ref, kind, livemode, registered_via, created_at)
        SELECT sha256(address::bytea), '\\x01', 'solana', 1, '\\x01', $2, '\\x01', '\\x01', 'to',
-         decode(repeat('00', 16), 'hex'), address::bytea, address, address, 'any', 1, 'ref',
+         decode(repeat('00', 16), 'hex'), '\\x', address::bytea, address, address, 'any', 1, 'ref',
          'single', true, 'anonymous', $3
        FROM unnest($1::text[]) AS address`,
       [addresses, network, createdAt],

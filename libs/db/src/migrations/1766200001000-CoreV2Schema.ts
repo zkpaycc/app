@@ -115,7 +115,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         destination           bytea         NOT NULL,
         destination_caip10    text          NOT NULL,
         nonce                 bytea         NOT NULL CHECK (octet_length(nonce) = 16),
-        terms                 bytea         NOT NULL DEFAULT ''::bytea,
+        terms                 bytea         NOT NULL,
         asset                 text          NOT NULL,
         amount                numeric(78,0) CHECK (amount IS NULL OR amount > 0),
         quote_expiry          timestamptz,
