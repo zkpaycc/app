@@ -172,13 +172,13 @@ export class ChainMonitor {
   }
 
   private async confirmFinalBlocks(): Promise<void> {
-    await confirmFinalBlocks({
+    const isGettingAhead = await confirmFinalBlocks({
       finality: this.options.adapter.finality,
       store: this.store,
       known: this.known,
       logger: this.logger,
     });
-    this.confirmedAt = performance.now();
+    if (isGettingAhead) this.confirmedAt = performance.now();
   }
 
   private repeat(loop: string, everyMs: number, run: () => Promise<void>): Promise<void> {

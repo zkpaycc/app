@@ -604,6 +604,39 @@ describe('ChainMonitor', () => {
       await monitor.runOnce();
       expect(monitor.isMakingProgress()).toBe(true);
     });
+
+    it('ends when every block that should be final cannot be proven', async () => {
+      chain.final = 101n;
+      chain.unprovable.add(101n);
+      pass(6);
+      chain.addBlock(102n);
+      await monitor.runOnce();
+      expect(monitor.isMakingProgress()).toBe(false);
+
+      chain.unprovable.clear();
+      await monitor.runOnce();
+      expect(monitor.isMakingProgress()).toBe(true);
+    });
+
+    it('goes on while no payment waits for a proof', async () => {
+      chain.final = 101n;
+      await monitor.runOnce();
+      pass(6);
+      chain.addBlock(102n);
+      await monitor.runOnce();
+
+      expect(monitor.isMakingProgress()).toBe(true);
+    });
+
+    it('goes on while one block cannot be proven and another one can', async () => {
+      chain.unprovable.add(101n);
+      pass(6);
+      chain.addBlock(102n, [pay('0xb')]);
+      chain.final = 102n;
+      await monitor.runOnce();
+
+      expect(monitor.isMakingProgress()).toBe(true);
+    });
   });
 
   describe('the transfers of other networks', () => {
@@ -657,6 +690,22 @@ describe('ChainMonitor', () => {
       chain.unprovable.clear();
       await monitor.runOnce();
       expect(await statusOf()).toBe('paid');
+    });
+
+    it('names the newest one, whichever fails first', async () => {
+      chain.addBlock(101n, [pay()]);
+      chain.addBlock(102n, [pay('0xb')]);
+      const hashAt = async (height: bigint): Promise<string> => {
+        if (height === 102n) await sleep(20);
+        throw new Error(`No node can tell for ${height.toString(10)}`);
+      };
+      vi.spyOn(chain, 'readFinalChain').mockResolvedValue({ height: 102n, hashAt });
+
+      await monitor.runOnce();
+
+      expect(logs).toMatchObject([
+        { blocks: 2, newest: '102', error: { message: 'No node can tell for 102' } },
+      ]);
     });
   });
 

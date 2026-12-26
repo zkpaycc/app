@@ -43,7 +43,7 @@ docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d --b
 The monitor answers on port 9101 of this machine:
 
 - `GET http://127.0.0.1:9101/livez`: the process runs.
-- `GET http://127.0.0.1:9101/readyz`: Postgres and Valkey answer, and every enabled network makes progress. It turns red when a network has stored no block, or could not tell which blocks are final, for five minutes. That is nearly always a provider problem, and the monitor goes on by itself once one answers again.
+- `GET http://127.0.0.1:9101/readyz`: Postgres and Valkey answer, and every enabled network makes progress. It turns red when a network has stored no block for five minutes, or could prove none of the blocks that should be final for as long. That is nearly always a provider problem, and the monitor goes on by itself once one answers again.
 
 ## Adding payments to watch
 
