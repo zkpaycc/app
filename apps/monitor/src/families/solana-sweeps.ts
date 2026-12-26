@@ -6,6 +6,12 @@ import {
   decodeSolanaPubkeyRaw,
   deriveSolanaDepositPda,
 } from '@zkpay/sdk/solana';
+import {
+  accountAt,
+  lamportsByAccount,
+  tokensByAccount,
+  type SolanaBalances,
+} from './solana-balances.js';
 import type { SolanaHolding } from './solana-payment-account.js';
 
 const SWEEP_NATIVE = 0;
@@ -32,24 +38,13 @@ export interface SolanaInnerInstruction extends SolanaInstruction {
   readonly stackHeight: number | null;
 }
 
-export interface SolanaTokenBalance {
-  readonly accountIndex: number;
-  readonly amount: bigint;
-}
-
-export interface SolanaTransaction {
-  /** Static keys, then the writable and the read-only keys loaded from lookup tables. */
-  readonly accountKeys: readonly string[];
+export interface SolanaTransaction extends SolanaBalances {
   readonly failed: boolean;
   readonly instructions: readonly SolanaInstruction[];
   readonly innerInstructions: readonly {
     readonly index: number;
     readonly instructions: readonly SolanaInnerInstruction[];
   }[];
-  readonly preBalances: readonly bigint[];
-  readonly postBalances: readonly bigint[];
-  readonly preTokenBalances: readonly SolanaTokenBalance[];
-  readonly postTokenBalances: readonly SolanaTokenBalance[];
 }
 
 export type SolanaSweep =
@@ -73,11 +68,6 @@ interface Transfer {
   readonly amount: bigint;
 }
 
-interface Balances {
-  readonly lamports: Map<string, bigint>;
-  readonly tokens: Map<string, bigint>;
-}
-
 type Deferral = Extract<SolanaSweep, { readonly kind: 'deferred' }>;
 
 /**
@@ -96,8 +86,14 @@ export function readSolanaSweeps(
   if (tx.failed) return [];
 
   const calls = listCalls(tx);
-  const leastHeld = readBalances(tx, tx.preBalances, tx.preTokenBalances);
-  const finalBalances = readBalances(tx, tx.postBalances, tx.postTokenBalances);
+  const leastHeld = {
+    lamports: lamportsByAccount(tx.accountKeys, tx.preBalances),
+    tokens: tokensByAccount(tx.accountKeys, tx.preTokenBalances),
+  };
+  const finalBalances = {
+    lamports: lamportsByAccount(tx.accountKeys, tx.postBalances),
+    tokens: tokensByAccount(tx.accountKeys, tx.postTokenBalances),
+  };
   const sweeps: SolanaSweep[] = [];
   const deferrals = new Map<string, Deferral>();
 
@@ -140,14 +136,9 @@ export function readSolanaSweeps(
 
 /** Lists every call of the transaction in execution order. */
 function listCalls(tx: SolanaTransaction): Call[] {
-  const accountAt = (index: number): string => {
-    const key = tx.accountKeys[index];
-    if (key === undefined) throw new Error(`Solana transaction has no account ${String(index)}`);
-    return key;
-  };
   const toCall = (ix: SolanaInstruction, depth: number): Call => ({
-    programId: accountAt(ix.programIdIndex),
-    accounts: ix.accounts.map(accountAt),
+    programId: accountAt(tx.accountKeys, ix.programIdIndex),
+    accounts: ix.accounts.map((index) => accountAt(tx.accountKeys, index)),
     data: ix.data,
     depth,
   });
@@ -242,19 +233,6 @@ function readTokenTransfer(call: Call): Transfer | null {
 /** The program creates the merchant's token account only once it has found tokens to move. */
 function preparedMerchantAccount(children: readonly Call[]): boolean {
   return children.some((call) => call.programId === ASSOCIATED_TOKEN_PROGRAM_ID);
-}
-
-function readBalances(
-  tx: SolanaTransaction,
-  lamports: readonly bigint[],
-  tokens: readonly SolanaTokenBalance[],
-): Balances {
-  return {
-    lamports: new Map(tx.accountKeys.map((key, index) => [key, lamports[index] ?? 0n])),
-    tokens: new Map(
-      tokens.map(({ accountIndex, amount }) => [tx.accountKeys[accountIndex] ?? '', amount]),
-    ),
-  };
 }
 
 function dataView(data: Uint8Array): DataView {

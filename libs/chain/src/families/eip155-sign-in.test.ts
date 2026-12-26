@@ -60,7 +60,7 @@ describe('signing in with an EVM wallet', () => {
 
   function signIn(message: string, signature: string): ReturnType<typeof auth.verifySignIn> {
     return auth.verifySignIn({
-      stored: { family: 'eip155', origin: ORIGIN, t: ISSUED_AT.getTime() },
+      stored: { family: 'eip155', origin: ORIGIN, issuedAtMs: ISSUED_AT.getTime() },
       nonce: NONCE,
       body: { message, signature },
       nodeEnv: 'production',

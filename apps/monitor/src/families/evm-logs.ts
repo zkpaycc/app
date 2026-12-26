@@ -34,6 +34,11 @@ export interface SweepLog {
   readonly feeTo?: 'treasury' | 'destination';
 }
 
+/** One such log in a block proves that logs show every native transfer in it. */
+export function isNativeLog({ address }: RpcLog): boolean {
+  return address.toLowerCase() === EIP7708_SYSTEM_ADDRESS;
+}
+
 /** Returns `null` for anything else, such as an ERC-721 transfer, which carries no data. */
 export function readTransferLog({ address, topics, data }: RpcLog): TransferLog | null {
   const [topic, from, to] = topics;

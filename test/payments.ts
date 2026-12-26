@@ -4,9 +4,10 @@ import {
   TransferEntity,
   applyTransitions,
   idColumnsOf,
+  paymentColumnsOf,
   type OperatorTxEntity,
 } from '@app/db';
-import { familyFromNetwork } from '@app/domain';
+import { FAMILY_SPECS } from '@app/domain';
 import { decodeId, decodePayload, encodePayload, randomNonce } from '@zkpay/core';
 import { createRegistryClient, getSnapshot, type Asset, type Snapshot } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
@@ -51,23 +52,20 @@ export function paymentOf(change: Partial<PaymentEntity> = {}) {
 }
 
 export async function mintPayment(
-  { id: asset, network }: Pick<Asset, 'id' | 'network'>,
+  listed: Pick<Asset, 'id' | 'network'>,
   destination: string,
   snapshot: Snapshot = getSnapshot(),
 ): Promise<Partial<PaymentEntity>> {
-  const { id, deposit } = await mintId({ network, asset }, { destination, snapshot });
-  return {
-    ...idColumnsOf(decodeId(id)),
-    family: familyFromNetwork(network),
-    network,
-    destinationCaip10: `${network}:${destination}`,
-    asset,
-    kind: 'reusable',
-    livemode: createRegistryClient(snapshot).getNetwork(network)?.testnet === false,
-    depositBytes: Buffer.from(deposit.raw),
-    depositAddress: deposit.address,
-    watchAddress: deposit.address,
-  };
+  const registry = createRegistryClient(snapshot);
+  const network = registry.getNetwork(listed.network);
+  const asset = registry.getAsset(listed.id);
+  const adapter = FAMILY_SPECS.get(network?.family ?? '')?.sdkAdapter;
+  if (!network || !asset || !adapter) throw new Error(`The registry does not list ${listed.id}`);
+  const { id, deposit } = await mintId(
+    { network: network.caip2, asset: asset.id },
+    { destination, snapshot },
+  );
+  return paymentColumnsOf({ id: decodeId(id), network, asset, adapter, deposit });
 }
 
 /** A final transfer of 100 to the payment's deposit. */

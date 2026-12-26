@@ -54,21 +54,21 @@ async function convertAll<From, To>(
   items: readonly OnLine<From>[],
   convert: (value: From) => To | Promise<To>,
 ): Promise<OnLine<To>[]> {
-  const converted: OnLine<To>[] = [];
-  const problems: string[] = [];
-  for (const { line, value } of items) {
-    try {
-      converted.push({ line, value: await convert(value) });
-    } catch (error) {
-      problems.push(
-        `line ${String(line)}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
+  const results = await Promise.all(
+    items.map(async ({ line, value }) => {
+      try {
+        return { line, value: await convert(value) };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return { problem: `line ${String(line)}: ${reason}` };
+      }
+    }),
+  );
+  const problems = results.flatMap((result) => ('problem' in result ? [result.problem] : []));
   if (problems.length > 0) {
     throw new Error(['WATCH_IDS_PATH lists ids that cannot be watched', ...problems].join('\n'));
   }
-  return converted;
+  return results.flatMap((result) => ('problem' in result ? [] : [result]));
 }
 
 async function findKnownDigests(

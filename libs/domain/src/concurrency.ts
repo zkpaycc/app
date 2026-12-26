@@ -10,14 +10,18 @@ export async function mapConcurrently<T, R>(
   const work = async (): Promise<void> => {
     for (const [i, item] of queue) {
       if (hasFailed) return;
-      results[i] = await map(item);
+      try {
+        results[i] = await map(item);
+      } catch (error) {
+        hasFailed = true;
+        throw error;
+      }
     }
   };
   const workers = Array.from({ length: Math.min(limit, items.length) }, work);
   try {
     await Promise.all(workers);
   } catch (error) {
-    hasFailed = true;
     await Promise.allSettled(workers);
     throw error;
   }

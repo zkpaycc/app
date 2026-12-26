@@ -1,5 +1,5 @@
 import type { NetworkSweeper } from '@app/sweeper';
-import { getAddress, type Address, type Hex } from 'viem';
+import { concat, encodeErrorResult, getAddress, size, toHex, type Address, type Hex } from 'viem';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resolveSelectedForkProfiles } from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
@@ -8,9 +8,21 @@ import { useForkHarness, type RegisteredPayment } from './harness.js';
 const ETH_AMOUNT = 100_000_000_000_000_000n;
 const USDC_AMOUNT = 25_000_000n;
 const DESTINATION = getAddress('0x00000000000000000000000000000000000f0f0f');
+const OTHER_DESTINATION = getAddress('0x00000000000000000000000000000000000f0f0e');
 const TAKES_COINS: Hex = '0x00';
 /** Reverts when it is sent any coins, as a contract does that has no payable function for them. */
 const TAKES_NO_COINS: Hex = '0x34600557005b5f5ffd';
+
+/** The code that reverts with a message, whatever it is called with. */
+function revertsWith(message: string): Hex {
+  const data = encodeErrorResult({
+    abi: [{ type: 'error', name: 'Error', inputs: [{ name: 'message', type: 'string' }] }],
+    args: [message],
+  });
+  const length = toHex(size(data), { size: 3 });
+  const copyData = concat(['0x62', length, '0x600e5f39']);
+  return concat([copyData, '0x62', length, '0x5ffd', data]);
+}
 
 interface PaidPayment {
   readonly payment: RegisteredPayment;
@@ -25,15 +37,16 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
   const { usdc } = ethereum;
   let sweeper: NetworkSweeper;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     sweeper = harness.createSweeper();
+    await ethereum.rpc('anvil_setBalance', [DESTINATION, '0x0']);
+    await ethereum.rpc('anvil_setBalance', [OTHER_DESTINATION, '0x0']);
   });
 
   async function payContractWallet(): Promise<PaidPayment> {
     const setWallet = (code: Hex): Promise<unknown> =>
       ethereum.rpc('anvil_setCode', [DESTINATION, code]);
     await setWallet(TAKES_COINS);
-    await ethereum.rpc('anvil_setBalance', [DESTINATION, '0x0']);
     return {
       payment: await receive('ETH', ETH_AMOUNT),
       refusePayout: () => setWallet(TAKES_NO_COINS),
@@ -56,8 +69,9 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
     asset: 'ETH' | 'USDC',
     amount: bigint,
     token?: Address,
+    destination = DESTINATION,
   ): Promise<RegisteredPayment> {
-    const terms = { destination: DESTINATION, asset, amount, attachWebhook: false };
+    const terms = { destination, asset, amount, attachWebhook: false };
     const payment = await harness.registerPayment(terms);
     const { blockNumber } = await ethereum.pay(payment.depositAddress, amount, token);
     await harness.recordBlocksFrom(BigInt(blockNumber));
@@ -94,8 +108,26 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
     expect(await readPaidOut()).toBe((amount * 995n) / 1000n);
   });
 
+  it.each([
+    ['holds characters that no line of text has', 'come\0back\nlater', 'come back later'],
+    ['is long', 'x'.repeat(100_000), 'x'.repeat(480)],
+  ])('holds up no other payment when its text %s', async (_, message, told) => {
+    const { payment } = await payContractWallet();
+    await ethereum.rpc('anvil_setCode', [DESTINATION, revertsWith(message)]);
+    await sweeper.runPassOnce();
+    await sweeper.runPassOnce();
+    await receive('ETH', ETH_AMOUNT, undefined, OTHER_DESTINATION);
+
+    await runPassWhenDue();
+
+    expect(await ethereum.readBalance(OTHER_DESTINATION)).toBe((ETH_AMOUNT * 995n) / 1000n);
+    expect(await harness.findUnswept(payment)).toMatchObject({
+      lastError: `The payout would be refused: execution reverted: ${told}`,
+    });
+  });
+
   it('is only believed when a node says so clearly', async () => {
-    const { readPaidOut } = await payContractWallet();
+    const { payment } = await payContractWallet();
     await harness.dataSource.query(
       `UPDATE unswept_balances SET attempts = 1, last_error = 'frozen'`,
     );
@@ -103,6 +135,7 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
 
     await sweeper.runPassOnce();
 
-    expect(await readPaidOut()).toBe((ETH_AMOUNT * 995n) / 1000n);
+    expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 1, lastError: 'frozen' });
+    expect(await harness.listForwards()).toEqual([]);
   });
 });

@@ -38,11 +38,11 @@ function listNewestTransfers(
          CROSS JOIN LATERAL (
            (SELECT id FROM transfers
             WHERE digest = payment.digest AND direction = 'in'
-            ORDER BY block_time DESC LIMIT :limit)
+            ORDER BY block_time DESC, id DESC LIMIT :limit)
            UNION ALL
            (SELECT id FROM transfers
             WHERE digest = payment.digest AND direction = 'sweep' AND status = 'confirmed'
-            ORDER BY block_time DESC LIMIT :limit)
+            ORDER BY block_time DESC, id DESC LIMIT :limit)
          ) AS newest
        )`,
       { digests, limit: MAX_LISTED_TRANSFERS },

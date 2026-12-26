@@ -17,4 +17,5 @@ export * from './query-utils.js';
 export * from './redis-clients.js';
 export * from './transitions.js';
 export * from './unswept-balances.js';
+export * from './wait-for-database.js';
 export * from './webhook-deliveries.js';

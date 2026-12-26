@@ -55,10 +55,10 @@ describe('the monitor on live testnets', () => {
     );
     await dataSource.query(
       `INSERT INTO payments (digest, id_bytes, family, scheme, network_ref, network, anchor,
-         destination, destination_caip10, nonce, asset, amount, deposit_bytes, deposit_address,
-         watch_address, ref, kind, livemode, registered_via)
+         destination, destination_caip10, nonce, terms, asset, amount, deposit_bytes,
+         deposit_address, watch_address, ref, kind, livemode, registered_via)
        VALUES ($1, $2, $3, 1, '\\x01', $4, '\\x01', '\\x01', 'to', decode(repeat('00', 16), 'hex'),
-         $5, $6, $7, $8, $8, 'ref', 'single', false, 'anonymous')`,
+         '\\x', $5, $6, $7, $8, $8, 'ref', 'single', false, 'anonymous')`,
       [
         Buffer.from(digest(payload)),
         Buffer.from(payload),

@@ -1,8 +1,11 @@
+import { waitForDatabase } from '@app/db';
 import {
   createLogger,
+  parseDatabaseConfig,
   parseProcessCommand,
   parseWorkerConfig,
   type ProcessCommand,
+  type StructuredLogger,
   type WorkerRole,
 } from '@app/domain';
 import type { ProcessModule } from '@app/process-host';
@@ -41,8 +44,7 @@ async function startProcess(command: LongRunningCommand): Promise<Stoppable> {
 }
 
 /** Listens before the start finishes, so a SIGTERM during boot still ends in a clean shutdown. */
-function exitOnSignal(name: string, started: Promise<Stoppable>): void {
-  const logger = createLogger(name);
+function exitOnSignal(logger: StructuredLogger, started: Promise<Stoppable>): void {
   let stopping = false;
   const stop = async (signal: string): Promise<void> => {
     if (stopping) return;
@@ -64,8 +66,11 @@ function exitOnSignal(name: string, started: Promise<Stoppable>): void {
 }
 
 async function runLongRunning(command: LongRunningCommand): Promise<void> {
+  const logger = createLogger(command.kind === 'api' ? 'api' : command.roles.join('+'));
+  // Before `exitOnSignal`: nothing is open yet, so a signal may end the process at once.
+  await waitForDatabase(parseDatabaseConfig(process.env).DATABASE_URL, logger);
   const started = startProcess(command);
-  exitOnSignal(command.kind === 'api' ? 'api' : command.roles.join('+'), started);
+  exitOnSignal(logger, started);
   await started;
 }
 

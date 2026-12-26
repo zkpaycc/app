@@ -80,11 +80,11 @@ describe('createProviderPool', () => {
       );
 
     it('which chain it serves, over GraphQL', async () => {
-      graphql = await startGraphqlServer({ chainIdentifier: testnet });
+      graphql = await startGraphqlServer(() => ({ chainIdentifier: testnet }));
       const provider = providerAt(graphql.url, { transport: 'graphql' });
 
       expect(await readFrom(provider)).toBe('answer');
-      graphql.data = { chainIdentifier: mainnet };
+      graphql.answer = () => ({ chainIdentifier: mainnet });
       await expect(readFrom(provider)).rejects.toThrow('It does not serve sui:testnet');
     });
 

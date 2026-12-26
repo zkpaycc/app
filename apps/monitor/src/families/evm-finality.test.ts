@@ -97,6 +97,18 @@ describe('EvmFinality', () => {
     expect((await finality.readFinalChain(100n, known)).height).toBe(100n);
   });
 
+  it.each([
+    { heads: [null, 90n], highest: 90n },
+    { heads: [90n, null], highest: 90n },
+    { heads: [90n, 95n], highest: 95n },
+  ])('takes $highest when the nodes have $heads and 100 is wanted', async ({ heads, highest }) => {
+    [node, backup].forEach((server, index) => {
+      serve(server, heads[index] ?? 0n, heads[index] === null ? { 0: null } : {});
+    });
+
+    expect((await finality.readFinalChain(100n, known)).height).toBe(highest);
+  });
+
   it('throws when no node can tell what is final', async () => {
     node.answers = { eth_getBlockByNumber: { result: null } };
     backup.answers = node.answers;

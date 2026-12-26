@@ -15,9 +15,10 @@ describe('while the first node of a network does not answer', () => {
     [hanging, working] = await Promise.all([startJsonRpcServer(), startJsonRpcServer()]);
     hanging.delayMs = 60_000;
     working.answers = evmAnswers(SEPOLIA);
+    const providers = [providerAt(hanging.url), providerAt(working.url, { name: 'working' })];
     api = await startApi({
       ENABLED_NETWORKS: SEPOLIA,
-      RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: [providerAt(hanging.url), providerAt(working.url)] }),
+      RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: providers }),
     });
   });
 

@@ -1,9 +1,15 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
 import { GrpcChannels } from '../grpc/channels.js';
-import type { RpcProviderPool } from '../provider-pool.js';
+import type { CallOptions, RpcProviderPool } from '../provider-pool.js';
 import { reachesHeight } from '../reaches-height.js';
 import type { ProviderEntry } from '../rpc-config.js';
-import { CHECKPOINT_FIELDS, toSuiCheckpoint, type SuiCheckpoint } from './sui-checkpoint.js';
+import {
+  CHECKPOINT_FIELDS,
+  DIGEST_FIELDS,
+  toSuiCheckpoint,
+  toSuiDigest,
+  type SuiCheckpoint,
+} from './sui-checkpoint.js';
 
 const GET_SERVICE_INFO = '/sui.rpc.v2.LedgerService/GetServiceInfo';
 const GET_CHECKPOINT = '/sui.rpc.v2.LedgerService/GetCheckpoint';
@@ -38,22 +44,13 @@ export class SuiCheckpointClient {
   }
 
   readCheckpoint(sequenceNumber: bigint): Promise<SuiCheckpoint> {
-    const request = GrpcTypes.GetCheckpointRequest.toBinary({
-      checkpointId: { oneofKind: 'sequenceNumber', sequenceNumber },
-      readMask: { paths: CHECKPOINT_FIELDS },
-    });
-    return this.pool.read(
-      'GetCheckpoint',
-      { methodClass: 'block', requireTransport: 'grpc' },
-      async (provider, signal) => {
-        const response = await this.channels.unary(provider, GET_CHECKPOINT, request, signal);
-        const { checkpoint } = GrpcTypes.GetCheckpointResponse.fromBinary(response);
-        if (checkpoint?.sequenceNumber !== sequenceNumber) {
-          throw new Error(`The node lacks checkpoint ${sequenceNumber.toString(10)}`);
-        }
-        return toSuiCheckpoint(checkpoint);
-      },
-    );
+    const options = { methodClass: 'block', fields: CHECKPOINT_FIELDS } as const;
+    return this.getCheckpoint(sequenceNumber, options, toSuiCheckpoint);
+  }
+
+  readDigest(sequenceNumber: bigint): Promise<string> {
+    const options = { methodClass: 'finality', fields: DIGEST_FIELDS } as const;
+    return this.getCheckpoint(sequenceNumber, options, toSuiDigest);
   }
 
   async subscribe(
@@ -76,6 +73,29 @@ export class SuiCheckpointClient {
       stream.end();
       await stream.done;
     });
+  }
+
+  private getCheckpoint<T>(
+    sequenceNumber: bigint,
+    { fields, methodClass }: Pick<CallOptions, 'methodClass'> & { readonly fields: string[] },
+    parse: (checkpoint: GrpcTypes.Checkpoint) => T,
+  ): Promise<T> {
+    const request = GrpcTypes.GetCheckpointRequest.toBinary({
+      checkpointId: { oneofKind: 'sequenceNumber', sequenceNumber },
+      readMask: { paths: fields },
+    });
+    return this.pool.read(
+      'GetCheckpoint',
+      { methodClass, requireTransport: 'grpc' },
+      async (provider, signal) => {
+        const response = await this.channels.unary(provider, GET_CHECKPOINT, request, signal);
+        const { checkpoint } = GrpcTypes.GetCheckpointResponse.fromBinary(response);
+        if (checkpoint?.sequenceNumber !== sequenceNumber) {
+          throw new Error(`The node lacks checkpoint ${sequenceNumber.toString(10)}`);
+        }
+        return parse(checkpoint);
+      },
+    );
   }
 }
 

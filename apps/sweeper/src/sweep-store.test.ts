@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { OperatorTxEntity, PaymentEntity, type TransferEntity } from '@app/db';
+import { OperatorTxEntity, PaymentEntity, lockPayments, type TransferEntity } from '@app/db';
 import { createLogger } from '@app/domain';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import {
   ETH,
   NETWORK,
@@ -11,6 +12,7 @@ import {
   insertPayment,
   paymentOf,
   recordTransfers,
+  refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
@@ -85,6 +87,12 @@ describe('SweepStore', () => {
       `SELECT attempts, last_error AS error, operator_tx_id IS NOT NULL AS claimed,
               round(extract(epoch FROM next_attempt_at - now()) / 60)::int AS minutes
        FROM unswept_balances ORDER BY amount, digest`,
+    );
+
+  const listWaitingForLocks = (): Promise<object[]> =>
+    dataSource.query(
+      `SELECT FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'`,
     );
 
   const listStatuses = async (): Promise<string[]> =>
@@ -217,6 +225,23 @@ describe('SweepStore', () => {
       expect(await listStatuses()).toHaveLength(1);
     });
 
+    it('waits for the monitor, which writes the payment before the balance too', async () => {
+      const { digest } = await pay();
+      const due = await listDue();
+      let reserving: Promise<OperatorTxEntity> | undefined;
+
+      await dataSource.transaction(async (monitor) => {
+        await lockPayments(monitor, [digest]);
+        reserving = store.reserve(sign(), due);
+        await eventually(async () => {
+          expect(await listWaitingForLocks()).toHaveLength(1);
+        });
+        await monitor.query('UPDATE unswept_balances SET amount = amount + 1');
+      });
+
+      await expect(reserving).resolves.toMatchObject({ status: 'signed' });
+    });
+
     it('takes all of the balances or none', async () => {
       const first = await pay();
       const [taken] = await listDue();
@@ -244,6 +269,7 @@ describe('SweepStore', () => {
       });
 
       it('replaces the earlier one after that expired', async () => {
+        await store.recordReception(earlier, { reception: 'accepted', answer: '' });
         await store.expire([earlier], 'expired');
 
         expect(await store.reserve(again, await listDue())).toMatchObject({
@@ -304,6 +330,19 @@ describe('SweepStore', () => {
       expect(await readSpent()).toBe(0n);
     });
 
+    it('counts what is signed again today, however long ago the first try expired', async () => {
+      const signed = sign({ feeCap: '100' });
+      const first = await store.reserve(signed, []);
+      await store.expire([first], 'expired');
+      await dataSource
+        .getRepository(OperatorTxEntity)
+        .update({ id: first.id }, { createdAt: new Date('2026-01-01T00:00:00Z') });
+
+      await store.reserve(signed, []);
+
+      expect(await readSpent()).toBe(100n);
+    });
+
     it('leaves out other wallets and networks', async () => {
       await createStore('eip155:1').reserve(sign({ feeCap: '100' }), []);
 
@@ -357,40 +396,24 @@ describe('SweepStore', () => {
     });
   });
 
-  describe('the newest transaction of a nonce', () => {
-    let first: OperatorTxEntity;
-    let second: OperatorTxEntity;
-
-    beforeEach(async () => {
-      first = await store.reserve(sign(), []);
-      second = await store.reserveReplacement(sign(), first);
-    });
-
-    it('is its last replacement', async () => {
-      expect(await store.findNewest(SIGNER, 7n)).toEqual(second);
-    });
-
-    it('is the one before when the last one was given up', async () => {
-      await store.expire([second], 'refused');
-
-      expect(await store.findNewest(SIGNER, 7n)).toEqual(first);
-    });
-
-    it('is none for another nonce or another wallet', async () => {
-      expect(await store.findNewest(SIGNER, 8n)).toBeNull();
-      expect(await store.findNewest(`0x${'0e'.repeat(20)}`, 7n)).toBeNull();
-    });
-  });
-
   it('lists the balances that a transaction or its replacement sweeps', async () => {
-    const { digest, idBytes, depositAddress } = await pay();
+    const { digest, depositAddress } = await pay();
     const operatorTx = await store.reserve(sign(), await listDue());
     const replacement = await store.reserveReplacement(sign(), operatorTx);
     await pay();
 
     expect(await store.listClaimed([operatorTx, replacement])).toEqual([
-      { digest, asset: USDC, idBytes, depositAddress },
+      { digest, asset: USDC, depositAddress },
     ]);
+  });
+
+  it('lists the payment ids of a transaction, also of those it no longer sweeps', async () => {
+    const { idBytes } = await pay();
+    const operatorTx = await store.reserve(sign(), await listDue());
+    await store.settle([operatorTx], { txHash: operatorTx.txHash });
+    await pay();
+
+    expect(await store.listPaymentIds(operatorTx)).toEqual([idBytes]);
   });
 
   describe('a transaction that was mined', () => {
@@ -411,9 +434,34 @@ describe('SweepStore', () => {
 
       expect(await listStatuses()).toEqual(['included']);
       expect(await listBalances()).toEqual([
-        { attempts: 1, error: null, claimed: false, minutes: 60 },
+        { attempts: 0, error: null, claimed: false, minutes: 60 },
       ]);
       expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending' });
+    });
+
+    it('is no failed try, however many failed before it', async () => {
+      await updateBalances(`attempts = 5, last_error = 'frozen'`);
+
+      await settle();
+
+      expect(await listBalances()).toEqual([
+        { attempts: 5, error: null, claimed: false, minutes: 60 },
+      ]);
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending', exceptions: [] });
+      expect(logs.map(({ message }) => message)).not.toContain('sweep_given_up');
+    });
+
+    it('keeps the payment pending until another look finds that a sweep would fail', async () => {
+      await settle();
+      await updateBalances('next_attempt_at = now()');
+      const due = await listDue();
+
+      await store.postpone(due);
+      await store.moveToBack(due);
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending' });
+
+      await store.fail(due.map((balance) => ({ ...balance, reason: 'frozen' })));
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
     });
 
     it('is repeated no sooner when the money was seen to move in a block that is not final', async () => {
@@ -422,7 +470,24 @@ describe('SweepStore', () => {
 
       await settle();
 
-      expect(await listBalances()).toMatchObject([{ attempts: 1, minutes: 60 }]);
+      expect(await listBalances()).toMatchObject([{ attempts: 0, minutes: 60 }]);
+    });
+
+    it('is repeated in an hour when only another asset was seen to move', async () => {
+      const sweep = sweepOf(payment, { txHash: operatorTx.txHash, asset: ETH });
+      await recordTransfers(dataSource, payment, sweep);
+
+      await settle();
+
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending' });
+    });
+
+    it('is repeated in an hour when the money was only seen to be refused', async () => {
+      await recordTransfers(dataSource, payment, refusalOf(payment, { txHash: operatorTx.txHash }));
+
+      await settle();
+
+      expect(await listBalances()).toMatchObject([{ attempts: 0, minutes: 60 }]);
     });
 
     it('leaves nothing when the money was seen to move before', async () => {
@@ -432,6 +497,18 @@ describe('SweepStore', () => {
 
       expect(await listBalances()).toEqual([]);
       expect(await reload(payment)).toMatchObject({ settlementStatus: 'forwarded' });
+    });
+
+    it('leaves another payment of the same transaction pending until it is seen to move as well', async () => {
+      const other = await pay();
+      const both = await store.reserve(sign({ nonce: '8' }), await listDue());
+      await updateBalances(`operator_tx_id = '${both.id}'`);
+      await recordTransfers(dataSource, payment, sweepOf(payment, { txHash: both.txHash }));
+
+      await store.settle([both], { txHash: both.txHash });
+
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'forwarded' });
+      expect(await reload(other)).toMatchObject({ settlementStatus: 'pending' });
     });
 
     it('leaves money due that arrived while it was under way', async () => {
@@ -475,7 +552,86 @@ describe('SweepStore', () => {
       await store.settle([operatorTx, replacement], { txHash: replacement.txHash });
 
       expect(await listStatuses()).toEqual(['replaced', 'included']);
-      expect(await listBalances()).toMatchObject([{ attempts: 1, claimed: false }]);
+      expect(await listBalances()).toMatchObject([{ claimed: false, minutes: 60 }]);
+    });
+  });
+
+  describe('transactions whose block a reorg dropped', () => {
+    const listInFlightHashes = async (): Promise<string[]> =>
+      (await store.listInFlight()).map(({ txHash }) => txHash);
+
+    const settle = async (
+      ...[operatorTx, change]: [OperatorTxEntity, Partial<Parameters<SweepStore['settle']>[1]>?]
+    ): Promise<void> => store.settle([operatorTx], { txHash: operatorTx.txHash, ...change });
+
+    it('are under way again from the next nonce on, with all their versions', async () => {
+      const [kept, first, later] = [
+        await store.reserve(sign({ nonce: '6' }), []),
+        await store.reserve(sign({ nonce: '7' }), []),
+        await store.reserve(sign({ nonce: '10' }), []),
+      ];
+      await store.recordReception(first, { reception: 'accepted', answer: '' });
+      const second = await store.reserveReplacement(sign({ nonce: '7' }), first);
+      await store.settle([kept], { txHash: kept.txHash });
+      await store.settle([first, second], { txHash: second.txHash });
+      await settle(later, { revertReason: 'out of gas' });
+
+      expect(await store.reopen(SIGNER, 7n)).toBe(true);
+
+      expect((await listInFlightHashes()).toSorted()).toEqual(
+        [first, second, later].map(({ txHash }) => txHash).toSorted(),
+      );
+      expect(await store.listInFlight()).toMatchObject(
+        Array.from({ length: 3 }, () => ({ status: 'signed', broadcastAt: null })),
+      );
+    });
+
+    it('are none for a nonce that is not used yet, another wallet or another network', async () => {
+      await settle(await store.reserve(sign(), []));
+      await store.expire([await store.reserve(sign({ nonce: '8' }), [])], 'refused');
+
+      expect(await store.reopen(SIGNER, 8n)).toBe(false);
+      expect(await store.reopen(`0x${'0e'.repeat(20)}`, 7n)).toBe(false);
+      expect(await createStore('eip155:1').reopen(SIGNER, 7n)).toBe(false);
+
+      expect(await listStatuses()).toEqual(['included', 'expired']);
+    });
+
+    it('take their balances again', async () => {
+      const payment = await pay();
+      const operatorTx = await store.reserve(sign(), await listDue());
+      await settle(operatorTx);
+      await updateBalances('next_attempt_at = now()');
+
+      await store.reopen(SIGNER, 7n);
+
+      expect(await listDue()).toEqual([]);
+      expect(await store.listClaimed([operatorTx])).toMatchObject([{ digest: payment.digest }]);
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending' });
+    });
+
+    it('take no balance that another transaction sweeps by now', async () => {
+      await pay();
+      const first = await store.reserve(sign({ nonce: '7' }), await listDue());
+      await settle(first);
+      await updateBalances('next_attempt_at = now()');
+      const second = await store.reserve(sign({ nonce: '8' }), await listDue());
+
+      await store.reopen(SIGNER, 7n);
+
+      expect(await store.listClaimed([first])).toEqual([]);
+      expect(await store.listClaimed([second])).toHaveLength(1);
+    });
+
+    it('count a failure once, however often they are mined', async () => {
+      const { digest } = await pay();
+      const operatorTx = await store.reserve(sign(), await listDue());
+      await settle(operatorTx, { failures: [{ digest, asset: USDC, reason: 'paused' }] });
+
+      await store.reopen(SIGNER, 7n);
+      await settle(operatorTx, { revertReason: 'out of gas' });
+
+      expect(await listBalances()).toMatchObject([{ attempts: 1, error: 'paused' }]);
     });
   });
 
@@ -493,8 +649,8 @@ describe('SweepStore', () => {
 
     expect(await listBalances()).toMatchObject([
       { attempts: 1, error: 'paused', minutes: 60 },
-      { attempts: 1, error: null, minutes: 60 },
-      { attempts: 1, error: null, minutes: 60 },
+      { attempts: 0, error: null, minutes: 60 },
+      { attempts: 0, error: null, minutes: 60 },
     ]);
   });
 

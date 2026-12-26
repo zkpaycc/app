@@ -73,12 +73,25 @@ describe('planBatches', () => {
     const contract = randomBytes(20);
     const toContract = itemsOf(2, { runsCode: true, destination: contract });
     const toOther = itemOf({ runsCode: true });
-    const [failed, failedToo] = itemsOf(2, { attempts: 1 }) as [SweepItem, SweepItem];
+    const [failed, failedToo] = itemsOf(2, { attempts: 1, destination: contract }) as [
+      SweepItem,
+      SweepItem,
+    ];
 
-    expect(planBatches([...plain, ...toContract, toOther, failed])).toEqual({
-      batches: [plain, toContract],
-      left: [toOther, failed],
+    expect(planBatches([failed, ...toContract, ...plain, toOther, failedToo])).toEqual({
+      batches: [plain, [failed], toContract, [toOther], [failedToo]],
+      left: [],
     });
-    expect(planBatches([failed, failedToo])).toEqual({ batches: [[failed]], left: [failedToo] });
+  });
+
+  it('sends seven of those in a pass, the first ones, next to what is shared', () => {
+    const toContracts = itemsOf(9, { runsCode: true });
+    const plain = itemsOf(2);
+
+    expect(planBatches([...toContracts, ...plain])).toEqual({
+      batches: [plain, ...toContracts.slice(0, 7).map((item) => [item])],
+      left: toContracts.slice(7),
+    });
+    expect(planBatches(toContracts).batches).toHaveLength(7);
   });
 });

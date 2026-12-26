@@ -1,15 +1,17 @@
 import type { OperatorTxEntity } from '@app/db';
+import { mapConcurrently } from '@app/domain';
 import { eip155SigningDriver, type Eip155SweepRequest } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { getAddress, hexToBytes, parseTransaction, toHex, type Address } from 'viem';
-import type { ClaimedBalance, DueBalance, SignedTransaction } from '../sweep-store.js';
+import type { DueBalance, SignedTransaction } from '../sweep-store.js';
 import type { CanSign, SweepExecutor, SweepExecutorOptions } from './contract.js';
 import { gasLimitOf, planBatches, type SweepItem } from './evm-batch.js';
 import { EvmChain, type EvmReceipt } from './evm-chain.js';
 import { encodeSweep, listFailures } from './evm-factory.js';
 import { offerFor, raiseOffer } from './evm-fees.js';
 import { inspect } from './evm-inspection.js';
-import { cannotPay } from './wallet.js';
+import { CONCURRENCY } from './inspection.js';
+import { cannotPay, spendableOf } from './wallet.js';
 
 const MOST_BALANCES = 50;
 const RAISE_FEE_AFTER_MS = 30_000;
@@ -29,25 +31,24 @@ export class EvmSweepExecutor implements SweepExecutor {
     this.chain = new EvmChain(network, registry, pool);
   }
 
+  /** What another key signed before ours keeps its fee, and holds up no new sweep. */
   async trackInFlight(canSign: CanSign): Promise<number> {
-    const { store } = this.options;
+    const { signing, store } = this.options;
     const inFlight = await store.listInFlight();
     if (inFlight.length === 0) return MOST_BALANCES;
+    const wallet = await signing.getAddress(eip155SigningDriver);
     for (const [signer, transactions] of Map.groupBy(inFlight, signerOf)) {
-      await this.track(signer, transactions, canSign);
+      await this.trackWallet(signer, transactions, () => signer === wallet && canSign());
     }
-    return (await store.listInFlight()).length === 0 ? MOST_BALANCES : 0;
+    const left = await store.listInFlight();
+    return left.some((transaction) => signerOf(transaction) === wallet) ? 0 : MOST_BALANCES;
   }
 
   async sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void> {
     const { signing, store } = this.options;
     const wallet = await signing.getAddress(eip155SigningDriver);
     const nonce = await this.chain.readNextNonce(wallet);
-    const droppedByReorg = await store.findNewest(wallet, nonce);
-    if (droppedByReorg !== null) {
-      await this.send(droppedByReorg);
-      return;
-    }
+    if (await store.reopen(wallet, nonce)) return;
 
     const { funds, ...market } = await this.chain.readMarket(wallet);
     const offer = offerFor(market);
@@ -67,10 +68,17 @@ export class EvmSweepExecutor implements SweepExecutor {
     wallet: Address,
     gasPrice: bigint,
   ): Promise<readonly SweepItem[][]> {
-    const { store, economics } = this.options;
+    const { network, logger, store, economics } = this.options;
     const { chain, factory } = this;
-    const context = { chain, economics, factory, wallet, gasPrice };
-    const { sweeps, failures, postponed } = await inspect(balances, context);
+    const { sweeps, failures, postponed } = await inspect(balances, {
+      network,
+      logger,
+      chain,
+      economics,
+      factory,
+      wallet,
+      gasPrice,
+    });
     await store.fail(failures);
     await store.postpone(postponed);
 
@@ -84,26 +92,39 @@ export class EvmSweepExecutor implements SweepExecutor {
     const signed = await this.sign({
       ...terms,
       data: encodeSweep(batch.map(({ call }) => call)),
-      paymentIds: balances.map(paymentIdOf),
+      paymentIds: balances.map(({ idBytes }) => encodeId(idBytes)),
     });
     return this.send(await this.options.store.reserve(signed, balances));
   }
 
   /** Reads the nonce first. A transaction before it that has no receipt afterwards never gets one. */
-  private async track(
+  private async trackWallet(
     signer: Address,
     transactions: readonly OperatorTxEntity[],
     canSign: CanSign,
   ): Promise<void> {
     const finalNonce = await this.chain.readFinalNonce(signer);
-    const pending = new Map<bigint, OperatorTxEntity[]>();
-    for (const [nonce, versions] of Map.groupBy(transactions, nonceOf)) {
-      const receipt = await this.chain.findReceipt(versions.map(({ txHash }) => txHash));
-      if (receipt !== null) await this.settle(versions, receipt);
-      else if (nonce >= finalNonce) pending.set(nonce, versions);
-      else await this.options.store.expire(versions, 'Another transaction took its nonce');
+    const byNonce = [...Map.groupBy(transactions, nonceOf)];
+    const isWaiting = await mapConcurrently(byNonce, CONCURRENCY, ([nonce, versions]) =>
+      this.trackNonce(versions, nonce < finalNonce),
+    );
+    const waiting = byNonce.filter((_, index) => isWaiting[index]);
+    if (waiting.length > 0) await this.resendNext(signer, new Map(waiting), canSign);
+  }
+
+  /** Returns whether one of the versions can still be mined. */
+  private async trackNonce(
+    versions: readonly OperatorTxEntity[],
+    isNonceUsed: boolean,
+  ): Promise<boolean> {
+    const receipt = await this.chain.findReceipt(versions.map(({ txHash }) => txHash));
+    if (receipt !== null) {
+      await this.settle(versions, receipt);
+      return false;
     }
-    if (pending.size > 0) await this.resendNext(signer, pending, canSign);
+    if (!isNonceUsed) return true;
+    await this.options.store.expire(versions, 'Another transaction took its nonce');
+    return false;
   }
 
   private async settle(
@@ -125,44 +146,60 @@ export class EvmSweepExecutor implements SweepExecutor {
 
   private async resendNext(
     signer: Address,
-    pending: ReadonlyMap<bigint, readonly OperatorTxEntity[]>,
+    waiting: ReadonlyMap<bigint, readonly OperatorTxEntity[]>,
     canSign: CanSign,
   ): Promise<void> {
     const { store } = this.options;
     const nonce = await this.chain.readNextNonce(signer);
-    const next = await store.findNewest(signer, nonce);
-    if (next !== null) {
-      await this.send((await this.raiseFee(next, pending.get(nonce) ?? [], canSign)) ?? next);
-      return;
+    if (await store.reopen(signer, nonce)) return;
+    const behind = [...waiting].filter(([own]) => own > nonce).map(([, versions]) => versions);
+    const next = waiting.get(nonce)?.at(-1);
+    if (next !== undefined) {
+      await this.resend(next, behind.flatMap((versions) => versions.slice(-1)), canSign);
+    } else if (behind.length > 0) {
+      const reason = `No transaction with nonce ${nonce.toString(10)} is left`;
+      await store.expire(behind.flat(), reason);
     }
-    const unreachable = [...pending].flatMap(([own, versions]) => (own > nonce ? versions : []));
-    if (unreachable.length > 0) {
-      await store.expire(unreachable, `No transaction with nonce ${nonce.toString(10)} is left`);
+  }
+
+  /** Whatever keeps it from getting a higher fee, it can still be mined with the one it has. */
+  private async resend(
+    transaction: OperatorTxEntity,
+    behind: readonly OperatorTxEntity[],
+    canSign: CanSign,
+  ): Promise<void> {
+    let raised: OperatorTxEntity | null = null;
+    try {
+      raised = await this.raiseFee(transaction, behind, canSign);
+    } finally {
+      await this.send(raised ?? transaction);
     }
   }
 
   private async raiseFee(
     transaction: OperatorTxEntity,
-    versions: readonly OperatorTxEntity[],
+    behind: readonly OperatorTxEntity[],
     canSign: CanSign,
   ): Promise<OperatorTxEntity | null> {
     const { store, network } = this.options;
     const { status, broadcastAt } = transaction;
-    if (status !== 'broadcast' || broadcastAt === null) return null;
+    if (broadcastAt === null) return null;
     if (Date.now() - broadcastAt.getTime() < RAISE_FEE_AFTER_MS) return null;
     const signerAddress = signerOf(transaction);
     const nonce = nonceOf(transaction);
     const { data, gas, ...offer } = parseSweep(transaction);
-    const raised = raiseOffer(offer, await this.chain.readMarket(signerAddress));
+    const { funds, ...market } = await this.chain.readMarket(signerAddress);
+    const raised = raiseOffer(offer, market);
     if (raised === null || !canSign()) return null;
-    const balances = await store.listClaimed(versions);
+    if (gas * raised.maxFeePerGas > spendableOf(funds, behind)) throw cannotPay(signerAddress);
+    const paymentIds = await store.listPaymentIds(transaction);
     const signed = await this.sign({
       ...raised,
       nonce,
       gas,
       data,
-      paymentIds: balances.map(paymentIdOf),
-      replaces: { ...offer, network, signerAddress, nonce, status },
+      paymentIds: paymentIds.map(encodeId),
+      replaces: { ...offer, network, signerAddress, nonce, gas, status },
     });
     return store.reserveReplacement(signed, transaction);
   }
@@ -202,10 +239,6 @@ function signerOf({ signerAddress }: OperatorTxEntity): Address {
 
 function nonceOf({ nonce }: OperatorTxEntity): bigint {
   return BigInt(nonce ?? 0);
-}
-
-function paymentIdOf({ idBytes }: ClaimedBalance): string {
-  return encodeId(idBytes);
 }
 
 function parseSweep({

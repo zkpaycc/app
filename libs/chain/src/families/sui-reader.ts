@@ -6,7 +6,7 @@ import type { RpcProviderPool } from '../provider-pool.js';
 import type { ProviderEntry } from '../rpc-config.js';
 
 /** The readers of the SDK send no headers, so a provider with a key cannot serve them. */
-const needsNoKey = ({ headers }: ProviderEntry): boolean => headers === undefined;
+export const needsNoKey = ({ headers }: ProviderEntry): boolean => headers === undefined;
 
 export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
   const ask = <T>(method: keyof SuiReader, call: (reader: SuiReader) => Promise<T>): Promise<T> =>
@@ -35,15 +35,20 @@ function createReader(pool: RpcProviderPool, provider: ProviderEntry): SuiReader
   if (isGraphqlProvider(provider)) return createSuiGraphqlReader(provider.url);
   const historyUrl = findHistoryUrl(pool);
   return createSuiGrpcReader(provider.url, {
-    network: pool.network.endsWith(':testnet') ? 'testnet' : 'mainnet',
+    network: isTestnet(pool) ? 'testnet' : 'mainnet',
     ...(historyUrl === undefined ? {} : { historyUrl }),
   });
 }
 
+function isTestnet({ network }: RpcProviderPool): boolean {
+  return network.endsWith(':testnet');
+}
+
 /** Has the transaction that published the package also after a full node has pruned it. */
-function findHistoryUrl({ network, providers }: RpcProviderPool): string | undefined {
-  const configured = providers.find(
+function findHistoryUrl(pool: RpcProviderPool): string | undefined {
+  const configured = pool.providers.find(
     (provider) => isGraphqlProvider(provider) && needsNoKey(provider),
   );
-  return configured?.url ?? getPublicRpcs(network).find(isGraphqlUrl);
+  if (configured !== undefined) return configured.url;
+  return isTestnet(pool) ? getPublicRpcs(pool.network).find(isGraphqlUrl) : undefined;
 }

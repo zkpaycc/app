@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { PaymentEntity } from '@app/db';
-import { parseWorkerConfig } from '@app/domain';
+import { PAYMENT_STATUSES, parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess } from '@app/process-host';
 import { NETWORKS } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
@@ -104,6 +104,16 @@ describe('a monitor that somebody else runs', () => {
     } finally {
       await host.shutdown();
     }
+  });
+});
+
+describe('the guide that comes with it', () => {
+  it('lists every status of a payment', async () => {
+    const guide = await readFile(new URL('../SELF_HOSTING.md', import.meta.url), 'utf8');
+    const [, list = ''] = /`status` \(([^)]+)\)/.exec(guide) ?? [];
+    const listed = list.match(/(?<=`)\w+(?=`)/g);
+
+    expect(listed?.sort()).toEqual([...PAYMENT_STATUSES].sort());
   });
 });
 

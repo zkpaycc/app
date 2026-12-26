@@ -120,27 +120,3 @@ describe('the totals of a payment', () => {
     expect(count(single, 7n, change).received).toEqual({ confirmed: 7n, inTime: 7n, pending: 5n });
   });
 });
-
-describe('the time a payment was paid', () => {
-  const seconds = (second: number): Date => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
-
-  it('is that of the block that completed it', () => {
-    const { paidAt } = count(
-      single,
-      0n,
-      { amount: '40', blockTime: seconds(1) },
-      { amount: '50', blockTime: seconds(2) },
-      { amount: '10', blockTime: seconds(3) },
-    );
-
-    expect(paidAt).toEqual(seconds(2));
-  });
-
-  it.each([
-    ['only a part of it arrived', single, 0n, { amount: '89' }],
-    ['it was complete before', single, 90n, { amount: '10' }],
-    ['it takes any amount', reusable, 0n, { amount: '100' }],
-  ])('is not known when %s', (_, terms, before, change) => {
-    expect(count(terms, before, change).paidAt).toBeNull();
-  });
-});

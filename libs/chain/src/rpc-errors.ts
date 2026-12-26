@@ -19,8 +19,8 @@ export class AllProvidersFailedError extends Error {
 }
 
 export interface RpcErrorObject {
-  readonly code?: number;
-  readonly message?: string;
+  readonly code: number | undefined;
+  readonly message: string;
 }
 
 export class NodeRefusedError extends Error {
@@ -63,14 +63,14 @@ const RATE_LIMITS =
 /** An internal error, a node behind the others and one without old transactions. */
 const ERRORS_OF_THE_NODE: readonly unknown[] = [-32603, -32005, -32011];
 
-export function isContractFailure({ code, message = '' }: RpcErrorObject): boolean {
+export function isContractFailure({ code, message }: RpcErrorObject): boolean {
   return code === 3 || CONTRACT_FAILURES.test(message);
 }
 
 /** The text decides, as Solana nodes use the codes of some rate limits for other errors. */
 export function isRateLimit(error: RpcErrorObject): boolean {
   if (isContractFailure(error)) return false;
-  return error.code === 429 || RATE_LIMITS.test(error.message ?? '');
+  return error.code === 429 || RATE_LIMITS.test(error.message);
 }
 
 export function toError(error: RpcErrorObject): Error {
@@ -79,7 +79,7 @@ export function toError(error: RpcErrorObject): Error {
   return ERRORS_OF_THE_NODE.includes(error.code) ? new Error(text) : new NodeRefusedError(text);
 }
 
-export function describeError({ code, message = 'unknown' }: RpcErrorObject): string {
+export function describeError({ code, message }: RpcErrorObject): string {
   return `RPC error ${String(code ?? '')}: ${message}`;
 }
 

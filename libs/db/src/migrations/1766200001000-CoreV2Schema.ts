@@ -115,7 +115,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         destination           bytea         NOT NULL,
         destination_caip10    text          NOT NULL,
         nonce                 bytea         NOT NULL CHECK (octet_length(nonce) = 16),
-        terms                 bytea         NOT NULL DEFAULT ''::bytea,
+        terms                 bytea         NOT NULL,
         asset                 text          NOT NULL,
         amount                numeric(78,0) CHECK (amount IS NULL OR amount > 0),
         quote_expiry          timestamptz,
@@ -171,7 +171,8 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
     await queryRunner.query(`
       CREATE INDEX payments_undecided
-        ON payments (merchant_id, livemode, amount_status, exceptions, created_at DESC, digest DESC)
+        ON payments (merchant_id, livemode, amount_status, exceptions, created_at DESC, digest DESC,
+                     status, network, asset, kind)
         WHERE merchant_id IS NOT NULL AND resolution IS NULL
           AND (cardinality(exceptions) > 0 OR amount_status = 'partial')
     `);
@@ -210,7 +211,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
     await queryRunner.query(`
       CREATE INDEX transfers_payment
-        ON transfers (digest, direction, block_time DESC)
+        ON transfers (digest, direction, block_time DESC, id DESC)
         WHERE digest IS NOT NULL
     `);
     await queryRunner.query(`
@@ -293,6 +294,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         next_attempt_at timestamptz DEFAULT now(),
         last_error      text,
         operator_tx_id  uuid        REFERENCES operator_txs(id),
+        mined_tx_id     uuid        REFERENCES operator_txs(id),
         PRIMARY KEY (digest, asset)
       )
     `);

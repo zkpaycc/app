@@ -3,6 +3,7 @@ import http2, {
   type ClientHttp2Stream,
   type IncomingHttpHeaders,
 } from 'node:http2';
+import { cleanForeignText } from '@app/domain';
 import type { ProviderEntry } from '../rpc-config.js';
 import { RateLimitedError, parseRetryAfterMs } from '../rpc-errors.js';
 import { FrameReader, encodeFrame } from './frames.js';
@@ -47,7 +48,7 @@ export interface GrpcStream {
  * about the messages, so every family that speaks gRPC uses it with its own protobuf types.
  */
 export class GrpcChannels {
-  private readonly sessions = new Map<string, ClientHttp2Session>();
+  private readonly sessions = new Map<ProviderEntry, ClientHttp2Session>();
 
   async unary(
     provider: ProviderEntry,
@@ -86,7 +87,7 @@ export class GrpcChannels {
   }
 
   private connect(provider: ProviderEntry): ClientHttp2Session {
-    const existing = this.sessions.get(provider.name);
+    const existing = this.sessions.get(provider);
     if (existing !== undefined && !existing.destroyed && !existing.closed) return existing;
 
     const session = http2.connect(provider.url, {
@@ -102,13 +103,13 @@ export class GrpcChannels {
     session.on('error', retire);
     session.on('close', retire);
     session.on('goaway', retire);
-    this.sessions.set(provider.name, session);
+    this.sessions.set(provider, session);
     return session;
   }
 
   /** Lets the calls on this connection finish, and gives the next call a new one. */
   private retire(provider: ProviderEntry, session: ClientHttp2Session): void {
-    if (this.sessions.get(provider.name) === session) this.sessions.delete(provider.name);
+    if (this.sessions.get(provider) === session) this.sessions.delete(provider);
     session.close();
   }
 }
@@ -234,7 +235,7 @@ function assertSucceeded(
   if (status === undefined) throw new Error(`gRPC call on ${path} ended without a gRPC status`);
   if (Number(status) === STATUS_OK) return;
 
-  const detail = decodeDetail(source['grpc-message']?.toString());
+  const detail = cleanForeignText(decodeDetail(source['grpc-message']?.toString()));
   if (Number(status) === STATUS_RESOURCE_EXHAUSTED) throw new RateLimitedError(providerName, detail);
   throw new GrpcStatusError(Number(status), detail);
 }

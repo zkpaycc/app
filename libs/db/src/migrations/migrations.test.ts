@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { arrivalAt, insertPayment, operatorTxOf } from '../../../../test/payments.js';
+import { arrivalAt, insertPayment, operatorTxOf, paymentOf } from '../../../../test/payments.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
 import {
   ALL_V2_MIGRATIONS,
@@ -87,6 +87,14 @@ describe('the database schema', () => {
       ['an amount of 0', { amount: '0' }, 'payments_amount_check'],
     ])('cannot have %s', async (_, change, constraint) => {
       await expect(insertPayment(dataSource, change)).rejects.toThrow(constraint);
+    });
+
+    it('is stored with its terms or not at all', async () => {
+      const { terms: _, ...withoutTerms } = paymentOf();
+
+      await expect(
+        dataSource.getRepository(PaymentEntity).insert(withoutTerms),
+      ).rejects.toThrow('null value in column "terms"');
     });
 
     it('holds more than the largest amount one transfer can have', async () => {

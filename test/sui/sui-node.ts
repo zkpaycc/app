@@ -14,6 +14,8 @@ const NOT_FOUND = 5;
 /** A Sui node over real gRPC that serves the checkpoints it is given. */
 export class SuiNode {
   readonly checkpoints = new Map<bigint, GrpcTypes.Checkpoint>();
+  /** The fields that each request for a checkpoint named. */
+  readonly askedFields: (readonly string[] | undefined)[] = [];
 
   private constructor(
     readonly url: string,
@@ -57,7 +59,8 @@ export class SuiNode {
         return [GrpcTypes.GetServiceInfoResponse.toBinary({ checkpointHeight })];
       }
       case 'GetCheckpoint': {
-        const { checkpointId } = GrpcTypes.GetCheckpointRequest.fromBinary(request);
+        const { checkpointId, readMask } = GrpcTypes.GetCheckpointRequest.fromBinary(request);
+        this.askedFields.push(readMask?.paths);
         const wanted = checkpointId.oneofKind === 'sequenceNumber' && checkpointId.sequenceNumber;
         const checkpoint = this.checkpoints.get(wanted || 0n);
         return checkpoint ? [GrpcTypes.GetCheckpointResponse.toBinary({ checkpoint })] : [];

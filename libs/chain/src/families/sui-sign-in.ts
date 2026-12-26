@@ -13,7 +13,7 @@ export const suiAuth: FamilyAuthDriver = {
     const address = canonicalAccountAddress(FAMILY, context.address);
     const text = buildSignInText(address, context);
     return {
-      stored: { family: FAMILY, origin: context.origin, t: context.nowMs, address, text },
+      stored: { family: FAMILY, origin: context.origin, issuedAtMs: context.nowMs, address, text },
       responseExtra: { text },
     };
   },

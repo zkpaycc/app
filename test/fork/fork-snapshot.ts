@@ -3,7 +3,7 @@ import { schemeConstants } from '@zkpay/sdk/evm';
 import type { Address } from 'viem';
 import type { AnvilChain } from './anvil-chain.js';
 
-const FINAL_ONCE_ANOTHER_BLOCK_FOLLOWS = { kind: 'depth', value: 1, reorgWindow: 16 };
+const FINAL_ONCE_ANOTHER_BLOCK_FOLLOWS = { kind: 'tag', value: 'safe', reorgWindow: 16 };
 
 export function buildForkSnapshot(
   chains: readonly AnvilChain[],

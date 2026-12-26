@@ -60,7 +60,7 @@ export async function saveAndConfirm(dataSource: DataSource, block: ScannedBlock
     dataSource,
     registry: createRegistryClient(getSnapshot()),
   });
-  await store.save(block);
+  await store.save(block, new Date());
   await store.confirm(block.header);
 }
 

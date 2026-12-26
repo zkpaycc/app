@@ -1,5 +1,5 @@
 import { BoundedMap } from './bounded-map.js';
-import type { BlockHeader, HeaderLookup } from './families/adapter.js';
+import type { BlockHeader, BlockId, HeaderLookup } from './families/adapter.js';
 
 /** More than an hour of the fastest chain, so that a chain that stops being final fits in. */
 const KEPT_HEIGHTS = 20_000;
@@ -22,7 +22,7 @@ export class KnownHeaders implements HeaderLookup {
     return this.parentHashes.get(height);
   }
 
-  isReplaced({ number, hash }: BlockHeader): boolean {
+  isReplaced({ number, hash }: BlockId): boolean {
     return (this.hashInNextBlock(number) ?? hash) !== hash;
   }
 

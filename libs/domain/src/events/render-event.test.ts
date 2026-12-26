@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GOLDEN_ARRIVAL, goldenPayment } from '../../../../test/golden-payment.js';
-import { projectTransfer } from '../projection/index.js';
+import { projectTransfer, type PayerSettlementProjection } from '../projection/index.js';
 import type { EventData, PaymentEventData } from './event-types.js';
 import { MAX_WEBHOOK_BODY_BYTES, WebhookBodyTooLargeError, renderEvent } from './render-event.js';
 
@@ -20,6 +20,16 @@ describe('renderEvent', () => {
   const golden: PaymentEventData = {
     payment: goldenPayment,
     transfer: projectTransfer(GOLDEN_ARRIVAL),
+  };
+  const settlement: PayerSettlementProjection = {
+    network: 'eip155:8453',
+    tx_hash: '0x01',
+    asset: 'usdc',
+    merchant_amount: '995',
+    fee_amount: '5',
+    kind: 'swept',
+    swept_by: null,
+    block_time: '2025-12-31T10:23:00Z',
   };
 
   it('writes the documented example byte for byte', () => {
@@ -54,20 +64,19 @@ describe('renderEvent', () => {
   });
 
   it('writes the settlement that caused the event', () => {
-    const settlement = {
-      network: 'eip155:8453',
-      tx_hash: '0x01',
-      asset: 'usdc',
-      merchant_amount: '995',
-      fee_amount: '5',
-      kind: 'swept',
-      swept_by: null,
-      block_time: '2025-12-31T10:23:00Z',
-    };
-
     expect(render({ payment: goldenPayment, settlement })).toMatch(
       /"settlement":\{"network":"eip155:8453","tx_hash":"0x01","asset":"usdc","merchant_amount":"995","fee_amount":"5","kind":"swept","swept_by":null,"block_time":"2025-12-31T10:23:00Z"\}\}\}$/,
     );
+  });
+
+  it.each<[string[], PaymentEventData]>([
+    [['payment'], { payment: goldenPayment }],
+    [['payment', 'transfer'], golden],
+    [['payment', 'settlement'], { payment: goldenPayment, settlement }],
+  ])('writes the fields %j, and none for what the event does not have', (fields, event) => {
+    const { data } = JSON.parse(render(event)) as { readonly data: object };
+
+    expect(Object.keys(data)).toEqual(fields);
   });
 
   it.each<[string, EventData, string]>([
@@ -93,11 +102,12 @@ describe('renderEvent', () => {
     expect(render(data, type)).toContain(`"data":${expected}}`);
   });
 
-  it('refuses a body that is too large to send', () => {
-    const metadata = { note: 'a'.repeat(MAX_WEBHOOK_BODY_BYTES) };
+  it('writes a body of 65,536 bytes, and refuses a larger one', () => {
+    const renderNote = (length: number): string =>
+      render({ payment: { ...goldenPayment, metadata: { note: 'a'.repeat(length) } } });
+    const free = MAX_WEBHOOK_BODY_BYTES - Buffer.byteLength(renderNote(0));
 
-    expect(() => render({ payment: { ...goldenPayment, metadata } })).toThrow(
-      WebhookBodyTooLargeError,
-    );
+    expect(Buffer.byteLength(renderNote(free))).toBe(65_536);
+    expect(() => renderNote(free + 1)).toThrow(WebhookBodyTooLargeError);
   });
 });

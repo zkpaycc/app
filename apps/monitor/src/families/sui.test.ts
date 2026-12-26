@@ -19,6 +19,8 @@ type Input = Partial<GrpcTypes.Input>;
 const NETWORK = 'sui:testnet';
 const SUI = `0x${'2'.padStart(64, '0')}::sui::SUI`;
 const USDC = `0x${'0c'.repeat(32)}::usdc::USDC`;
+const SHA256_OF_SUI = 'd1a6a785429a70eac59684fbf88307fa5e1f8bf689b9a9124b8952bd9edb81f5';
+const SHA256_OF_USDC = '91dad26de69628770a8cd4f6eab9768ab0cc0942c1ff4abee114840691337bd2';
 const CLOCK = `0x${'6'.padStart(64, '0')}`;
 
 const addressOf = (byte: number): string => formatSuiAddress(bytesOf(byte));
@@ -177,7 +179,7 @@ describe('Sui adapter', () => {
     expect(candidates).toEqual([
       {
         txHash: 'tx',
-        source: `bal:${DEPOSIT}:${SUI}`,
+        source: `bal:${DEPOSIT}:${SHA256_OF_SUI}`,
         payment,
         from: `${NETWORK}:${SENDER}`,
         asset: `${NETWORK}/slip44:784`,
@@ -264,7 +266,7 @@ describe('Sui adapter', () => {
       expect(sweepFacts).toEqual([
         {
           txHash: 'tx',
-          source: `failed:${DEPOSIT}:${USDC}`,
+          source: `failed:${DEPOSIT}:${SHA256_OF_USDC}`,
           payment,
           asset: encodeSuiCoinCaip19(NETWORK, USDC),
           kind: 'deferred',
@@ -311,11 +313,12 @@ describe('Sui adapter', () => {
     });
   });
 
-  it('proves a checkpoint final by its digest', async () => {
+  it('proves a checkpoint final by its digest, without its transactions', async () => {
     node.addCheckpoint(8n);
     const final = await adapter.finality.readFinalChain(8n, { headerAt: () => undefined });
     expect(final.height).toBe(8n);
     expect(await final.hashAt(8n)).toBe('digest-8');
+    expect(node.askedFields).toEqual([['sequence_number', 'digest']]);
   });
 
   it('delivers the checkpoints of the live stream', async () => {

@@ -1,3 +1,4 @@
+import { findNativeCoin } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 
 export class EvmNetwork {
@@ -8,9 +9,7 @@ export class EvmNetwork {
     readonly id: string,
     registry: RegistryClient,
   ) {
-    const native = registry
-      .getSnapshot()
-      .assets.find(({ network, standard }) => network === id && standard === 'native');
+    const native = findNativeCoin(id, registry);
     if (native === undefined) throw new Error(`The registry has no native asset for ${id}`);
     this.nativeAsset = native.id;
     const capabilities: Readonly<Record<string, unknown>> =
@@ -19,8 +18,11 @@ export class EvmNetwork {
     if (typeof height === 'number') this.nativeLogsFrom = BigInt(height);
   }
 
-  /** Whether every transfer of native coin shows as a log, as EIP-7708 has it. */
-  hasNativeLogs(height: bigint): boolean {
+  /**
+   * Whether the registry says that logs show every transfer of native coin there, as EIP-7708 has it.
+   * That only saves requests, as the logs of the block itself decide how it is read.
+   */
+  expectsNativeLogs(height: bigint): boolean {
     return this.nativeLogsFrom !== undefined && height >= this.nativeLogsFrom;
   }
 

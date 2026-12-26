@@ -13,20 +13,30 @@ export class CircuitBreaker {
     return this.isProbing || performance.now() < this.pausedUntil;
   }
 
-  /** Has to be called before each call, and `record` after it. */
-  begin(): void {
-    this.isProbing = this.pausedUntil !== undefined;
+  /** Has to be called before each call. Returns what takes the outcome of that call. */
+  begin(): (succeeded: boolean) => void {
+    if (this.pausedUntil === undefined) {
+      return (succeeded) => {
+        this.count(succeeded);
+      };
+    }
+    this.isProbing = true;
+    return (succeeded) => {
+      this.endProbe(succeeded);
+    };
   }
 
-  record(succeeded: boolean): void {
-    if (this.isProbing) {
-      this.isProbing = false;
-      this.answers = [];
-      this.pausedUntil = succeeded ? undefined : performance.now() + PAUSE_MS;
-      return;
-    }
+  /** The outcome of a call from before a pause does not change the pause. */
+  private count(succeeded: boolean): void {
+    if (this.pausedUntil !== undefined) return;
     this.answers = [...this.answers, succeeded].slice(-ANSWERS_WATCHED);
     const failures = this.answers.filter((answer) => !answer).length;
     if (failures >= MOST_FAILURES) this.pausedUntil = performance.now() + PAUSE_MS;
+  }
+
+  private endProbe(succeeded: boolean): void {
+    this.isProbing = false;
+    this.answers = [];
+    this.pausedUntil = succeeded ? undefined : performance.now() + PAUSE_MS;
   }
 }

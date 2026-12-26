@@ -18,7 +18,7 @@ import {
 } from './adapter.js';
 import { toCandidates, type EvmCredit } from './evm-credits.js';
 import {
-  EIP7708_SYSTEM_ADDRESS,
+  isNativeLog,
   readSweepLog,
   readTransferLog,
   type RpcLog,
@@ -73,10 +73,10 @@ export class EvmScanner implements BlockScanner {
 
   async readBlock(height: bigint, payments: PaymentLookup, hash?: string): Promise<ScannedBlock> {
     const { header, transactions, receipts } = await this.readContent(height, hash);
-    const hasNativeLogs = this.network.hasNativeLogs(height);
     const logs = listLogs(receipts);
+    const hasNativeLogs = logs.some(({ log }) => isNativeLog(log));
     const credits = [
-      ...this.listLogCredits(logs, hasNativeLogs),
+      ...this.listLogCredits(logs),
       ...(hasNativeLogs ? [] : this.listValueCredits(transactions, receipts)),
     ];
     const sweeps = logs.flatMap(({ log, ...place }): LocatedSweep[] => {
@@ -91,12 +91,12 @@ export class EvmScanner implements BlockScanner {
       header,
       candidates: toCandidates(this.network.id, credits, watched),
       sweepFacts: this.toSweepFacts(sweeps, watched),
-      needsTrace: !hasNativeLogs,
+      needsTrace: !hasNativeLogs && !this.network.expectsNativeLogs(height),
     };
   }
 
   private async readContent(height: bigint, hash: string | undefined): Promise<BlockContent> {
-    const withTransactions = !this.network.hasNativeLogs(height);
+    const withTransactions = !this.network.expectsNativeLogs(height);
     const content = await this.pool.jsonRpcBatch(
       [
         hash === undefined
@@ -117,12 +117,12 @@ export class EvmScanner implements BlockScanner {
     return content;
   }
 
-  private listLogCredits(logs: readonly LocatedLog[], hasNativeLogs: boolean): EvmCredit[] {
+  private listLogCredits(logs: readonly LocatedLog[]): EvmCredit[] {
     return logs.flatMap(({ receipt, log, index }) => {
       const transfer = readTransferLog(log);
       if (transfer === null) return [];
       const { emitter, from, to, amount } = transfer;
-      const isNative = hasNativeLogs && emitter === EIP7708_SYSTEM_ADDRESS;
+      const isNative = isNativeLog(log);
       return [
         {
           txHash: receipt.transactionHash.toLowerCase(),

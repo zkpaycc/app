@@ -13,51 +13,63 @@ export interface BlockFeedOptions {
   readonly queue: BlockQueue;
   readonly cursor: BlockCursor;
   readonly logger: StructuredLogger;
-  /** How many blocks a reorg can replace. */
   readonly reorgWindow: bigint;
   /** Where a network without a cursor starts. The tip when left out. */
   readonly firstBlock?: bigint | undefined;
 }
 
-/** Puts every new height on the queue and never waits for a block to be read. */
+/**
+ * Puts every new height on the queue and never waits for a block to be read. The cursor stays in
+ * front of a height that is neither queued nor streamed yet, so a restart goes on from there.
+ */
 export class BlockFeed {
-  private advancedAt = Date.now();
+  private advancedAt = -Infinity;
   private hasStarted = false;
-  /** Left out by a stream and not queued yet, because the nodes that list blocks lag behind it. */
-  private gap: { readonly after: bigint; readonly through: bigint } | undefined;
+  /** What the open stream delivered since it last left out a block. */
+  private streamed: { readonly after: bigint; readonly through: bigint } | undefined;
 
   constructor(private readonly options: BlockFeedOptions) {}
 
+  /** Queues the heights up to the tip, or only those that an open stream left out. */
   async poll(): Promise<void> {
-    const { scanner, firstBlock, reorgWindow } = this.options;
+    const { streamed } = this;
+    const { firstBlock, reorgWindow } = this.options;
     const cursor = await this.options.cursor.read();
-    const isStalled = Date.now() - this.advancedAt > STALLED_AFTER_MS;
-    const tip = await scanner.tip((cursor ?? 0n) + (isStalled ? 1n : 0n));
+    const tip = streamed?.through ?? (await this.readTip(cursor));
+    const lastMissing = streamed?.after ?? tip;
     const start =
-      cursor === undefined ? (firstBlock ?? tip) - 1n : await this.startNear(tip, cursor);
+      cursor === undefined
+        ? (firstBlock ?? tip) - 1n
+        : await this.startNear(cursor, lastMissing, tip);
     const isRestart = !this.hasStarted && cursor !== undefined;
     // After a restart, a reorg may have replaced the last blocks unseen.
     const after = isRestart ? lower(start, reorgWindow) : start;
-    await this.moveTo(await this.queueBetween(after, tip));
+    const reached = await this.queueBetween(after, lastMissing);
+    await this.moveTo(reached < lastMissing ? reached : tip);
     this.hasStarted = true;
   }
 
-  /** Moves past a block that a stream delivered, and queues those it left out before it. */
-  async passStreamed({ header: { number, parentNumber } }: ScannedBlock): Promise<void> {
-    const cursor = (await this.options.cursor.read()) ?? parentNumber;
-    const start = await this.startNear(parentNumber, cursor);
-    if (start < parentNumber) {
-      this.gap = { after: this.gap?.after ?? start, through: parentNumber };
-    }
-    await this.fillGap();
-    await this.moveTo(number);
+  addStreamed({ header: { number, parentNumber } }: ScannedBlock): void {
+    const { streamed } = this;
+    const after = streamed?.through === parentNumber ? streamed.after : parentNumber;
+    this.streamed = { after, through: number };
   }
 
-  private async fillGap(): Promise<void> {
-    if (this.gap === undefined) return;
-    const { after, through } = this.gap;
-    const reached = await this.queueBetween(after, through);
-    this.gap = reached < through ? { after: reached, through } : undefined;
+  endStream(): void {
+    this.streamed = undefined;
+  }
+
+  /** Where a stream can go on. After a stop or an outage it starts at the present instead. */
+  async resumeAfter(): Promise<bigint | undefined> {
+    return this.isStalled ? undefined : this.options.cursor.read();
+  }
+
+  private get isStalled(): boolean {
+    return performance.now() - this.advancedAt > STALLED_AFTER_MS;
+  }
+
+  private readTip(cursor = 0n): Promise<bigint> {
+    return this.options.scanner.tip(cursor + (this.isStalled ? 1n : 0n));
   }
 
   /** Returns the height up to which every block is on the queue. */
@@ -72,17 +84,20 @@ export class BlockFeed {
   }
 
   /** Blocks above the tip were queued because a node was wrong, and count as not queued. */
-  private async startNear(tip: bigint, cursor: bigint): Promise<bigint> {
+  private async startNear(cursor: bigint, lastMissing: bigint, tip: bigint): Promise<bigint> {
     const behind = tip - cursor;
-    if (behind >= -MAX_BLOCKS_BEHIND && behind <= MAX_BLOCKS_BEHIND) {
-      return behind < 0n ? tip : cursor;
-    }
+    const isNear = behind >= -MAX_BLOCKS_BEHIND && behind <= MAX_BLOCKS_BEHIND;
+    const isComplete = behind >= 0n && cursor >= lastMissing;
+    if (isNear || isComplete) return behind < 0n ? tip : cursor;
+
     if (behind < 0n) await this.options.queue.clear();
-    const start = lower(tip, MAX_BLOCKS_BEHIND);
+    const oldestWanted = lower(tip, MAX_BLOCKS_BEHIND);
+    const start = oldestWanted < lastMissing ? oldestWanted : lastMissing;
     this.options.logger.warn('monitor_jumped', {
       from: cursor.toString(10),
       to: start.toString(10),
     });
+    await this.moveTo(start);
     return start;
   }
 
@@ -97,7 +112,7 @@ export class BlockFeed {
     const previous = await cursor.read();
     if (height === previous) return;
     await cursor.save(height);
-    if (previous === undefined || height > previous) this.advancedAt = Date.now();
+    if (previous === undefined || height > previous) this.advancedAt = performance.now();
   }
 }
 

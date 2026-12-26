@@ -82,9 +82,7 @@ export class SolanaSweepExecutor implements SweepExecutor {
     } else if (status.confirmationStatus !== 'processed') {
       await store.settle([transaction], {
         txHash: transaction.txHash,
-        ...(status.err === null
-          ? {}
-          : { revertReason: `The transaction failed: ${JSON.stringify(status.err)}` }),
+        ...(status.error !== null && { revertReason: `The transaction failed: ${status.error}` }),
       });
     }
   }

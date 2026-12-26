@@ -142,7 +142,7 @@ describe('the balances that wait to be swept', () => {
       });
     });
 
-    it('is at once when more money arrives before the first try', async () => {
+    it('is at once when more money arrives before a try failed', async () => {
       await record(arrival());
       await update(`next_attempt_at = ${IN_AN_HOUR}, waiting_since = now() - interval '1 day'`);
 
@@ -192,7 +192,7 @@ describe('the balances that wait to be swept', () => {
 
     it('stays as it was when the destination refused the money', async () => {
       await record(arrival());
-      await update(`attempts = 1, next_attempt_at = ${IN_AN_HOUR}`);
+      await update(`attempts = 1, last_error = 'refused', next_attempt_at = ${IN_AN_HOUR}`);
 
       await record(refusal());
 

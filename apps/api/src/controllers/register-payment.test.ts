@@ -5,7 +5,6 @@ import {
   digest as digestOf,
   encodeId,
   type IdFields,
-  type VerifiedAnchor,
 } from '@zkpay/core';
 import type { Snapshot } from '@zkpay/registry';
 import { mintId, type MintedId } from '@zkpay/sdk/mint';
@@ -18,7 +17,6 @@ import {
   describe,
   expect,
   it,
-  onTestFinished,
   vi,
 } from 'vitest';
 import {
@@ -35,6 +33,7 @@ import {
   type TestMerchant,
 } from '../../../../test/api.js';
 import { sendDuring } from '../../../../test/concurrent-writers.js';
+import type { JsonRpcAnswer, JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
 import { insertPayment } from '../../../../test/payments.js';
 
 const OTHER_WALLET = `0x${'22'.repeat(20)}`;
@@ -245,55 +244,6 @@ describe('registering a payment id', () => {
     await register();
   });
 
-  describe('for a contract that the chain has to confirm first', () => {
-    let trusted: [string, VerifiedAnchor][];
-
-    beforeEach(async () => {
-      minted = await mint('solana-devnet', SOLANA_WALLET);
-      trusted = [...api.runtime.verifiedAnchorCache];
-      api.runtime.verifiedAnchorCache.clear();
-    });
-
-    afterEach(() => {
-      vi.restoreAllMocks();
-      for (const [key, anchor] of trusted) api.runtime.verifiedAnchorCache.set(key, anchor);
-    });
-
-    it('is refused when nothing is deployed there', async () => {
-      expect(await refusalOf(send(), 422)).toMatchObject({
-        code: 'unsupported_anchor',
-        param: 'id',
-        details: { reason: 'not-deployed' },
-      });
-    });
-
-    it('can be sent again when the chain cannot be asked', async () => {
-      const { solana } = api.nodes;
-      solana.refuse = () => ({ status: 503 });
-      onTestFinished(() => {
-        solana.refuse = undefined;
-      });
-      const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-
-      expect((await refusalOf(send(), 503)).code).toBe('service_unavailable');
-      expect(await stored()).toBeNull();
-      expect(log.mock.calls.join()).toContain(`Could not read ${SOLANA_DEVNET}`);
-    });
-
-    it('is asked about once, because it cannot change', async () => {
-      const anchor = trusted.find(([key]) => key.startsWith(SOLANA_DEVNET))?.[1];
-      const adapter = api.runtime.registry.adapterSet.getByFamily('solana');
-      if (anchor === undefined || adapter === undefined) throw new Error('No Solana contract');
-      const askChain = vi.spyOn(adapter, 'checkAnchor').mockResolvedValue({ status: 'verified', anchor });
-
-      await register();
-      minted = await mint('solana-devnet', SOLANA_WALLET);
-      await register();
-
-      expect(askChain).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it('keeps a key on its own networks', async () => {
     const refusal = await refusalOf(send({}, merchant.liveKey), 403);
 
@@ -483,6 +433,77 @@ describe('registering a payment id', () => {
       expect(late?.status).toBe(409);
       expect(await stored()).toMatchObject({ merchantId: null, registeredVia: 'anonymous' });
     });
+  });
+});
+
+describe('an id for a contract that the chain has to confirm first', () => {
+  const program = openRegistry().schemeDeployments.find(
+    ({ caip2 }) => caip2 === SOLANA_DEVNET,
+  )?.anchor;
+
+  let api: TestApi;
+  let healthy: JsonRpcTestServer['answers'];
+
+  beforeEach(async () => {
+    api = await startApi();
+    healthy = api.nodes.solana.answers;
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await api.close();
+  });
+
+  const send = async () => {
+    const { id } = await mintId(
+      { network: SOLANA_DEVNET, asset: 'USDC' },
+      { destination: SOLANA_WALLET },
+    );
+    return api.anonymous.post('/v2/payments', { id });
+  };
+
+  const countStored = (): Promise<number> => api.dataSource.getRepository(PaymentEntity).count();
+
+  const answerAboutProgram = (answer: JsonRpcAnswer): void => {
+    const answerAbout = healthy['getAccountInfo'] as (address: string) => JsonRpcAnswer;
+    api.nodes.solana.answers = {
+      ...healthy,
+      getAccountInfo: (address: string) => (address === program ? answer : answerAbout(address)),
+    };
+  };
+
+  it('is refused while nothing is deployed there', async () => {
+    answerAboutProgram({ result: { context: { slot: 1 }, value: null } });
+
+    expect(await refusalOf(send(), 422)).toMatchObject({
+      code: 'unsupported_anchor',
+      param: 'id',
+      details: { reason: 'not-deployed' },
+    });
+    expect(await countStored()).toBe(0);
+
+    api.nodes.solana.answers = healthy;
+    await bodyOf(send(), 201);
+  });
+
+  it('can be sent again when the chain cannot be asked', async () => {
+    answerAboutProgram({ error: { code: -32005, message: 'Node is behind' } });
+    const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+
+    expect((await refusalOf(send(), 503)).code).toBe('service_unavailable');
+    expect(await countStored()).toBe(0);
+    expect(log.mock.calls.join()).toContain(`Could not read ${SOLANA_DEVNET}`);
+
+    api.nodes.solana.answers = healthy;
+    await bodyOf(send(), 201);
+  });
+
+  it('is asked about once, because it cannot change', async () => {
+    await bodyOf(send(), 201);
+    await bodyOf(send(), 201);
+
+    const asked = api.nodes.solana.requests.filter(({ params }) => params[0] === program);
+    expect(asked).toHaveLength(1);
   });
 });
 

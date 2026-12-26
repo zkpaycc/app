@@ -110,9 +110,11 @@ export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProve
     return { ...(await scan(header, shown, payments)), needsTrace: this.needsTraces };
   }
 
-  /** The block as a stream sends it. */
+  /** The block as a stream sends it, also while no node answers. */
   async streamed(number: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
-    const { header, transfers } = await this.find(number);
+    const block = this.blocks.get(number);
+    if (block === undefined) throw new RangeError(`There is no block ${number.toString(10)}`);
+    const { header, transfers } = block;
     const mayMissPayments = this.incomplete.has(number);
     const sent = mayMissPayments ? transfers.slice(0, -1) : transfers;
     return { ...(await scan(header, sent, payments)), mayMissPayments };

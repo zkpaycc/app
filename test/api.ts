@@ -6,7 +6,6 @@ import { parseApiConfig } from '@app/domain';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { getSnapshot, type Snapshot } from '@zkpay/registry';
 import { schemeConstants } from '@zkpay/sdk/evm';
-import { anchorFromRegistry } from '@zkpay/sdk/mint';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { ApiCallers, DASHBOARD_ORIGIN } from './api-callers.js';
@@ -71,8 +70,6 @@ export async function startApi(
     enabledNetworks: config.enabledNetworks,
   });
   const runtime = new ApiRuntimeService({ config, dataSource, redis, registry });
-  trustAnchor(runtime, 'solana', SOLANA_DEVNET);
-  trustAnchor(runtime, 'sui', SUI_TESTNET);
 
   const app = starting.adopt(await createApiNestApp(runtime), (created) => created.close());
   await app.listen(0, '127.0.0.1');
@@ -107,11 +104,4 @@ export function openRegistry(): Snapshot {
     ),
     assets: snapshot.assets.map((asset) => ({ ...asset, sweepThreshold: '100000' })),
   };
-}
-
-/** The SDK tests the on-chain contract check. Doing it here would need the whole deployed program. */
-function trustAnchor(runtime: ApiRuntimeService, family: string, network: string): void {
-  const anchor = anchorFromRegistry(runtime.registry.client.getSnapshot(), family, 1, network);
-  const anchorHex = Buffer.from(anchor.anchor).toString('hex');
-  runtime.verifiedAnchorCache.set(`${network}\0${family}/1\0${anchorHex}`, anchor);
 }

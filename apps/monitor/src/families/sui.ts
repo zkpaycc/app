@@ -21,7 +21,7 @@ export function createSuiAdapter({ network, pool, registry }: MonitorFamilyInput
   const finality: FinalityProver = {
     readFinalChain: async (atLeast) => ({
       height: await client.readTip(atLeast),
-      hashAt: async (height) => (await client.readCheckpoint(height)).digest,
+      hashAt: (height) => client.readDigest(height),
     }),
   };
   const streamer: BlockStreamer = {

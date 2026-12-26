@@ -10,11 +10,13 @@ export interface QueuedBlock {
   readonly number: bigint;
   /** Has a block queued even if another one at that height is waiting or being read. */
   readonly hash?: string | undefined;
+  readonly readAt?: Date | undefined;
 }
 
 interface BlockJob {
   readonly height: string;
   readonly hash?: string | undefined;
+  readonly readAt?: string | undefined;
 }
 
 export interface BlockQueueOptions<Block> {
@@ -22,7 +24,6 @@ export interface BlockQueueOptions<Block> {
   readonly redis: Redis;
   readonly retryDelayMs?: number | undefined;
   readonly read: (block: Block) => Promise<void>;
-  /** A block failed every attempt and will not be tried again. */
   readonly onGivenUp: (block: Block, error: Error) => void;
   readonly onError: (error: Error) => void;
 }
@@ -55,7 +56,11 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
     await this.queue.addBulk(
       blocks.map((block) => ({
         name: 'block',
-        data: { height: block.number.toString(10), hash: block.hash },
+        data: {
+          height: block.number.toString(10),
+          hash: block.hash,
+          readAt: block.readAt?.toISOString(),
+        },
         opts: {
           jobId: jobIdOf(block),
           attempts: MAX_ATTEMPTS,
@@ -85,15 +90,15 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
   private createWorker(): Worker<BlockJob> {
     const { name, redis, read, onGivenUp, onError } = this.options;
     const connection = redis.duplicate({ maxRetriesPerRequest: null });
-    const blockOf = ({ data: { height, hash } }: Job<BlockJob>): Block =>
-      ({ number: BigInt(height), hash }) as Block;
+    const blockOf = ({ data: { height, hash, readAt } }: Job<BlockJob>): Block =>
+      ({ number: BigInt(height), hash, readAt: readAt && new Date(readAt) }) as Block;
     const worker = new Worker<BlockJob>(name, (job) => read(blockOf(job)), {
       connection,
       concurrency: CONCURRENT_READS,
       maxStalledCount: MAX_ATTEMPTS,
     });
     worker.on('failed', (job, error) => {
-      if (job !== undefined && job.attemptsMade >= MAX_ATTEMPTS) onGivenUp(blockOf(job), error);
+      if (job?.finishedOn !== undefined) onGivenUp(blockOf(job), error);
     });
     worker.on('closed', () => {
       connection.disconnect();

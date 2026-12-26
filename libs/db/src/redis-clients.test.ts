@@ -14,6 +14,10 @@ describe('readRedisOptions', () => {
     });
   });
 
+  it('takes an IPv6 address without the brackets that a URL puts around it', () => {
+    expect(readRedisOptions('redis://[::1]:6379')).toEqual({ host: '::1', port: 6379 });
+  });
+
   it('uses the port of Redis when the URL names none', () => {
     expect(readRedisOptions('redis://10.10.0.5')).toEqual({ host: '10.10.0.5', port: 6379 });
   });

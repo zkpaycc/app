@@ -1,6 +1,7 @@
 import type { GrpcTypes } from '@mysten/sui/grpc';
 
-/** What {@link toSuiCheckpoint} reads. */
+export const DIGEST_FIELDS = ['sequence_number', 'digest'];
+
 export const CHECKPOINT_FIELDS = [
   'sequence_number',
   'digest',
@@ -60,6 +61,10 @@ export interface SuiCheckpoint {
   readonly successful: readonly SuiTransaction[];
   /** Transactions that failed for any other reason are left out. */
   readonly denied: readonly SuiDeniedTransaction[];
+}
+
+export function toSuiDigest({ digest }: GrpcTypes.Checkpoint): string {
+  return need(digest, 'its digest');
 }
 
 /** Refuses a checkpoint that lacks anything a payment or a sweep is read from. */

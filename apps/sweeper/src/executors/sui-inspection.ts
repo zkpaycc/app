@@ -1,7 +1,11 @@
-import type { StructuredLogger } from '@app/domain';
 import type { SweepEconomics } from '../economics.js';
 import type { DueBalance } from '../sweep-store.js';
-import { inspectEach, type Finding, type Inspection } from './inspection.js';
+import {
+  inspectEach,
+  type Finding,
+  type Inspection,
+  type InspectionContext,
+} from './inspection.js';
 import type { SuiChain } from './sui-chain.js';
 import { coinTypeOf } from './sui-package.js';
 import { buildSweep, type SweepTerms } from './sui-transaction.js';
@@ -17,11 +21,9 @@ export interface SuiSweep {
   readonly feeCap: bigint;
 }
 
-interface Context {
-  readonly network: string;
+interface Context extends InspectionContext {
   readonly chain: SuiChain;
   readonly economics: SweepEconomics;
-  readonly logger: StructuredLogger;
   readonly terms: SweepTerms;
 }
 
@@ -29,7 +31,7 @@ export function inspect(
   balances: readonly DueBalance[],
   context: Context,
 ): Promise<Inspection<SuiSweep>> {
-  return inspectEach(balances, (balance) => tryOut(balance, context));
+  return inspectEach(balances, context, (balance) => tryOut(balance, context));
 }
 
 /** Far more than any sweep costs, so that a simulation never fails for lack of gas. */
@@ -41,21 +43,12 @@ async function tryOut(
   balance: DueBalance,
   { network, chain, economics, logger, terms }: Context,
 ): Promise<Finding<SuiSweep>> {
-  const { digest, asset, threshold, depositAddress } = balance;
+  const { asset, threshold, depositAddress } = balance;
   const coins = await chain.listCoins(depositAddress, coinTypeOf(asset), MOST_COINS);
   const buildWith = (budget: bigint): Promise<Uint8Array> =>
     buildSweep(balance, coins, budget, terms);
-  const outcome = await chain.simulate(await buildWith(trialBudgetAt(terms.gasPrice)));
-  if ('refusal' in outcome) {
-    logger.warn('sweep_simulation_refused', {
-      network,
-      digest: digest.toString('hex'),
-      asset,
-      reason: outcome.refusal,
-    });
-    return 'later';
-  }
-  const { error, gasUsed, rebate, merchantAmount, feeAmount } = outcome;
+  const trial = await chain.simulate(await buildWith(trialBudgetAt(terms.gasPrice)));
+  const { error, gasUsed, rebate, merchantAmount, feeAmount } = trial;
   if (error !== null) return { ...balance, reason: `The sweep would fail: ${error}` };
 
   const amount = merchantAmount + feeAmount;

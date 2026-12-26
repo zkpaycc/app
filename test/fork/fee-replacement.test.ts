@@ -1,35 +1,58 @@
 import type { OperatorTxEntity } from '@app/db';
+import { DailyGasCap, LocalDevKeyBackend } from '@app/signing';
 import type { NetworkSweeper } from '@app/sweeper';
-import { numberToHex, parseGwei, toHex } from 'viem';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveSelectedForkProfiles } from './config.js';
-import { useForkHarness } from './harness.js';
+import { numberToHex, parseGwei, parseTransaction, toHex } from 'viem';
+import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
+import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000n;
+const TIP = parseGwei('1');
 
 describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (%s)', (profile) => {
   const harness = useForkHarness(profile);
   const { ethereum } = harness;
   let sweeper: NetworkSweeper;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await setGasMoney(10n ** 20n);
+    ethereum.proxy.answer('eth_maxPriorityFeePerGas', { result: numberToHex(TIP) });
     sweeper = harness.createSweeper();
   });
+
+  const setGasMoney = (amount: bigint): Promise<unknown> =>
+    ethereum.rpc('anvil_setBalance', [FORK_TEST_ACCOUNTS.operatorAddress, numberToHex(amount)]);
 
   const listOutcomes = async (): Promise<string[][]> =>
     (await harness.listForwards()).map(({ txHash, status }) => [txHash, status]);
 
-  async function receivePayment(): Promise<void> {
-    const { depositAddress } = await harness.registerPayment({ asset: 'USDC', amount: AMOUNT });
-    const { blockNumber } = await ethereum.pay(depositAddress, AMOUNT, ethereum.usdc);
+  const listStatuses = async (): Promise<string[]> =>
+    (await harness.listForwards()).map(({ status }) => status);
+
+  async function receivePayment(): Promise<RegisteredPayment> {
+    const payment = await harness.registerPayment({ asset: 'USDC', amount: AMOUNT });
+    const { blockNumber } = await ethereum.pay(payment.depositAddress, AMOUNT, ethereum.usdc);
     await harness.recordBlocksFrom(BigInt(blockNumber));
+    return payment;
+  }
+
+  /** Gets a transaction of its own. */
+  async function payThatFailedBefore(): Promise<void> {
+    const { digest } = await receivePayment();
+    await harness.dataSource.query(
+      `UPDATE unswept_balances SET attempts = 1, last_error = 'frozen' WHERE digest = $1`,
+      [digest],
+    );
   }
 
   async function sendForwardThatWaits(): Promise<OperatorTxEntity> {
     await receivePayment();
     await ethereum.rpc('evm_setAutomine', [false]);
     await sweeper.runPassOnce();
-    return newestForward();
+    const [forward] = await harness.listForwards();
+    if (forward === undefined) throw new Error('No forward was sent');
+    return forward;
   }
 
   async function newestForward(): Promise<OperatorTxEntity> {
@@ -38,8 +61,11 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     return forward;
   }
 
-  const setNextTry = (at: string): Promise<unknown> =>
-    harness.dataSource.query(`UPDATE unswept_balances SET next_attempt_at = ${at}`);
+  const setNextTry = ({ digest }: RegisteredPayment, at: string): Promise<unknown> =>
+    harness.dataSource.query(
+      `UPDATE unswept_balances SET next_attempt_at = ${at} WHERE digest = $1`,
+      [digest],
+    );
 
   async function waitAMinute(): Promise<void> {
     await harness.dataSource.query(
@@ -108,10 +134,10 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
   });
 
   it('is sent once in a pass, and holds up the next payment', async () => {
-    await receivePayment();
-    await setNextTry(`now() + interval '1 hour'`);
+    const next = await receivePayment();
+    await setNextTry(next, `now() + interval '1 hour'`);
     await sendForwardThatWaits();
-    await setNextTry('now()');
+    await setNextTry(next, 'now()');
     const send = vi.fn();
     ethereum.proxy.beforeAnswering('eth_sendRawTransaction', send);
 
@@ -149,6 +175,118 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
       [original.txHash, 'replaced'],
       [replacement.txHash, 'included'],
     ]);
+  });
+
+  describe('after a reorg dropped the block', () => {
+    let first: RegisteredPayment;
+    let next: RegisteredPayment;
+
+    beforeEach(async () => {
+      first = await receivePayment();
+      next = await receivePayment();
+      await setNextTry(next, `now() + interval '1 hour'`);
+      await sweeper.runPassOnce();
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['included']);
+      await ethereum.rpc('evm_setAutomine', [false]);
+    });
+
+    it('that it was in, raises its fee as any other', async () => {
+      const original = await newestForward();
+      await ethereum.rpc('anvil_rollback', [1]);
+      await setNextTry(first, 'now()');
+      await sweeper.runPassOnce();
+      await sweeper.runPassOnce();
+
+      const replacement = await raiseFee();
+      await mineOnly(replacement);
+      await sweeper.runPassOnce();
+
+      expect(await listOutcomes()).toEqual([
+        [original.txHash, 'replaced'],
+        [replacement.txHash, 'included'],
+      ]);
+    });
+
+    it('that the one before it was in, lets that one go first', async () => {
+      await setNextTry(next, 'now()');
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['included', 'broadcast']);
+
+      await ethereum.rpc('anvil_rollback', [1]);
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['signed', 'broadcast']);
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['broadcast', 'broadcast']);
+    });
+  });
+
+  it('gets a higher fee only if its wallet can pay for all that wait', async () => {
+    await payThatFailedBefore();
+    const first = await sendForwardThatWaits();
+    const [, second] = await harness.listForwards();
+    const { gas = 0n } = parseTransaction(toHex(first.rawTx) as `0x02${string}`);
+    const cost = gas * (2n * parseGwei('100') + TIP) + BigInt(second?.feeCap ?? 0);
+
+    await setGasMoney(cost - 1n);
+    await expect(raiseFee()).rejects.toThrow('cannot pay for the next sweep');
+    expect(await harness.listForwards()).toHaveLength(2);
+
+    await setGasMoney(cost);
+    await raiseFee();
+    expect(await harness.listForwards()).toHaveLength(3);
+  });
+
+  describe('is sent again as it is', () => {
+    let forward: OperatorTxEntity;
+    let next: RegisteredPayment;
+
+    beforeEach(async () => {
+      next = await receivePayment();
+      await setNextTry(next, `now() + interval '1 hour'`);
+      forward = await sendForwardThatWaits();
+      await ethereum.rpc('anvil_dropTransaction', [forward.txHash]);
+    });
+
+    afterEach(async () => {
+      const found = await ethereum.rpc('eth_getTransactionByHash', [forward.txHash]);
+      expect(found).toMatchObject({ hash: forward.txHash });
+    });
+
+    it('when its wallet cannot pay for a higher fee', async () => {
+      await setGasMoney(BigInt(forward.feeCap));
+
+      await expect(raiseFee()).rejects.toThrow('cannot pay for the next sweep');
+
+      expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
+    });
+
+    it('when the daily cap has no room for a higher fee', async () => {
+      const dailyGasCap = new DailyGasCap({
+        caps: { [ethereum.network]: BigInt(forward.feeCap) },
+        readSpent: () => Promise.resolve(BigInt(forward.feeCap)),
+      });
+      sweeper = harness.createSweeper({ signing: harness.createSigning({ dailyGasCap }) });
+
+      await expect(raiseFee()).rejects.toThrow('today');
+
+      expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
+    });
+
+    it('when another key signs by now, which does not wait for it', async () => {
+      const key = generatePrivateKey();
+      await ethereum.rpc('anvil_setBalance', [privateKeyToAddress(key), numberToHex(10n ** 20n)]);
+      const backend = new LocalDevKeyBackend({ secp256k1Keys: { operator: key }, nodeEnv: 'test' });
+      sweeper = harness.createSweeper({ signing: harness.createSigning({ backend }) });
+      await setNextTry(next, 'now()');
+
+      await raiseFee();
+
+      expect(await harness.listForwards()).toMatchObject([
+        { txHash: forward.txHash, status: 'broadcast' },
+        { signerAddress: privateKeyToAddress(key), status: 'broadcast' },
+      ]);
+    });
   });
 
   it('is sent again when the nodes forgot it', async () => {

@@ -11,7 +11,11 @@ import {
 import { createLogger, parseApiConfig } from '@app/domain';
 import { ChainMonitor, createEvmAdapter } from '@app/monitor';
 import type { RelayModule } from '@app/relay';
-import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import {
+  LocalDevKeyBackend,
+  SigningService,
+  type SigningServiceOptions,
+} from '@app/signing';
 import {
   createNetworkSweeper,
   type CreateSweeperOptions,
@@ -189,6 +193,11 @@ export class EvmForkHarness {
     await monitor.stop();
   }
 
+  /** Signs with the key of the operator, as long as `change` names no other. */
+  createSigning(change: Partial<SigningServiceOptions> = {}): SigningService {
+    return new SigningService({ ...signingOptionsWith(this.running.registry), ...change });
+  }
+
   createSweeper({ chain = this.ethereum, ...change }: SweeperOptions = {}): NetworkSweeper {
     const { registry, signing } = this.running;
     return createNetworkSweeper({
@@ -226,15 +235,7 @@ export class EvmForkHarness {
     const contracts = await deployTestContracts(this.ethereum);
     const refusedToken = listedToken(this.ethereum.network, contracts.revertingToken, 'RVT');
     const registry = createRegistryClient(buildForkSnapshot(this.chains, [refusedToken]));
-    const signing = new SigningService({
-      backend: new LocalDevKeyBackend({
-        secp256k1Keys: { operator: operatorKey },
-        nodeEnv: 'test',
-      }),
-      registry,
-      familyKeyIds: { eip155: 'operator' },
-      webhookKeyIds: ['operator'],
-    });
+    const signing = new SigningService(signingOptionsWith(registry));
     const api = await createApiNestApp(this.createApiRuntime(registry));
     return { contracts, registry, signing, api };
   }
@@ -262,6 +263,15 @@ export class EvmForkHarness {
       }),
     });
   }
+}
+
+function signingOptionsWith(registry: RegistryClient): SigningServiceOptions {
+  return {
+    backend: new LocalDevKeyBackend({ secp256k1Keys: { operator: operatorKey }, nodeEnv: 'test' }),
+    registry,
+    familyKeyIds: { eip155: 'operator' },
+    webhookKeyIds: ['operator'],
+  };
 }
 
 function createPool(chain: AnvilChain): RpcProviderPool {

@@ -79,6 +79,11 @@ describe('listFailures', () => {
   it.each<[string, Hex, string]>([
     ['an error of the contract', FEE_GAS_TOO_LOW, 'FeeGasTooLow'],
     ['a message', encodeErrorResult({ abi: MESSAGE_ABI, args: ['frozen'] }), 'Error: frozen'],
+    [
+      'a message that is no line of text',
+      encodeErrorResult({ abi: MESSAGE_ABI, args: ['frozen\0for now\n'] }),
+      'Error: frozen for now ',
+    ],
     ['nothing', '0x', 'The sweep failed without a reason'],
     ['bytes nobody knows', '0xdeadbeef', 'The sweep failed without a reason'],
   ])('names the balance whose sweep failed with %s', (_, reason, expected) => {

@@ -32,7 +32,7 @@ export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSwee
   const anchors = deployedAnchors(registry, network);
   if (anchors.length === 0) throw new Error(`No contract is deployed on ${network}`);
   const store = new SweepStore(dataSource, network, logger);
-  const economics = new SweepEconomics({ network, registry, redis, margin, prices });
+  const economics = new SweepEconomics({ network, registry, redis, margin, prices, logger });
   return new NetworkSweeper({
     network,
     store,

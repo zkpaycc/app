@@ -15,19 +15,11 @@ describe('finalityOf', () => {
   }
 
   it('takes the block the nodes call final', () => {
-    expect(finalityUnder({ kind: 'tag', value: 'safe' })).toEqual({
-      tag: 'safe',
-      depth: 0n,
-      reorgWindow: 64n,
-    });
+    expect(finalityUnder({ kind: 'tag', value: 'safe' })).toEqual({ tag: 'safe', depth: 0n });
   });
 
   it('counts a depth from the newest block', () => {
-    expect(finalityUnder({ kind: 'depth', value: 15 })).toEqual({
-      tag: 'latest',
-      depth: 15n,
-      reorgWindow: 64n,
-    });
+    expect(finalityUnder({ kind: 'depth', value: 15 })).toEqual({ tag: 'latest', depth: 15n });
   });
 
   it.each([

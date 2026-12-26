@@ -9,9 +9,9 @@ import { BlockQueue, type QueuedBlock } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { confirmFinalBlocks } from './confirm-final-blocks.js';
-import type { BlockId, BlockStreamer, FamilyAdapter, ScannedBlock } from './families/adapter.js';
+import type { BlockStreamer, FamilyAdapter, ScannedBlock } from './families/adapter.js';
 import { KnownHeaders } from './known-headers.js';
-import { TraceReader } from './trace-reader.js';
+import { TraceReader, type TracedBlock } from './trace-reader.js';
 import { WatchedPayments } from './watched-payments.js';
 
 const POLL_INTERVAL_MS = 4_000;
@@ -30,14 +30,14 @@ export interface ChainMonitorOptions {
   readonly logger?: StructuredLogger;
   readonly firstBlock?: bigint;
   readonly pollIntervalMs?: number;
-  /** Before a failed block is read again. Doubles with every attempt. */
   readonly retryDelayMs?: number;
 }
 
 /**
  * Watches one network. The feed queues new blocks, which are read several at once and stored with
- * their transfers as detected. What only their traces show is added later. A loop of its own
- * confirms transfers once their block is proven final. None of these waits for another.
+ * their transfers as detected. A chain with a stream has them sent, and only those it left out are
+ * read. What only their traces show is added later. A loop of its own confirms transfers once their
+ * block is proven final. None of these waits for another.
  */
 export class ChainMonitor {
   private readonly logger: StructuredLogger;
@@ -46,7 +46,7 @@ export class ChainMonitor {
   private readonly cursor: BlockCursor;
   private readonly known = new KnownHeaders();
   private readonly blocks: BlockQueue;
-  private readonly traces: BlockQueue<BlockId> | undefined;
+  private readonly traces: BlockQueue<TracedBlock> | undefined;
   private readonly feed: BlockFeed;
   private readonly reader: BlockReader;
   private readonly stopping = new AbortController();
@@ -79,10 +79,14 @@ export class ChainMonitor {
 
   start(): void {
     this.startReading();
-    const pollIntervalMs = this.options.pollIntervalMs ?? POLL_INTERVAL_MS;
+    const { adapter, pollIntervalMs = POLL_INTERVAL_MS } = this.options;
+    const { streamer } = adapter;
     this.loops = [
-      this.repeat('feed', pollIntervalMs, () => this.feedBlocks()),
+      this.repeat('feed', pollIntervalMs, () => this.feed.poll()),
       this.repeat('confirm', CONFIRM_INTERVAL_MS, () => this.confirmFinalBlocks()),
+      ...(streamer === undefined
+        ? []
+        : [this.repeat('stream', pollIntervalMs, () => this.followStream(streamer))]),
     ];
   }
 
@@ -109,7 +113,7 @@ export class ChainMonitor {
   }
 
   /** In the order in which a block passes them. */
-  private get queues(): readonly (BlockQueue | BlockQueue<BlockId>)[] {
+  private get queues(): readonly (BlockQueue | BlockQueue<TracedBlock>)[] {
     return this.traces === undefined ? [this.blocks] : [this.blocks, this.traces];
   }
 
@@ -136,24 +140,19 @@ export class ChainMonitor {
     });
   }
 
-  /** Catches up by polling, then stays connected to the chain's stream if it has one. */
-  private async feedBlocks(): Promise<void> {
-    await this.feed.poll();
-    const { streamer } = this.options.adapter;
-    if (streamer !== undefined) await this.followStream(streamer);
-  }
-
   private async followStream(streamer: BlockStreamer): Promise<void> {
     const { signal } = this.stopping;
     try {
       await streamer.stream({
         signal,
         payments: this.payments,
-        resumeAfter: () => this.cursor.read(),
+        resumeAfter: () => this.feed.resumeAfter(),
         onBlock: (block) => this.takeStreamed(block),
       });
     } catch (error) {
       if (!signal.aborted) this.logger.warn('monitor_stream_failed', { error });
+    } finally {
+      this.feed.endStream();
     }
   }
 
@@ -162,23 +161,23 @@ export class ChainMonitor {
     const { number } = block.header;
     let mustBeRead = block.mayMissPayments === true;
     try {
-      await this.reader.save(block);
+      await this.reader.save(block, new Date());
     } catch (error) {
       this.logger.warn('monitor_streamed_block_unsaved', { block: number.toString(10), error });
       mustBeRead = true;
     }
     if (mustBeRead) await this.blocks.add([{ number }]);
-    await this.feed.passStreamed(block);
+    this.feed.addStreamed(block);
   }
 
   private async confirmFinalBlocks(): Promise<void> {
-    await confirmFinalBlocks({
+    const isGettingAhead = await confirmFinalBlocks({
       finality: this.options.adapter.finality,
       store: this.store,
       known: this.known,
       logger: this.logger,
     });
-    this.confirmedAt = performance.now();
+    if (isGettingAhead) this.confirmedAt = performance.now();
   }
 
   private repeat(loop: string, everyMs: number, run: () => Promise<void>): Promise<void> {

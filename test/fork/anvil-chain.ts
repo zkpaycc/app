@@ -20,6 +20,8 @@ import { TEST_CONTRACTS_ABI } from './test-contracts.js';
 const { payerAddress } = FORK_TEST_ACCOUNTS;
 const ENOUGH_GAS = numberToHex(10_000_000);
 const PAYER_USDC = 10_000_000_000n;
+/** Anvil calls a block safe once one more epoch follows it. */
+const ONE_BLOCK_PER_EPOCH = ['--slots-in-an-epoch', '1'];
 
 interface Transaction {
   readonly to?: Address;
@@ -35,7 +37,7 @@ export interface Receipt {
 }
 
 export class AnvilChain {
-  readonly proxy = new RpcFaultProxy();
+  readonly proxy = new RpcFaultProxy(() => this.untilMined());
   readonly network: string;
   readonly usdc: Address;
   private readonly chainId: number;
@@ -132,10 +134,22 @@ export class AnvilChain {
     return BigInt(await this.rpc<Hex>('eth_blockNumber')) + 1n;
   }
 
+  /** Anvil answers before it has mined, and a test would sometimes read the state from before. */
+  private async untilMined(): Promise<void> {
+    if (!(await this.rpc<boolean>('anvil_getAutomine'))) return;
+    await vi.waitUntil(async () => {
+      const { pending } = await this.rpc<{ pending: Hex }>('txpool_status');
+      return Number(pending) === 0;
+    }, { timeout: 10_000, interval: 5 });
+  }
+
   private listArguments(port: string): string[] {
-    const chainId = String(this.chainId);
-    const hardfork = this.hardfork === undefined ? [] : ['--hardfork', this.hardfork];
-    return ['--host', '127.0.0.1', '--port', port, '--chain-id', chainId, '--silent', ...hardfork];
+    return [
+      ...['--host', '127.0.0.1', '--port', port, '--silent'],
+      ...['--chain-id', String(this.chainId)],
+      ...(this.hardfork === undefined ? [] : ['--hardfork', this.hardfork]),
+      ...ONE_BLOCK_PER_EPOCH,
+    ];
   }
 
   private async deployZkpay(): Promise<void> {

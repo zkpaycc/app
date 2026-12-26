@@ -1,8 +1,9 @@
 import type { RpcProviderPool } from '@app/chain';
+import { cleanForeignText } from '@app/domain';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import { schemeConstants } from '@zkpay/sdk/sui';
 import type { BroadcastResult } from '../broadcast.js';
-import { SuiNodes, type Refusal } from './sui-nodes.js';
+import { SuiNodes } from './sui-nodes.js';
 import { sumSwept, type Coin, type SharedObject, type SuiContract } from './sui-package.js';
 import { decodeSigned } from './sui-transaction.js';
 
@@ -90,11 +91,14 @@ export class SuiChain {
     });
   }
 
-  simulate(transaction: Uint8Array): Promise<Execution | Refusal> {
-    return this.nodes.consult('simulateTransaction', async ({ core }, signal) =>
-      this.executionOf(
-        await core.simulateTransaction({ transaction, include: EXECUTION, signal }),
-      ),
+  simulate(transaction: Uint8Array): Promise<Execution> {
+    return this.nodes.read(
+      'simulateTransaction',
+      async ({ core }, signal) =>
+        this.executionOf(
+          await core.simulateTransaction({ transaction, include: EXECUTION, signal }),
+        ),
+      'simulation',
     );
   }
 
@@ -110,7 +114,7 @@ export class SuiChain {
     const { status, effects, events } = result.Transaction ?? result.FailedTransaction;
     const { computationCost, storageCost, storageRebate } = effects.gasUsed;
     return {
-      error: status.error?.message ?? null,
+      error: status.error && cleanForeignText(status.error.message),
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),
       ...sumSwept(events, this.ids.packageId),

@@ -16,7 +16,8 @@ import { FailedTransactionMetadata, type TransactionMetadata } from 'litesvm';
 import type { SolanaVm } from './solana-vm.js';
 
 const DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
-const VALID_FOR_BLOCKS = 150;
+export const VALID_FOR_BLOCKS = 150;
+export const FINAL_AFTER_BLOCKS = 32;
 const LAMPORTS_PER_SIGNATURE = 5_000;
 const ERROR_NAMES: Readonly<Record<number, string>> = {
   2: 'AccountNotFound',
@@ -43,7 +44,7 @@ export class SolanaNode {
   confirmationStatus: 'processed' | 'confirmed' = 'confirmed';
   /** Takes transactions but never runs them, as a crowded chain does. */
   isCrowded = false;
-  brokenMethod: string | null = null;
+  isBrokenFor: (call: RpcCall) => boolean = () => false;
   refusal: string | null = null;
   answerAfterMs = 0;
   /** Laid over what the simulation really gives. */
@@ -57,7 +58,7 @@ export class SolanaNode {
       void json(request).then(async (body) => {
         const { method, params } = body as RpcCall;
         this.calls.push({ method, params, headers: request.headers });
-        if (method === this.brokenMethod) {
+        if (this.isBrokenFor({ method, params })) {
           response.writeHead(502).end('Bad gateway');
           return;
         }
@@ -82,9 +83,14 @@ export class SolanaNode {
     return this.calls.filter(({ method }) => method === 'sendTransaction');
   }
 
+  /** Until a block that is too late for all transactions so far is final. */
   outliveTransactions(): void {
-    this.height += VALID_FOR_BLOCKS + 1;
+    this.mineBlocks(VALID_FOR_BLOCKS + 1 + FINAL_AFTER_BLOCKS);
     this.vm.svm.expireBlockhash();
+  }
+
+  mineBlocks(count: number): void {
+    this.height += count;
   }
 
   async stop(): Promise<void> {
@@ -106,8 +112,10 @@ export class SolanaNode {
     switch (method) {
       case 'getGenesisHash':
         return DEVNET_GENESIS_HASH;
-      case 'getBlockHeight':
-        return this.height;
+      case 'getBlockHeight': {
+        const { commitment } = first as { readonly commitment: string };
+        return commitment === 'finalized' ? this.height - FINAL_AFTER_BLOCKS : this.height;
+      }
       case 'getBalance':
         return this.withContext(this.readLamports(address(first as string)));
       case 'getLatestBlockhash':

@@ -1,11 +1,7 @@
-import {
-  API_ERROR_CODES,
-  FAMILY_SPECS,
-  PAYMENT_KINDS,
-  MAX_RFC3339_EPOCH_SECONDS,
-} from '@app/domain';
-import { toCaip19, type AnyFamilyAdapter, type DecodedId } from '@zkpay/core';
-import type { Asset, Network, RegistryClient } from '@zkpay/registry';
+import { findListedAsset } from '@app/chain';
+import { API_ERROR_CODES, MAX_RFC3339_EPOCH_SECONDS, PAYMENT_KINDS } from '@app/domain';
+import type { DecodedId } from '@zkpay/core';
+import type { Asset, Network } from '@zkpay/registry';
 import { unprocessable } from '../../common/refusals.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
 import type { Blame } from '../blame.js';
@@ -21,18 +17,14 @@ export function assertTermsKnown({ payable }: DecodedId): void {
   );
 }
 
-export function findListedAsset(
-  { fields, terms }: DecodedId,
-  { family }: AnyFamilyAdapter,
-  { caip2: network }: Network,
+export function requireListedAsset(
+  id: DecodedId,
+  network: Network,
   blame: Blame,
-  { registry: { client } }: ApiRuntimeService,
+  { registry }: ApiRuntimeService,
 ): Asset {
-  const asset =
-    terms.asset === undefined
-      ? findNativeCoin(network, client)
-      : findToken({ family, networkRef: fields.networkRef, token: terms.asset }, client);
-  if (asset?.network === network) return asset;
+  const asset = findListedAsset(id, network, registry.client);
+  if (asset !== undefined) return asset;
   throw unprocessable(
     API_ERROR_CODES.assetNotSupported,
     'zkpay does not list this asset on this network. A payment in it works without zkpay, through @zkpay/sdk.',
@@ -40,25 +32,8 @@ export function findListedAsset(
   );
 }
 
-function findNativeCoin(network: string, client: RegistryClient): Asset | undefined {
-  return client
-    .getSnapshot()
-    .assets.find((asset) => asset.network === network && asset.standard === 'native');
-}
-
-function findToken(
-  { family, networkRef, token }: Record<'networkRef' | 'token', Uint8Array> & { family: string },
-  client: RegistryClient,
-): Asset | undefined {
-  const id = toCaip19(family, networkRef, token, client.getSuiNetworkRefMap());
-  const asset = id === undefined ? undefined : client.getAsset(id);
-  if (asset === undefined) return undefined;
-  const isSameToken = FAMILY_SPECS.get(family)?.matchesRegistryAsset?.(token, asset) !== false;
-  return isSameToken ? asset : undefined;
-}
-
-export function readQuoteExpiry({ terms: { quoteExpiry } }: DecodedId, blame: Blame): Date | null {
-  if (quoteExpiry === undefined) return null;
+export function assertQuoteOpen({ terms: { quoteExpiry } }: DecodedId, blame: Blame): void {
+  if (quoteExpiry === undefined) return;
   const now = BigInt(Math.floor(Date.now() / 1_000));
   if (quoteExpiry < now + SHORTEST_QUOTE_SECONDS) {
     throw unprocessable(
@@ -75,11 +50,10 @@ export function readQuoteExpiry({ terms: { quoteExpiry } }: DecodedId, blame: Bl
       { reason: 'quote_expiry_out_of_range' },
     );
   }
-  return new Date(Number(quoteExpiry) * 1_000);
 }
 
-export function chooseKind(asked: string | undefined, hasAmount: boolean): string {
-  if (asked === undefined) return hasAmount ? 'single' : 'reusable';
+export function assertKindFits(asked: string | undefined, { terms }: DecodedId): void {
+  if (asked === undefined) return;
   if (!(PAYMENT_KINDS as readonly string[]).includes(asked)) {
     throw unprocessable(
       API_ERROR_CODES.kindNotSupported,
@@ -87,12 +61,11 @@ export function chooseKind(asked: string | undefined, hasAmount: boolean): strin
       'kind',
     );
   }
-  if (asked === 'single' && !hasAmount) {
+  if (asked === 'single' && terms.amount === undefined) {
     throw unprocessable(
       API_ERROR_CODES.kindNotSupported,
       'A payment of the kind "single" needs an amount.',
       'kind',
     );
   }
-  return asked;
 }

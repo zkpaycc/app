@@ -2,8 +2,10 @@ import {
   NodeRefusedError,
   RateLimitedError,
   type ProviderEntry,
+  type RpcMethodClass,
   type RpcProviderPool,
 } from '@app/chain';
+import { cleanForeignText } from '@app/domain';
 import { RpcError, SuiGrpcClient } from '@mysten/sui/grpc';
 import { broadcast, type BroadcastResult } from '../broadcast.js';
 
@@ -12,10 +14,6 @@ const TOO_MANY_REQUESTS = 429;
 /** How a node says no to what it was asked. Any other code is about the node itself. */
 const REFUSALS: readonly string[] = ['INVALID_ARGUMENT', 'NOT_FOUND'];
 
-export interface Refusal {
-  readonly refusal: string;
-}
-
 type Question<T> = (client: SuiGrpcClient, signal: AbortSignal) => Promise<T>;
 
 export class SuiNodes {
@@ -23,24 +21,13 @@ export class SuiNodes {
 
   constructor(private readonly pool: RpcProviderPool) {}
 
-  async read<T>(label: string, question: Question<T>): Promise<T> {
-    return this.pool.read(
-      label,
-      { methodClass: 'transaction', requireTransport: TRANSPORT },
-      (provider, signal) => this.ask(provider, question, signal),
-    );
-  }
-
-  /** Also asks the other nodes when one says no, as it may be behind them. */
-  async consult<T extends object>(label: string, question: Question<T>): Promise<T | Refusal> {
-    return this.pool.read<T | Refusal>(
-      label,
-      {
-        methodClass: 'transaction',
-        requireTransport: TRANSPORT,
-        isInconclusive: (answer) => 'refusal' in answer,
-      },
-      (provider, signal) => this.ask(provider, question, signal).catch(refusalOf),
+  read<T>(
+    label: string,
+    question: Question<T>,
+    methodClass: RpcMethodClass = 'transaction',
+  ): Promise<T> {
+    return this.pool.read(label, { methodClass, requireTransport: TRANSPORT }, (provider, signal) =>
+      this.ask(provider, question, signal),
     );
   }
 
@@ -58,11 +45,7 @@ export class SuiNodes {
     try {
       return await question(this.clientOf(provider), signal);
     } catch (error) {
-      if (!(error instanceof RpcError)) throw error;
-      const { code, message } = error;
-      if (REFUSALS.includes(code)) throw new NodeRefusedError(message, { cause: error });
-      if (code === 'RESOURCE_EXHAUSTED') throw new RateLimitedError(provider.name, message);
-      throw error;
+      throw error instanceof RpcError ? toOwnError(error, provider) : error;
     }
   }
 
@@ -80,6 +63,12 @@ export class SuiNodes {
   }
 }
 
+function toOwnError({ code, message }: RpcError, { name }: ProviderEntry): Error {
+  const text = cleanForeignText(message);
+  if (REFUSALS.includes(code)) return new NodeRefusedError(text);
+  return code === 'RESOURCE_EXHAUSTED' ? new RateLimitedError(name, text) : new Error(text);
+}
+
 /** The client would take the HTTP error of a gateway for a node that says no. */
 async function fetchAnswer(...request: Parameters<typeof fetch>): Promise<Response> {
   const response = await fetch(...request);
@@ -87,9 +76,4 @@ async function fetchAnswer(...request: Parameters<typeof fetch>): Promise<Respon
     throw new Error(`HTTP ${String(response.status)}`);
   }
   return response;
-}
-
-function refusalOf(error: unknown): Refusal {
-  if (error instanceof NodeRefusedError) return { refusal: error.message };
-  throw error;
 }

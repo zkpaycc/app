@@ -49,6 +49,7 @@ const PAYMENTS: GroupedRows = { table: 'payments', groups: ['status', 'asset', '
 const IS_UNDECIDED = `r.resolution IS NULL
   AND (cardinality(r.exceptions) > 0 OR r.amount_status = 'partial')`;
 
+/** Behind the order of the list, its index has every column that `conditionsOnGroup` can ask for. */
 const UNDECIDED: GroupedRows = {
   table: 'payments',
   groups: ['amount_status', 'exceptions'],
@@ -61,7 +62,7 @@ const conditionsOnGroup = (filter: PaymentFilter, alias: 'g' | 'r'): string[] =>
   conditionsFor(filter, {
     status: `${alias}.status = :status`,
     kind: `${alias}.kind = :kind`,
-    network: `split_part(${alias}.asset, '/', 1) = :network`,
+    network: alias === 'r' ? 'r.network = :network' : `split_part(g.asset, '/', 1) = :network`,
     assets: `${alias}.asset = ANY(:assets)`,
   });
 

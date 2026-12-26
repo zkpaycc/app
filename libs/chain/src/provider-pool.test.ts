@@ -4,6 +4,7 @@ import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-r
 import { callJsonRpc, type JsonRpcBatchItemResult } from './json-rpc.js';
 import { RpcProviderPool, type CallOptions, type RpcProviderPoolOptions } from './provider-pool.js';
 import { parseRpcConfigJson, type ProviderEntry } from './rpc-config.js';
+import { RateLimitedError } from './rpc-errors.js';
 
 vi.mock('node:timers/promises', () => import('../../../test/virtual-time.js'));
 
@@ -237,8 +238,10 @@ describe('RpcProviderPool', () => {
   });
 
   describe('our own limit on the calls a second', () => {
+    const TEN_A_SECOND = { capabilities: { trace: false, rateLimitRps: 10 } };
+
     it('spreads the calls', async () => {
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }]);
+      const pool = newPool([TEN_A_SECOND]);
       const startedAt = performance.now();
 
       for (let i = 0; i < 6; i += 1) await readHeight(pool);
@@ -247,17 +250,47 @@ describe('RpcProviderPool', () => {
     });
 
     it('does not take the wait for a provider that does not answer', async () => {
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }]);
+      const pool = newPool([TEN_A_SECOND]);
       await readHeight(pool, { ...HEAD, rateLimitCost: 25 });
 
       expect(await readHeight(pool)).toBe('0x1');
     });
 
     it('asks another provider rather than wait for more than a second', async () => {
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }, {}]);
+      const pool = newPool([TEN_A_SECOND, {}]);
       await readHeight(pool, { ...HEAD, rateLimitCost: 11 });
 
       expect(await readHeight(pool)).toBe('0x2');
+    });
+
+    describe('for a caller that is waited for itself', () => {
+      const poolWithin = (answerWithinMs: number, ...entries: Partial<ProviderEntry>[]) =>
+        newPool(entries, { answerWithinMs });
+
+      it('counts the wait into the time of the call', async () => {
+        const pool = poolWithin(1_000, TEN_A_SECOND);
+        await readHeight(pool, { ...HEAD, rateLimitCost: 5 });
+        const startedAt = performance.now();
+        const call = pool.read('eth_call', BLOCK, () => new Promise(() => undefined));
+        const failure = call.catch(() => performance.now() - startedAt);
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        expect(await failure).toBe(1_000);
+      });
+
+      it('asks another provider when the wait would take more than half of it', async () => {
+        const pool = poolWithin(1_000, TEN_A_SECOND, {});
+        await readHeight(pool, { ...HEAD, rateLimitCost: 6 });
+
+        expect(await readHeight(pool)).toBe('0x2');
+      });
+
+      it('fails at once when there is no other one', async () => {
+        const pool = poolWithin(1_000, TEN_A_SECOND);
+        await readHeight(pool, { ...HEAD, rateLimitCost: 6 });
+
+        await expect(readHeight(pool)).rejects.toThrow('none is available right now');
+      });
     });
   });
 
@@ -359,6 +392,20 @@ describe('RpcProviderPool', () => {
       expect(await readHeight(pool)).toBe('0x1');
     });
 
+    it('gets no longer pause when a call from before it ends', async () => {
+      const pool = newPool([{}]);
+      const answer = Promise.withResolvers<string>();
+      const earlierCall = pool.read('eth_blockNumber', HEAD, () => answer.promise);
+      await breakFirst(pool);
+      first.refuse = undefined;
+      vi.advanceTimersByTime(1_000);
+      answer.resolve('0x1');
+      await earlierCall;
+
+      vi.advanceTimersByTime(29_000);
+      expect(await readHeight(pool)).toBe('0x1');
+    });
+
     it('gets it when 10 of the last 20 calls failed, not after 10 in all', async () => {
       const pool = newPool([{}]);
       first.refuse = () => ({ status: 503 });
@@ -379,6 +426,16 @@ describe('RpcProviderPool', () => {
       first.refuse = undefined;
 
       expect(await readHeight(pool, BLOCK)).toBe('0x1');
+    });
+
+    it('is still asked for simulations, as the code that they run can make them fail', async () => {
+      const pool = newPool([{}]);
+      const simulate = (): Promise<string> => readHeight(pool, { methodClass: 'simulation' });
+      first.refuse = () => ({ status: 503 });
+      await failTimes(10, simulate);
+      first.refuse = undefined;
+
+      expect(await simulate()).toBe('0x1');
     });
 
     it('gets one call to show that it works again, and the others go elsewhere', async () => {
@@ -469,6 +526,21 @@ describe('RpcProviderPool', () => {
       expect(asked).toEqual(['first', 'second']);
     });
 
+    it('gets a pause for every method when only the question for its network is limited', async () => {
+      const servesOtherNetwork = vi
+        .fn<() => Promise<boolean>>()
+        .mockResolvedValue(false)
+        .mockRejectedValueOnce(new RateLimitedError('first', 'HTTP 429', { methodOnly: true }));
+      const pool = newPool([{}], { servesOtherNetwork });
+      await expect(readHeight(pool)).rejects.toThrow('HTTP 429');
+
+      await expect(pool.jsonRpc('eth_call', [], BLOCK)).rejects.toThrow('none is available');
+      vi.advanceTimersByTime(1_500);
+      expect(await pool.jsonRpc('eth_call', [], BLOCK)).toBe('0x');
+      expect(await readHeight(pool)).toBe('0x1');
+      expect(servesOtherNetwork).toHaveBeenCalledTimes(2);
+    });
+
     it('is asked again as long as nobody knows its network', async () => {
       const answers = [new Error('down'), false];
       const pool = newPool([{}], {
@@ -496,13 +568,14 @@ describe('RpcProviderPool', () => {
     ];
 
     it('are answered in their order', async () => {
-      first.answers = { eth_blockNumber: { result: '0x1' }, eth_call: { error: { code: 3 } } };
+      const error = { code: 3, message: 'execution reverted' };
+      first.answers = { eth_blockNumber: { result: '0x1' }, eth_call: { error } };
 
       const answers = await askAtOnce(newPool());
 
       expect(answers).toEqual([
         { ok: true, result: '0x1' },
-        { ok: false, error: { code: 3 } },
+        { ok: false, error },
       ]);
       expect(first.batchSizes).toEqual([2]);
     });

@@ -1,3 +1,4 @@
+export * from './contract-checks.js';
 export * from './create-provider-pool.js';
 export * from './families/index.js';
 export type * from './families/sui-checkpoint.js';
@@ -7,6 +8,7 @@ export * from './families/yellowstone/client.js';
 export type * from './families/yellowstone/transaction.js';
 export * from './finality.js';
 export * from './json-rpc.js';
+export * from './listed-assets.js';
 export * from './provider-pool.js';
 export type { RpcMethodClass } from './provider.js';
 export * from './reaches-height.js';

@@ -2,6 +2,7 @@ import { numberToHex } from 'viem';
 import { startGraphqlServer } from './graphql-server.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from './json-rpc-server.js';
 import { providerAt, rpcConfigOf } from './provider-at.js';
+import { devnetAnswers, suiTestnetObjects } from './recorded-contracts.js';
 
 export const SEPOLIA = 'eip155:84532';
 export const SOLANA_DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
@@ -14,7 +15,7 @@ const SOLANA_RENT = 'SysvarRent111111111111111111111111111111111';
 
 type StateOverride = Readonly<Record<string, { readonly code?: string }>>;
 
-/** One node for each network, all without contracts. */
+/** One node for each network. Solana and Sui have the contract that the testnets have. */
 export interface ApiNodes {
   readonly rpcConfig: string;
   readonly solana: JsonRpcTestServer;
@@ -22,16 +23,20 @@ export interface ApiNodes {
 }
 
 export async function startApiNodes(): Promise<ApiNodes> {
+  const suiObjects = suiTestnetObjects();
   const [solana, sui, ...evm] = await Promise.all([
     startJsonRpcServer(),
-    startGraphqlServer({ chainIdentifier: '4c78adac', object: null }),
+    startGraphqlServer(({ id }) => ({
+      chainIdentifier: '4c78adac',
+      object: suiObjects.get(id) ?? null,
+    })),
     ...EVM_NETWORKS.map(async (network) => {
       const node = await startJsonRpcServer();
       node.answers = evmAnswers(network);
       return [network, node] as const;
     }),
   ]);
-  solana.answers = SOLANA_ANSWERS;
+  solana.answers = devnetAnswers({ [SOLANA_RENT]: RENT_ACCOUNT });
   return {
     rpcConfig: rpcConfigOf({
       ...Object.fromEntries(evm.map(([network, { url }]) => [network, [providerAt(url)]])),
@@ -61,13 +66,6 @@ export function evmAnswers(network: string): JsonRpcTestServer['answers'] {
     },
   };
 }
-
-const SOLANA_ANSWERS: JsonRpcTestServer['answers'] = {
-  getGenesisHash: { result: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' },
-  getAccountInfo: (address: string) => ({
-    result: { context: { slot: 1 }, value: address === SOLANA_RENT ? RENT_ACCOUNT : null },
-  }),
-};
 
 const RENT_ACCOUNT = {
   lamports: 1,

@@ -28,6 +28,8 @@ export class RpcFaultProxy {
     );
   });
 
+  constructor(private readonly afterSending: () => Promise<void>) {}
+
   get url(): string {
     const { port } = this.server.address() as AddressInfo;
     return `http://127.0.0.1:${String(port)}`;
@@ -82,6 +84,8 @@ export class RpcFaultProxy {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(call),
     });
-    return (await response.json()) as Reply;
+    const reply = (await response.json()) as Reply;
+    if (call.method === 'eth_sendRawTransaction') await this.afterSending();
+    return reply;
   }
 }

@@ -1,6 +1,7 @@
+import { setImmediate } from 'node:timers/promises';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
 import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { createAppDataSource } from './data-source.js';
@@ -27,8 +28,8 @@ describe('Postgres connections dropped while the process has no CPU', () => {
     await network.close();
   });
 
-  async function currentBackend(): Promise<number> {
-    const rows: Array<{ pid: number }> = await dataSource.query('SELECT pg_backend_pid() AS pid');
+  async function currentBackend(asked = dataSource): Promise<number> {
+    const rows: Array<{ pid: number }> = await asked.query('SELECT pg_backend_pid() AS pid');
     return rows[0]?.pid ?? 0;
   }
 
@@ -36,9 +37,8 @@ describe('Postgres connections dropped while the process has no CPU', () => {
     const direct = createAppDataSource(DATABASE_URL);
     const admin = createAppDataSource(DATABASE_URL);
     await Promise.all([direct.initialize(), admin.initialize()]);
-    const rows: Array<{ pid: number }> = await direct.query('SELECT pg_backend_pid() AS pid');
     const terminated = admin.query('SELECT pg_terminate_backend($1) FROM pg_sleep(0.2)', [
-      rows[0]?.pid,
+      await currentBackend(direct),
     ]);
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -82,6 +82,19 @@ describe('Postgres connections dropped while the process has no CPU', () => {
     const before = await currentBackend();
     freezeEventLoop(1_200);
     expect(await currentBackend()).toBe(before);
+  });
+
+  it('keeps a connection that answered while the process had no CPU', async () => {
+    const direct = await createAppDataSource(DATABASE_URL).initialize();
+    onTestFinished(() => direct.destroy());
+    const before = await currentBackend(direct);
+    freezeEventLoop(1_200);
+
+    const after = currentBackend(direct);
+    await setImmediate();
+    freezeEventLoop(1_200);
+
+    expect(await after).toBe(before);
   });
 });
 

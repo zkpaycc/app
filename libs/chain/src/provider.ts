@@ -5,7 +5,14 @@ import { Cooldown, Pace } from './rate-limits.js';
 import type { ProviderEntry } from './rpc-config.js';
 import { ContractCallError, RateLimitedError } from './rpc-errors.js';
 
-export type RpcMethodClass = 'head' | 'block' | 'fullBlock' | 'finality' | 'transaction' | 'trace';
+export type RpcMethodClass =
+  | 'head'
+  | 'block'
+  | 'fullBlock'
+  | 'finality'
+  | 'transaction'
+  | 'trace'
+  | 'simulation';
 
 const TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   head: 2_000,
@@ -14,6 +21,7 @@ const TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   finality: 5_000,
   transaction: 10_000,
   trace: 10_000,
+  simulation: 5_000,
 };
 
 export type ProviderCall<T> = (provider: ProviderEntry, signal: AbortSignal) => Promise<T>;
@@ -22,7 +30,10 @@ export interface ProviderContext {
   readonly network: string;
   /** Asked before the first call to a provider, which is left out for good when it says yes. */
   readonly servesOtherNetwork?: ProviderCall<boolean>;
-  /** For a caller that is waited for itself. Every kind of call has a limit without it. */
+  /**
+   * For a caller that is waited for itself: the time for one provider, our own wait for its turn
+   * included. Every kind of call has a limit without it.
+   */
   readonly answerWithinMs?: number;
   readonly logger?: StructuredLogger;
 }
@@ -37,6 +48,7 @@ export class Provider {
   private isOnOurNetwork = false;
   private readonly pace: Pace;
   private readonly cooldown = new Cooldown();
+  private readonly networkCheckCooldown = new Cooldown();
   private readonly methodCooldowns = new Map<string, Cooldown>();
   private readonly healths = new Map<RpcMethodClass, Health>();
 
@@ -52,7 +64,9 @@ export class Provider {
       !this.isOnOtherNetwork &&
       this.cooldown.isOver &&
       this.cooldownOf(method).isOver &&
-      !this.healthOf(methodClass).breaker.isPaused
+      (this.isOnOurNetwork || this.networkCheckCooldown.isOver) &&
+      !this.healthOf(methodClass).breaker.isPaused &&
+      this.pace.waitMs <= this.longestWaitMs
     );
   }
 
@@ -67,29 +81,27 @@ export class Provider {
     call: ProviderCall<T>,
     cost?: number,
   ): Promise<T> {
-    const { breaker, answerTimes } = this.healthOf(methodClass);
-    breaker.begin();
+    const recordHealth = this.beginCall(methodClass);
+    const limitMs = this.limitMsOf(methodClass, this.pace.waitMs);
     await this.pace.takeTurn(cost);
     const startedAt = performance.now();
     try {
-      const value = await withTimeLimit(this.limitMsOf(methodClass), async (signal) => {
+      const value = await withTimeLimit(limitMs, async (signal) => {
         await this.assertOnOurNetwork(signal);
-        return call(this.entry, signal);
+        return this.heedLimits(this.cooldownOf(method), () => call(this.entry, signal));
       });
-      this.cooldown.recordAnswer();
-      this.cooldownOf(method).recordAnswer();
-      this.recordHealth(methodClass, true);
+      recordHealth(true);
       return value;
     } catch (error) {
-      if (error instanceof RateLimitedError) {
-        const cooldown = error.methodOnly ? this.cooldownOf(method) : this.cooldown;
-        cooldown.start(error.retryAfterMs);
-      }
-      const isAnswer = error instanceof ContractCallError || error instanceof RateLimitedError;
-      this.recordHealth(methodClass, isAnswer);
+      // How a simulation ends is up to the code that it runs, not to the provider.
+      const isHealthy =
+        methodClass === 'simulation' ||
+        error instanceof ContractCallError ||
+        error instanceof RateLimitedError;
+      recordHealth(isHealthy);
       throw error;
     } finally {
-      answerTimes.record(performance.now() - startedAt);
+      this.healthOf(methodClass).answerTimes.record(performance.now() - startedAt);
     }
   }
 
@@ -98,14 +110,24 @@ export class Provider {
     await open(this.entry);
   }
 
-  private limitMsOf(methodClass: RpcMethodClass): number {
-    return Math.min(TIMEOUT_MS[methodClass], this.context.answerWithinMs ?? Infinity);
+  /** Leaves the provider at least half of the time that a caller gives. */
+  private get longestWaitMs(): number {
+    return (this.context.answerWithinMs ?? Infinity) / 2;
+  }
+
+  private limitMsOf(methodClass: RpcMethodClass, waitMs = 0): number {
+    const { answerWithinMs = Infinity } = this.context;
+    return Math.min(TIMEOUT_MS[methodClass], answerWithinMs - waitMs);
   }
 
   private async assertOnOurNetwork(signal: AbortSignal): Promise<void> {
     if (this.isOnOurNetwork) return;
     const { network, servesOtherNetwork, logger } = this.context;
-    if (await servesOtherNetwork?.(this.entry, signal)) {
+    const servesOther = await this.heedLimits(
+      this.networkCheckCooldown,
+      async () => servesOtherNetwork?.(this.entry, signal),
+    );
+    if (servesOther) {
       if (!this.isOnOtherNetwork) {
         logger?.error('rpc_provider_on_other_network', { network, provider: this.entry.name });
       }
@@ -115,14 +137,32 @@ export class Provider {
     this.isOnOurNetwork = true;
   }
 
-  private recordHealth(methodClass: RpcMethodClass, isHealthy: boolean): void {
+  private async heedLimits<T>(methodCooldown: Cooldown, call: () => Promise<T>): Promise<T> {
+    try {
+      const value = await call();
+      this.cooldown.recordAnswer();
+      methodCooldown.recordAnswer();
+      return value;
+    } catch (error) {
+      if (error instanceof RateLimitedError) {
+        const cooldown = error.methodOnly ? methodCooldown : this.cooldown;
+        cooldown.start(error.retryAfterMs);
+      }
+      throw error;
+    }
+  }
+
+  private beginCall(methodClass: RpcMethodClass): (isHealthy: boolean) => void {
     const { breaker } = this.healthOf(methodClass);
-    const wasPaused = breaker.isPaused;
-    breaker.record(isHealthy);
-    if (breaker.isPaused === wasPaused) return;
-    const fields = { network: this.context.network, provider: this.entry.name, methodClass };
-    if (breaker.isPaused) this.context.logger?.warn('rpc_provider_paused', fields);
-    else this.context.logger?.info('rpc_provider_resumed', fields);
+    const record = breaker.begin();
+    return (isHealthy) => {
+      const wasPaused = breaker.isPaused;
+      record(isHealthy);
+      if (breaker.isPaused === wasPaused) return;
+      const fields = { network: this.context.network, provider: this.entry.name, methodClass };
+      if (breaker.isPaused) this.context.logger?.warn('rpc_provider_paused', fields);
+      else this.context.logger?.info('rpc_provider_resumed', fields);
+    };
   }
 
   private healthOf(methodClass: RpcMethodClass): Health {

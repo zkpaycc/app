@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { RpcProviderPool } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 
@@ -67,7 +68,6 @@ export interface ScannedBlock {
   readonly needsTrace?: boolean;
 }
 
-/** Reads the chain by height. */
 export interface BlockScanner {
   /** The newest height. Asks the next node when one is below `atLeast`. */
   tip(atLeast: bigint): Promise<bigint>;
@@ -158,13 +158,17 @@ export function buildEvmTraceSource(pathIndices: readonly number[]): string {
   return `trace:${pathIndices.map(String).join('.')}`;
 }
 
-/** `ordinal` tells apart several sweeps of one deposit in the same transaction. */
-export function buildSolanaDeltaSource(account: string, ordinal = 1): string {
-  return withOrdinal(`delta:${account}`, ordinal);
+export function buildSolanaBalanceSource(account: string): string {
+  return `delta:${account}`;
 }
 
-export function buildSolanaDeferredSource(account: string, ordinal = 1): string {
-  return withOrdinal(`deferred:${account}`, ordinal);
+/** `ordinal` tells apart several sweeps of one deposit in the same transaction. */
+export function buildSolanaSweepSource(deposit: string, ordinal: number): string {
+  return withOrdinal(`delta:${deposit}`, ordinal);
+}
+
+export function buildSolanaDeferredSource(deposit: string, ordinal: number): string {
+  return withOrdinal(`deferred:${deposit}`, ordinal);
 }
 
 function withOrdinal(source: string, ordinal: number): string {
@@ -172,7 +176,7 @@ function withOrdinal(source: string, ordinal: number): string {
 }
 
 export function buildSuiBalanceSource(address: string, coinType: string): string {
-  return `bal:${address.toLowerCase()}:${coinType}`;
+  return `bal:${address.toLowerCase()}:${hashOf(coinType)}`;
 }
 
 export function buildSuiEventSource(eventIndex: number): string {
@@ -180,5 +184,10 @@ export function buildSuiEventSource(eventIndex: number): string {
 }
 
 export function buildSuiFailedSweepSource(address: string, coinType: string): string {
-  return `failed:${address.toLowerCase()}:${coinType}`;
+  return `failed:${address.toLowerCase()}:${hashOf(coinType)}`;
+}
+
+/** The type of a coin can be longer than the index of the keys takes. */
+function hashOf(coinType: string): string {
+  return createHash('sha256').update(coinType).digest('hex');
 }

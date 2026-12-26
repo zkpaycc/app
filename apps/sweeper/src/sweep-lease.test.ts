@@ -61,8 +61,8 @@ describe('SweepLease', () => {
     expect(await redis.get(KEY)).toBe('theirs');
   });
 
-  it('is not held any longer 30 seconds after Valkey stopped answering', async () => {
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+  it('is not held any longer 30 seconds after Valkey was asked, however late it answered', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(1_000).mockReturnValue(9_000);
     try {
       await ours.renew();
       clock.mockReturnValue(30_999);

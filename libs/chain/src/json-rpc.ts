@@ -1,3 +1,4 @@
+import { cleanForeignText } from '@app/domain';
 import type { ProviderEntry } from './rpc-config.js';
 import {
   RateLimitedError,
@@ -22,7 +23,6 @@ export type JsonRpcBatchItemResult<T = unknown> =
   | { readonly ok: true; readonly result: T }
   | { readonly ok: false; readonly error: RpcErrorObject };
 
-/** One answer for each call of a batch, in their order. */
 export type BatchAnswers<Results extends readonly unknown[]> = {
   readonly [Index in keyof Results]: JsonRpcBatchItemResult<Results[Index]>;
 };
@@ -111,8 +111,13 @@ function readAnswer<T>(name: string, status: number, answer: unknown): JsonRpcBa
 }
 
 function readError(name: string, answer: unknown): RpcErrorObject | undefined {
-  const { error } = (answer ?? {}) as JsonRpcAnswer;
-  if (typeof error !== 'object' || error === null) return undefined;
+  const { error: sent } = (answer ?? {}) as JsonRpcAnswer;
+  if (typeof sent !== 'object' || sent === null) return undefined;
+  const { code, message } = sent as { readonly code?: number; readonly message?: unknown };
+  const error = {
+    code,
+    message: typeof message === 'string' ? cleanForeignText(message) : 'unknown',
+  };
   if (isRateLimit(error)) throw new RateLimitedError(name, describeError(error));
   return error;
 }

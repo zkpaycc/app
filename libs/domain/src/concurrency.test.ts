@@ -25,18 +25,27 @@ describe('mapConcurrently', () => {
     expect(most).toBe(3);
   });
 
-  it('starts nothing after a failure, and fails once the items under way are done', async () => {
-    const started: number[] = [];
-    const finished: number[] = [];
-    const work = mapConcurrently([10, 1, 5, 5], 2, async (delay) => {
-      started.push(delay);
-      await wait(delay);
-      if (delay === 1) throw new Error('refused');
-      finished.push(delay);
+  it('starts nothing after a failure', async () => {
+    const started: string[] = [];
+    const work = mapConcurrently(['refused', 'taken', 'next'], 2, async (item) => {
+      started.push(item);
+      await Promise.resolve();
+      if (item === 'refused') throw new Error(item);
     });
 
     await expect(work).rejects.toThrow('refused');
-    expect(started).toEqual([10, 1]);
-    expect(finished).toEqual([10]);
+    expect(started).toEqual(['refused', 'taken']);
+  });
+
+  it('fails with the first failure, once the items under way are done', async () => {
+    const done: number[] = [];
+    const work = mapConcurrently([10, 5, 1], 3, async (delay) => {
+      await wait(delay);
+      done.push(delay);
+      if (delay < 10) throw new Error(`refused after ${String(delay)} ms`);
+    });
+
+    await expect(work).rejects.toThrow('refused after 1 ms');
+    expect(done).toEqual([1, 5, 10]);
   });
 });

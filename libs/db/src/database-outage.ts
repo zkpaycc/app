@@ -15,8 +15,12 @@ export class DatabaseUnreachableError extends Error {
 /** Tells a database that cannot answer from one that refuses what it was asked. */
 export function isDatabaseOutage(error: unknown): boolean {
   if (error instanceof DatabaseUnreachableError) return true;
-  if (!(error instanceof QueryFailedError)) return false;
-  const driverError: unknown = error.driverError;
-  if (!(driverError instanceof pg.DatabaseError)) return true;
-  return OUTAGES.includes(driverError.code?.slice(0, 2) ?? '');
+  return error instanceof QueryFailedError && isDriverOutage(error.driverError);
+}
+
+/** The same for an error that comes from `pg` itself. */
+export function isDriverOutage(error: unknown): boolean {
+  if (error instanceof pg.DatabaseError) return OUTAGES.includes(error.code?.slice(0, 2) ?? '');
+  // `pg` throws a TypeError for a value that it cannot send, and other errors for the connection.
+  return !(error instanceof TypeError);
 }

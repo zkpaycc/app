@@ -95,6 +95,7 @@ describe('createLogger', () => {
 describe('redactLogString', () => {
   it.each([
     ['a database password', 'postgresql://zkpay:hidden@db:5432/zkpay', `postgresql://${REDACTED_VALUE}@db:5432/zkpay`],
+    ['the same in the short form', 'postgres://zkpay:hidden@db/zkpay', `postgres://${REDACTED_VALUE}@db/zkpay`],
     ['a Valkey password', 'rediss://default:hidden@cache:6379', `rediss://${REDACTED_VALUE}@cache:6379`],
     ['a bearer token', 'sent Bearer hidden123456', `sent Bearer ${REDACTED_VALUE}`],
     ['a test API key', 'got zk_test_hidden987654', `got ${REDACTED_VALUE}`],
@@ -123,6 +124,23 @@ describe('redactLogValue', () => {
     expect(redactLogValue(circular)).toEqual({ self: '[CIRCULAR]' });
   });
 
+  it('ends where an error is its own cause', () => {
+    const error = new Error('No answer');
+    error.cause = error;
+
+    expect(redactLogValue(error)).toMatchObject({ message: 'No answer', cause: '[CIRCULAR]' });
+  });
+
+  it('writes an object in every place that holds it', () => {
+    const amount = { units: 5n };
+
+    expect(redactLogValue({ before: amount, after: amount, each: [amount, amount] })).toEqual({
+      before: { units: '5' },
+      after: { units: '5' },
+      each: [{ units: '5' }, { units: '5' }],
+    });
+  });
+
   it('ends ten levels down', () => {
     const nest = (levels: number): unknown => (levels === 0 ? {} : [nest(levels - 1)]);
 
@@ -137,6 +155,19 @@ describe('redactLogValue', () => {
       name: 'Error',
       message: 'Could not sign',
       cause: { name: 'Error', message: `No key for Bearer ${REDACTED_VALUE}`, code: 'no_key' },
+    });
+  });
+
+  it('says why each of several attempts failed', () => {
+    const failures = ['::1', '127.0.0.1'].map((host) => new Error(`connect ECONNREFUSED ${host}`));
+
+    expect(redactLogValue(new AggregateError(failures))).toEqual({
+      name: 'AggregateError',
+      message: '',
+      errors: [
+        { name: 'Error', message: 'connect ECONNREFUSED ::1' },
+        { name: 'Error', message: 'connect ECONNREFUSED 127.0.0.1' },
+      ],
     });
   });
 });

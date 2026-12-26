@@ -70,6 +70,26 @@ describe('viewPayments', () => {
     expect(shown?.settlements.map((sweep) => sweep.merchant_amount)).toEqual(newest);
   });
 
+  it('lists those written last of more than twenty in one block, whatever Postgres reads first', async () => {
+    const amounts = Array.from({ length: 25 }, (_, index) => index + 1);
+    await recordTransfers(
+      dataSource,
+      payment,
+      ...amounts.map((amount) => arrivalAt(payment, { amount: String(amount) })),
+      ...amounts.map((amount) => sweepOf(payment, { amount: String(amount) })),
+    );
+
+    const [viewed] = await dataSource.transaction(async (manager) => {
+      await manager.query('SET LOCAL enable_indexscan = off');
+      await manager.query('SET LOCAL enable_bitmapscan = off');
+      return viewPayments(manager, [payment]);
+    });
+
+    const last = new Set(amounts.slice(5).map(String));
+    expect(new Set(viewed?.view.transfers.map(({ amount }) => amount))).toEqual(last);
+    expect(new Set(viewed?.view.settlements.map((sweep) => sweep.merchant_amount))).toEqual(last);
+  });
+
   it('leaves out sweeps that are not final', async () => {
     await recordTransfers(dataSource, payment, sweepOf(payment, { status: 'detected' }));
 

@@ -14,13 +14,13 @@ import {
   canonicalWatchAddressForFamily,
   depositByteLengthForFamily,
   formatFamilyRawBytes,
-  parseMigrateConfig,
+  parseDatabaseConfig,
 } from '@app/domain';
-import type { DataSource } from 'typeorm';
 import { createAppDataSource } from '../data-source.js';
 import { DATABASE_LIMITS } from '../database-limits.js';
 import { PaymentEntity } from '../entities/index.js';
 import { idColumnsOf } from '../id-columns.js';
+import { assertLocalDatabase } from '../local-database.js';
 
 interface FormatVector {
   readonly name: string;
@@ -30,34 +30,32 @@ interface FormatVector {
 }
 
 const VECTORS_FILE = new URL('../../seed/format-vectors.json', import.meta.url);
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'postgres']);
 
-/** The deposits are invented, so they must never reach a database that others use. */
-function assertLocalDatabase(databaseUrl: string): void {
-  const url = URL.parse(databaseUrl);
-  if (url === null) throw new Error('DATABASE_URL is not a URL');
-  if (!LOCAL_HOSTS.has(url.hostname)) {
-    throw new Error(`The seed is only for a database on this machine, not for ${url.hostname}`);
-  }
-}
-
+/** Their deposits are invented, so they must never reach a database that others use. */
 export async function seedFormatVectors(
-  dataSource: DataSource,
   databaseUrl: string,
 ): Promise<{ readonly inserted: number; readonly total: number }> {
   assertLocalDatabase(databaseUrl);
 
   const vectors = JSON.parse(readFileSync(VECTORS_FILE, 'utf8')) as FormatVector[];
   const suiRefMap = createRegistryClient(getSnapshot()).getSuiNetworkRefMap();
-  const inserted = await dataSource
-    .createQueryBuilder()
-    .insert()
-    .into(PaymentEntity)
-    .values(vectors.map((vector) => toPayment(vector, suiRefMap)))
-    .orIgnore()
-    .returning('digest')
-    .execute();
-  return { inserted: (inserted.raw as readonly unknown[]).length, total: vectors.length };
+  const payments = vectors.map((vector) => toPayment(vector, suiRefMap));
+
+  const dataSource = createAppDataSource(databaseUrl, DATABASE_LIMITS.migrate);
+  await dataSource.initialize();
+  try {
+    const inserted = await dataSource
+      .createQueryBuilder()
+      .insert()
+      .into(PaymentEntity)
+      .values(payments)
+      .orIgnore()
+      .returning('digest')
+      .execute();
+    return { inserted: (inserted.raw as readonly unknown[]).length, total: payments.length };
+  } finally {
+    await dataSource.destroy();
+  }
 }
 
 function toPayment(
@@ -115,13 +113,6 @@ function quoteEndOf(epochSeconds: bigint | undefined): Date | null {
 }
 
 if (import.meta.main) {
-  const { DATABASE_URL } = parseMigrateConfig(process.env);
-  const dataSource = createAppDataSource(DATABASE_URL, DATABASE_LIMITS.migrate);
-  await dataSource.initialize();
-  try {
-    const { inserted, total } = await seedFormatVectors(dataSource, DATABASE_URL);
-    console.log(`Added ${String(inserted)} of ${String(total)} payments`);
-  } finally {
-    await dataSource.destroy();
-  }
+  const { inserted, total } = await seedFormatVectors(parseDatabaseConfig(process.env).DATABASE_URL);
+  console.log(`Added ${String(inserted)} of ${String(total)} payments`);
 }

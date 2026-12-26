@@ -23,7 +23,7 @@ export const solanaAuth: FamilyAuthDriver = {
       issuedAt: issuedAtIso,
     };
     return {
-      stored: { family: FAMILY, origin, t: nowMs, address: canonicalAddress, input },
+      stored: { family: FAMILY, origin, issuedAtMs: nowMs, address: canonicalAddress, input },
       responseExtra: { input },
     };
   },

@@ -1,4 +1,4 @@
-import type { DataSource, EntityManager } from 'typeorm';
+import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ETH,
@@ -9,6 +9,7 @@ import {
   refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
+import { countReadRows } from '../../../test/read-rows.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
 import { countWakeUps } from '../../../test/wake-ups.js';
 import {
@@ -102,6 +103,22 @@ describe('applyTransitions', () => {
       expect(await reload()).toMatchObject({ status: 'waiting', receivedPending: '0' });
     });
 
+    it('hands an arrival over when it pays another payment after a reorg', async () => {
+      const other = await insertPayment(dataSource);
+      await arrive({ status: 'detected', amount: '5' });
+      await arrive({ status: 'detected', amount: '7' });
+
+      await dataSource.transaction(async (manager) => {
+        const { digest } = payment;
+        const arrival = await manager.findOneByOrFail(TransferEntity, { digest, amount: '5' });
+        const moved = await manager.save(Object.assign(arrival, { digest: other.digest }));
+        await applyTransitions(manager, [digest, other.digest], [moved]);
+      });
+
+      expect(await reload()).toMatchObject({ status: 'seen', receivedPending: '7' });
+      expect(await reload(other)).toMatchObject({ status: 'seen', receivedPending: '5' });
+    });
+
     it('adds up arrivals, and is late when they completed the payment after the quote', async () => {
       await arrive({ amount: '40' });
       await arrive({ amount: '60', blockTime: AFTER_QUOTE_END });
@@ -115,11 +132,33 @@ describe('applyTransitions', () => {
       });
     });
 
-    it('keeps the time of the first completion when more money arrives', async () => {
-      await arrive();
-      await arrive({ blockTime: AFTER_QUOTE_END });
+    const first = { amount: '40', blockTime: QUOTE_END };
+    const completing = { amount: '60', blockTime: AFTER_QUOTE_END };
+    const extra = { amount: '100', blockTime: new Date('2026-01-01T00:00:02Z') };
 
-      expect(await reload()).toMatchObject({ status: 'overpaid', paidAt: QUOTE_END });
+    it.each([
+      [first, completing, extra],
+      [first, extra, completing],
+      [completing, first, extra],
+      [completing, extra, first],
+      [extra, first, completing],
+      [extra, completing, first],
+    ])('has the time of the block that completed it, also when %j is final before %j and %j', async (...arrivals) => {
+      for (const arrival of arrivals) await arrive(arrival);
+
+      expect(await reload()).toMatchObject({
+        receivedConfirmed: '200',
+        paidAt: completing.blockTime,
+      });
+    });
+
+    it('is not completed by a wrong asset, or by what is not final yet', async () => {
+      const later = { amount: '100', blockTime: AFTER_QUOTE_END };
+      await arrive({ ...later, asset: ETH, match: 'wrong_asset' });
+      await arrive({ ...later, status: 'detected' });
+      await arrive();
+
+      expect(await reload()).toMatchObject({ receivedConfirmed: '100', paidAt: QUOTE_END });
     });
 
     it('counts a wrong asset only once it is final, and never as received', async () => {
@@ -198,11 +237,16 @@ describe('applyTransitions', () => {
         await dataSource.transaction((manager) => applyTransitions(manager, [digest]));
       }
 
-      async function signSweep(): Promise<void> {
+      async function signSweep(): Promise<string> {
         const { id } = await dataSource
           .getRepository(OperatorTxEntity)
           .save(operatorTxOf(payment));
         await changeBalance({ operatorTxId: id });
+        return id;
+      }
+
+      async function mineSweep(change: Partial<UnsweptBalanceEntity> = {}): Promise<void> {
+        await changeBalance({ operatorTxId: null, minedTxId: await signSweep(), ...change });
       }
 
       it('is pending once we signed a sweep of it', async () => {
@@ -212,15 +256,26 @@ describe('applyTransitions', () => {
       });
 
       it('is pending from the moment our sweep was mined until it is final', async () => {
-        await changeBalance({ attempts: 1 });
-
+        await mineSweep();
         expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+
+        await sweep();
+        expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
       });
 
-      it('is pending, not failed, while nobody recorded three sweeps that were mined', async () => {
-        await changeBalance({ attempts: 3, nextAttemptAt: null });
+      it('is pending, not failed, once a sweep was mined after three tries that failed', async () => {
+        await mineSweep({ attempts: 3 });
 
         expect(await reload()).toMatchObject({ settlementStatus: 'pending', exceptions: [] });
+      });
+
+      it('is pending no more when the final sweep left money behind', async () => {
+        await arrive({ blockNumber: '1001' });
+        await mineSweep();
+
+        await sweep({ blockNumber: '1002' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'none' });
       });
 
       it('is forwarded once the sweep is final, although our transaction is not settled', async () => {
@@ -384,30 +439,24 @@ describe('applyTransitions', () => {
         ...Array.from({ length: times }, () => arrivalAt(target, { amount: '1' })),
       );
 
-    const countReadRows = async (manager: EntityManager): Promise<number> => {
-      const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
-        `SELECT coalesce(sum(seq_tup_read + idx_tup_fetch), 0)::int AS rows
-         FROM pg_stat_xact_user_tables`,
-      );
-      return rows;
-    };
-
     const readForOneMore = (target: PaymentEntity): Promise<number> =>
       dataSource.transaction(async (manager) => {
         const saved = await manager.save(manager.create(TransferEntity, arrivalAt(target)));
-        const before = await countReadRows(manager);
-        await applyTransitions(manager, [target.digest], [saved]);
-        return (await countReadRows(manager)) - before;
+        return countReadRows(manager, () => applyTransitions(manager, [target.digest], [saved]));
       });
 
-    it('reads no more for the next one than any other payment', async () => {
+    it.each([
+      ['the next one', '100', 'overpaid'],
+      ['the one that completes it', '5100', 'paid'],
+    ])('reads no more for %s than any other payment', async (_, amount, status) => {
+      payment = await insertPayment(dataSource, { amount });
       const usual = await insertPayment(dataSource);
       for (const other of [usual, ...(await insertPayments(100))]) await arriveOften(other, 9);
       await dataSource.query('ANALYZE transfers');
       await arriveOften(payment, 5_000);
 
       expect(await readForOneMore(payment)).toBeLessThan((await readForOneMore(usual)) + 100);
-      expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+      expect(await reload()).toMatchObject({ receivedConfirmed: '5100', status });
     });
   });
 
