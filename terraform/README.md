@@ -69,7 +69,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 
 ## Processes and Network Egress
 
-`api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no application code change, but the deploy scripts name their pools and have to learn the new one; the steps are in the `docs` repo, `09-operations.md` "Compute: Cloud Run". `worker` stays at exactly one instance because two sweepers running at once are not safe yet.
+`api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no application code change, but the deploy scripts name their pools and have to learn the new one; the steps are in the `docs` repo, `09-operations.md` "Compute: Cloud Run". `worker` stays at exactly one instance: a second sweeper would only wait, because one at a time holds the lease of a network.
 
 What each service account may read or sign is in the `docs` repo, `09-operations.md` "Keys and secrets in operation".
 

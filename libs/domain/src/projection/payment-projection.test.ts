@@ -24,26 +24,21 @@ describe('projectPayment', () => {
   });
 
   it('lists arrivals from old to new, and those of one block in the order they happened', () => {
-    const { transfers } = projectPayment(GOLDEN_PAYMENT_ROW, {
-      arrivals: [
-        arrival({ blockTime: at(2), source: 'log:0' }),
-        arrival({ blockTime: at(1), source: 'log:10' }),
-        arrival({ blockTime: at(1), source: 'log:2' }),
-      ],
-      sweeps: [],
-    });
+    const { transfers } = projectPayment(GOLDEN_PAYMENT_ROW, [
+      arrival({ blockTime: at(2), source: 'log:0' }),
+      arrival({ blockTime: at(1), source: 'log:10' }),
+      arrival({ blockTime: at(1), source: 'log:2' }),
+    ]);
 
     expect(transfers.map(({ source }) => source)).toEqual(['log:2', 'log:10', 'log:0']);
   });
 
   it('shows what a sweep paid to the merchant and to zkpay', () => {
-    const { settlements } = projectPayment(GOLDEN_PAYMENT_ROW, {
-      arrivals: [],
-      sweeps: [
-        arrival({ direction: 'sweep', match: 'swept', amount: '995', feeAmount: '5', blockTime: at(3) }),
-      ],
-    });
+    const { transfers, settlements } = projectPayment(GOLDEN_PAYMENT_ROW, [
+      arrival({ direction: 'sweep', match: 'swept', amount: '995', feeAmount: '5', blockTime: at(3) }),
+    ]);
 
+    expect(transfers).toEqual([]);
     expect(settlements).toEqual([
       {
         network: 'eip155:8453',
@@ -59,10 +54,7 @@ describe('projectPayment', () => {
   });
 
   it('says when the merchant stopped using the wallet', () => {
-    const payment = projectPayment(
-      { ...GOLDEN_PAYMENT_ROW, destinationRetiredAt: at(5) },
-      { arrivals: [], sweeps: [] },
-    );
+    const payment = projectPayment({ ...GOLDEN_PAYMENT_ROW, destinationRetiredAt: at(5) }, []);
 
     expect(payment.destination_retired_at).toBe('2026-01-01T00:00:05Z');
   });

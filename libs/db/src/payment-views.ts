@@ -3,7 +3,7 @@ import type { EntityManager } from 'typeorm';
 import { TransferEntity, type PaymentEntity } from './entities/index.js';
 
 /** Keeps the view of a busy payment small. All arrivals are in its events. */
-export const MAX_LISTED_TRANSFERS = 20;
+const MAX_LISTED_TRANSFERS = 20;
 
 export interface ViewedPayment {
   readonly payment: PaymentEntity;
@@ -20,14 +20,10 @@ export async function viewPayments(
     payments.map(({ digest }) => digest),
   );
   const byPayment = Map.groupBy(listed, ({ digest }) => digest?.toString('hex'));
-  return payments.map((payment) => {
-    const transfers = byPayment.get(payment.digest.toString('hex')) ?? [];
-    const view = projectPayment(payment, {
-      arrivals: transfers.filter(({ direction }) => direction === 'in'),
-      sweeps: transfers.filter(({ direction }) => direction === 'sweep'),
-    });
-    return { payment, view };
-  });
+  return payments.map((payment) => ({
+    payment,
+    view: projectPayment(payment, byPayment.get(payment.digest.toString('hex')) ?? []),
+  }));
 }
 
 function listNewestTransfers(

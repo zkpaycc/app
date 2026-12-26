@@ -23,6 +23,7 @@ const PRICE = 2_000_000n;
 
 interface StoredPayment {
   readonly status: string;
+  readonly settlement: string;
   readonly received: string;
   readonly pending: string;
   readonly version: number;
@@ -44,9 +45,7 @@ describe('ChainMonitor', () => {
   });
 
   beforeEach(async () => {
-    await dataSource.query(
-      'TRUNCATE events, transfers, operator_txs, payments CASCADE',
-    );
+    await dataSource.query('TRUNCATE events, transfers, payments CASCADE');
     await redis.flushdb();
     await addPayment(DEPOSIT);
     logs = [];
@@ -62,9 +61,7 @@ describe('ChainMonitor', () => {
   });
 
   afterAll(async () => {
-    await dataSource.query(
-      'TRUNCATE events, transfers, operator_txs, payments CASCADE',
-    );
+    await dataSource.query('TRUNCATE events, transfers, payments CASCADE');
     await redis.quit();
     await dataSource.destroy();
   });
@@ -125,8 +122,8 @@ describe('ChainMonitor', () => {
 
   async function paymentOf(address = DEPOSIT): Promise<StoredPayment | undefined> {
     const [payment] = await dataSource.query<StoredPayment[]>(
-      `SELECT status, received_confirmed AS received, received_pending AS pending,
-              state_version AS version
+      `SELECT status, settlement_status AS settlement, received_confirmed AS received,
+              received_pending AS pending, state_version AS version
        FROM payments WHERE watch_address = $1`,
       [address],
     );
@@ -269,48 +266,30 @@ describe('ChainMonitor', () => {
   });
 
   describe('a sweep', () => {
-    const readOperatorTx = (): Promise<object[]> =>
-      dataSource.query('SELECT status, included_block::int AS block FROM operator_txs');
-
-    beforeEach(() => {
+    beforeEach(async () => {
       chain.addBlock(101n, [pay()]);
       chain.addBlock(102n, [pay('0xb', { isSweep: true })]);
       chain.final = 101n;
+      await monitor.runOnce();
     });
 
-    const addOperatorTx = (status: string): Promise<unknown> =>
-      dataSource.query(
-        `INSERT INTO operator_txs (network, signer_address, purpose, unsigned, raw_tx, tx_hash,
-           status, digests, included_block)
-         VALUES ($1, '0x', 'sweep', '\\x01', '\\x01', '0xB', $2, '{}',
-           CASE WHEN $2 = 'included' THEN 102 END)`,
-        [BASE, status],
-      );
-
     it('settles the payment once it is final', async () => {
-      await addOperatorTx('broadcast');
-      await monitor.runOnce();
-      expect(await readOperatorTx()).toEqual([{ status: 'broadcast', block: null }]);
+      expect(await paymentOf()).toMatchObject({ settlement: 'pending' });
 
       chain.final = 102n;
       await monitor.runOnce();
 
-      expect(await readOperatorTx()).toEqual([{ status: 'included', block: 102 }]);
-      expect(
-        await dataSource.query('SELECT settlement_status FROM payments'),
-      ).toEqual([{ settlement_status: 'forwarded' }]);
+      expect(await paymentOf()).toMatchObject({ settlement: 'forwarded' });
     });
 
-    it('is tracked again when the final chain left it out', async () => {
-      await addOperatorTx('included');
-      await monitor.runOnce();
+    it('does not count when the final chain left it out', async () => {
       chain.rollBackTo(101n);
       chain.addBlock(102n);
       chain.final = 102n;
 
       await monitor.runOnce();
 
-      expect(await readOperatorTx()).toEqual([{ status: 'broadcast', block: null }]);
+      expect(await paymentOf()).toMatchObject({ settlement: 'none' });
     });
   });
 

@@ -65,6 +65,18 @@ variable "enabled_networks" {
   default     = "eip155:11155111,eip155:84532,eip155:97,solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1,sui:testnet"
 }
 
+variable "sweeper_daily_gas_caps" {
+  description = "The most that the operator wallet may spend on gas per network and UTC day, in the smallest unit."
+  type        = map(string)
+  default = {
+    "eip155:11155111"                         = "100000000000000000" # 0.1 ETH
+    "eip155:84532"                            = "10000000000000000"  # 0.01 ETH
+    "eip155:97"                               = "100000000000000000" # 0.1 BNB
+    "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1" = "250000000"          # 0.25 SOL
+    "sui:testnet"                             = "1000000000"         # 1 SUI
+  }
+}
+
 variable "issuance_closed_networks" {
   description = "Optional comma-separated CAIP-2 IDs closed to new payment registration."
   type        = string

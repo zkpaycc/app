@@ -31,6 +31,7 @@ import {
   type KeyPairSigner,
 } from '@solana/kit';
 import { FailedTransactionMetadata, LiteSVM, type TransactionMetadata } from 'litesvm';
+import { extendMint, transferFee, transferHook, type MintExtension } from './mint-extensions.js';
 
 const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
 const ATA_PROGRAM = address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
@@ -41,8 +42,6 @@ const TRANSFER_HOOK = address('HookTest111111111111111111111111111111111111');
 
 const LOOKUP_TABLE_HEADER_LENGTH = 56;
 const TOKEN_ACCOUNT_LENGTH = 165;
-const TRANSFER_FEE_CONFIG_EXTENSION = 1;
-const TRANSFER_HOOK_EXTENSION = 14;
 const MINT_DECIMALS = 6;
 
 const base58 = getBase58Decoder();
@@ -146,31 +145,13 @@ function encodeTokenAccount(owner: Address, mint: Mint): Buffer {
   return data;
 }
 
-function withMintExtension(base: Buffer, type: number, value: Buffer): Buffer {
-  const header = Buffer.alloc(4);
-  header.writeUInt16LE(type, 0);
-  header.writeUInt16LE(value.length, 2);
-  return Buffer.concat([base, Buffer.alloc(TOKEN_ACCOUNT_LENGTH - base.length), Buffer.from([1]), header, value]);
-}
-
-function encodeTransferFeeConfig(basisPoints: number): Buffer {
-  const olderFeeOffset = 72;
-  const newerFeeOffset = 90;
-  const config = Buffer.alloc(108);
-  for (const offset of [olderFeeOffset, newerFeeOffset]) {
-    config.writeBigUInt64LE(2n ** 64n - 1n, offset + 8);
-    config.writeUInt16LE(basisPoints, offset + 16);
-  }
-  return config;
-}
-
 /**
  * Runs transactions against the zkpay program in LiteSVM and reports them the way
  * Solana's `getTransaction` does.
  */
 export class SolanaVm {
   private constructor(
-    private readonly svm: LiteSVM,
+    readonly svm: LiteSVM,
     readonly programId: Address,
     private readonly payer: KeyPairSigner,
     readonly treasury: Address,
@@ -197,8 +178,28 @@ export class SolanaVm {
     return this.svm.minimumBalanceForRentExemption(0n);
   }
 
-  fundWallet(wallet: Address, amount = 1_000_000_000n): void {
-    this.svm.airdrop(wallet, lamports(amount));
+  fundWallet(wallet: Address): void {
+    this.svm.airdrop(wallet, lamports(1_000_000_000n));
+  }
+
+  setLamports(wallet: Address, amount: bigint): void {
+    this.svm.setAccount({
+      address: wallet,
+      programAddress: SYSTEM_PROGRAM,
+      data: new Uint8Array(),
+      executable: false,
+      lamports: lamports(amount),
+      space: 0n,
+    });
+  }
+
+  lamportBalance(owner: Address): bigint {
+    return this.svm.getBalance(owner) ?? 0n;
+  }
+
+  tokenBalance(owner: Address, mint: Mint): bigint {
+    const [balance] = this.tokenBalances([this.tokenAccount(owner, mint)]);
+    return BigInt(balance?.uiTokenAmount.amount ?? 0);
   }
 
   deposit(destination: Address, digest: Uint8Array): ZkpayDeposit {
@@ -219,13 +220,20 @@ export class SolanaVm {
     return address(ata.address);
   }
 
-  async createMint(tokenProgram: string = TOKEN_PROGRAM_ID): Promise<Mint> {
-    return this.installMint(tokenProgram, encodeMint(this.payer.address));
+  async createMint(
+    tokenProgram: string = TOKEN_PROGRAM_ID,
+    extension?: MintExtension,
+  ): Promise<Mint> {
+    const { address: at } = await generateKeyPairSigner();
+    const mint = { address: at, tokenProgram: address(tokenProgram) };
+    this.installMint(mint, extension);
+    return mint;
   }
 
-  /** Installs a mint of the token program at an address that is known already. */
-  createMintAt(at: string): Mint {
-    return this.installMintAt(address(at), TOKEN_PROGRAM_ID, encodeMint(this.payer.address));
+  installMint(mint: Mint, extension?: MintExtension): void {
+    const plain = encodeMint(this.payer.address);
+    const data = extension === undefined ? plain : extendMint(plain, extension);
+    this.installAccount(mint.address, mint.tokenProgram, data);
   }
 
   /** Creates a token account that belongs to `owner` but is not its associated one. */
@@ -235,21 +243,15 @@ export class SolanaVm {
     return account;
   }
 
-  async createTransferFeeMint(basisPoints: number): Promise<Mint> {
-    const data = withMintExtension(
-      encodeMint(this.payer.address),
-      TRANSFER_FEE_CONFIG_EXTENSION,
-      encodeTransferFeeConfig(basisPoints),
-    );
-    return this.installMint(TOKEN_2022_PROGRAM_ID, data);
+  createTransferFeeMint(basisPoints: number): Promise<Mint> {
+    return this.createMint(TOKEN_2022_PROGRAM_ID, transferFee(basisPoints));
   }
 
   /** Creates a mint whose transfers call the test hook, plus the hook accounts a sweep must pass. */
   async createHookMint(deposit: ZkpayDeposit): Promise<{ readonly mint: Mint; readonly extras: readonly AccountMeta[] }> {
-    const hookConfig = Buffer.concat([Buffer.alloc(32), addressBytes(TRANSFER_HOOK)]);
-    const mint = await this.installMint(
+    const mint = await this.createMint(
       TOKEN_2022_PROGRAM_ID,
-      withMintExtension(encodeMint(this.payer.address), TRANSFER_HOOK_EXTENSION, hookConfig),
+      transferHook(addressBytes(TRANSFER_HOOK)),
     );
 
     const hookPda = (...seeds: Uint8Array[]): Address =>
@@ -398,12 +400,6 @@ export class SolanaVm {
     };
   }
 
-  /** A call of the system program from another program, with more data than a transaction can hold. */
-  callWithLongData(length = 10_000): Instruction {
-    const noop = this.viaCpi(this.transferSol(this.payer.address, 0n));
-    return { ...noop, data: Uint8Array.from([...(noop.data ?? []), ...Buffer.alloc(length, 0xff)]) };
-  }
-
   /** Runs a transaction that must succeed. */
   async run(
     instructions: readonly Instruction[],
@@ -498,7 +494,7 @@ export class SolanaVm {
   }
 
   private lamportBalances(keys: readonly Address[]): number[] {
-    return keys.map((key) => Number(this.svm.getBalance(key) ?? 0n));
+    return keys.map((key) => Number(this.lamportBalance(key)));
   }
 
   private tokenBalances(keys: readonly Address[]): RpcTokenBalance[] {
@@ -525,16 +521,6 @@ export class SolanaVm {
         },
       ];
     });
-  }
-
-  private async installMint(tokenProgram: string, data: Buffer): Promise<Mint> {
-    return this.installMintAt((await generateKeyPairSigner()).address, tokenProgram, data);
-  }
-
-  private installMintAt(at: Address, tokenProgram: string, data: Buffer): Mint {
-    const mint = { address: at, tokenProgram: address(tokenProgram) };
-    this.installAccount(mint.address, mint.tokenProgram, data);
-    return mint;
   }
 
   private installAccount(at: Address, owner: Address, data: Buffer): void {

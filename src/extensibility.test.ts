@@ -28,6 +28,7 @@ import {
   canonicalAccountAddress,
   canonicalTxHashForNetwork,
   canonicalWatchAddressForFamily,
+  createLogger,
   formatAccountDisplay,
   parseApiConfig,
   registerFamilySpec,
@@ -43,6 +44,7 @@ import {
 } from '@app/monitor';
 import {
   BUILTIN_SIGNING_FAMILIES,
+  DailyGasCap,
   LocalDevKeyBackend,
   SigningPolicyError,
   SigningService,
@@ -51,12 +53,10 @@ import {
 } from '@app/signing';
 import {
   BUILTIN_SWEEPER_FAMILIES,
-  DualSourcePriceReader,
-  SweeperNetworkWorker,
-  createSweepExecutor,
+  createNetworkSweeper,
   registerSweeperFamily,
-  type FamilySweepExecutor,
-  type SweepCandidate,
+  type DueBalance,
+  type NetworkSweeper,
 } from '@app/sweeper';
 import {
   CORE_TERM_TAGS,
@@ -195,6 +195,25 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
     await redis.flushdb();
   }
 
+  function createSweeper(
+    pool: RpcProviderPool,
+    registry: RegistryProvider,
+    signing: SigningService,
+  ): NetworkSweeper {
+    return createNetworkSweeper({
+      network: pool.network,
+      leaseHolder: 'extensibility-test',
+      dataSource,
+      redis,
+      registry: registry.client,
+      pool,
+      signing,
+      margin: 1.5,
+      pollMs: 5_000,
+      logger: createLogger('sweeper', { sink: () => {} }),
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // 1. Registry parity & contract conformance across all 5 PerFamily layers
   // ---------------------------------------------------------------------------
@@ -253,6 +272,13 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           explorer: { address: 'https://example.invalid/addr/{address}', tx: 'https://example.invalid/tx/{tx}' },
         },
       );
+      for (const [network, source] of [
+        ['sui:customnet', 'sui:testnet'],
+        ['solana:CustomCluster1111111111111111111', 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'],
+      ]) {
+        const deployment = snap.schemeDeployments.find(({ caip2 }) => caip2 === source);
+        snap.schemeDeployments.push({ ...deployment, caip2: network });
+      }
       const snapPath = join(tempDir, 'snapshot.json');
       writeFileSync(snapPath, JSON.stringify(snap));
 
@@ -302,32 +328,13 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       expect(solMon?.network).toBe('solana:CustomCluster1111111111111111111');
 
       const signing = new SigningService({
-        backend: new LocalDevKeyBackend({ secp256k1Keys: { k: ANVIL_KEY_0 }, nodeEnv: 'test' }),
+        backend: new LocalDevKeyBackend({ nodeEnv: 'test' }),
         registry: registry.client,
-        familyKeyIds: { sui: 'k' },
+        familyKeyIds: {},
       });
-      const suiExec = createSweepExecutor('sui', {
-        network: 'sui:customnet',
-        dataSource,
-        redis,
-        pool: suiPool,
-        providers: suiPool.providers,
-        registry: registry.client,
-        signingService: signing,
-        margin: 1.5,
-      });
-      const solExec = createSweepExecutor('solana', {
-        network: 'solana:CustomCluster1111111111111111111',
-        dataSource,
-        redis,
-        pool: solPool,
-        providers: solPool.providers,
-        registry: registry.client,
-        signingService: signing,
-        margin: 1.5,
-      });
-      expect(suiExec?.network).toBe('sui:customnet');
-      expect(solExec?.network).toBe('solana:CustomCluster1111111111111111111');
+      for (const pool of [suiPool, solPool]) {
+        expect(() => createSweeper(pool, registry, signing)).not.toThrow();
+      }
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -494,42 +501,13 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           .findOneByOrFail({ digest: Buffer.from(regBody.digest, 'hex') });
         expect(paidRow.status).toBe('paid');
 
-        // 3. Sweep via generic SweeperNetworkWorker + createSweepExecutor (zero chain code!)
         const signing = new SigningService({
           backend: new LocalDevKeyBackend({ secp256k1Keys: { 'local-eip155': ANVIL_KEY_0 }, nodeEnv: 'test' }),
           registry: registry.client,
           familyKeyIds: { eip155: 'local-eip155' },
         });
-        const priceReader = new DualSourcePriceReader({
-          primary: () => Promise.resolve({ priceUsd: 3_000, observedAtMs: Date.now(), source: 'a' }),
-          secondary: () => Promise.resolve({ priceUsd: 3_005, observedAtMs: Date.now(), source: 'b' }),
-        });
-        const executor = createSweepExecutor('eip155', {
-          network: customCaip2,
-          dataSource,
-          redis,
-          pool,
-          providers,
-          registry: registry.client,
-          signingService: signing,
-          margin: 1.5,
-          priceReader,
-        });
-        expect(executor).toBeDefined();
-
         const destBefore = BigInt(await anvilRpc<Hex>(anvilUrl, 'eth_getBalance', [MERCHANT_DEST, 'latest']));
-        const sweeperWorker = new SweeperNetworkWorker({
-          network: customCaip2,
-          dataSource,
-          redis,
-          pool,
-          registry: registry.client,
-          signingService: signing,
-          holderId: 'ext-swp-777777',
-          ...(executor !== undefined ? { executor } : {}),
-        });
-        const sweepRes = await sweeperWorker.runPassOnce();
-        expect(sweepRes.swept).toBe(1);
+        await createSweeper(pool, registry, signing).runPassOnce();
 
         // Mine one confirmation block and verify settlement recorded in unified `transfers` on chain 777777
         await anvilRpc<string>(anvilUrl, 'evm_mine');
@@ -703,12 +681,12 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
         localEnvVar: 'LOCAL_MOCKCHAIN_PRIVATE_KEY',
         localKeyId: 'local-mockchain',
       },
-      signSweep(ctx, req) {
+      async signSweep(ctx, req) {
         if (!req.allowed) {
           throw new SigningPolicyError('mock_disallowed', 'Mockchain policy refused');
         }
-        ctx.reserveGasCap(req.network, req.fee);
-        return Promise.resolve({ mockSig: `signed-by-${ctx.keyId}` });
+        await ctx.takeFromDailyCap(req.network, 'mock-wallet', req.fee);
+        return { mockSig: `signed-by-${ctx.keyId}` };
       },
     };
 
@@ -717,7 +695,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       amount: bigint;
     } | null = null;
 
-    const sweptByMockExecutor: SweepCandidate[] = [];
+    const sweptByMockExecutor: DueBalance[] = [];
 
     const cleanupFns = [
       registerFamilySpec(mockSpec),
@@ -773,17 +751,13 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
       registerSigningFamily(mockSignDriver),
       registerSweeperFamily({
         family: MOCK_FAMILY,
-        createExecutor({ network }): FamilySweepExecutor {
-          return {
-            family: MOCK_FAMILY,
-            network,
-            trackBroadcastTransactions: () => Promise.resolve({ included: 0, bumped: 0 }),
-            executeCandidates(candidates) {
-              sweptByMockExecutor.push(...candidates);
-              return Promise.resolve({ sweptCount: candidates.length });
-            },
-          };
-        },
+        createExecutor: () => ({
+          trackInFlight: () => Promise.resolve(10),
+          sweep: (balances) => {
+            sweptByMockExecutor.push(...balances);
+            return Promise.resolve();
+          },
+        }),
       }),
     ];
 
@@ -960,7 +934,10 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           backend: new LocalDevKeyBackend({ secp256k1Keys: { 'local-mockchain': ANVIL_KEY_0 }, nodeEnv: 'test' }),
           registry: registry.client,
           familyKeyIds: { [MOCK_FAMILY]: 'local-mockchain' },
-          dailyGasFeeCaps: { [MOCK_CAIP2]: 1_000n },
+          dailyGasCap: new DailyGasCap({
+            caps: { [MOCK_CAIP2]: 1_000n },
+            readSpent: () => Promise.resolve(0n),
+          }),
         });
         const signed = await signing.signSweep<{ readonly mockSig: string }>(MOCK_FAMILY, {
           network: MOCK_CAIP2,
@@ -975,21 +952,14 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
           signing.signSweep(MOCK_FAMILY, { network: MOCK_CAIP2, allowed: true, fee: 700n }),
         ).rejects.toBeInstanceOf(SigningPolicyError);
 
-        // F. Generic SweeperNetworkWorker selects mockchain candidate & calls mockchain executor!
-        const sweeperWorker = new SweeperNetworkWorker({
-          network: MOCK_CAIP2,
-          dataSource,
-          redis,
-          pool,
-          registry: registry.client,
-          signingService: signing,
-          holderId: 'ext-swp-mockchain',
-        });
-        const pass = await sweeperWorker.runPassOnce();
-        expect(pass.swept).toBe(1);
-        expect(sweptByMockExecutor.length).toBe(1);
-        expect(sweptByMockExecutor[0]?.family).toBe(MOCK_FAMILY);
-        expect(sweptByMockExecutor[0]?.unsettledAmount).toBe(amount);
+        await createSweeper(pool, registry, signing).runPassOnce();
+        expect(sweptByMockExecutor).toEqual([
+          expect.objectContaining({
+            digest: storedMockPay.digest,
+            asset: MOCK_ASSET,
+            depositAddress: payBody.deposit_address,
+          }),
+        ]);
       } finally {
         await apiApp.close();
       }
@@ -1033,7 +1003,7 @@ describe('Chain & Family Extensibility Architecture (Registry parity, Config-onl
 
     // Core code importing NETWORKS or hardcoding CAIP-2 -> blocked
     const networkLeakRules = await lintSnippet(
-      'apps/sweeper/src/selector.ts',
+      'apps/sweeper/src/network-sweeper.ts',
       `import { NETWORKS } from '@zkpay/registry';\nexport const a = NETWORKS.BASE;\nexport const b = 'eip155:8453';\n`,
     );
     expect(networkLeakRules).toContain('families/no-hardcoded-network');

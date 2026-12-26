@@ -176,13 +176,7 @@ export default defineConfig(
   {
     languageOptions: {
       parserOptions: {
-        projectService: {
-          allowDefaultProject: [
-            'eslint.config.mjs',
-            'vitest.*.ts',
-            'tools/*.ts',
-          ],
-        },
+        projectService: { allowDefaultProject: ['eslint.config.mjs'] },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -224,11 +218,11 @@ export default defineConfig(
     },
   },
   {
-    files: ['**/*.test.ts', 'test/**/*.ts'],
+    files: ['**/*.test.ts', 'test/**/*.ts', 'tools/**/*.ts', 'vitest.*.ts'],
     languageOptions: {
       parserOptions: {
         projectService: false,
-        project: ['./tsconfig.test.json'],
+        project: ['./tsconfig.test.json', './tsconfig.tools.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },

@@ -393,15 +393,31 @@ export class UnsweptBalanceEntity {
   @PrimaryColumn({ type: 'text' })
   asset!: string;
 
-  @Column({ type: 'text' })
-  network!: string;
-
   @Column({ type: 'numeric' })
   amount!: string;
 
-  /** The block in which the destination refused the money, unless a later sweep worked. */
-  @Column({ name: 'refused_block', type: 'numeric', precision: 20, scale: 0, nullable: true })
-  refusedBlock!: string | null;
+  /** The destination refused the money, and no sweep has worked since. */
+  @Column({ name: 'is_refused', type: 'boolean', default: false })
+  isRefused!: boolean;
+
+  /** When money last arrived, or a sweep last left some behind. */
+  @Column({ name: 'waiting_since', type: 'timestamptz', default: () => 'now()' })
+  waitingSince!: Date;
+
+  /** How many of our sweeps were mined, or refused by a simulation, since one last moved money. */
+  @Column({ type: 'integer', default: 0 })
+  attempts!: number;
+
+  /** `null` once we stopped trying. */
+  @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true, default: () => 'now()' })
+  nextAttemptAt!: Date | null;
+
+  @Column({ name: 'last_error', type: 'text', nullable: true })
+  lastError!: string | null;
+
+  /** Set while one of our transactions is sweeping it. */
+  @Column({ name: 'operator_tx_id', type: 'uuid', nullable: true })
+  operatorTxId!: string | null;
 }
 
 /** Every transaction the operator signed, stored before it is sent so that a crash loses none. */
@@ -422,20 +438,18 @@ export class OperatorTxEntity {
   @Column({ type: 'text' })
   purpose!: string;
 
-  @Column({ type: 'bytea' })
-  unsigned!: Buffer;
-
   @Column({ name: 'raw_tx', type: 'bytea' })
   rawTx!: Buffer;
 
   @Column({ name: 'tx_hash', type: 'text' })
   txHash!: string;
 
-  @Column({ name: 'fee_cap', type: 'numeric', precision: 78, scale: 0, nullable: true })
-  feeCap!: string | null;
+  @Column({ name: 'fee_cap', type: 'numeric', precision: 78, scale: 0 })
+  feeCap!: string;
 
-  @Column({ name: 'fee_params', type: 'jsonb', default: () => `'{}'::jsonb` })
-  feeParams!: Record<string, unknown>;
+  /** The last block height in which a Solana transaction can be mined. */
+  @Column({ name: 'valid_until', type: 'numeric', precision: 20, scale: 0, nullable: true })
+  validUntil!: string | null;
 
   @Column({ type: 'text' })
   status!: string;
@@ -448,9 +462,6 @@ export class OperatorTxEntity {
 
   @Column({ name: 'broadcast_at', type: 'timestamptz', nullable: true })
   broadcastAt!: Date | null;
-
-  @Column({ name: 'included_block', type: 'numeric', precision: 20, scale: 0, nullable: true })
-  includedBlock!: string | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;

@@ -1,13 +1,7 @@
-import type { JsonRpcBatchItemResult, RpcProviderPool } from '@app/chain';
+import { finalityOf, type JsonRpcBatchItemResult, type RpcProviderPool } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { BlockHeader, FinalityProver } from './adapter.js';
 import { isBelow, toHeader, toHex, type RpcBlock } from './evm-rpc.js';
-
-interface Finality {
-  readonly tag: string;
-  readonly depth: bigint;
-  readonly reorgWindow: bigint;
-}
 
 /** Proves blocks by the finality tag or the depth that the registry names for the chain. */
 export class EvmFinality implements FinalityProver {
@@ -18,7 +12,7 @@ export class EvmFinality implements FinalityProver {
   ) {}
 
   async finalHeight(atLeast: bigint): Promise<bigint> {
-    const { tag, depth } = this.finality();
+    const { tag, depth } = finalityOf(this.registry, this.network);
     const { value: block } = await this.pool.jsonRpc<RpcBlock | null>(
       'eth_getBlockByNumber',
       [tag, false],
@@ -37,7 +31,7 @@ export class EvmFinality implements FinalityProver {
    * down than a reorg reaches, which is only asked for after a long outage.
    */
   async finalBlockHash(height: bigint): Promise<string> {
-    const { tag, depth, reorgWindow } = this.finality();
+    const { tag, depth, reorgWindow } = finalityOf(this.registry, this.network);
     const [block, head] = await this.readHeaders(
       [toHex(height), tag],
       ([first, last]) => first?.number === height && !!last && last.number - depth >= height,
@@ -45,18 +39,6 @@ export class EvmFinality implements FinalityProver {
     if (!block || !head) throw new Error(`Block ${height.toString(10)} is missing`);
     if (head.number - depth - height > reorgWindow) return block.hash;
     return this.followParents(head, height);
-  }
-
-  private finality(): Finality {
-    const finality = this.registry.getNetwork(this.network)?.finality;
-    const reorgWindow = BigInt(finality?.reorgWindow ?? 0);
-    if (finality?.kind === 'tag' && typeof finality.value === 'string') {
-      return { tag: finality.value, depth: 0n, reorgWindow };
-    }
-    if (finality?.kind === 'depth' && typeof finality.value === 'number') {
-      return { tag: 'latest', depth: BigInt(finality.value), reorgWindow };
-    }
-    throw new Error(`No finality policy is known for ${this.network}`);
   }
 
   private async followParents(head: BlockHeader, height: bigint): Promise<string> {

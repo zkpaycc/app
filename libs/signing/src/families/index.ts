@@ -7,66 +7,36 @@ import type {
   SigningKeyCurve,
 } from './contract.js';
 import {
+  HIGHEST_FEE_PER_GAS,
   eip155SigningDriver,
-  signEip155PlainTransfer,
-  validateEip155SweepTx,
+  signEip155Evacuation,
   type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
-  type Eip155SweepTxRequest,
   type SignedEip155Tx,
   type UnsignedEip155SweepTxRequest,
 } from './eip155.js';
-import {
-  SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
-  solanaSigningDriver,
-  validateSolanaSweepInstructions,
-  type SolanaInstructionSummary,
-  type SolanaSweepAllowlistRequest,
-  type SolanaSweepSignRequest,
-} from './solana.js';
-import {
-  computeSuiSecp256k1Digest,
-  formatSuiSecp256k1SerializedSignature,
-  suiSigningDriver,
-  validateSuiSweepCalls,
-  type SignedSuiTx,
-  type SuiMoveCallSummary,
-  type SuiSweepSignRequest,
-} from './sui.js';
+import { solanaSigningDriver, type SolanaSweepRequest } from './solana.js';
+import { suiSigningDriver, type SuiSweepRequest } from './sui.js';
 
 export {
-  SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
-  computeSuiSecp256k1Digest,
+  HIGHEST_FEE_PER_GAS,
   eip155SigningDriver,
-  formatSuiSecp256k1SerializedSignature,
-  signEip155PlainTransfer,
+  signEip155Evacuation,
   solanaSigningDriver,
   suiSigningDriver,
-  validateEip155SweepTx,
-  validateSolanaSweepInstructions,
-  validateSuiSweepCalls,
   type Eip155EvacuateTxRequest,
   type Eip155ReplacementContext,
-  type Eip155SweepTxRequest,
   type FamilyKeyContext,
   type FamilySigningContext,
   type FamilySigningKeyEnvSpec,
   type SignedEip155Tx,
-  type SignedSuiTx,
   type SigningFamilyDriver,
   type SigningKeyCurve,
-  type SolanaInstructionSummary,
-  type SolanaSweepAllowlistRequest,
-  type SolanaSweepSignRequest,
-  type SuiMoveCallSummary,
-  type SuiSweepSignRequest,
+  type SolanaSweepRequest,
+  type SuiSweepRequest,
   type UnsignedEip155SweepTxRequest,
 };
 
-/**
- * Exhaustive compile-time registry of sweep signing drivers.
- * Adding a new entry to `BACKEND_FAMILIES` causes `tsc` to require its signing driver here.
- */
 export const BUILTIN_SIGNING_FAMILIES: PerFamily<
   Readonly<Record<BackendFamily, SigningFamilyDriver<never>>>
 > = Object.freeze({
@@ -77,10 +47,6 @@ export const BUILTIN_SIGNING_FAMILIES: PerFamily<
 
 const dynamicSigningFamilies = new Map<string, SigningFamilyDriver>();
 
-/**
- * Registers an extension `SigningFamilyDriver` at runtime (for plugin families and tests).
- * Returns a cleanup callback that restores prior state.
- */
 export function registerSigningFamily(driver: SigningFamilyDriver): () => void {
   if (driver.family in BUILTIN_SIGNING_FAMILIES) {
     throw new RangeError(`Cannot override built-in signing family "${driver.family}"`);

@@ -27,6 +27,7 @@ function factsWith(change: Partial<PaymentFacts> = {}): PaymentFacts {
     isUnswept: false,
     isBeingSwept: false,
     isRefused: false,
+    hasForwardFailed: false,
     ...change,
   };
 }
@@ -137,6 +138,16 @@ describe('the settlement of a payment', () => {
       amountStatus: 'paid',
       settlementStatus: 'held',
       exceptions: ['held'],
+    });
+  });
+
+  it('has an exception when we cannot forward the money', () => {
+    const facts = factsWith({ ...paid, isUnswept: true, hasForwardFailed: true });
+
+    expect(computeState(single, facts)).toMatchObject({
+      status: 'paid',
+      settlementStatus: 'none',
+      exceptions: ['forward_failed'],
     });
   });
 });

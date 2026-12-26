@@ -2,15 +2,21 @@ import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ETH,
-  NETWORK,
   USDC,
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
+  operatorTxOf,
   recordTransfers,
+  refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
-import { UnsweptBalanceEntity, type PaymentEntity, type TransferEntity } from './index.js';
+import {
+  OperatorTxEntity,
+  UnsweptBalanceEntity,
+  type PaymentEntity,
+  type TransferEntity,
+} from './index.js';
 
 type Change = Partial<TransferEntity>;
 
@@ -37,11 +43,10 @@ describe('the balances that wait to be swept', () => {
 
   const arrival = (change?: Change): Change => arrivalAt(payment, change);
   const sweep = (change?: Change): Change => sweepOf(payment, change);
+  const refusal = (): Change => refusalOf(payment);
 
-  async function balances(): Promise<Record<string, string>> {
-    const rows = await dataSource
-      .getRepository(UnsweptBalanceEntity)
-      .findBy({ digest: payment.digest });
+  async function balances({ digest } = payment): Promise<Record<string, string>> {
+    const rows = await dataSource.getRepository(UnsweptBalanceEntity).findBy({ digest });
     return Object.fromEntries(rows.map(({ asset, amount }) => [asset, amount]));
   }
 
@@ -79,14 +84,13 @@ describe('the balances that wait to be swept', () => {
   });
 
   it('stay when the destination refused the money', async () => {
-    await record(arrival(), sweep({ match: 'deferred', amount: '100', feeAmount: '0' }));
+    await record(arrival(), refusal());
 
     expect(await balances()).toEqual({ [USDC]: '100' });
   });
 
   it('are gone when a sweep moved the money in the block of its refusal', async () => {
-    const refusal = sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
-    await record(arrival(), refusal, sweep());
+    await record(arrival(), refusal(), sweep());
 
     expect(await balances()).toEqual({});
   });
@@ -111,19 +115,128 @@ describe('the balances that wait to be swept', () => {
     expect(await balances()).toEqual({});
   });
 
+  describe('when they are swept next', () => {
+    const IN_AN_HOUR = `now() + interval '1 hour'`;
+
+    const update = (values: string): Promise<unknown> =>
+      dataSource.query(`UPDATE unswept_balances SET ${values} WHERE digest = $1`, [payment.digest]);
+
+    const readSchedule = async (): Promise<unknown> => {
+      const [schedule] = await dataSource.query<unknown[]>(
+        `SELECT amount::int, attempts, last_error, next_attempt_at <= now() AS is_due,
+                waiting_since > now() - interval '1 minute' AS is_new
+         FROM unswept_balances WHERE digest = $1`,
+        [payment.digest],
+      );
+      return schedule;
+    };
+
+    it('is at once after money arrived', async () => {
+      await record(arrival());
+
+      expect(await readSchedule()).toEqual({
+        amount: 100,
+        attempts: 0,
+        last_error: null,
+        is_due: true,
+        is_new: true,
+      });
+    });
+
+    it('is at once when more money arrives before the first try', async () => {
+      await record(arrival());
+      await update(`next_attempt_at = ${IN_AN_HOUR}, waiting_since = now() - interval '1 day'`);
+
+      await record(arrival({ blockNumber: '1001' }));
+
+      expect(await readSchedule()).toMatchObject({ amount: 200, is_due: true, is_new: true });
+    });
+
+    it.each([
+      ['between two tries', IN_AN_HOUR, false],
+      ['after the last try', 'NULL', null],
+    ])('stays as it was when money arrives %s, as anyone can send dust', async (_, next, isDue) => {
+      await record(arrival());
+      await update(
+        `attempts = 1, last_error = 'reverted', next_attempt_at = ${next},
+         waiting_since = now() - interval '1 day'`,
+      );
+
+      await record(arrival({ blockNumber: '1001', amount: '1' }));
+
+      expect(await readSchedule()).toEqual({
+        amount: 101,
+        attempts: 1,
+        last_error: 'reverted',
+        is_due: isDue,
+        is_new: false,
+      });
+    });
+
+    it('starts over after a sweep that left something behind', async () => {
+      await record(arrival({ amount: '130' }));
+      await update(
+        `attempts = 3, last_error = 'reverted', next_attempt_at = NULL,
+         waiting_since = now() - interval '1 day'`,
+      );
+
+      await record(sweep());
+
+      expect(await readSchedule()).toEqual({
+        amount: 30,
+        attempts: 0,
+        last_error: null,
+        is_due: true,
+        is_new: true,
+      });
+    });
+
+    it('stays as it was when the destination refused the money', async () => {
+      await record(arrival());
+      await update(`attempts = 1, next_attempt_at = ${IN_AN_HOUR}`);
+
+      await record(refusal());
+
+      expect(await readSchedule()).toMatchObject({ amount: 100, attempts: 1, is_due: false });
+    });
+  });
+
+  it('stay until our transaction that emptied them is settled', async () => {
+    await record(arrival());
+    const operatorTx = await dataSource
+      .getRepository(OperatorTxEntity)
+      .save(operatorTxOf(payment, { status: 'broadcast' }));
+    await dataSource
+      .getRepository(UnsweptBalanceEntity)
+      .update({ digest: payment.digest }, { operatorTxId: operatorTx.id });
+
+    await record(sweep());
+
+    expect(await balances()).toEqual({ [USDC]: '0' });
+  });
+
   it('are the same whatever order the blocks become final in', async () => {
     const random = randomNumbers(20_261_225);
-    for (let round = 0; round < 60; round += 1) {
-      payment = await insertPayment(dataSource, { kind: 'reusable', amount: null });
-      const history = randomHistory(random, { arrival, sweep });
-      const expected = replay(history);
+    const payments = await Promise.all(
+      Array.from({ length: 60 }, () =>
+        insertPayment(dataSource, { kind: 'reusable', amount: null }),
+      ),
+    );
+    const rounds = payments.map((target) => {
+      const history = randomHistory(random, target);
+      return { target, history, shuffled: shuffle(history, random) };
+    });
 
-      await record(...shuffle(history, random));
+    await Promise.all(
+      rounds.map(async ({ target, history, shuffled }) => {
+        for (const transfer of shuffled) await recordTransfers(dataSource, target, transfer);
 
-      expect(await balances(), JSON.stringify(history)).toEqual(
-        expected === 0n ? {} : { [USDC]: expected.toString(10) },
-      );
-    }
+        const expected = replay(history);
+        expect(await balances(target), JSON.stringify(history)).toEqual(
+          expected === 0n ? {} : { [USDC]: expected.toString(10) },
+        );
+      }),
+    );
   });
 });
 
@@ -140,10 +253,7 @@ function replay(history: readonly Change[]): bigint {
     }, 0n);
 }
 
-function randomHistory(
-  random: () => number,
-  create: { arrival: (change: Change) => Change; sweep: (change: Change) => Change },
-): Change[] {
+function randomHistory(random: () => number, payment: PaymentEntity): Change[] {
   return Array.from({ length: 1 + Math.floor(random() * 12) }, (_, index) => {
     const block = Math.floor(index / 2);
     const change = {
@@ -151,9 +261,7 @@ function randomHistory(
       blockNumber: String(1_000 + block),
       blockTime: new Date(Date.UTC(2026, 0, 1, 0, 0, block)),
     };
-    return random() < 0.6
-      ? create.arrival({ ...change, network: NETWORK })
-      : create.sweep({ ...change, feeAmount: '1' });
+    return random() < 0.6 ? arrivalAt(payment, change) : sweepOf(payment, change);
   });
 }
 

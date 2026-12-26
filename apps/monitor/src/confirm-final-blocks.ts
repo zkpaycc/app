@@ -1,6 +1,5 @@
-import type { StructuredLogger } from '@app/domain';
+import { mapConcurrently, type StructuredLogger } from '@app/domain';
 import type { BlockId, BlockStore } from './block-store.js';
-import { mapConcurrently } from './concurrency.js';
 import type { FinalityProver } from './families/adapter.js';
 
 const MAX_BLOCKS_PER_ROUND = 100;

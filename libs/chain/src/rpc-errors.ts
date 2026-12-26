@@ -8,20 +8,6 @@ export class ReadOnlyProviderError extends Error {
   }
 }
 
-export class HashDisagreementError extends Error {
-  readonly network: string;
-  readonly height: bigint;
-
-  constructor(network: string, height: bigint, hashes: readonly string[]) {
-    super(
-      `Head quorum hash disagreement on ${network} at height ${height.toString(10)}: ${hashes.join(' vs ')}`,
-    );
-    this.name = 'HashDisagreementError';
-    this.network = network;
-    this.height = height;
-  }
-}
-
 export class AllProvidersFailedError extends Error {
   readonly network: string;
   readonly method: string;
@@ -43,12 +29,13 @@ export interface RpcErrorObject {
   readonly message?: string;
 }
 
+export class NodeRefusedError extends Error {
+  override readonly name: string = 'NodeRefusedError';
+}
+
 /** A contract that is called failed the call. Every node answers the same, so no other one is asked. */
-export class ContractCallError extends Error {
-  constructor(reason: string) {
-    super(reason);
-    this.name = 'ContractCallError';
-  }
+export class ContractCallError extends NodeRefusedError {
+  override readonly name = 'ContractCallError';
 }
 
 const CONTRACT_FAILURES =

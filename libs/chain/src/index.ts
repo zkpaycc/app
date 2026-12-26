@@ -7,6 +7,8 @@ export * from './families/sui-grpc.js';
 export * from './families/yellowstone/account-filter.js';
 export * from './families/yellowstone/client.js';
 export type * from './families/yellowstone/transaction.js';
+export * from './finality.js';
+export * from './json-rpc.js';
 export * from './provider-pool.js';
 export * from './registry.js';
 export * from './rpc-errors.js';

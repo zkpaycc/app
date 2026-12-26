@@ -56,11 +56,6 @@ export interface TransferRow {
   readonly match: string;
 }
 
-export interface ListedTransfers {
-  readonly arrivals: readonly TransferRow[];
-  readonly sweeps: readonly TransferRow[];
-}
-
 export interface PayerTransferProjection {
   readonly network: string;
   readonly tx_hash: string;
@@ -126,9 +121,10 @@ export interface PayerPaymentProjection {
  */
 export function projectPayment(
   payment: PaymentRow,
-  { arrivals, sweeps }: ListedTransfers,
+  transfers: readonly TransferRow[],
 ): PayerPaymentProjection {
   const { family, network } = payment;
+  const listed = transfers.toSorted(compareAge);
   const display = (identifier: string): string =>
     formatDisplayIdentifierForNetwork(network, identifier);
   return {
@@ -151,8 +147,8 @@ export function projectPayment(
     destination_retired_at: formatOptionalTime(payment.destinationRetiredAt),
     tolerance_bps: payment.toleranceBps,
     received: { confirmed: payment.receivedConfirmed, pending: payment.receivedPending },
-    transfers: arrivals.toSorted(compareAge).map(projectTransfer),
-    settlements: sweeps.toSorted(compareAge).map(projectSettlement),
+    transfers: listed.filter(({ direction }) => direction === 'in').map(projectTransfer),
+    settlements: listed.filter(({ direction }) => direction === 'sweep').map(projectSettlement),
     exceptions: [...payment.exceptions],
     metadata: Object.fromEntries(sortMetadataEntriesUtf8(payment.metadata)),
     redirect_url: payment.redirectUrl,

@@ -5,6 +5,12 @@ import { ALL_V2_ENTITIES } from './entities/index.js';
 import { IdleCheckedPool } from './idle-checked-pool.js';
 import { ALL_V2_MIGRATIONS, LATEST_MIGRATION_NAME } from './migrations/index.js';
 
+/**
+ * For an SSD and one CPU. By default Postgres plans for a spinning disk and spare CPUs, and then
+ * reads whole tables instead of their indexes.
+ */
+const PLANNER_OPTIONS = '-c random_page_cost=1.1 -c max_parallel_workers_per_gather=0';
+
 export interface CreateDataSourceOptions {
   readonly logging?: boolean;
   readonly poolMax?: number;
@@ -28,6 +34,7 @@ export function createAppDataSource(
     logging: options.logging ?? false,
     extra: {
       max: options.poolMax ?? 12,
+      options: PLANNER_OPTIONS,
     },
   };
   return new DataSource(dsOptions);

@@ -1,0 +1,580 @@
+import { randomBytes } from 'node:crypto';
+import { OperatorTxEntity, PaymentEntity, type TransferEntity } from '@app/db';
+import { createLogger } from '@app/domain';
+import type { DataSource } from 'typeorm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  ETH,
+  NETWORK,
+  USDC,
+  arrivalAt,
+  insertPayment,
+  openEmptyDatabase,
+  paymentOf,
+  recordTransfers,
+  sweepOf,
+} from '../../../test/payments.js';
+import {
+  SweepStore,
+  readSpentToday,
+  type DueBalance,
+  type SignedTransaction,
+} from './sweep-store.js';
+
+const SIGNER = `0x${'0f'.repeat(20)}`;
+
+describe('SweepStore', () => {
+  const { anchor } = paymentOf();
+  let dataSource: DataSource;
+  let store: SweepStore;
+  let logs: { readonly message: string }[];
+
+  beforeAll(async () => {
+    dataSource = await openEmptyDatabase();
+  });
+
+  beforeEach(async () => {
+    await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
+    logs = [];
+    store = createStore();
+  });
+
+  afterAll(async () => {
+    await dataSource.destroy();
+  });
+
+  function createStore(network = NETWORK): SweepStore {
+    const sink = (line: string): void => {
+      logs.push(JSON.parse(line) as (typeof logs)[number]);
+    };
+    return new SweepStore(dataSource, network, createLogger('test', { sink }));
+  }
+
+  async function pay(
+    arrival: Partial<TransferEntity> = {},
+    change: Partial<PaymentEntity> = {},
+  ): Promise<PaymentEntity> {
+    const payment = await insertPayment(dataSource, change);
+    await recordTransfers(dataSource, payment, arrivalAt(payment, arrival));
+    return payment;
+  }
+
+  function listDue(change: Partial<Parameters<SweepStore['listDue']>[0]> = {}): Promise<DueBalance[]> {
+    return store.listDue({
+      thresholds: new Map([[USDC, 100n]]),
+      anchors: [anchor],
+      limit: 50,
+      ...change,
+    });
+  }
+
+  const sign = (change: Partial<SignedTransaction> = {}): SignedTransaction => ({
+    signerAddress: SIGNER,
+    nonce: '7',
+    rawTx: Buffer.of(2),
+    txHash: `0x${randomBytes(32).toString('hex')}`,
+    feeCap: '0',
+    ...change,
+  });
+
+  const updateBalances = (change: string): Promise<unknown> =>
+    dataSource.query(`UPDATE unswept_balances SET ${change}`);
+
+  const listBalances = (): Promise<object[]> =>
+    dataSource.query(
+      `SELECT attempts, last_error AS error, operator_tx_id IS NOT NULL AS claimed,
+              round(extract(epoch FROM next_attempt_at - now()) / 60)::int AS minutes
+       FROM unswept_balances ORDER BY amount, digest`,
+    );
+
+  const listStatuses = async (): Promise<string[]> =>
+    (await dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } })).map(
+      ({ status }) => status,
+    );
+
+  const reload = ({ digest }: PaymentEntity): Promise<PaymentEntity> =>
+    dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
+
+  describe('listing what is due', () => {
+    const listDueDigests = async (...query: Parameters<typeof listDue>): Promise<Buffer[]> =>
+      (await listDue(...query)).map(({ digest }) => digest);
+
+    async function payNewestFirst(column: 'next_attempt_at' | 'waiting_since'): Promise<Buffer[]> {
+      const payments = [await pay(), await pay(), await pay()];
+      for (const [minutes, { digest }] of payments.entries()) {
+        await dataSource.query(
+          `UPDATE unswept_balances SET ${column} = now() - $2::int * interval '1 minute'
+           WHERE digest = $1`,
+          [digest, minutes],
+        );
+      }
+      return payments.map(({ digest }) => digest);
+    }
+
+    it('gives what a sweep of the balance needs', async () => {
+      const { digest, idBytes, depositAddress, destination } = await pay();
+
+      expect(await listDue()).toEqual([
+        {
+          digest,
+          asset: USDC,
+          threshold: 100n,
+          idBytes,
+          depositAddress,
+          destination,
+          attempts: 0,
+          lastError: null,
+        },
+      ]);
+    });
+
+    it('finds a balance that is worth a sweep behind hundreds that are not', async () => {
+      await Promise.all(Array.from({ length: 200 }, () => pay({ amount: '99' })));
+      const { digest } = await pay();
+
+      expect(await listDue()).toMatchObject([{ digest }]);
+    });
+
+    it.each([
+      ['waits for its next try', `next_attempt_at = now() + interval '1 minute'`],
+      ['has had its last try', 'next_attempt_at = NULL'],
+      ['has an asset without a threshold', `asset = '${ETH}'`],
+    ])('leaves out a balance that %s', async (_, change) => {
+      await pay();
+      await updateBalances(change);
+
+      expect(await listDue()).toEqual([]);
+    });
+
+    it('leaves out a balance that a sweep is taking', async () => {
+      await pay();
+      await store.reserve(sign(), await listDue());
+
+      expect(await listDue()).toEqual([]);
+    });
+
+    it('passes over deposits of a contract that is not deployed', async () => {
+      await pay({}, { anchor: randomBytes(20) });
+      const { digest } = await pay();
+
+      expect(await listDue({ limit: 1 })).toMatchObject([{ digest }]);
+    });
+
+    it('starts with those that are due the longest', async () => {
+      const [, second, oldest] = await payNewestFirst('next_attempt_at');
+
+      expect(await listDueDigests({ limit: 2 })).toEqual([oldest, second]);
+    });
+
+    it('keeps those that are moved to the back in the order of how long they wait', async () => {
+      const digests = await payNewestFirst('waiting_since');
+
+      await store.moveToBack(await listDue());
+
+      expect(await listDueDigests()).toEqual(digests.toReversed());
+    });
+
+    it('lets others go first when a balance is moved to the back', async () => {
+      const first = await pay();
+      const second = await pay();
+      await updateBalances(`next_attempt_at = now() - interval '1 minute'`);
+      const due = await listDue();
+
+      await store.moveToBack(due.filter(({ digest }) => digest.equals(first.digest)));
+
+      expect(await listDueDigests()).toEqual([second.digest, first.digest]);
+    });
+  });
+
+  describe('reserving balances for a transaction', () => {
+    it('stores the transaction and shows the payments as pending', async () => {
+      const payment = await pay();
+
+      const operatorTx = await store.reserve(sign({ feeCap: '9' }), await listDue());
+
+      expect(await store.listInFlight()).toEqual([operatorTx]);
+      expect(operatorTx).toMatchObject({
+        network: NETWORK,
+        purpose: 'sweep',
+        status: 'signed',
+        nonce: '7',
+        feeCap: '9',
+        digests: [payment.digest],
+      });
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending' });
+    });
+
+    it('happens once, however many sweepers try', async () => {
+      await pay();
+      const due = await listDue();
+
+      const results = await Promise.allSettled([
+        store.reserve(sign({ nonce: '7' }), due),
+        createStore().reserve(sign({ nonce: '8' }), due),
+      ]);
+
+      expect(results.map(({ status }) => status).toSorted()).toEqual(['fulfilled', 'rejected']);
+      expect(await listStatuses()).toHaveLength(1);
+    });
+
+    it('takes all of the balances or none', async () => {
+      const first = await pay();
+      const [taken] = await listDue();
+      await pay();
+      const both = await listDue();
+      await store.reserve(sign(), taken === undefined ? [] : [taken]);
+
+      await expect(store.reserve(sign({ nonce: '8' }), both)).rejects.toThrow('already');
+
+      expect(await store.listInFlight()).toMatchObject([{ digests: [first.digest] }]);
+    });
+
+    describe('that is built the same as an earlier one', () => {
+      const signed = sign();
+      const again = { ...signed, rawTx: Buffer.of(3) };
+      let earlier: OperatorTxEntity;
+
+      beforeEach(async () => {
+        await pay();
+        earlier = await store.reserve(signed, await listDue());
+      });
+
+      it('is refused while the earlier one is under way', async () => {
+        await expect(store.reserve(again, [])).rejects.toThrow('is already stored');
+      });
+
+      it('replaces the earlier one after that expired', async () => {
+        await store.expire([earlier], 'expired');
+
+        expect(await store.reserve(again, await listDue())).toMatchObject({
+          id: earlier.id,
+          status: 'signed',
+          rawTx: Buffer.of(3),
+          broadcastAt: null,
+        });
+      });
+    });
+  });
+
+  describe('reading what our wallet spent today', () => {
+    const signFor = (feeCap: string, change?: Partial<SignedTransaction>): Promise<OperatorTxEntity> =>
+      store.reserve(sign({ feeCap, ...change }), []);
+
+    const readSpent = (signer = SIGNER, network = NETWORK): Promise<bigint> =>
+      readSpentToday(dataSource, network, signer);
+
+    it('is nothing before the first transaction', async () => {
+      expect(await readSpent()).toBe(0n);
+    });
+
+    it('adds up what each transaction can cost at most', async () => {
+      await signFor('5', { nonce: '7' });
+      await signFor('10', { nonce: '8' });
+      await signFor('100', { nonce: null });
+      const failed = await signFor('1000', { nonce: null });
+      await store.settle([failed], { txHash: failed.txHash, revertReason: 'out of gas' });
+
+      expect(await readSpent()).toBe(1115n);
+    });
+
+    it('counts one version of a transaction, as only one is mined', async () => {
+      const first = await signFor('100');
+      const second = await store.reserveReplacement(sign({ feeCap: '113' }), first);
+      expect(await readSpent()).toBe(113n);
+
+      await store.settle([first, second], { txHash: first.txHash });
+      expect(await readSpent()).toBe(100n);
+    });
+
+    it('leaves out a transaction that no block took', async () => {
+      await store.expire([await signFor('100')], 'dropped');
+
+      expect(await readSpent()).toBe(0n);
+    });
+
+    it('starts at zero at midnight UTC', async () => {
+      const { id } = await signFor('100');
+      const midnight = new Date().setUTCHours(0, 0, 0, 0);
+      const operatorTxs = dataSource.getRepository(OperatorTxEntity);
+
+      await operatorTxs.update({ id }, { createdAt: new Date(midnight) });
+      expect(await readSpent()).toBe(100n);
+
+      await operatorTxs.update({ id }, { createdAt: new Date(midnight - 1) });
+      expect(await readSpent()).toBe(0n);
+    });
+
+    it('leaves out other wallets and networks', async () => {
+      await createStore('eip155:1').reserve(sign({ feeCap: '100' }), []);
+
+      expect(await readSpent('0x0b', 'eip155:1')).toBe(0n);
+      expect(await readSpent(SIGNER, NETWORK)).toBe(0n);
+    });
+  });
+
+  describe('recording how the nodes took a transaction', () => {
+    let operatorTx: OperatorTxEntity;
+
+    beforeEach(async () => {
+      await pay();
+      operatorTx = await store.reserve(sign(), await listDue());
+    });
+
+    it('remembers when it was accepted', async () => {
+      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+
+      const [sent] = await store.listInFlight();
+      expect(sent).toMatchObject({ status: 'broadcast' });
+      expect(Date.now() - (sent?.broadcastAt?.getTime() ?? 0)).toBeLessThan(60_000);
+    });
+
+    it('keeps the time of the first when it is accepted again', async () => {
+      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+      const broadcastAt = new Date('2026-01-01T00:00:00Z');
+      await dataSource.getRepository(OperatorTxEntity).update({ id: operatorTx.id }, { broadcastAt });
+
+      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+
+      expect(await store.listInFlight()).toMatchObject([{ broadcastAt }]);
+    });
+
+    it('waits while it is unclear, and says why', async () => {
+      await store.recordReception(operatorTx, { reception: 'unclear', reason: 'timed out' });
+
+      expect(await store.listInFlight()).toEqual([operatorTx]);
+      expect(logs).toContainEqual(
+        expect.objectContaining({ message: 'sweep_not_accepted', reason: 'timed out' }),
+      );
+    });
+
+    it('sweeps the balances with another one a minute after it was refused', async () => {
+      await store.recordReception(operatorTx, { reception: 'refused', reason: 'no funds' });
+
+      expect(await store.listInFlight()).toEqual([]);
+      expect(await listBalances()).toEqual([
+        { attempts: 0, error: 'no funds', claimed: false, minutes: 1 },
+      ]);
+    });
+  });
+
+  describe('the newest transaction of a nonce', () => {
+    let first: OperatorTxEntity;
+    let second: OperatorTxEntity;
+
+    beforeEach(async () => {
+      first = await store.reserve(sign(), []);
+      second = await store.reserveReplacement(sign(), first);
+    });
+
+    it('is its last replacement', async () => {
+      expect(await store.findNewest(SIGNER, 7n)).toEqual(second);
+    });
+
+    it('is the one before when the last one was given up', async () => {
+      await store.expire([second], 'refused');
+
+      expect(await store.findNewest(SIGNER, 7n)).toEqual(first);
+    });
+
+    it('is none for another nonce or another wallet', async () => {
+      expect(await store.findNewest(SIGNER, 8n)).toBeNull();
+      expect(await store.findNewest(`0x${'0e'.repeat(20)}`, 7n)).toBeNull();
+    });
+  });
+
+  it('lists the balances that a transaction or its replacement sweeps', async () => {
+    const { digest, idBytes, depositAddress } = await pay();
+    const operatorTx = await store.reserve(sign(), await listDue());
+    const replacement = await store.reserveReplacement(sign(), operatorTx);
+    await pay();
+
+    expect(await store.listClaimed([operatorTx, replacement])).toEqual([
+      { digest, asset: USDC, idBytes, depositAddress },
+    ]);
+  });
+
+  describe('a transaction that was mined', () => {
+    let payment: PaymentEntity;
+    let operatorTx: OperatorTxEntity;
+
+    beforeEach(async () => {
+      payment = await pay();
+      operatorTx = await store.reserve(sign(), await listDue());
+    });
+
+    const settle = (
+      change: Partial<Parameters<SweepStore['settle']>[1]> = {},
+    ): Promise<void> => store.settle([operatorTx], { txHash: operatorTx.txHash, ...change });
+
+    it('keeps the payment pending, and is repeated in an hour if the money is not seen to move', async () => {
+      await settle();
+
+      expect(await listStatuses()).toEqual(['included']);
+      expect(await listBalances()).toEqual([
+        { attempts: 1, error: null, claimed: false, minutes: 60 },
+      ]);
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'pending' });
+    });
+
+    it('is repeated no sooner when the money was seen to move in a block that is not final', async () => {
+      const sweep = sweepOf(payment, { txHash: operatorTx.txHash, status: 'detected' });
+      await recordTransfers(dataSource, payment, sweep);
+
+      await settle();
+
+      expect(await listBalances()).toMatchObject([{ attempts: 1, minutes: 60 }]);
+    });
+
+    it('leaves nothing when the money was seen to move before', async () => {
+      await recordTransfers(dataSource, payment, sweepOf(payment, { txHash: operatorTx.txHash }));
+
+      await settle();
+
+      expect(await listBalances()).toEqual([]);
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'forwarded' });
+    });
+
+    it('leaves money due that arrived while it was under way', async () => {
+      await recordTransfers(
+        dataSource,
+        payment,
+        sweepOf(payment, { txHash: operatorTx.txHash }),
+        arrivalAt(payment, { blockNumber: '1002' }),
+      );
+
+      await settle();
+
+      expect(await listBalances()).toEqual([
+        { attempts: 0, error: null, claimed: false, minutes: 0 },
+      ]);
+    });
+
+    it('counts as failed for all when it was reverted, and is repeated in an hour', async () => {
+      await settle({ revertReason: 'out of gas' });
+
+      expect(await listStatuses()).toEqual(['reverted']);
+      expect(await listBalances()).toEqual([
+        { attempts: 1, error: 'out of gas', claimed: false, minutes: 60 },
+      ]);
+      expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
+    });
+
+    it('is the last one after the third failure, as each costs gas', async () => {
+      await updateBalances('attempts = 2');
+
+      await settle({ revertReason: 'out of gas' });
+
+      expect(await listBalances()).toMatchObject([{ attempts: 3, minutes: null }]);
+      expect(await reload(payment)).toMatchObject({ exceptions: ['forward_failed'] });
+      expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_given_up' }));
+    });
+
+    it('settles the other transactions of its nonce', async () => {
+      const replacement = await store.reserveReplacement(sign(), operatorTx);
+
+      await store.settle([operatorTx, replacement], { txHash: replacement.txHash });
+
+      expect(await listStatuses()).toEqual(['replaced', 'included']);
+      expect(await listBalances()).toMatchObject([{ attempts: 1, claimed: false }]);
+    });
+  });
+
+  it('counts a failure only for the balances it names', async () => {
+    const payment = await pay({ amount: '100' });
+    await recordTransfers(dataSource, payment, arrivalAt(payment, { asset: ETH, amount: '200' }));
+    await pay({ amount: '300' });
+    const thresholds = new Map([[USDC, 100n], [ETH, 100n]]);
+    const operatorTx = await store.reserve(sign(), await listDue({ thresholds }));
+
+    await store.settle([operatorTx], {
+      txHash: operatorTx.txHash,
+      failures: [{ digest: payment.digest, asset: USDC, reason: 'paused' }],
+    });
+
+    expect(await listBalances()).toMatchObject([
+      { attempts: 1, error: 'paused', minutes: 60 },
+      { attempts: 1, error: null, minutes: 60 },
+      { attempts: 1, error: null, minutes: 60 },
+    ]);
+  });
+
+  it('does not count a transaction that expired', async () => {
+    const payment = await pay();
+    const operatorTx = await store.reserve(sign(), await listDue());
+
+    await store.expire([operatorTx], 'refused', 120);
+
+    expect(await listStatuses()).toEqual(['expired']);
+    expect(await listBalances()).toEqual([
+      { attempts: 0, error: 'refused', claimed: false, minutes: 2 },
+    ]);
+    expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
+  });
+
+  it('leaves nothing of a transaction that expired because somebody else swept the money', async () => {
+    const payment = await pay();
+    const operatorTx = await store.reserve(sign(), await listDue());
+    await recordTransfers(dataSource, payment, sweepOf(payment));
+
+    await store.expire([operatorTx], 'refused');
+
+    expect(await listBalances()).toEqual([]);
+    expect(await reload(payment)).toMatchObject({ settlementStatus: 'forwarded' });
+  });
+
+  it.each<[string, (balances: readonly DueBalance[]) => Promise<void>]>([
+    ['counting a failure', (due) => store.fail(due.map((one) => ({ ...one, reason: 'frozen' })))],
+    ['looking again later', (due) => store.postpone(due)],
+    ['moving to the back', (due) => store.moveToBack(due)],
+  ])('changes no balance by %s once a transaction takes it', async (_, change) => {
+    await pay();
+    await updateBalances(`next_attempt_at = now() - interval '1 hour'`);
+    const due = await listDue();
+    await store.reserve(sign(), due);
+
+    await change(due);
+
+    expect(await listBalances()).toEqual([
+      { attempts: 0, error: null, claimed: true, minutes: -60 },
+    ]);
+  });
+
+  describe.each([
+    ['1 second', 1],
+    ['3 hours', 180],
+    ['9 days', 24 * 60],
+  ])('a balance that waits for %s', (age, minutes) => {
+    let due: DueBalance[];
+
+    beforeEach(async () => {
+      await pay();
+      due = await listDue();
+      await updateBalances(`waiting_since = now() - interval '${age}'`);
+    });
+
+    it(`is looked at again in ${String(minutes)} minutes`, async () => {
+      await store.postpone(due);
+
+      expect(await listBalances()).toEqual([{ attempts: 0, error: null, claimed: false, minutes }]);
+    });
+
+    it(`is tried again in ${String(minutes)} minutes when a sweep would fail`, async () => {
+      await store.fail(due.map((balance) => ({ ...balance, reason: 'frozen' })));
+
+      expect(await listBalances()).toEqual([
+        { attempts: 1, error: 'frozen', claimed: false, minutes },
+      ]);
+    });
+  });
+
+  it('never gives up on a sweep that would fail, as a try costs nothing', async () => {
+    const payment = await pay();
+    const due = await listDue();
+    await updateBalances('attempts = 1000');
+
+    await store.fail(due.map((balance) => ({ ...balance, reason: 'frozen' })));
+
+    expect(await listBalances()).toMatchObject([{ attempts: 1001, minutes: 1 }]);
+    expect(await reload(payment)).toMatchObject({ exceptions: ['forward_failed'] });
+  });
+});

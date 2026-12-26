@@ -2,7 +2,6 @@ import { SNAPSHOT_SHA256 } from '@zkpay/registry';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ContractCallError,
-  HashDisagreementError,
   ReadOnlyProviderError,
   RegistryProvider,
   RpcProviderPool,
@@ -187,35 +186,31 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
     expect(metrics.find((m) => m.name === 'healthy')?.calls).toBe(1);
   });
 
-  it('enforces head quorum (lowest tip) and blocks confirmation on hash disagreement', async () => {
+  describe('RpcProviderPool.readAll', () => {
     const pool = new RpcProviderPool({
       network: 'eip155:8453',
-      jitterMs: 0,
-      providers: [
-        {
-          name: 'a',
-          url: 'https://a.example.com',
-          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-        },
-        {
-          name: 'b',
-          url: 'https://b.example.com',
-          capabilities: { trace: false, archive: false, maxLogRange: 1000, maxOrList: 100 },
-        },
-      ],
+      providers: ['a', 'b', 'c'].map((name) => ({
+        name,
+        url: `https://${name}.example.com`,
+        capabilities: { trace: false, archive: false, maxLogRange: 1_000, maxOrList: 100 },
+      })),
     });
 
-    const tip = await pool.quorumTip((p) => Promise.resolve(p.name === 'a' ? 500n : 498n));
-    expect(tip).toBe(498n);
+    it('returns what every provider that can answer says', async () => {
+      const heights = await pool.readAll('height', { methodClass: 'head' }, ({ name }) =>
+        name === 'b' ? Promise.reject(new Error('down')) : Promise.resolve(`height of ${name}`),
+      );
 
-    await expect(
-      pool.quorumBlockHash(498n, (p) =>
-        Promise.resolve(p.name === 'a' ? '0xaaa' : '0xbbb'),
-      ),
-    ).rejects.toBeInstanceOf(HashDisagreementError);
+      expect(heights).toEqual(['height of a', 'height of c']);
+    });
 
-    const agreed = await pool.quorumBlockHash(498n, () => Promise.resolve('0xccc'));
-    expect(agreed).toBe('0xccc');
+    it('fails when none can answer', async () => {
+      const heights = pool.readAll('height', { methodClass: 'head' }, () =>
+        Promise.reject(new Error('down')),
+      );
+
+      await expect(heights).rejects.toThrow('a: down; b: down; c: down');
+    });
   });
 
   it('executes JSON-RPC batch calls in one HTTP round-trip, falls back when batch is rejected, and refuses writes', async () => {

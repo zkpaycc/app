@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createLogger, type StructuredLogger } from '@app/domain';
+import { createLogger, repeat, type StructuredLogger } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -146,24 +146,15 @@ export class ChainMonitor {
     });
   }
 
-  private async repeat(name: string, intervalMs: number, run: () => Promise<void>): Promise<void> {
+  private repeat(loop: string, everyMs: number, run: () => Promise<void>): Promise<void> {
     const { signal } = this.stopping;
-    let failures = 0;
-    while (!signal.aborted) {
-      const startedAt = Date.now();
-      try {
-        await run();
-        failures = 0;
-      } catch (error) {
-        if (this.stopping.signal.aborted) return;
-        failures += 1;
-        this.logger.warn('monitor_loop_failed', { loop: name, failures, error });
-      }
-      const waitMs =
-        failures > 0
-          ? Math.min(intervalMs * 2 ** failures, MAX_RETRY_DELAY_MS)
-          : Math.max(0, startedAt + intervalMs - Date.now());
-      await sleep(waitMs, undefined, { signal }).catch(() => undefined);
-    }
+    return repeat(run, {
+      everyMs,
+      longestWaitMs: MAX_RETRY_DELAY_MS,
+      signal,
+      onError: (error, failures) => {
+        if (!signal.aborted) this.logger.warn('monitor_loop_failed', { loop, failures, error });
+      },
+    });
   }
 }

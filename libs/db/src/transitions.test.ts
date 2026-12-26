@@ -1,12 +1,14 @@
 import { Client } from 'pg';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ETH,
   arrivalAt,
   insertPayment,
   openEmptyDatabase,
+  operatorTxOf,
   recordTransfers,
+  refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
 import {
@@ -14,7 +16,9 @@ import {
   OperatorTxEntity,
   PaymentEntity,
   TransferEntity,
+  UnsweptBalanceEntity,
   applyTransitions,
+  lockPayments,
 } from './index.js';
 
 const QUOTE_END = new Date('2026-01-01T00:00:00Z');
@@ -42,16 +46,20 @@ describe('applyTransitions', () => {
   const sweep = (change?: Partial<TransferEntity>): Promise<void> =>
     recordTransfers(dataSource, payment, sweepOf(payment, change));
 
-  const reload = (): Promise<PaymentEntity> =>
-    dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest: payment.digest });
+  const refuse = (change?: Partial<TransferEntity>): Promise<void> =>
+    recordTransfers(dataSource, payment, refusalOf(payment, change));
 
-  const listEvents = (): Promise<EventEntity[]> =>
-    dataSource
-      .getRepository(EventEntity)
-      .find({ where: { digest: payment.digest }, order: { seq: 'ASC' } });
+  const reload = ({ digest } = payment): Promise<PaymentEntity> =>
+    dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
+
+  const listEvents = ({ digest } = payment): Promise<EventEntity[]> =>
+    dataSource.getRepository(EventEntity).find({ where: { digest }, order: { seq: 'ASC' } });
 
   const listEventTypes = async (): Promise<string[]> =>
     (await listEvents()).map(({ type }) => type);
+
+  const insertPayments = (count: number): Promise<PaymentEntity[]> =>
+    Promise.all(Array.from({ length: count }, () => insertPayment(dataSource)));
 
   async function settle(status: 'confirmed' | 'dropped'): Promise<void> {
     await dataSource.transaction(async (manager) => {
@@ -157,7 +165,7 @@ describe('applyTransitions', () => {
 
     it('is held while the destination refuses the money', async () => {
       await arrive();
-      await sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
+      await refuse();
       expect(await reload()).toMatchObject({ status: 'held', settlementStatus: 'held' });
 
       await sweep({ blockNumber: '1002' });
@@ -165,22 +173,83 @@ describe('applyTransitions', () => {
       expect(await reload()).toMatchObject({ status: 'paid', settlementStatus: 'forwarded' });
     });
 
-    it('is pending while our own sweep is under way', async () => {
-      await arrive();
-      await dataSource.getRepository(OperatorTxEntity).insert({
-        network: payment.network,
-        signerAddress: '0x01',
-        purpose: 'sweep',
-        unsigned: Buffer.alloc(1),
-        rawTx: Buffer.alloc(1),
-        txHash: payment.depositAddress,
-        status: 'broadcast',
-        digests: [payment.digest],
+    it('is held although the money that was refused is not final yet', async () => {
+      await sweep({ match: 'deferred', amount: '100', feeAmount: '0' });
+
+      expect(await reload()).toMatchObject({ status: 'held', receivedConfirmed: '0' });
+    });
+
+    it('is held when a sweep left money behind in the block of its refusal', async () => {
+      await arrive({ amount: '130' });
+      await sweep();
+      await sweep({ match: 'deferred', amount: '30', feeAmount: '0' });
+
+      expect(await reload()).toMatchObject({ status: 'held', settlementStatus: 'held' });
+    });
+
+    describe('while the money is still in the deposit', () => {
+      beforeEach(async () => {
+        await arrive();
       });
 
-      await dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
+      async function changeBalance(change: Partial<UnsweptBalanceEntity>): Promise<void> {
+        const { digest } = payment;
+        await dataSource.getRepository(UnsweptBalanceEntity).update({ digest }, change);
+        await dataSource.transaction((manager) => applyTransitions(manager, [digest]));
+      }
 
-      expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      async function signSweep(): Promise<void> {
+        const { id } = await dataSource
+          .getRepository(OperatorTxEntity)
+          .save(operatorTxOf(payment));
+        await changeBalance({ operatorTxId: id });
+      }
+
+      it('is pending once we signed a sweep of it', async () => {
+        await signSweep();
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      });
+
+      it('is pending from the moment our sweep was mined until it is final', async () => {
+        await changeBalance({ attempts: 1 });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      });
+
+      it('is pending, not failed, while nobody recorded three sweeps that were mined', async () => {
+        await changeBalance({ attempts: 3, nextAttemptAt: null });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending', exceptions: [] });
+      });
+
+      it('is forwarded once the sweep is final, although our transaction is not settled', async () => {
+        await signSweep();
+        await sweep();
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
+      });
+
+      it('is pending when a sweep of somebody else is not final yet', async () => {
+        await sweep({ status: 'detected' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+      });
+
+      it('is not pending when the destination has just refused it', async () => {
+        await refuse({ status: 'detected' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'none' });
+      });
+
+      it.each([
+        ['is not pending after a sweep failed', 2, []],
+        ['shows when three in a row failed', 3, ['forward_failed']],
+      ])('%s', async (_, attempts, exceptions) => {
+        await changeBalance({ attempts, lastError: 'reverted' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'none', exceptions });
+      });
     });
   });
 
@@ -213,6 +282,21 @@ describe('applyTransitions', () => {
           settlement: { merchant_amount: '99', fee_amount: '1' },
         },
       });
+    });
+
+    it('tells about two arrivals in one block that they were seen only once', async () => {
+      await recordTransfers(
+        dataSource,
+        payment,
+        arrivalAt(payment, { amount: '40' }),
+        arrivalAt(payment, { amount: '60' }),
+      );
+
+      expect(await listEventTypes()).toEqual([
+        'payment.seen',
+        'payment.partial',
+        'payment.confirmed',
+      ]);
     });
 
     it('confirms every arrival at an address that takes any amount', async () => {
@@ -292,26 +376,39 @@ describe('applyTransitions', () => {
     expect(types.filter((type) => type === 'payment.overpaid')).toHaveLength(1);
   });
 
-  it('reads as little after thousands of arrivals as after one', async () => {
-    const rowsRead = (target: PaymentEntity): Promise<number> =>
+  describe('a payment with thousands of arrivals, when Postgres expects nine of each', () => {
+    const arriveOften = (target: PaymentEntity, times: number): Promise<void> =>
+      recordTransfers(
+        dataSource,
+        target,
+        ...Array.from({ length: times }, () => arrivalAt(target, { amount: '1' })),
+      );
+
+    const countReadRows = async (manager: EntityManager): Promise<number> => {
+      const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
+        `SELECT coalesce(sum(seq_tup_read + idx_tup_fetch), 0)::int AS rows
+         FROM pg_stat_xact_user_tables`,
+      );
+      return rows;
+    };
+
+    const readForOneMore = (target: PaymentEntity): Promise<number> =>
       dataSource.transaction(async (manager) => {
         const saved = await manager.save(manager.create(TransferEntity, arrivalAt(target)));
+        const before = await countReadRows(manager);
         await applyTransitions(manager, [target.digest], [saved]);
-        const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
-          'SELECT sum(seq_tup_read + idx_tup_fetch)::int AS rows FROM pg_stat_xact_user_tables',
-        );
-        return rows;
+        return (await countReadRows(manager)) - before;
       });
-    const quiet = await insertPayment(dataSource);
-    await recordTransfers(dataSource, quiet, arrivalAt(quiet));
-    await recordTransfers(
-      dataSource,
-      payment,
-      ...Array.from({ length: 5_000 }, () => arrivalAt(payment, { amount: '1' })),
-    );
 
-    expect(await rowsRead(payment)).toBeLessThan((await rowsRead(quiet)) + 100);
-    expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+    it('reads no more for the next one than any other payment', async () => {
+      const usual = await insertPayment(dataSource);
+      for (const other of [usual, ...(await insertPayments(100))]) await arriveOften(other, 9);
+      await dataSource.query('ANALYZE transfers');
+      await arriveOften(payment, 5_000);
+
+      expect(await readForOneMore(payment)).toBeLessThan((await readForOneMore(usual)) + 100);
+      expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+    });
   });
 
   describe('several payments of one block', () => {
@@ -328,17 +425,14 @@ describe('applyTransitions', () => {
         return query.mock.calls.length;
       });
 
-    const insertPayments = (count: number): Promise<PaymentEntity[]> =>
-      Promise.all(Array.from({ length: count }, () => insertPayment(dataSource)));
-
     it('each get their own events', async () => {
-      const others = await insertPayments(2);
-      await recordBlock([payment, ...others]);
+      const payments = await insertPayments(3);
+      await recordBlock(payments);
 
-      for (payment of [payment, ...others]) {
-        const digest = payment.digest.toString('hex');
-        expect(await reload()).toMatchObject({ status: 'paid', stateVersion: 1 });
-        expect(await listEvents()).toMatchObject([
+      for (const target of payments) {
+        const digest = target.digest.toString('hex');
+        expect(await reload(target)).toMatchObject({ status: 'paid', stateVersion: 1 });
+        expect(await listEvents(target)).toMatchObject([
           { type: 'payment.seen', data: { payment: { digest } } },
           { type: 'payment.confirmed', data: { payment: { digest } } },
         ]);
@@ -348,17 +442,18 @@ describe('applyTransitions', () => {
     it('take as many queries as one', async () => {
       expect(await recordBlock(await insertPayments(50))).toBe(await recordBlock([payment]));
     });
-  });
 
-  it('tells about two arrivals in one block that they were seen only once', async () => {
-    await recordTransfers(
-      dataSource,
-      payment,
-      arrivalAt(payment, { amount: '40' }),
-      arrivalAt(payment, { amount: '60' }),
-    );
+    it('are locked in one order whatever plan Postgres picks, so no two blocks deadlock', async () => {
+      const digests = (await insertPayments(8)).map(({ digest }) => digest);
 
-    expect(await listEventTypes()).toEqual(['payment.seen', 'payment.partial', 'payment.confirmed']);
+      const locked = await dataSource.transaction(async (manager) => {
+        await manager.query('SET LOCAL enable_indexscan = off');
+        await manager.query('SET LOCAL enable_bitmapscan = off');
+        return lockPayments(manager, digests);
+      });
+
+      expect(locked.map(({ digest }) => digest)).toEqual(digests.toSorted((a, b) => a.compare(b)));
+    });
   });
 
   it('lets others point at a payment it has locked', async () => {

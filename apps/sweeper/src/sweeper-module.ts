@@ -2,41 +2,36 @@ import {
   RpcProviderPool,
   resolveRpcConfigForNetworks,
   validateRpcConfigForEnabledNetworks,
-  type ProviderEntry,
   type RpcConfigFile,
 } from '@app/chain';
 import { parseSweeperConfig, type SweeperConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
-import { createSweeperSigningServiceFromEnv, type SigningService } from '@app/signing';
+import { createSweeperSigningService, type SigningService } from '@app/signing';
+import type { Network } from '@zkpay/registry';
+import { createNetworkSweeper } from './create-sweeper.js';
 import type { DualSourcePriceReader } from './economics.js';
-import type { FamilySweepExecutor } from './executors/contract.js';
-import type { EvmSweeperNetworkConfig } from './executors/evm.js';
-import { createSweepExecutor } from './families/index.js';
-import { SweeperNetworkWorker } from './worker.js';
+import type { NetworkSweeper } from './network-sweeper.js';
+import { readSpentToday } from './sweep-store.js';
 
 export interface SweeperModuleOverrides {
   readonly rpcConfig?: RpcConfigFile;
-  readonly signingService?: SigningService;
-  readonly executorOverrides?: Readonly<Record<string, FamilySweepExecutor>>;
-  readonly evmNetworkConfigs?: Readonly<Record<string, EvmSweeperNetworkConfig>>;
-  readonly priceReader?: DualSourcePriceReader;
+  readonly prices?: DualSourcePriceReader;
 }
 
 export class SweeperModule implements ProcessModule {
   readonly role = 'sweeper';
   private readonly config: SweeperConfig;
-  private readonly rpcConfig: RpcConfigFile | undefined;
-  private readonly workers = new Map<string, SweeperNetworkWorker>();
+  private readonly rpcConfig: RpcConfigFile;
+  private readonly sweepers = new Map<string, NetworkSweeper>();
 
   constructor(
     private readonly env: Readonly<Record<string, string | undefined>>,
     private readonly overrides: SweeperModuleOverrides = {},
   ) {
     this.config = parseSweeperConfig(env);
-    this.rpcConfig = overrides.rpcConfig ?? resolveRpcConfigForNetworks(this.config);
-    if (this.config.enabledNetworks.length > 0 && this.rpcConfig !== undefined) {
-      validateRpcConfigForEnabledNetworks(this.rpcConfig, this.config.enabledNetworks);
-    }
+    this.rpcConfig = overrides.rpcConfig ??
+      resolveRpcConfigForNetworks(this.config) ?? { networks: {} };
+    validateRpcConfigForEnabledNetworks(this.rpcConfig, this.config.enabledNetworks);
   }
 
   start(context: ModuleContext): Promise<void> {
@@ -46,90 +41,69 @@ export class SweeperModule implements ProcessModule {
     });
   }
 
+  /** Payments of a network that nobody sweeps would wait without anyone noticing. */
   isReady(): boolean {
-    return true;
+    return this.config.enabledNetworks.every((network) => this.sweepers.has(network));
   }
 
   async stop(): Promise<void> {
     await stopAll(
-      [...this.workers].map(([network, worker]) => ({
-        name: `${network} worker`,
-        stop: () => worker.stop(),
+      [...this.sweepers].map(([network, sweeper]) => ({
+        name: `${network} sweeper`,
+        stop: () => sweeper.stop(),
       })),
     );
   }
 
   private startNetworks(context: ModuleContext): void {
-    const signingService = this.overrides.signingService ?? this.createSigningService(context);
-    if (signingService === undefined || this.rpcConfig === undefined) {
-      context.logger.warn('sweeper_idle_without_signer_or_rpc', {
-        signer_configured: signingService !== undefined,
-        rpc_configured: this.rpcConfig !== undefined,
-      });
-      return;
-    }
-
-    for (const network of this.config.enabledNetworks) {
-      const providers = this.rpcConfig.networks[network];
-      if (providers === undefined || providers.length === 0) continue;
-      this.startNetwork(network, providers, context, signingService);
-    }
-    context.logger.info('sweeper_started', {
-      networks: [...this.workers.keys()],
-      signer_backend: this.config.SIGNER_BACKEND,
+    const { config, env } = this;
+    const registry = context.registry.client;
+    const networks = config.enabledNetworks.flatMap((id) => registry.getNetwork(id) ?? []);
+    for (const network of networks) this.assertCostsAreLimited(network);
+    const signing = createSweeperSigningService({
+      config,
+      env,
+      registry,
+      readSpentToday: (network, wallet) => readSpentToday(context.dataSource, network, wallet),
     });
+    for (const network of networks) {
+      if (signing.hasFamilyKey(network.family)) this.startNetwork(network, context, signing);
+      else context.logger.error('sweeper_without_key', { network: network.caip2 });
+    }
+    context.logger.info('sweeper_started', { networks: [...this.sweepers.keys()] });
   }
 
-  private createSigningService(context: ModuleContext): SigningService | undefined {
-    return createSweeperSigningServiceFromEnv({
-      env: this.env,
-      nodeEnv: this.config.NODE_ENV,
-      signerBackend: this.config.SIGNER_BACKEND,
-      registry: context.registry.client,
-      dailyGasFeeCaps: this.config.dailyGasFeeCaps,
-      ...(this.config.signerEvacuateTo !== undefined
-        ? { evacuateTo: this.config.signerEvacuateTo }
-        : {}),
-    });
+  /** On a mainnet, anyone could have us spend more on gas than we earn. */
+  private assertCostsAreLimited({ caip2, testnet }: Network): void {
+    if (testnet) return;
+    const missing = [
+      ...(this.overrides.prices === undefined ? ['a source of prices'] : []),
+      ...(this.config.dailyGasFeeCaps[caip2] === undefined
+        ? ['a daily limit in SWEEPER_DAILY_GAS_FEE_CAPS_JSON']
+        : []),
+    ];
+    if (missing.length > 0) throw new Error(`Sweeping ${caip2} needs ${missing.join(' and ')}`);
   }
 
   private startNetwork(
-    network: string,
-    providers: readonly ProviderEntry[],
-    context: ModuleContext,
-    signingService: SigningService,
+    { caip2: network }: Network,
+    { dataSource, redis, registry, instanceId, logger }: ModuleContext,
+    signing: SigningService,
   ): void {
-    const { dataSource, redis } = context;
-    const registry = context.registry.client;
-    const registryNetwork = registry.getNetwork(network);
-    if (registryNetwork === undefined) return;
-
-    const { priceReader, evmNetworkConfigs } = this.overrides;
-    const shared = {
+    const sweeper = createNetworkSweeper({
       network,
+      leaseHolder: instanceId,
       dataSource,
       redis,
-      pool: new RpcProviderPool({ network, providers }),
-      registry,
-      signingService,
-      ...(priceReader !== undefined ? { priceReader } : {}),
-    };
-    const executor =
-      this.overrides.executorOverrides?.[network] ??
-      createSweepExecutor(registryNetwork.family, {
-        ...shared,
-        providers,
-        margin: this.config.SWEEPER_MARGIN,
-        ...(evmNetworkConfigs !== undefined ? { evmNetworkConfigs } : {}),
-      });
-
-    const worker = new SweeperNetworkWorker({
-      ...shared,
-      holderId: context.instanceId,
-      pollIntervalMs: this.config.SWEEPER_POLL_MS,
-      ...(executor !== undefined ? { executor } : {}),
+      registry: registry.client,
+      pool: new RpcProviderPool({ network, providers: this.rpcConfig.networks[network] ?? [] }),
+      signing,
+      margin: this.config.SWEEPER_MARGIN,
+      pollMs: this.config.SWEEPER_POLL_MS,
+      prices: this.overrides.prices,
+      logger,
     });
-    this.workers.set(network, worker);
-    worker.start();
+    this.sweepers.set(network, sweeper);
+    sweeper.start();
   }
 }

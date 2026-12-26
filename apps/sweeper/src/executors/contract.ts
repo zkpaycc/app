@@ -1,24 +1,26 @@
-import type { SweepCandidate } from '../selector.js';
+import type { RpcProviderPool } from '@app/chain';
+import type { StructuredLogger } from '@app/domain';
+import type { SigningService } from '@app/signing';
+import type { RegistryClient } from '@zkpay/registry';
+import type { SweepEconomics } from '../economics.js';
+import type { DueBalance, SweepStore } from '../sweep-store.js';
 
-export interface BroadcastTrackOutcome {
-  readonly included: number;
-  readonly bumped: number;
+/** Has to be asked right before every signature, as the lease can end during a pass. */
+export type CanSign = () => boolean;
+
+export interface SweepExecutor {
+  /** Returns how many more balances it can take on. */
+  trackInFlight(canSign: CanSign): Promise<number>;
+  /** Sweeps what it can, and records in the store why the rest has to wait. */
+  sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void>;
 }
 
-export interface SweepExecutionOutcome {
-  readonly sweptCount: number;
-}
-
-/**
- * Uniform per-family sweep executor contract consumed by `SweeperNetworkWorker`.
- * Core worker logic (single-writer lease, polling loop, candidate selection, backoff) is 100%
- * shared across all chains and families; each family implements only its chain-native execution.
- */
-export interface FamilySweepExecutor {
-  readonly family: string;
+export interface SweepExecutorOptions {
   readonly network: string;
-  /** Reconciles previously broadcast sweep transactions and bumps/drops stuck ones. */
-  trackBroadcastTransactions(): Promise<BroadcastTrackOutcome>;
-  /** Evaluates economics & executes sweeps for confirmed unsettled candidates. */
-  executeCandidates(candidates: readonly SweepCandidate[]): Promise<SweepExecutionOutcome>;
+  readonly pool: RpcProviderPool;
+  readonly registry: RegistryClient;
+  readonly signing: SigningService;
+  readonly store: SweepStore;
+  readonly economics: SweepEconomics;
+  readonly logger: StructuredLogger;
 }

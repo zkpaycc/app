@@ -1,0 +1,128 @@
+import {
+  address,
+  appendTransactionMessageInstruction,
+  compileTransaction,
+  createNoopSigner,
+  createTransactionMessage,
+  getCompiledTransactionMessageDecoder,
+  getSignatureFromTransaction,
+  getTransactionEncoder,
+  pipe,
+  setTransactionMessageComputeUnitLimit,
+  setTransactionMessageComputeUnitPrice,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signatureBytes,
+  type Address,
+  type BlockhashLifetimeConstraint,
+  type Instruction,
+} from '@solana/kit';
+import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/sdk/solana';
+import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/solana/sweep';
+import type { DueBalance } from '../sweep-store.js';
+import type { ComputeBudget } from './solana-fees.js';
+
+const TOKEN_ASSET = '/token:';
+
+export interface SweepParties {
+  readonly program: Address;
+  readonly treasury: Address;
+  readonly wallet: Address;
+}
+
+export interface SweepCall {
+  readonly instruction: Instruction;
+  /** The account that it opens at our cost when it is missing. */
+  readonly opens: Address | null;
+}
+
+export type SweepTransaction = ReturnType<typeof compileSweep>;
+
+export function mintOf({ asset }: DueBalance): Address | null {
+  const start = asset.indexOf(TOKEN_ASSET);
+  return start === -1 ? null : address(asset.slice(start + TOKEN_ASSET.length));
+}
+
+export function sweepCoin(
+  { digest, depositAddress, destination }: DueBalance,
+  { program, treasury }: SweepParties,
+): SweepCall {
+  const instruction = getSweepNativeInstruction(
+    {
+      deposit: address(depositAddress),
+      destination: address(formatSolanaAddress(destination)),
+      treasury,
+      digest,
+    },
+    { programAddress: program },
+  );
+  return { instruction, opens: null };
+}
+
+export function sweepToken(
+  { digest, depositAddress, destination }: DueBalance,
+  { program, treasury, wallet }: SweepParties,
+  { mint, tokenProgram }: { readonly mint: Address; readonly tokenProgram: Address },
+): SweepCall {
+  const accountOf = (owner: Uint8Array): Address => {
+    const { address: account } = deriveSolanaAta(
+      owner,
+      parseSolanaAddress(tokenProgram),
+      parseSolanaAddress(mint),
+    );
+    return address(account);
+  };
+  const destinationAta = accountOf(destination);
+  const instruction = getSweepTokenInstruction(
+    {
+      sweeper: createNoopSigner(wallet),
+      deposit: address(depositAddress),
+      depositTokenAccount: accountOf(parseSolanaAddress(depositAddress)),
+      mint,
+      destination: address(formatSolanaAddress(destination)),
+      destinationAta,
+      treasuryAta: accountOf(parseSolanaAddress(treasury)),
+      tokenProgram,
+      digest,
+    },
+    { programAddress: program },
+  );
+  return { instruction, opens: destinationAta };
+}
+
+export function compileSweep(
+  { instruction }: SweepCall,
+  options: {
+    readonly wallet: Address;
+    readonly lifetime: BlockhashLifetimeConstraint;
+    readonly budget: ComputeBudget;
+  },
+) {
+  const { wallet, lifetime, budget } = options;
+  return pipe(
+    createTransactionMessage({ version: 0 }),
+    (message) => setTransactionMessageFeePayer(wallet, message),
+    (message) => setTransactionMessageLifetimeUsingBlockhash(lifetime, message),
+    (message) => setTransactionMessageComputeUnitLimit(budget.units, message),
+    (message) => setTransactionMessageComputeUnitPrice(budget.price, message),
+    (message) => appendTransactionMessageInstruction(instruction, message),
+    compileTransaction,
+  );
+}
+
+/** Lists the accounts of a transaction in the order in which nodes report on them. */
+export function accountsOf({ messageBytes }: SweepTransaction): readonly Address[] {
+  return getCompiledTransactionMessageDecoder().decode(messageBytes).staticAccounts;
+}
+
+export function encodeSigned(
+  { messageBytes }: SweepTransaction,
+  wallet: Address,
+  signature: Uint8Array,
+): { readonly rawTx: Buffer; readonly txHash: string } {
+  const signed = { messageBytes, signatures: { [wallet]: signatureBytes(signature) } };
+  return {
+    rawTx: Buffer.from(getTransactionEncoder().encode(signed)),
+    txHash: getSignatureFromTransaction(signed),
+  };
+}

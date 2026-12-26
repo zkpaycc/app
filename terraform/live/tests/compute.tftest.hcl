@@ -39,6 +39,8 @@ variables {
 
   rpc_config_json = "{\"networks\":{\"eip155:97\":[{\"name\":\"a\",\"url\":\"https://a.example.test\"}]}}"
 
+  sweeper_daily_gas_caps = { "eip155:97" = "100" }
+
   kms_key_version_names = {
     evm    = "evm/cryptoKeyVersions/1"
     sui    = "sui/cryptoKeyVersions/1"
@@ -62,7 +64,7 @@ run "worker_runs_sweeper_and_relay_in_one_process" {
   }
 }
 
-run "worker_never_runs_two_sweepers" {
+run "one_worker_runs_all_the_time" {
   command = plan
   module {
     source = "../modules/gcp/compute"
@@ -100,19 +102,20 @@ run "worker_gets_the_settings_of_both_roles" {
     condition = {
       for env in google_cloud_run_v2_worker_pool.worker.template[0].containers[0].env : env.name => env.value if length(env.value_source) == 0
       } == {
-      NODE_ENV                = "production"
-      NETWORK_ENV             = "testnet"
-      PROBE_PORT              = "8081"
-      ENABLED_NETWORKS        = "eip155:97"
-      RPC_CONFIG_JSON         = "{\"networks\":{\"eip155:97\":[{\"name\":\"a\",\"url\":\"https://a.example.test\"}]}}"
-      SIGNER_BACKEND          = "kms"
-      KMS_EVM_KEY_NAME        = "evm/cryptoKeyVersions/1"
-      KMS_SUI_KEY_NAME        = "sui/cryptoKeyVersions/1"
-      KMS_SOLANA_KEY_NAME     = "solana/cryptoKeyVersions/1"
-      KMS_WEBHOOK_KEY_NAMES   = "evm/cryptoKeyVersions/1"
-      REALTIME_PUSH_URL       = "https://rt.example.test"
-      REALTIME_PUSH_AUTH_MODE = "gcp_oidc"
-      REDIS_TLS_CA_CERT       = ""
+      NODE_ENV                        = "production"
+      NETWORK_ENV                     = "testnet"
+      PROBE_PORT                      = "8081"
+      ENABLED_NETWORKS                = "eip155:97"
+      RPC_CONFIG_JSON                 = "{\"networks\":{\"eip155:97\":[{\"name\":\"a\",\"url\":\"https://a.example.test\"}]}}"
+      SIGNER_BACKEND                  = "kms"
+      SWEEPER_DAILY_GAS_FEE_CAPS_JSON = "{\"eip155:97\":\"100\"}"
+      KMS_EVM_KEY_NAME                = "evm/cryptoKeyVersions/1"
+      KMS_SUI_KEY_NAME                = "sui/cryptoKeyVersions/1"
+      KMS_SOLANA_KEY_NAME             = "solana/cryptoKeyVersions/1"
+      KMS_WEBHOOK_KEY_NAMES           = "evm/cryptoKeyVersions/1"
+      REALTIME_PUSH_URL               = "https://rt.example.test"
+      REALTIME_PUSH_AUTH_MODE         = "gcp_oidc"
+      REDIS_TLS_CA_CERT               = ""
     }
     error_message = "The worker must receive every sweeper and relay setting."
   }
@@ -178,7 +181,7 @@ run "an_enabled_network_missing_from_the_list_fails_the_plan" {
     enabled_networks = "eip155:97,sui:testnet"
   }
 
-  expect_failures = [var.rpc_config_json]
+  expect_failures = [var.rpc_config_json, var.sweeper_daily_gas_caps]
 }
 
 run "an_enabled_network_without_providers_fails_the_plan" {
@@ -191,6 +194,18 @@ run "an_enabled_network_without_providers_fails_the_plan" {
   }
 
   expect_failures = [var.rpc_config_json]
+}
+
+run "a_daily_gas_cap_that_is_no_amount_fails_the_plan" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+  variables {
+    sweeper_daily_gas_caps = { "eip155:97" = "0.1" }
+  }
+
+  expect_failures = [var.sweeper_daily_gas_caps]
 }
 
 run "only_private_destinations_enter_the_vpc" {
