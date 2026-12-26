@@ -11,7 +11,7 @@ import { encodeSweep, listFailures } from './evm-factory.js';
 import { offerFor, raiseOffer } from './evm-fees.js';
 import { inspect } from './evm-inspection.js';
 import { CONCURRENCY } from './inspection.js';
-import { cannotPay } from './wallet.js';
+import { cannotPay, spendableOf } from './wallet.js';
 
 const MOST_BALANCES = 50;
 const RAISE_FEE_AFTER_MS = 30_000;
@@ -31,14 +31,17 @@ export class EvmSweepExecutor implements SweepExecutor {
     this.chain = new EvmChain(network, registry, pool);
   }
 
+  /** What another key signed before ours keeps its fee, and holds up no new sweep. */
   async trackInFlight(canSign: CanSign): Promise<number> {
-    const { store } = this.options;
+    const { signing, store } = this.options;
     const inFlight = await store.listInFlight();
     if (inFlight.length === 0) return MOST_BALANCES;
+    const wallet = await signing.getAddress(eip155SigningDriver);
     for (const [signer, transactions] of Map.groupBy(inFlight, signerOf)) {
-      await this.trackWallet(signer, transactions, canSign);
+      await this.trackWallet(signer, transactions, () => signer === wallet && canSign());
     }
-    return (await store.listInFlight()).length === 0 ? MOST_BALANCES : 0;
+    const left = await store.listInFlight();
+    return left.some((transaction) => signerOf(transaction) === wallet) ? 0 : MOST_BALANCES;
   }
 
   async sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void> {
@@ -143,36 +146,52 @@ export class EvmSweepExecutor implements SweepExecutor {
 
   private async resendNext(
     signer: Address,
-    pending: ReadonlyMap<bigint, readonly OperatorTxEntity[]>,
+    waiting: ReadonlyMap<bigint, readonly OperatorTxEntity[]>,
     canSign: CanSign,
   ): Promise<void> {
     const { store } = this.options;
     const nonce = await this.chain.readNextNonce(signer);
     if (await store.reopen(signer, nonce)) return;
-    const newest = pending.get(nonce)?.at(-1);
-    if (newest !== undefined) {
-      await this.send((await this.raiseFee(newest, canSign)) ?? newest);
-      return;
+    const behind = [...waiting].filter(([own]) => own > nonce).map(([, versions]) => versions);
+    const next = waiting.get(nonce)?.at(-1);
+    if (next !== undefined) {
+      await this.resend(next, behind.flatMap((versions) => versions.slice(-1)), canSign);
+    } else if (behind.length > 0) {
+      const reason = `No transaction with nonce ${nonce.toString(10)} is left`;
+      await store.expire(behind.flat(), reason);
     }
-    const unreachable = [...pending].flatMap(([own, versions]) => (own > nonce ? versions : []));
-    if (unreachable.length > 0) {
-      await store.expire(unreachable, `No transaction with nonce ${nonce.toString(10)} is left`);
+  }
+
+  /** Whatever keeps it from getting a higher fee, it can still be mined with the one it has. */
+  private async resend(
+    transaction: OperatorTxEntity,
+    behind: readonly OperatorTxEntity[],
+    canSign: CanSign,
+  ): Promise<void> {
+    let raised: OperatorTxEntity | null = null;
+    try {
+      raised = await this.raiseFee(transaction, behind, canSign);
+    } finally {
+      await this.send(raised ?? transaction);
     }
   }
 
   private async raiseFee(
     transaction: OperatorTxEntity,
+    behind: readonly OperatorTxEntity[],
     canSign: CanSign,
   ): Promise<OperatorTxEntity | null> {
     const { store, network } = this.options;
     const { status, broadcastAt } = transaction;
-    if (status !== 'broadcast' || broadcastAt === null) return null;
+    if (broadcastAt === null) return null;
     if (Date.now() - broadcastAt.getTime() < RAISE_FEE_AFTER_MS) return null;
     const signerAddress = signerOf(transaction);
     const nonce = nonceOf(transaction);
     const { data, gas, ...offer } = parseSweep(transaction);
-    const raised = raiseOffer(offer, await this.chain.readMarket(signerAddress));
+    const { funds, ...market } = await this.chain.readMarket(signerAddress);
+    const raised = raiseOffer(offer, market);
     if (raised === null || !canSign()) return null;
+    if (gas * raised.maxFeePerGas > spendableOf(funds, behind)) throw cannotPay(signerAddress);
     const paymentIds = await store.listPaymentIds(transaction);
     const signed = await this.sign({
       ...raised,
