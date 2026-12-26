@@ -177,28 +177,35 @@ describe('EvmScanner.readBlock', () => {
       logs: [transferLog(DEPOSIT, 7n, SYSTEM)],
     };
 
-    it('credits it once, and needs neither the transactions nor a trace', async () => {
-      const block = await read([nodeWith([paid], ACTIVE_FROM)], {
+    it.each([
+      ['knows the height', ACTIVE_FROM],
+      ['does not know the height yet', ACTIVE_FROM - 1n],
+    ])('credits it once, from its log, when the registry %s', async (_, height) => {
+      const { candidates } = await read([nodeWith([paid], height)], { network: SEPOLIA, height });
+
+      expect(candidates).toMatchObject([
+        { source: 'log:0', amount: 7n, asset: `${SEPOLIA}/slip44:60`, method: 'eip7708' },
+      ]);
+    });
+
+    it('needs neither the transactions nor a trace from the height that the registry names', async () => {
+      const block = await read([nodeWith([], ACTIVE_FROM)], {
         network: SEPOLIA,
         height: ACTIVE_FROM,
       });
 
-      expect(block.candidates).toMatchObject([
-        { source: 'log:0', amount: 7n, asset: `${SEPOLIA}/slip44:60`, method: 'eip7708' },
-      ]);
       expect(nodes.servers[0]?.requests[0]?.params).toEqual(['0xb4e9d1', false]);
       expect(block.needsTrace).toBe(false);
     });
 
-    it('takes the same log for that of a token in an older block, which needs a trace', async () => {
+    it.each([
+      ['no trace of a block with such a log', [paid], false],
+      ['a trace of a block without one', [{ ...paid, logs: [] }], true],
+    ])('needs %s below that height', async (_, transactions, needsTrace) => {
       const height = ACTIVE_FROM - 1n;
-      const block = await read([nodeWith([paid], height)], { network: SEPOLIA, height });
+      const block = await read([nodeWith(transactions, height)], { network: SEPOLIA, height });
 
-      expect(block.candidates).toMatchObject([
-        { source: 'log:0', asset: `${SEPOLIA}/erc20:${SYSTEM}`, method: 'log' },
-        { source: 'tx', asset: `${SEPOLIA}/slip44:60`, method: 'tx' },
-      ]);
-      expect(block.needsTrace).toBe(true);
+      expect(block.needsTrace).toBe(needsTrace);
     });
   });
 
