@@ -11,7 +11,7 @@ import {
 } from '../../../test/payments.js';
 import { countReadRows } from '../../../test/read-rows.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
-import { countWakeUps } from '../../../test/webhooks.js';
+import { countWakeUps } from '../../../test/wake-ups.js';
 import {
   EventEntity,
   OperatorTxEntity,

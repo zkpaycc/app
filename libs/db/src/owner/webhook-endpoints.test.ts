@@ -2,8 +2,8 @@ import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sendDuring } from '../../../../test/concurrent-writers.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
+import { countWakeUps } from '../../../../test/wake-ups.js';
 import {
-  countWakeUps,
   insertDelivery,
   insertEndpoint,
   insertEvent,

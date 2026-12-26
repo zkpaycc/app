@@ -2,9 +2,9 @@ import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertPayment } from '../../../../test/payments.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
+import { countWakeUps } from '../../../../test/wake-ups.js';
 import {
   attemptOf,
-  countWakeUps,
   insertDelivery,
   insertEndpoint,
   insertEvent,
