@@ -174,12 +174,13 @@ describe('SweepStore', () => {
       expect(await listDueDigests({ limit: 2 })).toEqual([oldest, second]);
     });
 
-    it('keeps those that are moved to the back in the order of how long they wait', async () => {
+    it('moves balances to the back in the order that it is given', async () => {
       const digests = await payNewestFirst('waiting_since');
+      const order = [...digests.slice(1), ...digests.slice(0, 1)];
 
-      await store.moveToBack(await listDue());
+      await store.moveToBack(order.map((digest) => ({ digest, asset: USDC })));
 
-      expect(await listDueDigests()).toEqual(digests.toReversed());
+      expect(await listDueDigests()).toEqual(order);
     });
 
     it('lets others go first when a balance is moved to the back', async () => {

@@ -5,14 +5,22 @@ import {
   encodeAbiParameters,
   encodeErrorResult,
   encodeEventTopics,
+  encodeFunctionData,
   getAddress,
+  parseAbi,
   zeroAddress,
   type Address,
   type Hex,
   type RpcLog,
 } from 'viem';
 import { describe, expect, it } from 'vitest';
-import { encodeSweep, listFailures, toSweepCall } from './evm-factory.js';
+import {
+  encodeBatch,
+  encodeRefusedBatch,
+  encodeSweep,
+  listFailures,
+  toSweepCall,
+} from './evm-factory.js';
 
 const NETWORK = 'eip155:8453';
 const FACTORY = getAddress(`0x${'fa'.repeat(20)}`);
@@ -27,27 +35,48 @@ const balanceOf = (asset: string) => ({
   depositAddress: getAddress(`0x${randomBytes(20).toString('hex')}`),
 });
 
-describe('encodeSweep', () => {
+describe('the call of the factory', () => {
   const token = balanceOf(TOKEN_ID);
   const coin = balanceOf(COIN_ID);
+  const tokenCall = { ...toSweepCall(token), gasLimit: 150_000n };
+  const coinCall = { ...toSweepCall(coin), gasLimit: 90_000n };
 
-  it('sweeps one balance on its own', () => {
-    expect(decode(encodeSweep([toSweepCall(token)]))).toEqual({
+  it.each([
+    ['a sweep', encodeSweep(toSweepCall(token))],
+    ['a batch of one', encodeBatch([tokenCall])],
+  ])('sweeps one balance for %s', (_, data) => {
+    expect(decode(data)).toEqual({
       functionName: 'sweep',
       args: [addressOf(token), digestOf(token), [TOKEN]],
     });
   });
 
-  it('sweeps several balances in one call, and names the coin of the chain by the zero address', () => {
-    expect(decode(encodeSweep([toSweepCall(token), toSweepCall(coin)]))).toEqual({
+  it('sweeps several balances at once, each with its gas limit, and names the coin of the chain by the zero address', () => {
+    expect(decode(encodeBatch([tokenCall, coinCall]))).toEqual({
       functionName: 'sweepMany',
       args: [
         [
-          { destination: addressOf(token), digest: digestOf(token), assets: [TOKEN] },
-          { destination: addressOf(coin), digest: digestOf(coin), assets: [zeroAddress] },
+          {
+            destination: addressOf(token),
+            digest: digestOf(token),
+            assets: [TOKEN],
+            gasLimit: 150_000n,
+          },
+          {
+            destination: addressOf(coin),
+            digest: digestOf(coin),
+            assets: [zeroAddress],
+            gasLimit: 90_000n,
+          },
         ],
       ],
     });
+  });
+
+  it('is the same for a batch that the factory refuses, without any destination', () => {
+    const refused = [tokenCall, coinCall].map((call) => ({ ...call, destination: zeroAddress }));
+
+    expect(encodeRefusedBatch([tokenCall, coinCall])).toBe(encodeBatch(refused));
   });
 
   function decode(data: Hex): unknown {
@@ -67,9 +96,9 @@ describe('listFailures', () => {
   const good = balanceOf(TOKEN_ID);
   const bad = balanceOf(TOKEN_ID);
   const swept = [good, bad];
-  const FEE_GAS_TOO_LOW = encodeErrorResult({
+  const RAN_OUT_OF_GAS = encodeErrorResult({
     abi: ZKPAY_DEPOSIT_FACTORY_ABI,
-    errorName: 'FeeGasTooLow',
+    errorName: 'RanOutOfGas',
   });
 
   it('finds none in the receipt of a sweep that worked', () => {
@@ -77,7 +106,7 @@ describe('listFailures', () => {
   });
 
   it.each<[string, Hex, string]>([
-    ['an error of the contract', FEE_GAS_TOO_LOW, 'FeeGasTooLow'],
+    ['an error of the contract', RAN_OUT_OF_GAS, 'RanOutOfGas'],
     ['a message', encodeErrorResult({ abi: MESSAGE_ABI, args: ['frozen'] }), 'Error: frozen'],
     [
       'a message that is no line of text',
@@ -100,10 +129,9 @@ describe('listFailures', () => {
 
   it('tells two assets of one deposit apart', () => {
     const coin = { ...bad, asset: COIN_ID };
-    const calls = [bad, coin].map(toSweepCall);
     const listed = listFailures(
-      [sweepFailed(FACTORY, 1, bad.depositAddress, FEE_GAS_TOO_LOW)],
-      { factory: FACTORY, data: encodeSweep(calls) },
+      [sweepFailed(FACTORY, 1, bad.depositAddress, RAN_OUT_OF_GAS)],
+      { factory: FACTORY, data: encodeSweepsOf([bad, coin]) },
       [bad, coin],
     );
     expect(listed.map(({ asset }) => asset)).toEqual([COIN_ID]);
@@ -112,14 +140,35 @@ describe('listFailures', () => {
   it('does not believe other contracts', () => {
     const stranger = getAddress(`0x${'66'.repeat(20)}`);
     const logs = [
-      sweepFailed(stranger, 0, good.depositAddress, FEE_GAS_TOO_LOW),
+      sweepFailed(stranger, 0, good.depositAddress, RAN_OUT_OF_GAS),
       payoutDeferred(stranger, TOKEN),
     ];
     expect(failuresIn(logs)).toEqual([]);
   });
 
+  it('finds only refused payouts in a batch that was made for an older contract', () => {
+    const data = encodeFunctionData({
+      abi: parseAbi([
+        'function sweepMany((address destination, bytes32 digest, address[] assets)[] items)',
+      ]),
+      args: [swept.map(toSweepCall)],
+    });
+    const logs = [
+      sweepFailed(FACTORY, 0, good.depositAddress, RAN_OUT_OF_GAS),
+      payoutDeferred(bad.depositAddress, TOKEN),
+    ];
+
+    expect(listFailures(logs, { factory: FACTORY, data }, swept)).toEqual([
+      { digest: bad.digest, asset: TOKEN_ID, reason: 'The destination refused the payout' },
+    ]);
+  });
+
   function failuresIn(logs: RpcLog[]): ReturnType<typeof listFailures> {
-    return listFailures(logs, { factory: FACTORY, data: encodeSweep(swept.map(toSweepCall)) }, swept);
+    return listFailures(logs, { factory: FACTORY, data: encodeSweepsOf(swept) }, swept);
+  }
+
+  function encodeSweepsOf(balances: readonly ReturnType<typeof balanceOf>[]): Hex {
+    return encodeBatch(balances.map((balance) => ({ ...toSweepCall(balance), gasLimit: 150_000n })));
   }
 });
 

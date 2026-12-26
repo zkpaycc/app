@@ -5,10 +5,10 @@ import { DualSourcePriceReader, type NetworkSweeper } from '@app/sweeper';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import {
+  decodeFunctionData,
   encodeFunctionData,
   getAddress,
   numberToHex,
-  parseGwei,
   toHex,
   zeroAddress,
   type Address,
@@ -19,11 +19,15 @@ import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000_000_000_000n;
+const GWEI = 1_000_000_000n;
 const { operatorAddress, payerAddress } = FORK_TEST_ACCOUNTS;
 /** Takes the money in a simulation, where gas is free, and uses up all gas in a real transaction. */
 const GAS_BURNER: Hex = '0x3a600557005bfe';
+/** Refuses the money when it gets less gas than a million, which no estimate of a sweep shows. */
+const WANTS_MUCH_GAS: Hex = '0x620f42405a10600a57005b5f5ffd';
+/** Counts down in a loop that uses 8.7 million gas, so that its sweep shares no transaction. */
+const USES_MUCH_GAS: Hex = '0x62051b175b600190038060045700';
 const BROKEN_CONTRACT: Hex = '0xfe';
-const CONTRACT_WALLET: Hex = '0x00';
 const PLENTY = 10n ** 20n;
 const UNKNOWN_METHOD = { error: { code: -32601, message: 'the method is not available' } };
 /** Amsterdam charges far more for the first money that an address receives. */
@@ -58,6 +62,9 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     return contract;
   }
 
+  const newContracts = (count: number, code: Hex): Promise<Address[]> =>
+    Promise.all(Array.from({ length: count }, () => newContract(code)));
+
   async function receive<const Wallets extends readonly Address[]>(
     ...destinations: Wallets
   ): Promise<{ -readonly [Index in keyof Wallets]: RegisteredPayment }> {
@@ -89,13 +96,39 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
   const listNonces = async (): Promise<number[]> =>
     (await harness.listForwards()).map(({ nonce }) => Number(nonce));
 
-  async function expectPostponed(payment: RegisteredPayment): Promise<void> {
+  async function runPassWhenDue(): Promise<void> {
+    await harness.dataSource.query(
+      'UPDATE unswept_balances SET next_attempt_at = now() WHERE next_attempt_at IS NOT NULL',
+    );
+    await sweeper.runPassOnce();
+  }
+
+  const setAttempts = (attempts: number): Promise<unknown> =>
+    harness.dataSource.query('UPDATE unswept_balances SET attempts = $1', [attempts]);
+
+  async function expectPostponed(payment: RegisteredPayment, attempts = 0): Promise<void> {
     const balance = await harness.findUnswept(payment);
-    expect(balance).toMatchObject({ attempts: 0, lastError: null, operatorTxId: null });
+    expect(balance).toMatchObject({ attempts, lastError: null, operatorTxId: null });
     expect(balance?.nextAttemptAt?.getTime()).toBeGreaterThan(Date.now());
   }
 
+  async function readGasLimits(txHash: string): Promise<bigint[]> {
+    const { input } = await ethereum.rpc<{ input: Hex }>('eth_getTransactionByHash', [txHash]);
+    const call = decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data: input });
+    return call.functionName === 'sweepMany' ? call.args[0].map(({ gasLimit }) => gasLimit) : [];
+  }
+
+  async function readGasOfEachSweep(txHash: string): Promise<bigint[]> {
+    const { calls } = await ethereum.rpc<{ calls: readonly { gas: Hex }[] }>(
+      'debug_traceTransaction',
+      [txHash, { tracer: 'callTracer' }],
+    );
+    return calls.map(({ gas }) => BigInt(gas));
+  }
+
   it('forwards 50 payments in as few transactions as blocks have room for', async () => {
+    // Without coins, each estimate would hold the gas that opens the treasury's account.
+    await ethereum.rpc('anvil_setBalance', [schemeConstants().treasury, '0x1']);
     const destinations = Array.from({ length: 50 }, newWallet);
     const firstBlock = await ethereum.nextBlockNumber();
     await receive(...destinations);
@@ -107,7 +140,7 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     expect(forwards).toHaveLength(FORWARDS_FOR_50_NEW_WALLETS[profile]);
     for (const { txHash } of forwards) {
       const { gas } = await ethereum.rpc<{ gas: Hex }>('eth_getTransactionByHash', [txHash]);
-      expect(BigInt(gas)).toBeLessThan(10_000_000n);
+      expect(BigInt(gas)).toBeLessThan(11_000_000n);
     }
     const paid = await Promise.all(destinations.map((wallet) => ethereum.readBalance(wallet)));
     expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
@@ -117,116 +150,108 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     );
   }, 120_000);
 
-  it('does not let a destination that uses up all gas delay others', async () => {
-    const hostile = await newContract(GAS_BURNER);
-    const [bad, first, second] = await receive(hostile, newWallet(), newWallet());
+  it.each([1, 8])(
+    'gives a sweep all of its gas behind %i destinations that use up theirs',
+    async (count) => {
+      const hostile = await receive(...(await newContracts(count, GAS_BURNER)));
+      const [payment] = await receive(newWallet());
+
+      await sweeper.runPassOnce();
+      await sweeper.runPassOnce();
+
+      const forwards = await harness.listForwards();
+      expect(forwards).toMatchObject([{ status: 'included' }]);
+      const [txHash = ''] = forwards.map((forward) => forward.txHash);
+      const limits = await readGasLimits(txHash);
+      expect(limits).toHaveLength(count + 1);
+      expect(await readGasOfEachSweep(txHash)).toEqual(limits);
+      expect(await ethereum.readBalance(payment.destination)).toBe((AMOUNT * 995n) / 1000n);
+      for (const burned of hostile) {
+        expect(await harness.findUnswept(burned)).toMatchObject({ attempts: 1, operatorTxId: null });
+      }
+    },
+  );
+
+  it('pays a wallet with the second transaction, however many large sweeps were there first', async () => {
+    const large = await receive(...(await newContracts(3, USES_MUCH_GAS)));
+    const [payment] = await receive(newWallet());
 
     await sweeper.runPassOnce();
+    expect(await ethereum.readBalance(payment.destination)).toBe(0n);
     await sweeper.runPassOnce();
+    expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
 
-    expect(await ethereum.readBalance(first.destination)).toBeGreaterThan(0n);
-    expect(await ethereum.readBalance(second.destination)).toBeGreaterThan(0n);
-    expect(await ethereum.readBalance(hostile)).toBe(0n);
-    expect(await harness.findUnswept(bad)).toMatchObject({ attempts: 1, operatorTxId: null });
+    for (let pass = 0; pass < 2; pass += 1) await sweeper.runPassOnce();
+    for (const { destination } of large) {
+      expect(await ethereum.readBalance(destination)).toBeGreaterThan(0n);
+    }
   });
 
   it('pays gas three times at most for a destination that only takes the money in a simulation', async () => {
     const hostile = await newContract(GAS_BURNER);
     const [bad] = await receive(hostile);
 
-    for (let pass = 0; pass < 10; pass += 1) {
-      await harness.dataSource.query(
-        'UPDATE unswept_balances SET next_attempt_at = now() WHERE next_attempt_at IS NOT NULL',
-      );
-      await sweeper.runPassOnce();
-    }
+    for (let pass = 0; pass < 10; pass += 1) await runPassWhenDue();
 
     expect(await harness.listForwards()).toHaveLength(3);
     expect(await harness.findUnswept(bad)).toMatchObject({ attempts: 3, nextAttemptAt: null });
   });
 
-  it('does not let many payments to contracts delay one to a wallet', async () => {
-    const contracts = Array.from({ length: 51 }, () => newContract(CONTRACT_WALLET));
-    await receive(...(await Promise.all(contracts)));
-    const [payment] = await receive(newWallet());
-
+  it('gives a contract the gas that it wants once it refused the money for lack of it', async () => {
+    const [payment] = await receive(await newContract(WANTS_MUCH_GAS));
     await sweeper.runPassOnce();
     await sweeper.runPassOnce();
-
-    expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
-  }, 120_000);
-
-  describe('sends one transaction for each of seven contracts next to the one for the wallets', () => {
-    let destinations: Address[];
-
-    beforeEach(async () => {
-      ethereum.proxy.answer('eth_gasPrice', { result: numberToHex(parseGwei('1')) });
-      destinations = await receiveForNewOnes();
-      await sweeper.runPassOnce();
+    expect(await harness.findUnswept(payment)).toMatchObject({
+      attempts: 1,
+      lastError: 'The destination refused the payout',
     });
 
-    async function receiveForNewOnes(): Promise<Address[]> {
-      const contracts = Array.from({ length: 7 }, () => newContract(CONTRACT_WALLET));
-      const created = [...(await Promise.all(contracts)), newWallet(), newWallet()];
-      await receive(...created);
-      return created;
-    }
+    await runPassWhenDue();
 
-    async function expectAllPaid(wallets: readonly Address[]): Promise<void> {
-      const paid = await Promise.all(wallets.map((wallet) => ethereum.readBalance(wallet)));
-      expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
-    }
+    expect(await ethereum.readBalance(payment.destination)).toBe((AMOUNT * 995n) / 1000n);
+  });
 
-    it('in one pass, and settles them all in the next', async () => {
-      await expectAllPaid(destinations);
-      const [first = 0] = await listNonces();
-      expect(await listNonces()).toEqual(Array.from({ length: 8 }, (_, index) => first + index));
+  describe('a sweep for which a node estimates a million gas', () => {
+    /** With a quarter more gas than that, at twice the gas price and the tip. */
+    const MOST_IT_COSTS = 1_269_841n * 5n * GWEI;
+    const LIMITS: [string, (amount: bigint) => unknown, string][] = [
+      ['the wallet holds', setGasMoney, 'cannot pay for the next sweep'],
+      ['the daily cap allows', setDailyCap, 'today'],
+    ];
 
-      await sweeper.runPassOnce();
-      expect(await listStatuses()).toEqual(Array.from({ length: 8 }, () => 'included'));
+    beforeEach(() => {
+      ethereum.proxy.answer('eth_estimateGas', { result: numberToHex(1_000_000) });
+      ethereum.proxy.answer('eth_gasPrice', { result: numberToHex(2n * GWEI) });
+      ethereum.proxy.answer('eth_maxPriorityFeePerGas', { result: numberToHex(GWEI) });
     });
 
-    it('and each one again, once its turn comes, that the nodes had no room for', async () => {
-      await sweeper.runPassOnce();
-      const others = await receiveForNewOnes();
-      await ethereum.rpc('evm_setAutomine', [false]);
-      await sweeper.runPassOnce();
-      const [, ...dropped] = (await harness.listForwards()).slice(8);
-      for (const { txHash } of dropped) await ethereum.rpc('anvil_dropTransaction', [txHash]);
+    it.each(LIMITS)('is signed when %s exactly what it can cost', async (_, allow) => {
+      const [payment] = await receive(newWallet());
+      await allow(MOST_IT_COSTS);
 
-      for (let block = 0; block < 8; block += 1) {
-        await ethereum.rpc('evm_mine');
-        await sweeper.runPassOnce();
-      }
+      await sweeper.runPassOnce();
 
-      expect(dropped).toHaveLength(7);
-      expect(await listStatuses()).toEqual(Array.from({ length: 16 }, () => 'included'));
-      await expectAllPaid(others);
+      expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
     });
 
-    it.each<[string, string, (budget: bigint) => unknown]>([
-      ['its wallet can pay for', 'cannot pay for the next sweep', setGasMoney],
-      ['the daily cap has room for', 'today', setDailyCap],
-    ])('but no more than %s', async (_, reason, allow) => {
-      const costs = (await harness.listForwards()).map(({ feeCap }) => BigInt(feeCap));
-      const [shared = 0n, single = 0n] = costs;
-      await sweeper.runPassOnce();
-      await receiveForNewOnes();
-      await allow(shared + (single * 5n) / 2n);
+    it.each(LIMITS)('is not signed when %s less, and is no failed try', async (_, allow, reason) => {
+      const [payment] = await receive(newWallet());
+      await allow(MOST_IT_COSTS - 1n);
 
       await expect(sweeper.runPassOnce()).rejects.toThrow(reason);
 
-      expect(await harness.listForwards()).toHaveLength(8 + 3);
+      expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0 });
+      expect(await harness.listForwards()).toEqual([]);
     });
-
-    function setDailyCap(cap: bigint): void {
-      const dailyGasCap = new DailyGasCap({
-        caps: { [ethereum.network]: cap },
-        readSpent: () => Promise.resolve(0n),
-      });
-      sweeper = harness.createSweeper({ signing: harness.createSigning({ dailyGasCap }) });
-    }
   });
+
+  function setDailyCap(cap: bigint): void {
+    const dailyGasCap = new DailyGasCap({
+      caps: { [ethereum.network]: cap },
+      readSpent: () => Promise.resolve(0n),
+    });
+    sweeper = harness.createSweeper({ signing: harness.createSigning({ dailyGasCap }) });
+  }
 
   it('counts a sweep that would fail without sending it, and sweeps the others', async () => {
     const [broken, healthy] = await receive(newWallet(), newWallet());
@@ -283,9 +308,9 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
       await expectPostponed(payment);
     });
 
-    it.each(['eth_estimateGas', 'eth_getCode'])('that no node answers %s for', async (method) => {
+    it('that no node can estimate the gas for', async () => {
       const [payment] = await receive(newWallet());
-      ethereum.proxy.answer(method, UNKNOWN_METHOD);
+      ethereum.proxy.answer('eth_estimateGas', UNKNOWN_METHOD);
 
       await sweeper.runPassOnce();
 
@@ -295,7 +320,7 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
           level: 'warn',
           message: 'sweep_not_simulated',
           digest: payment.digest.toString('hex'),
-          error: { message: expect.stringContaining(`No node answers ${method}`) as string },
+          error: { message: expect.stringContaining('No node answers eth_estimateGas') as string },
         },
       ]);
     });
@@ -370,10 +395,17 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
       });
     });
 
-    it('sweeps when the fee covers it with the margin', async () => {
-      const [payment] = await receive(newWallet());
-      const gasPrice = (gasPriceThatTakesTheFee * 60n) / 100n;
+    const setGasPrice = (gasPrice: bigint): void => {
       ethereum.proxy.answer('eth_gasPrice', { result: numberToHex(gasPrice) });
+    };
+
+    it.each([
+      ['at the first try', 0],
+      ['after a failed try', 1],
+    ])('sweeps %s when the fee covers it with the margin', async (_, attempts) => {
+      const [payment] = await receive(newWallet());
+      await setAttempts(attempts);
+      setGasPrice((gasPriceThatTakesTheFee * 60n) / 100n);
 
       await sweeper.runPassOnce();
 
@@ -382,13 +414,33 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
 
     it('looks again later when the margin is missing', async () => {
       const [payment] = await receive(newWallet());
-      const gasPrice = (gasPriceThatTakesTheFee * 75n) / 100n;
-      ethereum.proxy.answer('eth_gasPrice', { result: numberToHex(gasPrice) });
+      setGasPrice((gasPriceThatTakesTheFee * 75n) / 100n);
 
       await sweeper.runPassOnce();
 
       expect(await ethereum.readBalance(payment.destination)).toBe(0n);
       await expectPostponed(payment);
+    });
+
+    it('looks again later when the fee does not cover the gas that a contract wants', async () => {
+      const [payment] = await receive(await newContract(WANTS_MUCH_GAS));
+      await setAttempts(1);
+      setGasPrice((gasPriceThatTakesTheFee * 60n) / 100n);
+
+      await sweeper.runPassOnce();
+
+      expect(await ethereum.readBalance(payment.destination)).toBe(0n);
+      await expectPostponed(payment, 1);
+    });
+
+    it('puts no payment off while gas costs more than we ever pay', async () => {
+      const [payment] = await receive(newWallet());
+      setGasPrice(501n * GWEI);
+
+      await expect(sweeper.runPassOnce()).rejects.toThrow('more than we pay');
+
+      const balance = await harness.findUnswept(payment);
+      expect(balance?.nextAttemptAt?.getTime()).toBeLessThanOrEqual(Date.now());
     });
   });
 
@@ -415,24 +467,15 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     },
   );
 
-  it('blames no payment when its own wallet is empty', async () => {
-    const [payment] = await receive(newWallet());
-    await setGasMoney(1n);
-
-    await expect(sweeper.runPassOnce()).rejects.toThrow('cannot pay for the next sweep');
-
-    expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0 });
-    expect(await harness.listForwards()).toEqual([]);
-  });
-
   it('sends the same transaction again, and no other, until it knows that a node took it', async () => {
-    await receive(newWallet(), await newContract(CONTRACT_WALLET));
+    await receive(newWallet());
     ethereum.proxy.fail('eth_sendRawTransaction');
     await sweeper.runPassOnce();
     const [signed] = await harness.listForwards();
     expect(await listStatuses()).toEqual(['signed']);
 
     ethereum.proxy.resetFaults();
+    await receive(newWallet());
     await sweeper.runPassOnce();
     expect(await harness.listForwards()).toMatchObject([
       { txHash: signed?.txHash, status: 'broadcast' },
@@ -479,23 +522,6 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     expect(await listStatuses()).toEqual(['expired', 'included']);
     const [taken, next] = await listNonces();
     expect(next).toBe((taken ?? 0) + 1);
-  });
-
-  it('starts over at a nonce that is left without a transaction', async () => {
-    await receive(newWallet(), await newContract(GAS_BURNER));
-    await ethereum.rpc('evm_setAutomine', [false]);
-    await sweeper.runPassOnce();
-    const [first] = await harness.listForwards();
-    const [nonce = 0] = await listNonces();
-    await ethereum.rpc('anvil_dropTransaction', [first?.txHash]);
-    await setGasMoney(1n);
-    await expect(sweeper.runPassOnce()).rejects.toThrow('The nodes refused');
-    await setGasMoney(PLENTY);
-
-    await sweeper.runPassOnce();
-
-    expect(await listStatuses()).toEqual(['expired', 'expired', 'broadcast']);
-    expect(await listNonces()).toEqual([nonce, nonce + 1, nonce]);
   });
 
   it('sweeps a deposit once, however many sweepers there are', async () => {

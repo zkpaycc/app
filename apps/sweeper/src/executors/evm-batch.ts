@@ -1,63 +1,39 @@
-import { schemeConstants } from '@zkpay/sdk/evm';
 import type { DueBalance } from '../sweep-store.js';
-import type { SweepCall } from './evm-factory.js';
+import type { BatchedSweepCall } from './evm-factory.js';
 
-const { feeGas, feeOverhead } = schemeConstants();
-/** The contract refuses to finish a sweep with less gas left, so that the fee can always be paid. */
-const RESERVED_GAS = BigInt(Math.floor((feeGas * 64) / 63) + feeOverhead);
 /** Blocks take a transaction of this size soon, also when they are busy. */
 const GAS_PER_BATCH = 10_000_000n;
 /** EIP-7825 allows no transaction to use more. */
 export const MOST_GAS = 16_777_216n;
-const SHARED_LANE = 'shared';
-/** With the shared one it makes eight. Nodes have room for at least 16 of a wallet that wait. */
-const MOST_SINGLE_LANES = 7;
 
 export interface SweepItem {
   readonly balance: DueBalance;
-  readonly call: SweepCall;
-  readonly gasAlone: bigint;
-  /** The payout calls a contract, which can use up all gas that is left. */
-  readonly runsCode: boolean;
+  readonly call: BatchedSweepCall;
 }
 
 /**
- * What is safe shares a transaction. What could spoil it for others gets one of its own, so that a bad
- * destination delays only itself.
+ * Takes the first in any case, so that one that is too large for a batch goes alone. The smallest is
+ * the first of those that are left, so that many large ones hold up the others only once.
  */
-export function planBatches(items: readonly SweepItem[]): {
-  readonly batches: readonly SweepItem[][];
+export function planBatch(items: readonly SweepItem[]): {
+  readonly batch: readonly SweepItem[];
   readonly left: readonly SweepItem[];
 } {
-  const lanes = [...Map.groupBy(items, laneOf)];
-  const shared = lanes.filter(([lane]) => lane === SHARED_LANE);
-  const single = lanes.filter(([lane]) => lane !== SHARED_LANE).slice(0, MOST_SINGLE_LANES);
-  const batches = [...shared, ...single].map(([, lane]) => takeFitting(lane));
-  const taken = new Set(batches.flat());
-  return { batches, left: items.filter((item) => !taken.has(item)) };
+  const batch: SweepItem[] = [];
+  const left: SweepItem[] = [];
+  for (const item of items) {
+    const hasRoom = batch.length === 0 || sumOfLimits([...batch, item]) <= GAS_PER_BATCH;
+    (hasRoom ? batch : left).push(item);
+  }
+  return { batch, left: left.toSorted((a, b) => Number(a.call.gasLimit - b.call.gasLimit)) };
 }
 
-/** Most of the reserve is left over in the end, so it costs nothing. */
-export function usedGasOf(gasAlone: bigint): bigint {
-  return gasAlone > RESERVED_GAS ? gasAlone - RESERVED_GAS : gasAlone;
-}
-
-/** Every sweep needs the reserve while it runs, but all of them can use the same. */
-export function gasLimitOf(items: readonly Pick<SweepItem, 'gasAlone'>[]): bigint {
-  const used = items.reduce((sum, { gasAlone }) => sum + usedGasOf(gasAlone), 0n);
-  const limit = (used * 5n) / 4n + RESERVED_GAS;
+/** A call passes on at most 63/64 of the gas that is left, and gives no error when it is asked for more. */
+export function gasLimitOf(items: readonly SweepItem[], overhead: bigint): bigint {
+  const limit = ((sumOfLimits(items) + overhead) * 64n) / 63n;
   return limit < MOST_GAS ? limit : MOST_GAS;
 }
 
-function laneOf({ balance, call, runsCode }: SweepItem): string {
-  if (balance.attempts > 0) return `${call.digest}:${balance.asset}`;
-  return runsCode ? call.destination : SHARED_LANE;
-}
-
-function takeFitting(items: readonly SweepItem[]): SweepItem[] {
-  const taken: SweepItem[] = [];
-  for (const item of items) {
-    if (taken.length === 0 || gasLimitOf([...taken, item]) <= GAS_PER_BATCH) taken.push(item);
-  }
-  return taken;
+function sumOfLimits(items: readonly SweepItem[]): bigint {
+  return items.reduce((sum, { call }) => sum + call.gasLimit, 0n);
 }
