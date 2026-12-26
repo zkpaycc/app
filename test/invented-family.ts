@@ -198,7 +198,7 @@ const chainDriver: ChainFamilyDriver = {
       const wallet = spec.canonicalAccountAddress(address);
       const text = `${wallet} signs in to ${origin} with ${nonce}`;
       return {
-        stored: { family: FAMILY, origin, t: nowMs, address: wallet, text },
+        stored: { family: FAMILY, origin, issuedAtMs: nowMs, address: wallet, text },
         responseExtra: { text },
       };
     },

@@ -26,10 +26,10 @@ import { storeWatchList } from './watch-list.js';
 
 const { SEPOLIA, BASE_SEPOLIA, SOLANA_DEVNET, SUI_TESTNET } = NETWORKS;
 const MERCHANT = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
-const COIN_AND_MERCHANT_ON = new Map([
+const COIN_AND_MERCHANT_ON = new Map<string, readonly [coin: string, merchant: string]>([
   [SOLANA_DEVNET, ['SOL', '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM']],
   [SUI_TESTNET, ['SUI', `0x${'5a'.repeat(32)}`]],
-] as const);
+]);
 const NO_ACCOUNT = { result: { context: { slot: 1 }, value: null } };
 /** Whoever does not know a term with this tag or a higher one must not pay. */
 const FIRST_TAG_TO_UNDERSTAND = 0x80;

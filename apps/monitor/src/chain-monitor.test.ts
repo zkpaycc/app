@@ -1267,11 +1267,13 @@ describe('ChainMonitor', () => {
       chain.streamer = {
         stream: async ({ signal, payments, resumeAfter, onBlock }) => {
           resumedAfter.push(await resumeAfter());
-          if (resumedAfter.length > 1) return once(signal, 'abort');
-          await onBlock(await chain.streamed(101n, payments));
-          await onBlock(await chain.streamed(102n, payments));
-          await eventually(() => expectCursor(102));
-          throw new Error('connection reset');
+          if (resumedAfter.length === 1) {
+            await onBlock(await chain.streamed(101n, payments));
+            await onBlock(await chain.streamed(102n, payments));
+            await eventually(() => expectCursor(102));
+            throw new Error('connection reset');
+          }
+          await once(signal, 'abort');
         },
       };
       monitor.start();

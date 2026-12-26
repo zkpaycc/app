@@ -14,9 +14,10 @@ describe('signing in with a contract wallet', () => {
 
   beforeEach(async () => {
     [first, second] = await Promise.all([startJsonRpcServer(), startJsonRpcServer()]);
+    const providers = [providerAt(first.url), providerAt(second.url, { name: 'second' })];
     api = await startApi({
       ENABLED_NETWORKS: SEPOLIA,
-      RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: [providerAt(first.url), providerAt(second.url)] }),
+      RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: providers }),
     });
   });
 
