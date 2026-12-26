@@ -4,18 +4,14 @@ import {
   startResponse,
   type GrpcTestServer,
 } from '../../../../test/grpc-server.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { SuiNode } from '../../../../test/sui/sui-node.js';
 import { RpcProviderPool } from '../provider-pool.js';
 import type { SuiCheckpoint } from './sui-checkpoint.js';
 import { SuiCheckpointClient } from './sui-grpc.js';
 
 function clientOf(...urls: readonly string[]): SuiCheckpointClient {
-  const providers = urls.map((url, index) => ({
-    name: `node-${String(index)}`,
-    url,
-    transport: 'grpc' as const,
-    capabilities: { trace: false },
-  }));
+  const providers = urls.map((url) => providerAt(url, { name: url, transport: 'grpc' }));
   return new SuiCheckpointClient(new RpcProviderPool({ network: 'sui:testnet', providers }));
 }
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import { setTimeout as wait, waits } from '../../../test/fast-timers.js';
 import { WakeUp, repeat, type RepeatOptions } from './repeat.js';
 
@@ -59,7 +60,7 @@ describe('repeat', () => {
   it('ends at once when it is stopped between two runs', async () => {
     const run = vi.fn(succeed);
     const running = repeat(run, { ...options, everyMs: DAY_MS });
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(waits).toHaveLength(1);
     });
 
@@ -90,7 +91,7 @@ describe('repeat', () => {
     });
 
     const untilItWaitsForADay = (): Promise<void> =>
-      vi.waitFor(() => {
+      eventually(() => {
         expect(waits.at(-1)).toBeGreaterThan(DAY_MS / 2);
       });
 
@@ -100,7 +101,7 @@ describe('repeat', () => {
       await untilItWaitsForADay();
 
       wakeUp.call();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(run).toHaveBeenCalledTimes(2);
       });
 

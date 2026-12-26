@@ -2,6 +2,7 @@ import { createRedisClient, publishAssetPolicy } from '@app/db';
 import { createRegistryClient, getSnapshot, type Asset, type RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { REDIS_URL } from '../../../test/stores.js';
 import {
   DualSourcePriceReader,
   SweepEconomics,
@@ -9,7 +10,6 @@ import {
   type PriceQuote,
 } from './economics.js';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const BNB_CHAIN = 'eip155:56';
 const BNB = `${BNB_CHAIN}/slip44:60`;
 const MINUTE = 60_000;

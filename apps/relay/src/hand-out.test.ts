@@ -2,7 +2,8 @@ import { WebhookDeliveryEntity, WebhookEndpointEntity, type EventEntity } from '
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sendDuring } from '../../../test/concurrent-writers.js';
-import { insertPayment, openEmptyDatabase } from '../../../test/payments.js';
+import { insertPayment } from '../../../test/payments.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import { insertEndpoint, insertEvent, insertMerchant } from '../../../test/webhooks.js';
 import { handOutEvents } from './hand-out.js';
 

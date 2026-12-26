@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getFamilySpec } from './index.js';
+import { FAMILY_SPECS, canonicalTxHashForNetwork } from './index.js';
 
 describe('the assets of a family', () => {
   it('reads an EVM token in the letter case the database holds', () => {
     expect(
-      getFamilySpec('eip155')?.canonicalizeAssetFilter?.(
+      FAMILY_SPECS.get('eip155')?.canonicalizeAssetFilter?.(
         'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
       ),
     ).toBe('eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');
@@ -26,6 +26,16 @@ describe('the assets of a family', () => {
     };
     const assetTerm = Uint8Array.from([program, ...new Uint8Array(32).fill(0x11)]);
 
-    expect(getFamilySpec('solana')?.matchesRegistryAsset?.(assetTerm, token)).toBe(expected);
+    expect(FAMILY_SPECS.get('solana')?.matchesRegistryAsset?.(assetTerm, token)).toBe(expected);
+  });
+});
+
+describe('the transaction hash of a network', () => {
+  it.each([
+    ['eip155:777777', '0xAbCd', '0xabcd'],
+    ['solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', '5VERv8NMvzbJMEkV', '5VERv8NMvzbJMEkV'],
+    ['sui:testnet', '9mZ3Xk', '9mZ3Xk'],
+  ])('on %s, %s is stored as %s', (network, written, stored) => {
+    expect(canonicalTxHashForNetwork(network, written)).toBe(stored);
   });
 });

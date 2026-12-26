@@ -5,6 +5,7 @@ import { createRegistryClient } from '@zkpay/registry';
 import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/sdk/sui';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { withPlannedDeployments } from '../../../../test/registry.js';
 import { SuiNode } from '../../../../test/sui/sui-node.js';
 import type { FamilyAdapter, ScannedBlock } from './adapter.js';
@@ -32,7 +33,7 @@ const DIGEST = bytesOf(0x44);
 const DEPOSIT = formatSuiAddress(deriveSuiDepositRaw(REGISTRY, MERCHANT, DIGEST));
 const OTHER_DEPOSIT = addressOf(0x55);
 
-const { client } = new RegistryProvider({ nodeEnv: 'test' });
+const { client } = new RegistryProvider();
 const registry = createRegistryClient({
   ...client.getSnapshot(),
   schemeDeployments: client
@@ -130,9 +131,7 @@ describe('Sui adapter', () => {
     node = await SuiNode.start();
     pool = new RpcProviderPool({
       network: NETWORK,
-      providers: [
-        { name: 'local', url: node.url, transport: 'grpc', capabilities: { trace: false } },
-      ],
+      providers: [providerAt(node.url, { transport: 'grpc' })],
     });
     adapter = createSuiAdapter({ network: NETWORK, pool, registry });
   });

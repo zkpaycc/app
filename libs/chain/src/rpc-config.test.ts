@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { parseRpcConfigJson, resolveProviders, type ProviderEntry } from './rpc-config.js';
 
 const BASE_SEPOLIA = 'eip155:84532';
@@ -29,14 +30,13 @@ describe('resolveProviders', () => {
     expect([...providers]).toEqual([[DEVNET, [{ ...NODE, capabilities: { trace: false } }]]]);
   });
 
-  it('reads the providers from the file', () => {
-    const folder = mkdtempSync(join(tmpdir(), 'zkpay-rpc-config-'));
-    const path = join(folder, 'rpc.json');
-    writeFileSync(path, jsonWith(NODE));
+  it('reads the providers from the file', async () => {
+    await using resources = new AsyncDisposableStack();
+    const path = join(await openTemporaryFolder(resources), 'rpc.json');
+    await writeFile(path, jsonWith(NODE));
 
     const providers = resolve({ RPC_CONFIG_PATH: path });
 
-    rmSync(folder, { recursive: true });
     expect(providers.get(DEVNET)).toMatchObject([NODE]);
   });
 

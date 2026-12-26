@@ -1,4 +1,4 @@
-import { getChainFamily } from '@app/chain';
+import { CHAIN_FAMILIES } from '@app/chain';
 import { findWalletMember, type WalletMember } from '@app/db';
 import type { SessionAuth } from '../common/http.types.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
@@ -20,7 +20,7 @@ export async function findMerchantOfWallet(
   if (wallet === 'eoa') return member;
 
   // A key wallet that delegated its code (EIP-7702) signs in as a contract.
-  const isDelegated = await getChainFamily(family)?.auth.canContractWalletMatchEoa?.({
+  const isDelegated = await CHAIN_FAMILIES.get(family)?.auth.canContractWalletMatchEoa?.({
     chain,
     address,
     reader: runtime.getReader(chain),

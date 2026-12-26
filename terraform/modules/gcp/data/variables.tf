@@ -57,7 +57,7 @@ variable "valkey_node_type" {
 }
 
 variable "valkey_replica_count" {
-  description = "Number of read/failover replicas per shard (1 = cross-zone HA failover, OPS-04)."
+  description = "Number of read/failover replicas per shard (1 = failover to another zone)."
   type        = number
   default     = 1
 }

@@ -1,6 +1,6 @@
 terraform {
   backend "gcs" {
-    # Pass `-backend-config="bucket=<state-bucket-from-bootstrap>"` during `terraform init`.
+    # scripts/terraform-live.sh names the bucket, because each project has its own.
     prefix = "live"
   }
 }

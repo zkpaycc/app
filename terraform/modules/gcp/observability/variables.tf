@@ -49,19 +49,19 @@ variable "team_email" {
 }
 
 variable "runbook_base_url" {
-  description = "Base URL pointing to zkpay operational runbooks; every page-severity alert MUST link a runbook (OPS-11)."
+  description = "Where the runbooks are. Every alert that wakes somebody links one."
   type        = string
   default     = "https://github.com/zkpaycc/docs/blob/main/operations/runbooks"
 }
 
 variable "postgres_max_connections_alert_threshold" {
-  description = "Active PostgreSQL backend connections count that triggers a page alert (OPS-03, OPS-08)."
+  description = "How many open Postgres connections raise an alert."
   type        = number
   default     = 80
 }
 
 variable "valkey_has_replicas" {
-  description = "Whether the Managed Valkey instance runs with failover replicas (enables replication lag alert, OPS-04)."
+  description = "Whether Valkey has replicas, which can fall behind."
   type        = bool
   default     = false
 }

@@ -8,7 +8,8 @@ import {
 } from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { NETWORK, USDC, insertPayment, openEmptyDatabase } from '../../../test/payments.js';
+import { NETWORK, USDC, insertPayment } from '../../../test/payments.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import { BlockStore } from './block-store.js';
 import type { ScannedBlock, WatchedPayment } from './families/adapter.js';
 
@@ -18,7 +19,7 @@ describe('BlockStore', () => {
 
   beforeAll(async () => {
     dataSource = await openEmptyDatabase();
-    const { client: registry } = new RegistryProvider({ nodeEnv: 'test' });
+    const { client: registry } = new RegistryProvider();
     store = new BlockStore({ network: NETWORK, dataSource, registry });
   });
 

@@ -49,10 +49,17 @@ describe('createLogger', () => {
     expect(readEntries()).toMatchObject([{ service: 'api', network: 'eip155:1', height: 7 }]);
   });
 
+  it('hides a secret in the message itself', () => {
+    logger.error('No answer to Bearer hidden123456');
+
+    expect(readEntries()).toMatchObject([{ message: `No answer to Bearer ${REDACTED_VALUE}` }]);
+  });
+
   it.each([
-    'authorization',
+    'Authorization',
     'cookie',
     'x-api-key',
+    'apiKey',
     'x-token',
     'webhook_url',
     'webhook_body',
@@ -61,9 +68,18 @@ describe('createLogger', () => {
     'redirect_url',
     'metadata',
     'private_key',
+    'mnemonic',
+    'passphrase',
+    'seed',
+    'passwd',
+    'database_password',
     'secret',
     'jwt_secret',
     'realtime_push_secret',
+    'bearer',
+    'access_token',
+    'refresh_token',
+    'jwt_token',
   ])('hides what %s holds, and leaves the object of the caller alone', (field) => {
     const fields = { requests: [{ [field]: 'hidden', network: 'eip155:1' }] };
 
@@ -81,7 +97,8 @@ describe('redactLogString', () => {
     ['a database password', 'postgresql://zkpay:hidden@db:5432/zkpay', `postgresql://${REDACTED_VALUE}@db:5432/zkpay`],
     ['a Valkey password', 'rediss://default:hidden@cache:6379', `rediss://${REDACTED_VALUE}@cache:6379`],
     ['a bearer token', 'sent Bearer hidden123456', `sent Bearer ${REDACTED_VALUE}`],
-    ['an API key', 'got zk_test_hidden987654', `got ${REDACTED_VALUE}`],
+    ['a test API key', 'got zk_test_hidden987654', `got ${REDACTED_VALUE}`],
+    ['a live API key', 'got zk_live_hidden987654', `got ${REDACTED_VALUE}`],
     ['a named secret', 'with api_key=hidden', `with api_key=${REDACTED_VALUE}`],
   ])('hides %s inside a text', (_case, text, redacted) => {
     expect(redactLogString(text)).toBe(redacted);
@@ -89,11 +106,28 @@ describe('redactLogString', () => {
 });
 
 describe('redactLogValue', () => {
+  it.each([
+    ['a date', new Date('2026-12-22T00:00:00Z'), '2026-12-22T00:00:00.000Z'],
+    ['a date that does not exist', new Date('2026-13-45'), 'Invalid Date'],
+    ['bytes', new Uint8Array(32), 'bytes(32)'],
+    ['a symbol', Symbol('paid'), 'Symbol(paid)'],
+    ['a function', () => 'paid', '[UNSERIALIZABLE]'],
+  ])('writes %s as text', (_case, value, text) => {
+    expect(redactLogValue({ value })).toEqual({ value: text });
+  });
+
   it('ends where an object contains itself', () => {
     const circular: Record<string, unknown> = {};
     circular['self'] = circular;
 
     expect(redactLogValue(circular)).toEqual({ self: '[CIRCULAR]' });
+  });
+
+  it('ends ten levels down', () => {
+    const nest = (levels: number): unknown => (levels === 0 ? {} : [nest(levels - 1)]);
+
+    expect(JSON.stringify(redactLogValue(nest(9)))).toBe('[[[[[[[[[{}]]]]]]]]]');
+    expect(JSON.stringify(redactLogValue(nest(10)))).toBe('[[[[[[[[[["[MAX_DEPTH]"]]]]]]]]]]');
   });
 
   it('says why an error happened', () => {

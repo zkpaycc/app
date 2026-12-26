@@ -5,6 +5,7 @@ export * from './destinations/index.js';
 export * from './errors.js';
 export * from './events/index.js';
 export * from './families/index.js';
+export * from './ids.js';
 export * from './ip-hash.js';
 export * from './logger.js';
 export * from './process-command.js';

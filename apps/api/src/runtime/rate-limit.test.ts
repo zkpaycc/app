@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startApi, type TestApi } from '../../../../test/api.js';
+import { eventually } from '../../../../test/eventually.js';
 
 const LIMIT = { key: 'calls:of-someone', limit: 2, windowSeconds: 60 };
 
@@ -36,7 +37,7 @@ describe('a rate limit', () => {
     await call({ limit: 1, windowSeconds: 1 });
     await expect(call({ limit: 1, windowSeconds: 1 })).rejects.toThrow();
 
-    await vi.waitFor(() => call({ limit: 1, windowSeconds: 1 }), { timeout: 3_000 });
+    await eventually(() => call({ limit: 1, windowSeconds: 1 }));
   });
 
   it('ends a window that would never end', async () => {

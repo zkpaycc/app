@@ -1,6 +1,6 @@
 import type { StructuredLogger } from '@app/domain';
 import type { Network } from '@zkpay/registry';
-import { getChainFamily } from './families/index.js';
+import { CHAIN_FAMILIES } from './families/index.js';
 import { RpcProviderPool } from './provider-pool.js';
 import type { ProviderEntry } from './rpc-config.js';
 
@@ -14,7 +14,7 @@ export function createProviderPool({
   readonly answerWithinMs?: number;
   readonly logger?: StructuredLogger;
 }): RpcProviderPool {
-  const family = getChainFamily(network.family);
+  const family = CHAIN_FAMILIES.get(network.family);
   if (family === undefined) {
     throw new Error(`No chain driver for ${network.caip2}`);
   }

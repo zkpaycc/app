@@ -1,4 +1,4 @@
-import { getChainFamily, type ChainFamilyDriver, type StoredSignInNonce } from '@app/chain';
+import { CHAIN_FAMILIES, type ChainFamilyDriver, type StoredSignInNonce } from '@app/chain';
 import { API_ERROR_CODES, ApiDomainError, BACKEND_FAMILIES, formatUtcSeconds } from '@app/domain';
 import { Inject, Injectable } from '@nestjs/common';
 import { generateSiweNonce } from 'viem/siwe';
@@ -100,7 +100,7 @@ function nonceKey(nonce: string): string {
 }
 
 function requireFamily(family: string = DEFAULT_FAMILY): ChainFamilyDriver {
-  const driver = getChainFamily(family);
+  const driver = CHAIN_FAMILIES.get(family);
   if (driver !== undefined) return driver;
   throw new ApiDomainError(
     422,

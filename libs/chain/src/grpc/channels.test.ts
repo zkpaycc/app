@@ -1,6 +1,7 @@
 import type { Http2Session } from 'node:http2';
 import net, { type AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../../test/eventually.js';
 import {
   finishResponse,
   grpcFrame,
@@ -8,6 +9,7 @@ import {
   startResponse,
   type GrpcTestServer,
 } from '../../../../test/grpc-server.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import type { ProviderEntry } from '../rpc-config.js';
 import { GrpcChannels, GrpcStatusError } from './channels.js';
 
@@ -28,13 +30,10 @@ describe('GrpcChannels', () => {
 
   beforeEach(async () => {
     server = await startGrpcServer();
-    provider = {
-      name: 'local',
-      url: server.url,
+    provider = providerAt(server.url, {
       transport: 'grpc',
       headers: { 'x-token': 'secret-token' },
-      capabilities: { trace: false },
-    };
+    });
     channels = new GrpcChannels();
   });
 
@@ -423,7 +422,7 @@ describe('GrpcChannels', () => {
         onMessage: () => Promise.resolve(),
       });
 
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(session?.remoteSettings.initialWindowSize).toBe(4 * 1024 * 1024);
         expect(session?.state.remoteWindowSize).toBeGreaterThan(1024 * 1024);
       });

@@ -8,7 +8,7 @@ export type * from './families/yellowstone/transaction.js';
 export * from './finality.js';
 export * from './json-rpc.js';
 export * from './provider-pool.js';
-export type { ProviderCall, ProviderContext, RpcMethodClass } from './provider.js';
+export type { RpcMethodClass } from './provider.js';
 export * from './reaches-height.js';
 export * from './registry.js';
 export * from './rpc-config.js';

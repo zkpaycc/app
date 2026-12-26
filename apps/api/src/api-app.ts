@@ -1,4 +1,3 @@
-import 'reflect-metadata';
 import { createLogger } from '@app/domain';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';

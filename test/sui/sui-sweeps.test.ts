@@ -7,7 +7,7 @@ import {
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
-import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import { LocalDevKeyBackend, SigningService, suiSigningDriver } from '@app/signing';
 import {
   DualSourcePriceReader,
   createNetworkSweeper,
@@ -23,15 +23,11 @@ import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/sdk/sui/sweep';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { toHex } from 'viem';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  arrivalAt,
-  insertPayment,
-  mintPayment,
-  openEmptyDatabase,
-  recordTransfers,
-} from '../payments.js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../eventually.js';
+import { arrivalAt, insertPayment, mintPayment, recordTransfers } from '../payments.js';
 import { providerAt } from '../provider-at.js';
+import { REDIS_URL, openEmptyDatabase } from '../stores.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import {
   SuiProxy,
@@ -43,7 +39,6 @@ import {
 } from './sui-proxy.js';
 import { TestCoin } from './test-coin.js';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const ONE_SUI = 1_000_000_000n;
 const HOUR_MS = 60 * 60 * 1_000;
 
@@ -97,7 +92,7 @@ describe('SuiSweepExecutor', () => {
       registry: createRegistryClient(sui.snapshot),
       familyKeyIds: { sui: 'ours' },
     });
-    wallet = await signing.getSuiSignerAddress();
+    wallet = await signing.getAddress(suiSigningDriver);
     await sui.pay({ to: wallet, ...money });
     sweeper = createSweeper();
   }
@@ -200,16 +195,15 @@ describe('SuiSweepExecutor', () => {
   };
 
   describe('on a network that answers', () => {
+    const resources = new AsyncDisposableStack();
     let coin: TestCoin;
 
     beforeAll(async () => {
-      sui = await SuiNetwork.start();
+      sui = await SuiNetwork.start(resources);
       coin = await TestCoin.issueOn(sui);
     });
 
-    afterAll(async () => {
-      await sui.stop();
-    });
+    afterAll(() => resources.disposeAsync());
 
     describe('sends the merchant what was paid', () => {
       it('in coin objects, into the address balance or both, each in its own transaction', async () => {
@@ -629,9 +623,9 @@ describe('SuiSweepExecutor', () => {
     it('signs nothing more once it is told to stop', async () => {
       await pay(...Array.from({ length: 20 }, () => ({ coins: [ONE_SUI] })));
       sweeper.start();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(proxy.calls.map(({ method }) => method)).toContain('ExecuteTransaction');
-      }, 20_000);
+      }, { timeout: 20_000 });
 
       await sweeper.stop();
 
@@ -642,13 +636,13 @@ describe('SuiSweepExecutor', () => {
   });
 
   describe('on a network with short epochs', () => {
+    const resources = new AsyncDisposableStack();
+
     beforeAll(async () => {
-      sui = await SuiNetwork.start({ epochMs: 2_000 });
+      sui = await SuiNetwork.start(resources, { epochMs: 2_000 });
     });
 
-    afterAll(async () => {
-      await sui.stop();
-    });
+    afterAll(() => resources.disposeAsync());
 
     it('gives a transaction up when its epochs are over, and signs a new one', async () => {
       const [payment] = await pay({ coins: [ONE_SUI] });

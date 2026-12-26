@@ -1,12 +1,11 @@
 import { createLogger } from '@app/domain';
 import { Client } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { DATABASE_URL } from '../../../test/stores.js';
 import { PostgresListener } from './postgres-listener.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
 const CHANNEL = 'listener_test';
-const WAIT = { timeout: 10_000 };
 
 describe('PostgresListener', () => {
   let admin: Client;
@@ -54,19 +53,19 @@ describe('PostgresListener', () => {
   it('receives notifications again after its connection was cut', async () => {
     await listen();
     await notify('before');
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(received).toEqual(['before']);
-    }, WAIT);
+    });
 
     await dropListeners();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(connects).toBe(2);
-    }, WAIT);
+    });
     await notify('after');
 
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(received).toEqual(['before', 'after']);
-    }, WAIT);
+    });
   });
 
   it('keeps trying when the first connection fails', async () => {
@@ -76,9 +75,9 @@ describe('PostgresListener', () => {
     await listen();
     expect(connects).toBe(0);
 
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(connects).toBe(1);
-    }, WAIT);
+    });
     connect.mockRestore();
   });
 

@@ -7,7 +7,7 @@ const LIFETIME_SECONDS = 20;
 export interface ProcessHeartbeat {
   readonly role: WorkerRole;
   readonly instanceId: string;
-  readonly imageDigest: string;
+  readonly imageTag: string;
   readonly ready: boolean;
 }
 
@@ -26,10 +26,10 @@ export interface WorkerHeartbeats {
 
 export async function writeRedisProcessHeartbeat(
   redis: Redis,
-  { role, instanceId, imageDigest, ready }: ProcessHeartbeat,
+  { role, instanceId, imageTag, ready }: ProcessHeartbeat,
 ): Promise<void> {
   if (!ready) return;
-  await redis.set(heartbeatKey(role, imageDigest), instanceId, 'EX', LIFETIME_SECONDS);
+  await redis.set(heartbeatKey(role, imageTag), instanceId, 'EX', LIFETIME_SECONDS);
 }
 
 export async function waitForWorkerHeartbeats(

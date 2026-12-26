@@ -8,7 +8,7 @@ import { createEvmAdapter } from './evm.js';
 const BASE = 'eip155:8453';
 
 describe('EvmTracer.traceBlock', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   const DEPOSIT = `0x${'33'.repeat(20)}`;
   const CONTRACT = `0x${'44'.repeat(20)}`;
   const BLOCK = { number: 100n, hash: `0x${'aa'.repeat(32)}` };

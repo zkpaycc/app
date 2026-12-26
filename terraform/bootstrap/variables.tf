@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "Google Cloud project ID holding Terraform state and the unified zkpay stack (D-182)."
+  description = "Google Cloud project ID that holds the Terraform state and everything zkpay runs."
   type        = string
 }
 

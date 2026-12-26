@@ -3,7 +3,7 @@ import { PROVIDER_AUTH_VARIABLE, type AuthHeaders, type WorkerConfig } from '@ap
 import { getSnapshot } from '@zkpay/registry';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
-import { getChainFamily } from './families/index.js';
+import { CHAIN_FAMILIES } from './families/index.js';
 
 const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest']);
 
@@ -77,7 +77,7 @@ function listPublicProviders(network: string): readonly ProviderEntry[] {
       `Config error: ${network} is a mainnet, so RPC_CONFIG_JSON or RPC_CONFIG_PATH must name its providers`,
     );
   }
-  const family = getChainFamily(network.split(':')[0] ?? '');
+  const family = CHAIN_FAMILIES.get(network.split(':')[0] ?? '');
   return getPublicRpcs(network).map((url, index) =>
     ProviderEntrySchema.parse({
       name: `public-${String(index + 1)}`,

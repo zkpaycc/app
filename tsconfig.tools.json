@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "allowImportingTsExtensions": true,
-    "noEmit": true,
-    "composite": false
-  },
-  "include": ["tools/**/*.ts", "vitest.*.ts"]
-}

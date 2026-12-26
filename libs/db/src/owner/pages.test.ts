@@ -1,6 +1,7 @@
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { insertPayment, openEmptyDatabase } from '../../../../test/payments.js';
+import { insertPayment } from '../../../../test/payments.js';
+import { openEmptyDatabase } from '../../../../test/stores.js';
 import { MerchantEntity } from '../entities/index.js';
 import { createOwnerScope, listOwnerPayments } from './index.js';
 

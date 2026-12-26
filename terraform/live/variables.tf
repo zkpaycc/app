@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "Google Cloud project ID for the unified zkpay stack (D-182)."
+  description = "Google Cloud project ID."
   type        = string
 }
 
@@ -14,7 +14,7 @@ variable "root_domain" {
 }
 
 variable "pos_hostname" {
-  description = "Optional POS PWA FQDN (null until M5 DASH-10 launches)."
+  description = "Domain of the point-of-sale app, once there is one."
   type        = string
   default     = null
 }
@@ -49,7 +49,7 @@ variable "bootstrap_app_image_tag" {
 }
 
 variable "network_env" {
-  description = "Runtime network guard: 'testnet' during Phase-1 testnet burn-in, 'all' once Phase-2 mainnets + testnets run together (D-175, D-180, D-182)."
+  description = "Which networks may be enabled: testnet, mainnet or all."
   type        = string
   default     = "testnet"
 
@@ -60,7 +60,7 @@ variable "network_env" {
 }
 
 variable "enabled_networks" {
-  description = "Active CAIP-2 networks served by the unified stack (Phase 1: 5 launch testnets; Phase 2: 5 mainnets + 5 testnets, D-178, D-182)."
+  description = "The CAIP-2 ids of the networks we serve, separated by commas."
   type        = string
   default     = "eip155:11155111,eip155:84532,eip155:97,solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1,sui:testnet"
 }
@@ -96,7 +96,7 @@ variable "postgres_availability_type" {
 }
 
 variable "valkey_node_type" {
-  description = "Memorystore for Valkey node type (SHARED_CORE_NANO in Phase 1; STANDARD_SMALL in Phase 2, D-181)."
+  description = "Memorystore for Valkey node type (SHARED_CORE_NANO in Phase 1; STANDARD_SMALL in Phase 2)."
   type        = string
   default     = "SHARED_CORE_NANO"
 }
@@ -147,7 +147,7 @@ variable "kms_webhook_key_names" {
 }
 
 variable "cloudbuild_github_connection_name" {
-  description = "Cloud Build 2nd-gen GitHub connection name in var.region (set once the one-time GitHub App OAuth connection exists, D-185)."
+  description = "Cloud Build 2nd-gen GitHub connection name in var.region (set once somebody has connected the GitHub app)."
   type        = string
   default     = null
 }

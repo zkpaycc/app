@@ -1,4 +1,4 @@
-import { getFamilySpec, getProtocolFallback } from './families/index.js';
+import { FAMILY_SPECS, getProtocolFallback } from './families/index.js';
 
 export function canonicalAccountAddress(family: string, input: string): string {
   const trimmed = input.trim();
@@ -6,7 +6,7 @@ export function canonicalAccountAddress(family: string, input: string): string {
     throw new RangeError(`Empty address for family "${family}"`);
   }
 
-  const spec = getFamilySpec(family);
+  const spec = FAMILY_SPECS.get(family);
   if (spec !== undefined) {
     return spec.canonicalAccountAddress(trimmed);
   }
@@ -20,7 +20,7 @@ export function canonicalAccountAddress(family: string, input: string): string {
 }
 
 export function formatAccountDisplay(family: string, stored: string): string {
-  const spec = getFamilySpec(family);
+  const spec = FAMILY_SPECS.get(family);
   if (spec !== undefined) {
     return spec.formatAccountDisplay(stored);
   }
@@ -28,7 +28,7 @@ export function formatAccountDisplay(family: string, stored: string): string {
 }
 
 export function formatFamilyRawBytes(family: string, raw: Uint8Array): string {
-  const spec = getFamilySpec(family);
+  const spec = FAMILY_SPECS.get(family);
   if (spec !== undefined) {
     return spec.formatRawBytes(raw);
   }

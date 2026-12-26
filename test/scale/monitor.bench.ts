@@ -1,6 +1,7 @@
 import { PaymentEntity, createAppDataSource } from '@app/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ScannedBlock } from '../../apps/monitor/src/families/adapter.js';
+import { DATABASE_URL } from '../stores.js';
 import { DONATIONS } from './history.js';
 import {
   blockThatPays,
@@ -11,7 +12,7 @@ import {
 } from './traffic.js';
 
 describe('the monitor after a year of payments', () => {
-  const dataSource = createAppDataSource(process.env['DATABASE_URL'] ?? '');
+  const dataSource = createAppDataSource(DATABASE_URL);
 
   beforeAll(async () => {
     await dataSource.initialize();

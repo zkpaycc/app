@@ -1,6 +1,3 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
 import {
   encodeFunctionData,
@@ -11,6 +8,9 @@ import {
   type Hex,
 } from 'viem';
 import { vi } from 'vitest';
+import { findAnvil } from '../anvil.js';
+import { runInBackground } from '../child-process.js';
+import { eventually } from '../eventually.js';
 import { findFreePort } from '../free-port.js';
 import { FORK_TEST_ACCOUNTS, type ForkChain, type ForkProfile } from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
@@ -39,8 +39,8 @@ export class AnvilChain {
   readonly network: string;
   readonly usdc: Address;
   private readonly chainId: number;
+  private readonly resources = new AsyncDisposableStack();
   private url = '';
-  private node: ChildProcess | undefined;
 
   constructor(
     { caip2, chainId, usdcAddress }: ForkChain,
@@ -54,15 +54,15 @@ export class AnvilChain {
   async start(): Promise<void> {
     const port = String(await findFreePort());
     this.url = `http://127.0.0.1:${port}`;
-    this.node = spawn(findAnvil(), this.listArguments(port), { stdio: 'ignore' });
-    await vi.waitFor(() => this.rpc('eth_chainId'), { timeout: 15_000 });
+    await runInBackground(this.resources, findAnvil(), this.listArguments(port));
+    await eventually(() => this.rpc('eth_chainId'), { timeout: 15_000 });
     await this.proxy.start(this.url);
     await this.deployZkpay();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.proxy.stop();
-    this.node?.kill();
+    await this.resources.disposeAsync();
   }
 
   async rpc<T>(method: string, params: readonly unknown[] = []): Promise<T> {
@@ -143,15 +143,4 @@ export class AnvilChain {
     await this.rpc('anvil_setCode', [this.usdc, TEST_CONTRACTS.TestERC20.deployedBytecode]);
     await this.mint(this.usdc, payerAddress, PAYER_USDC);
   }
-}
-
-function findAnvil(): string {
-  const installed = join(homedir(), '.foundry', 'bin', 'anvil');
-  const found = [process.env['ANVIL_BIN'], installed, 'anvil']
-    .filter((path) => path !== undefined)
-    .find((path) => spawnSync(path, ['--version']).status === 0);
-  if (found === undefined) {
-    throw new Error('Anvil was not found. Install Foundry v1.11.0 or set ANVIL_BIN.');
-  }
-  return found;
 }

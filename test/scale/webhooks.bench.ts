@@ -9,11 +9,12 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listDueReceivers, takeDelivery } from '../../apps/relay/src/delivery-store.js';
 import { handOutEvents } from '../../apps/relay/src/hand-out.js';
+import { DATABASE_URL } from '../stores.js';
 import { BIGGEST_MERCHANT, DONATIONS } from './history.js';
 import { times } from './traffic.js';
 
 describe('webhooks after a year of payments', () => {
-  const dataSource = createAppDataSource(process.env['DATABASE_URL'] ?? '');
+  const dataSource = createAppDataSource(DATABASE_URL);
   const owner = { merchantId: BIGGEST_MERCHANT, role: 'owner', via: 'session' } as const;
   let endpointId: string;
   let paymentDigest: Buffer;

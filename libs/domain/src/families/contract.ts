@@ -1,18 +1,9 @@
 import type { AnyFamilyAdapter } from '@zkpay/core';
 
-/**
- * Canonical list of built-in backend families implemented in `zkpay/app`.
- *
- * Adding a new built-in family here makes TypeScript enforce exhaustive entries in every
- * `PerFamily<...>` registry across `@app/domain`, `@app/chain`, `@app/monitor`, `@app/signing`,
- * and `@app/sweeper`.
- */
+/** `tsc` asks every `FamilyList` for an entry when a name is added here. */
 export const BACKEND_FAMILIES = ['eip155', 'solana', 'sui'] as const;
 
 export type BackendFamily = (typeof BACKEND_FAMILIES)[number];
-
-/** Compile-time exhaustiveness guard: fails `tsc` unless every `BackendFamily` has an entry. */
-export type PerFamily<T extends Readonly<Record<BackendFamily, unknown>>> = T;
 
 export interface FamilyCapabilities {
   /**
@@ -28,37 +19,22 @@ export interface DestinationValidationIssue {
   readonly reason?: string;
 }
 
-/**
- * Pure protocol & policy descriptor for one blockchain family (`@app/domain`).
- * Holds ZERO network I/O, ZERO database access, and ZERO signing keys — safe to import from
- * every process and worker module.
- *
- * To add a new family: implement `BackendFamilySpec` in `libs/domain/src/families/<family>.ts`
- * and register it in `FAMILY_SPECS` (or dynamically via `registerFamilySpec` for tests/plugins).
- */
 export interface BackendFamilySpec {
   readonly family: string;
-  /** Pure-JS `@zkpay/core` `FamilyAdapter` (address parsing, anchor checks, deposit derivation). */
   readonly sdkAdapter: AnyFamilyAdapter;
-  /** Byte length of a derived deposit address (used by DB fixtures & protocol checks). */
   readonly depositByteLength: number;
-  /** True when deposit/account addresses compare case-insensitively (e.g. hex addresses). */
   readonly addressCaseInsensitive: boolean;
-  /** True when transaction hashes compare case-insensitively (e.g. hex hashes). */
   readonly txHashCaseInsensitive: boolean;
   readonly capabilities: FamilyCapabilities;
 
-  /** Converts a user-supplied wallet address to the single canonical stored form for DB/auth. */
+  /** The one form in which rows hold a wallet address. */
   canonicalAccountAddress(input: string): string;
-  /** Formats a canonical stored wallet address in the family's human display form. */
   formatAccountDisplay(stored: string): string;
-  /** Formats raw protocol address bytes into the family's canonical display string. */
   formatRawBytes(raw: Uint8Array): string;
-  /** Optional display normalizer for CAIP-10 / CAIP-19 / bare addresses in API & webhook projections. */
+  /** Takes an address, a CAIP-10 account or a CAIP-19 asset. */
   formatDisplayIdentifier?(value: string): string;
-  /** Optional canonicalizer for CAIP-19 asset filter strings against stored DB values. */
   canonicalizeAssetFilter?(asset: string): string;
-  /** Optional family-specific check verifying a decoded ID's asset term bytes match a registry asset (e.g. Solana SPL vs Token-2022 byte 0). */
+  /** For a family whose ids say more about a token than its address, as Solana's name its program. */
   matchesRegistryAsset?(
     assetTerm: Uint8Array,
     regAsset: {
@@ -67,9 +43,7 @@ export interface BackendFamilySpec {
       readonly tokenProgram?: string;
     },
   ): boolean;
-  /** Maps a family `checkDestination` refusal code to a user-facing validation issue. */
   formatDestinationRefusal?(code: string): DestinationValidationIssue;
-  /** Optional non-blocking destination warnings (e.g. Solana 0-lamport rent warning). */
   checkDestinationWarnings?(params: {
     readonly address: string;
     readonly network: string;

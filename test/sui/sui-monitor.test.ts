@@ -12,6 +12,7 @@ import type { FamilyAdapter, ScannedBlock } from '../../apps/monitor/src/familie
 import { createSuiAdapter } from '../../apps/monitor/src/families/sui.js';
 import { lookupOf, watchedPayment } from '../payment-lookup.js';
 import { mintPayment } from '../payments.js';
+import { providerAt } from '../provider-at.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import { TestCoin } from './test-coin.js';
 
@@ -20,20 +21,19 @@ type Payment = Awaited<ReturnType<typeof mintPayment>> & { readonly depositAddre
 describe('the Sui monitor on a real network', () => {
   /** Pays for the sweeps, so that what the bank does leaves their gas alone. */
   const stranger = new Ed25519Keypair();
+  const resources = new AsyncDisposableStack();
   let sui: SuiNetwork;
   let coin: TestCoin;
   let adapter: FamilyAdapter;
 
   beforeAll(async () => {
-    sui = await SuiNetwork.start();
+    sui = await SuiNetwork.start(resources);
     coin = await TestCoin.issueOn(sui);
     const gas = Array.from({ length: 8 }, () => 1_000_000_000n);
     await sui.pay({ to: stranger.toSuiAddress(), coins: gas });
     const pool = new RpcProviderPool({
       network: NETWORK,
-      providers: [
-        { name: 'local', url: sui.url, transport: 'grpc', capabilities: { trace: false } },
-      ],
+      providers: [providerAt(sui.url, { transport: 'grpc' })],
     });
     const registry = createRegistryClient(sui.snapshot);
     adapter = createSuiAdapter({ network: NETWORK, pool, registry });
@@ -41,7 +41,7 @@ describe('the Sui monitor on a real network', () => {
 
   afterAll(async () => {
     adapter.close?.();
-    await sui.stop();
+    await resources.disposeAsync();
   });
 
   async function pay({ coin: paidIn, ...money }: Omit<Money, 'to'>): Promise<Payment> {

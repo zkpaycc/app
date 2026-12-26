@@ -1,127 +1,55 @@
 import type { AnyFamilyAdapter } from '@zkpay/core';
-import {
-  BACKEND_FAMILIES,
-  type BackendFamily,
-  type BackendFamilySpec,
-  type DestinationValidationIssue,
-  type FamilyCapabilities,
-  type PerFamily,
-} from './contract.js';
+import type { BackendFamilySpec } from './contract.js';
 import { eip155FamilySpec } from './eip155.js';
 import { getProtocolFallback } from './fallbacks.js';
+import { FamilyList } from './family-list.js';
 import { solanaFamilySpec } from './solana.js';
 import { suiFamilySpec } from './sui.js';
 
-export {
-  BACKEND_FAMILIES,
-  eip155FamilySpec,
-  solanaFamilySpec,
-  suiFamilySpec,
-  type BackendFamily,
-  type BackendFamilySpec,
-  type DestinationValidationIssue,
-  type FamilyCapabilities,
-  type PerFamily,
-};
+export * from './contract.js';
+export { FamilyList, getProtocolFallback };
 
-/**
- * Exhaustive compile-time table of built-in backend family specs.
- * Adding a new entry to `BACKEND_FAMILIES` causes `tsc` to require its spec here.
- */
-export const BUILTIN_FAMILY_SPECS: PerFamily<Readonly<Record<BackendFamily, BackendFamilySpec>>> =
-  Object.freeze({
-    eip155: eip155FamilySpec,
-    solana: solanaFamilySpec,
-    sui: suiFamilySpec,
-  });
-
-const dynamicFamilySpecs = new Map<string, BackendFamilySpec>();
-
-/**
- * Registers a custom/extension `BackendFamilySpec` at runtime (for plugin families and
- * extensibility tests). Returns a cleanup callback that restores prior state.
- */
-export function registerFamilySpec(spec: BackendFamilySpec): () => void {
-  if (spec.family in BUILTIN_FAMILY_SPECS) {
-    throw new RangeError(`Cannot override built-in family spec "${spec.family}"`);
-  }
-  const previous = dynamicFamilySpecs.get(spec.family);
-  dynamicFamilySpecs.set(spec.family, spec);
-  return () => {
-    if (previous === undefined) {
-      dynamicFamilySpecs.delete(spec.family);
-    } else {
-      dynamicFamilySpecs.set(spec.family, previous);
-    }
-  };
-}
+export const FAMILY_SPECS = new FamilyList<BackendFamilySpec>({
+  eip155: eip155FamilySpec,
+  solana: solanaFamilySpec,
+  sui: suiFamilySpec,
+});
 
 export function familyFromNetwork(network: string): string {
   const idx = network.indexOf(':');
   return idx > 0 ? network.slice(0, idx) : network;
 }
 
-export function getFamilySpec(family: string): BackendFamilySpec | undefined {
-  return (
-    (BUILTIN_FAMILY_SPECS as Readonly<Record<string, BackendFamilySpec>>)[family] ??
-    dynamicFamilySpecs.get(family)
-  );
-}
-
 export function getFamilySpecForNetwork(network: string): BackendFamilySpec | undefined {
-  return getFamilySpec(familyFromNetwork(network));
-}
-
-export function listFamilySpecs(): readonly BackendFamilySpec[] {
-  return [...Object.values(BUILTIN_FAMILY_SPECS), ...dynamicFamilySpecs.values()];
+  return FAMILY_SPECS.get(familyFromNetwork(network));
 }
 
 export function getFamilySdkAdapters(): readonly AnyFamilyAdapter[] {
-  return listFamilySpecs().map((spec) => spec.sdkAdapter);
+  return FAMILY_SPECS.all().map(({ sdkAdapter }) => sdkAdapter);
 }
 
 export function canonicalTxHashForNetwork(network: string, txHash: string): string {
-  const spec = getFamilySpecForNetwork(network);
-  if (spec?.txHashCaseInsensitive === true) {
-    return txHash.toLowerCase();
-  }
-  return txHash;
+  const isCaseInsensitive = getFamilySpecForNetwork(network)?.txHashCaseInsensitive === true;
+  return isCaseInsensitive ? txHash.toLowerCase() : txHash;
 }
 
 /** Gives an address the form in which `payments.watch_address` holds it. */
 export function canonicalWatchAddressForFamily(family: string, address: string): string {
-  const spec = getFamilySpec(family);
-  if (spec?.addressCaseInsensitive === true) {
-    return address.toLowerCase();
-  }
-  return address;
+  const isCaseInsensitive = FAMILY_SPECS.get(family)?.addressCaseInsensitive === true;
+  return isCaseInsensitive ? address.toLowerCase() : address;
 }
 
-/** Formats a CAIP-10 / CAIP-19 / address value for public API & webhook display. */
+/** Takes an address, a CAIP-10 account or a CAIP-19 asset. */
 export function formatDisplayIdentifierForNetwork(network: string, value: string): string {
-  const spec = getFamilySpecForNetwork(network);
-  if (spec?.formatDisplayIdentifier !== undefined) {
-    return spec.formatDisplayIdentifier(value);
-  }
-  return value;
+  return getFamilySpecForNetwork(network)?.formatDisplayIdentifier?.(value) ?? value;
 }
 
-/** Canonicalizes a CAIP-19 asset filter string to match the canonical DB representation. */
+/** Gives a CAIP-19 id the form in which rows hold it. */
 export function canonicalizeAssetFilter(asset: string): string {
-  const slashIdx = asset.indexOf('/');
-  if (slashIdx <= 0) return asset;
-  const network = asset.slice(0, slashIdx);
-  const spec = getFamilySpecForNetwork(network);
-  if (spec?.canonicalizeAssetFilter !== undefined) {
-    return spec.canonicalizeAssetFilter(asset);
-  }
-  return asset;
+  return getFamilySpecForNetwork(asset)?.canonicalizeAssetFilter?.(asset) ?? asset;
 }
 
 export function depositByteLengthForFamily(family: string): number {
-  const spec = getFamilySpec(family);
-  if (spec !== undefined) return spec.depositByteLength;
-  return getProtocolFallback(family)?.depositByteLength ?? 32;
+  const rules = FAMILY_SPECS.get(family) ?? getProtocolFallback(family);
+  return rules?.depositByteLength ?? 32;
 }
-
-export { getProtocolFallback };

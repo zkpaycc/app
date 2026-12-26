@@ -1,10 +1,8 @@
-# zkpay v2 Infrastructure as Code (`app/terraform/`)
+# The infrastructure of zkpay
 
-Unified **Google Cloud + Cloudflare** Terraform configuration for zkpay v2 (`D-137`, `D-167`, `D-177`, `D-178`, `D-181`, `D-182`, `D-183`, `D-185`, `D-186`).
+Terraform for Google Cloud and Cloudflare. One stack, `live/`, serves testnets and mainnets on `zkpay.cc`. What belongs to Cloudflare sits in a module of its own that knows nothing about Google Cloud, so the backend can move to another cloud without a change there.
 
-Both clouds are managed in one unified live state (`live/`) serving both testnets and mainnets on `zkpay.cc`, while Cloudflare edge configuration stays isolated inside the cloud-agnostic `modules/cloudflare-edge/` module so backend compute can be moved to another cloud provider by replacing `modules/gcp/*` and passing the new origin IP.
-
-## Architecture & Cross-Cloud Wiring
+## How the pieces connect
 
 ```mermaid
 flowchart LR
@@ -52,42 +50,42 @@ flowchart LR
 
 The module that creates each piece is in parentheses. How one module's outputs feed the next is in the `docs` repo, `09-operations.md` "Infrastructure as code".
 
-## Directory Layout
+## What is where
 
-| Path | Purpose |
+| Path | What it creates |
 | --- | --- |
-| `bootstrap/` | Applied once locally: CMEK-encrypted, versioned GCS state bucket (`zkpay-tfstate-*`, one per project). Zero GitHub WIF pools or CI service accounts (`D-185`). |
-| `modules/gcp/network/` | VPC, Direct VPC egress subnet, Private Services Access, Memorystore PSC policy, the `worker` egress firewall, and Global Static API IP. |
-| `modules/gcp/kms-operator/` | Cloud KMS keyring, secp256k1 HSM keys (EVM + Sui), Ed25519 software key (Solana), Cloud SQL CMEK key, the request for enough signatures a second, and strict least-privilege `roles/cloudkms.signer` IAM (`worker` only; zero KMS on `api`/`monitor`). |
-| `modules/gcp/data/` | Cloud SQL `POSTGRES_18` (private IP, CMEK, PITR, 14-day backups, Query Insights), Memorystore for Valkey `VALKEY_9_1` (`noeviction`, TLS, `TOKEN_AUTH`), and minimal 5-secret Secret Manager matrix (`D-183`). |
-| `modules/gcp/compute/` | Artifact Registry (`immutable_tags = true`), `api` Cloud Run service, `monitor` and `worker` worker pools, and `migrate` & `check-readiness` jobs. Enforces explicit version-tagged images (`D-177`). |
-| `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
-| `modules/gcp/edge/` | Global External ALB, Serverless NEG, Certificate Manager managed TLS cert, SSL policy (`>= TLS 1.2`), HTTP -> HTTPS 301 redirect, Cloud Armor (allowing live Cloudflare CIDRs only), ALB mTLS, and 90-day ALB access logs. |
-| `modules/gcp/observability/` | Cloud Monitoring notification channels, external HTTPS uptime checks (`/readyz`, `pay.zkpay.cc`), and runbook-linked page alerts. |
-| `modules/cloudflare-edge/` | **100% cloud-agnostic** Cloudflare DNS, zone TLS settings, edge IP rate-limiting ruleset (`POST /v2/payments`, `GET /v2/auth/nonce`), per-hostname Authenticated Origin Pulls, Pages projects + custom domains, the `www` redirect, a rule that keeps Cloudflare from changing our pages, mail for `support@zkpay.cc`, and `rt.zkpay.cc` Worker custom domain. |
-| `live/` | Single unified stack running Phase-1 testnets (`NETWORK_ENV=testnet`) and promoted in place to Phase-2 mainnets + testnets (`NETWORK_ENV=all`, `D-182`). |
+| `bootstrap/` | The encrypted and versioned bucket that holds the Terraform state. Applied once for each project |
+| `modules/gcp/network/` | The VPC and its subnet, the private ranges of Postgres and Valkey, the firewall of the worker, and the public address of the API |
+| `modules/gcp/kms-operator/` | The keys that sign (secp256k1 in an HSM for EVM chains and Sui, Ed25519 in software for Solana), the key that encrypts Cloud SQL, the request for enough signatures a second, and the right to sign, which only `worker` has |
+| `modules/gcp/data/` | Cloud SQL with Postgres 18, Memorystore with Valkey 9.1, and the secrets. Both stores have a private address and ask for TLS and a login |
+| `modules/gcp/compute/` | The registry of our images, where a tag never changes, the service `api`, the worker pools `monitor` and `worker`, and the jobs `migrate` and `check-readiness` |
+| `modules/gcp/cloudbuild/` | The deploy. A push to `main` waits until a person approves it, and Google mails those who can. Then the image is built, scanned and pushed, the database is migrated, and `api`, `monitor` and `worker` get the new image. If `monitor` and `worker` do not report ready, their old image comes back |
+| `modules/gcp/edge/` | The load balancer with its certificate, and the two locks that let in only Cloudflare: a list of its addresses and mutual TLS. Its access logs are kept for 90 days |
+| `modules/gcp/observability/` | Uptime checks and alerts. Every alert that wakes somebody links its runbook |
+| `modules/cloudflare-edge/` | DNS and TLS of the zone, the rate limit, the client certificate that the load balancer asks for, the Pages projects, the domain of the live-update Worker, the `www` redirect, and support mail |
+| `live/` | All of it together, with the settings of `zkpay.cc` |
 
-## Processes and Network Egress
+## Processes and network egress
 
 `api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no application code change, but the deploy scripts name their pools and have to learn the new one; the steps are in the `docs` repo, `09-operations.md` "Compute: Cloud Run". `worker` stays at exactly one instance: a second sweeper would only wait, because one at a time holds the lease of a network.
 
 What each service account may read or sign is in the `docs` repo, `09-operations.md` "Keys and secrets in operation".
 
-All three use Direct VPC egress (`D-186`) with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. A provider or merchant that needs a fixed source IP needs `ALL_TRAFFIC` plus Cloud NAT with a static address.
+All three use Direct VPC egress with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. A provider or merchant that needs a fixed source IP needs `ALL_TRAFFIC` plus Cloud NAT with a static address.
 
 `ssrfSafePost` in `libs/http` is the webhook SSRF guard. The VPC firewall is the second layer: traffic tagged `worker` reaches TCP 5432 in the Private Services Access range (Cloud SQL) and TCP 6379 in the Cloud Run subnet (the Valkey PSC endpoints), and nothing else. The deny rule covers `0.0.0.0/0`, so switching the pool to `ALL_TRAFFIC` by mistake cuts its internet access instead of opening the VPC. The metadata server (`169.254.169.254`, also DNS) is [always reachable](https://docs.cloud.google.com/firewall/docs/firewalls#alwaysallowed) and a firewall rule cannot block it, so the SSRF guard is its only protection.
 
-## Terraform vs CD / Wrangler Ownership Boundary
+## Who changes what
 
-| Resource | Owner | Why |
+| What | Changed by | Why |
 | --- | --- | --- |
-| Cloud Run services, worker pools, jobs, env vars, IAM, Cloud Build trigger | **Terraform (`pnpm tf:apply`)** | Infrastructure topology, least-privilege IAM, and immutable inline deploy steps |
-| Running backend container image version tag (`<repo>:<version>`) | **GCP Cloud Build (`zkpay-deploy-live`)** | `lifecycle { ignore_changes }` prevents `terraform apply` from reverting deployed releases |
-| Cloudflare DNS, zone TLS, WAF/rate limits, AOP, Pages projects & custom domains, `www` redirect, page settings, support mail, `rt.zkpay.cc` Worker domain | **Terraform (`pnpm tf:apply`)** | Single source of truth synced with origin IP & Cloud Armor CIDRs |
-| Cloudflare Pages builds & `web/apps/realtime` Worker bundle + DO SQLite `[[migrations]]` | **Local keyless Wrangler (`web`: `pnpm deploy:all`)** | Zero Cloudflare tokens in GitHub or GCP; preserves Durable Object SQLite migrations |
-| Secret Manager values (`DATABASE_URL`, `JWT_SECRET`, etc.) | **Out-of-band (`gcloud secrets versions add`)** | Zero secret plaintext in git or Terraform state |
+| Services, worker pools, jobs, their settings and rights, and the steps of a deploy | `pnpm tf:apply` | A commit in this repo cannot change how it gets deployed |
+| Which image runs | Cloud Build, after an approval | Terraform ignores the image, so an apply never brings an old release back |
+| DNS, TLS, the rate limit, Pages projects and mail | `pnpm tf:apply` | The load balancer lets in exactly the addresses that Cloudflare publishes |
+| The pages and the live-update Worker | `pnpm deploy:all` in the `web` repo | Neither GitHub nor Google holds a login to Cloudflare |
+| The values of secrets | `gcloud secrets versions add` | Nothing secret is in git or in the Terraform state |
 
-## Local Validation
+## Checking a change
 
 ```bash
 terraform fmt -check -recursive
@@ -102,7 +100,7 @@ terraform -chdir=live test
 
 `terraform test` plans the modules against mocked providers. It needs no credentials and no state.
 
-## Pointing at Another Project or Domain
+## Pointing at another project or domain
 
 Nothing in the scripts names a project, region, zone or account:
 
@@ -134,7 +132,7 @@ The Pages project `zkpay-homepage` always exists, so a release can be checked on
 
 Setting the flag back to `false` deletes the record and does not bring the old site back. For that, add the domain to the old project again.
 
-## Support Mail
+## Support mail
 
 Cloudflare forwards `support@<root_domain>` and `security@<root_domain>` to `support_inbox`. **It rejects mail to every other address on the domain**, so move what else is in use there first, such as the addresses of alerts and logins.
 
@@ -159,7 +157,7 @@ Replies go out through Cloudflare too. In the mail program, add `support@<root_d
 
 Without the Workers Paid plan, Cloudflare sends only to addresses that are confirmed in the account.
 
-## Signing Quota
+## Signing quota
 
 Cloud KMS counts tokens per minute, and a signature with one of our HSM keys takes [4,500](https://docs.cloud.google.com/kms/quotas). A new project gets 3,000,000, which is 11 signatures a second for all webhooks, EVM sweeps and Sui sweeps together. `modules/gcp/kms-operator/` asks for 50 a second.
 
@@ -171,7 +169,7 @@ gcloud quotas preferences list --project="$PROJECT_ID" --format='value(quotaConf
 
 Nothing is lost while the quota is too small. Google lets more through as long as it has room, and what gets no signature is tried again seconds later.
 
-## Database Logins
+## Database logins
 
 Terraform creates two logins, each with a random password that nobody has seen: `zkpay_app` for the services and `zkpay_migrate` for the `migrate` job. On a new instance, give both a password and store their URLs in Secret Manager. `openssl rand -hex 32` makes one that needs no escaping in a URL.
 
@@ -188,11 +186,11 @@ gcloud sql users assign-roles zkpay_app --type=BUILT_IN --instance=zkpay-pg18 --
 
 `zkpay_migrate` keeps it, because it creates the tables.
 
-## Creating or Replacing a Workload
+## Creating or replacing a workload
 
 `bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
 
-## Planning, Applying and Rolling Back
+## Planning, applying and rolling back
 
 Both commands need the Google login in `~/.config/gcloud-zkpay` and a `cf` login named `zkpay`. Log in to Cloudflare in the browser, with 2FA:
 
@@ -238,9 +236,9 @@ After mutual TLS is first turned on or its certificate is replaced, requests can
 gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
 ```
 
-To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the Testnet Database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
+To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
 
-## RPC Providers and Their Keys
+## RPC providers and their keys
 
 `live/rpc-config.json` lists the providers per network that `api`, `monitor` and `worker` use. It is committed, so it never holds a key. A provider that needs one names a variable: `"auth": "SOLANA_GRPC_AUTH"`. Terraform then creates the secret `zkpay-solana-grpc-auth`, lets those three accounts read it, and sets the variable on their workloads. Every enabled network needs a provider in the file, or the plan fails.
 
@@ -255,7 +253,7 @@ pnpm tf:apply
 
 To replace a provider that has a key, add the new one first and remove the old one in a later apply. The first step above would delete the old secret while the workloads still use it. A new version of an existing secret takes effect when the workloads restart.
 
-## Resetting the Testnet Database
+## Resetting the testnet database
 
 Set the project and region first, from the `app` repo, and check the line it prints, because step 3 deletes a database:
 
@@ -323,9 +321,10 @@ This permanently deletes every merchant, API key, webhook endpoint and payment r
 
 Backups of the old data stay on the instance until they expire: 14 daily backups and 7 days of transaction logs. After the reset, do not roll `api` back to a release from before the schema edit.
 
-## Switching Backend Cloud Provider
+## Moving the backend to another cloud
 
-1. Replace `modules/gcp/*` in `live/main.tf` with the new provider's modules (e.g., `modules/aws/*` or `modules/hetzner/*`).
-2. Wire the new origin load balancer IP into `module.cloudflare_edge.api_origin_ip`.
-3. Pass `module.cloudflare_edge.cloudflare_ipv4_cidrs` and `cloudflare_ipv6_cidrs` into the new origin firewall/WAF and `module.cloudflare_edge.aop_ca_cert_pem` into its mTLS trust store.
-4. `modules/cloudflare-edge/` requires **zero** resource edits.
+1. Write the modules for the new cloud, and use them in `live/main.tf` in place of `modules/gcp/*`.
+2. Give `module.cloudflare_edge` the address of the new load balancer as `api_origin_ip`.
+3. Let the new load balancer accept only the addresses in `module.cloudflare_edge.cloudflare_ipv4_cidrs` and `cloudflare_ipv6_cidrs`, and only clients with a certificate from `module.cloudflare_edge.aop_ca_cert_pem`.
+
+`modules/cloudflare-edge/` stays as it is. Cloud KMS keys cannot be exported, so the move also needs new operator keys.

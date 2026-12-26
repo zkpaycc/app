@@ -15,7 +15,7 @@ const TRANSFER_GAS_SINCE_EIP8037 = { result: '0x32a1f' };
 const TRANSFER_GAS_WITH_L1_FEE = { result: '0x186a0' };
 
 describe('the facts of an EVM chain', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   let nodes: EvmNodes;
 
   afterEach(() => {

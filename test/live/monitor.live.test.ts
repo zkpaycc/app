@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { RegistryProvider, RpcProviderPool, parseRpcConfigJson } from '@app/chain';
 import { createAppDataSource } from '@app/db';
-import { ChainMonitor, createMonitorAdapter } from '@app/monitor';
+import { ChainMonitor, MONITOR_FAMILIES } from '@app/monitor';
 import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest, encodeId } from '@zkpay/core';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually } from '../eventually.js';
+import { DATABASE_URL, REDIS_URL } from '../stores.js';
 import { findTransfer, type PublicTransfer } from './public-transfers.js';
 
 const { networks } = parseRpcConfigJson(
@@ -19,15 +21,15 @@ const publicProviders = Object.entries(networks).map(
 
 /** Watches the recipient of a real transfer, which has to come out as paid. Needs no key or funds. */
 describe('the monitor on live testnets', () => {
-  const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
+  const registry = new RegistryProvider().client;
   let dataSource: DataSource;
   let redis: Redis;
 
   beforeAll(async () => {
-    dataSource = createAppDataSource(process.env['DATABASE_URL'] ?? '');
+    dataSource = createAppDataSource(DATABASE_URL);
     await dataSource.initialize();
     await dataSource.runMigrations();
-    redis = new Redis(process.env['REDIS_URL'] ?? '');
+    redis = new Redis(REDIS_URL);
   });
 
   afterAll(async () => {
@@ -75,7 +77,7 @@ describe('the monitor on live testnets', () => {
     async (network, providers) => {
       const family = registry.getNetwork(network)?.family ?? '';
       const pool = new RpcProviderPool({ network, providers });
-      const adapter = createMonitorAdapter(family, { network, pool, registry });
+      const adapter = MONITOR_FAMILIES.get(family)?.createAdapter({ network, pool, registry });
       if (adapter === undefined) throw new Error(`No adapter for ${network}`);
       const url = providers.find(({ transport }) => transport !== 'grpc')?.url ?? '';
       const { height } = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
@@ -91,7 +93,7 @@ describe('the monitor on live testnets', () => {
       });
       monitor.start();
       try {
-        await vi.waitFor(
+        await eventually(
           async () => {
             expect(
               await dataSource.query(

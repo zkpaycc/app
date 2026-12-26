@@ -1,12 +1,11 @@
 import { createServer, type AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { findFreePort } from '../../../test/free-port.js';
+import { DATABASE_URL } from '../../../test/stores.js';
 import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { createAppDataSource } from './data-source.js';
 import { isDatabaseOutage } from './database-outage.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
 const LIMITS = { connections: 1, longestConnectMs: 300, longestQueryMs: 300 };
 
 describe('isDatabaseOutage', () => {

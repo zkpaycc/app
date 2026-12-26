@@ -1,6 +1,6 @@
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { openEmptyDatabase } from '../../../test/payments.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
 import {
   insertDelivery,
   insertEndpoint,

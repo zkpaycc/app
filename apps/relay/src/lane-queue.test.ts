@@ -3,11 +3,11 @@ import { createRedisClient } from '@app/db';
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { REDIS_URL } from '../../../test/stores.js';
 import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { SignatureError } from './courier.js';
 import { LaneQueue, type LaneQueueOptions } from './lane-queue.js';
-
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
 describe('LaneQueue', () => {
   let redis: Redis;
@@ -62,32 +62,40 @@ describe('LaneQueue', () => {
     return queue;
   };
 
-  const settle = (): Promise<void> => wait(150);
+  const aMoment = (): Promise<void> => wait(150);
 
   const many = (count: number): { receiver: string; due: number }[] =>
     Array.from({ length: count }, (_, n) => ({ receiver: `r${String(n)}`, due: 1 }));
+
+  /** Waits until these have their turns, and then a moment longer, in which nobody else may start. */
+  const expectTurnsOf = async (...receivers: string[]): Promise<void> => {
+    await eventually(() => {
+      expect(running.length).toBeGreaterThanOrEqual(receivers.length);
+    });
+    await aMoment();
+    expect(running.toSorted()).toEqual(receivers);
+  };
 
   it('gives a receiver one turn for each delivery that is due', async () => {
     await open().fill([
       { receiver: 'a', due: 1 },
       { receiver: 'b', due: 3 },
     ]);
-    await settle();
 
-    expect(running.toSorted()).toEqual(['a', 'b', 'b', 'b']);
+    await expectTurnsOf('a', 'b', 'b', 'b');
   });
 
   it.each([
-    ['answering', 4],
-    ['failing', 1],
-  ] as const)('in the lane %s gives it at most %i at once, also from two relays', async (lane, most) => {
+    ['answering', ['a', 'a', 'a', 'a']],
+    ['failing', ['a']],
+  ] as const)('in the lane %s gives it only the turns %j at once, also from two relays', async (lane, turns) => {
     const relays = [open({ lane }), open({ lane })];
     for (const relay of relays) await relay.fill([{ receiver: 'a', due: 50 }]);
-    await settle();
-    for (const relay of relays) await relay.fill([{ receiver: 'a', due: 50 }]);
-    await settle();
+    await expectTurnsOf(...turns);
 
-    expect(running).toHaveLength(most);
+    for (const relay of relays) await relay.fill([{ receiver: 'a', due: 50 }]);
+
+    await expectTurnsOf(...turns);
   });
 
   it.each([
@@ -101,9 +109,10 @@ describe('LaneQueue', () => {
     });
 
     await queue.fill([{ receiver: 'a', due: 1 }]);
-    await settle();
 
-    expect(deliverNext).toHaveBeenCalledTimes(3);
+    await eventually(() => {
+      expect(deliverNext).toHaveBeenCalledTimes(3);
+    });
   });
 
   describe('with six turns every five seconds, and as many ahead', () => {
@@ -119,8 +128,7 @@ describe('LaneQueue', () => {
       const queue = open(slow);
 
       await queue.fill(many(100));
-      await settle();
-      expect(running).toHaveLength(6);
+      await expectTurnsOf('r0', 'r1', 'r2', 'r3', 'r4', 'r5');
 
       await queue.fill(many(100));
       await queue.fill(many(100));
@@ -132,6 +140,7 @@ describe('LaneQueue', () => {
       const moreAhead = { ...slow, aheadMs: 15_000 };
       const [queue] = [open(moreAhead), open(moreAhead)];
       await queue.fill(many(18));
+      await expectTurnsOf('r0', 'r1', 'r2', 'r3', 'r4', 'r5');
 
       await wait(1_500);
 
@@ -142,8 +151,7 @@ describe('LaneQueue', () => {
     it('goes past receivers that have all their turns', async () => {
       const queue = open(slow);
       await queue.fill(many(6));
-      await settle();
-      expect(running).toHaveLength(6);
+      await expectTurnsOf('r0', 'r1', 'r2', 'r3', 'r4', 'r5');
 
       await queue.fill(many(7));
 
@@ -162,12 +170,12 @@ describe('LaneQueue', () => {
     deliverNext.mockReset().mockRejectedValueOnce(error).mockResolvedValue();
     const queue = open();
     await queue.fill([{ receiver: 'a', due: 1 }]);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(onError).toHaveBeenCalledExactlyOnceWith(error);
     });
 
     await queue.fill([{ receiver: 'b', due: 1 }]);
-    await settle();
+    await aMoment();
 
     expect(deliverNext).toHaveBeenCalledTimes(1);
   });
@@ -178,22 +186,22 @@ describe('LaneQueue', () => {
     const queue = open();
     await queue.fill([{ receiver: 'a', due: 1 }]);
     await queue.fill([{ receiver: 'b', due: 1 }]);
-    await settle();
 
-    expect(onError).toHaveBeenCalledExactlyOnceWith(error);
-    expect(deliverNext).toHaveBeenLastCalledWith('b');
+    await eventually(() => {
+      expect(deliverNext.mock.calls).toEqual([['a'], ['b']]);
+      expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+    });
   });
 
   it('starts no more turns once it stops, and waits for those under way', async () => {
     const queue = open();
     await queue.fill([{ receiver: 'a', due: 1 }]);
-    await settle();
+    await expectTurnsOf('a');
     const stopped = vi.fn();
 
     const stopping = queue.stopTurns().then(stopped);
-    await settle();
     await queue.fill([{ receiver: 'b', due: 1 }]);
-    await settle();
+    await aMoment();
     expect(stopped).not.toHaveBeenCalled();
 
     end.resolve();
@@ -206,18 +214,18 @@ describe('LaneQueue', () => {
     const lostRedis = createRedisClient(url).on('error', () => {});
     const queue = open({ redis: lostRedis });
     await queue.fill([{ receiver: 'a', due: 1 }]);
-    await settle();
+    await expectTurnsOf('a');
     network.goDown();
-    await settle();
+    await eventually(() => {
+      expect(lostRedis.status).not.toBe('ready');
+    });
     const stopped = vi.fn();
 
     const stopping = queue.stopTurns().then(stopped);
-    await settle();
+    await aMoment();
     expect(stopped).not.toHaveBeenCalled();
     end.resolve();
-    await settle();
 
-    expect(stopped).toHaveBeenCalled();
     await stopping;
     lostRedis.disconnect();
     await network.close();

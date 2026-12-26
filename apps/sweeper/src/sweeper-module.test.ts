@@ -6,23 +6,16 @@ import { address, createKeyPairSignerFromPrivateKeyBytes, type Address } from '@
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { Redis } from 'ioredis';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  arrivalAt,
-  insertPayment,
-  mintPayment,
-  openEmptyDatabase,
-  recordTransfers,
-} from '../../../test/payments.js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { arrivalAt, insertPayment, mintPayment, recordTransfers } from '../../../test/payments.js';
 import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
 import { SolanaNode } from '../../../test/solana/solana-node.js';
 import { SolanaVm } from '../../../test/solana/solana-vm.js';
+import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { DualSourcePriceReader } from './economics.js';
 import { SweeperModule, type SweeperModuleOverrides } from './sweeper-module.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const EVM_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const TESTNET = 'eip155:84532';
 const SOLANA_DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
@@ -54,7 +47,7 @@ describe('SweeperModule', () => {
     context = {
       dataSource,
       redis: new Redis(REDIS_URL),
-      registry: Object.assign(new RegistryProvider({ nodeEnv: 'test' }), { client }),
+      registry: Object.assign(new RegistryProvider(), { client }),
       instanceId: 'sweeper-under-test',
       logger: createLogger('sweeper', { sink: (line) => logs.push(line) }),
     };
@@ -157,19 +150,18 @@ describe('SweeperModule', () => {
     }
 
     it('remembers after a restart what it spent today', async () => {
-      const patience = { timeout: 10_000 };
       const first = await pay();
       const module = await startSweeping();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(vm.svm.getBalance(first)).toBe(9_950_000n);
-      }, patience);
+      });
       await module.stop();
 
       const second = await pay();
       await startSweeping();
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(logs.join()).toContain('daily_gas_cap_exceeded');
-      }, patience);
+      });
       expect(vm.svm.getBalance(second)).toBeNull();
     });
   });

@@ -15,7 +15,7 @@ describe('createRelaySigningService', () => {
         REDIS_URL: 'redis://unused',
         ...env,
       }),
-      new RegistryProvider({ nodeEnv: 'test' }),
+      new RegistryProvider(),
     );
 
   it('signs with every key while a new one takes over', async () => {

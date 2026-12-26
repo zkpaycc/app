@@ -1,5 +1,6 @@
 import type { OperatorTxEntity } from '@app/db';
 import { mapConcurrently } from '@app/domain';
+import { solanaSigningDriver } from '@app/signing';
 import { address, type Address } from '@solana/kit';
 import { encodeId } from '@zkpay/core';
 import type { DueBalance } from '../sweep-store.js';
@@ -44,7 +45,7 @@ export class SolanaSweepExecutor implements SweepExecutor {
 
   async sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void> {
     const { network, signing, store, economics, logger } = this.options;
-    const wallet = address(await signing.getSolanaSignerAddress());
+    const wallet = address(await signing.getAddress(solanaSigningDriver));
     const spendable = await this.readSpendable(wallet);
     if (spendable <= 0n) throw cannotPay(wallet);
 
@@ -95,7 +96,7 @@ export class SolanaSweepExecutor implements SweepExecutor {
   ): Promise<void> {
     if (!canSign()) return;
     const { signing, store, network } = this.options;
-    const { signature } = await signing.signSolanaSweep({
+    const { signature } = await signing.signSweep(solanaSigningDriver, {
       network,
       paymentIds: [encodeId(balance.idBytes)],
       message: Uint8Array.from(transaction.messageBytes),

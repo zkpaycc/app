@@ -1,6 +1,7 @@
 import { WORKER_ROLES, type WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { REDIS_URL } from '../../../test/stores.js';
 import { waitForWorkerHeartbeats, writeRedisProcessHeartbeat } from './heartbeats.js';
 import { createRedisClient } from './index.js';
 
@@ -10,7 +11,7 @@ describe('worker heartbeats', () => {
   let redis: Redis;
 
   beforeAll(() => {
-    redis = createRedisClient(process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379');
+    redis = createRedisClient(REDIS_URL);
   });
 
   beforeEach(async () => {
@@ -21,11 +22,11 @@ describe('worker heartbeats', () => {
     await redis.quit();
   });
 
-  const report = (role: WorkerRole, change: { imageDigest?: string; ready?: boolean } = {}) =>
+  const report = (role: WorkerRole, change: { imageTag?: string; ready?: boolean } = {}) =>
     writeRedisProcessHeartbeat(redis, {
       role,
       instanceId: `${role}-1`,
-      imageDigest: VERSION,
+      imageTag: VERSION,
       ready: true,
       ...change,
     });
@@ -46,7 +47,7 @@ describe('worker heartbeats', () => {
 
   it.each<[string, () => Promise<unknown>]>([
     ['is missing', () => Promise.resolve()],
-    ['runs another version', () => report('relay', { imageDigest: 'v2.0.0' })],
+    ['runs another version', () => report('relay', { imageTag: 'v2.0.0' })],
     ['is not ready', () => report('relay', { ready: false })],
   ])('name a role that %s', async (_name, reportRelay) => {
     await Promise.all([report('monitor'), report('sweeper'), reportRelay()]);

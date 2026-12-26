@@ -1,5 +1,5 @@
 import {
-  createPoolReaderForFamily,
+  CHAIN_FAMILIES,
   createProviderPool,
   resolveProviders,
   type NetworkProviders,
@@ -9,7 +9,7 @@ import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-ho
 import { ChainMonitor } from './chain-monitor.js';
 import { watchChains } from './chain-watch.js';
 import type { MonitorFamilyInput } from './families/adapter.js';
-import { getMonitorFamily, type MonitorFamilyFactory } from './families/index.js';
+import { MONITOR_FAMILIES, type MonitorFamilyFactory } from './families/index.js';
 import { storeWatchList } from './watch-list.js';
 
 interface EnabledNetwork extends MonitorFamilyInput {
@@ -57,7 +57,7 @@ export class MonitorModule implements ProcessModule {
 
   private openNetwork(id: string, { registry, logger }: ModuleContext): EnabledNetwork {
     const network = registry.client.getNetwork(id);
-    const family = getMonitorFamily(network?.family ?? '');
+    const family = MONITOR_FAMILIES.get(network?.family ?? '');
     const providers = this.providers.get(id);
     if (network === undefined || family === undefined || providers === undefined) {
       throw new Error(`No monitor can watch ${id}`);
@@ -74,7 +74,7 @@ export class MonitorModule implements ProcessModule {
     if (filePath === undefined) return;
     const readers = networks.map(
       ({ network, family, pool }) =>
-        [network, createPoolReaderForFamily(family.family, pool)] as const,
+        [network, CHAIN_FAMILIES.get(family.family)?.createReader(pool)] as const,
     );
     const stored = await storeWatchList({
       filePath,

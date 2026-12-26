@@ -18,6 +18,7 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../eventually.js';
 import type { Receipt } from './anvil-chain.js';
 import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
@@ -75,7 +76,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     };
   }
 
-  it('1. USDC payment, exact amount -> Seen then Paid, verified webhooks, swept with ceil fee', async () => {
+  it('takes an exact USDC payment from seen to paid, forwards it and rounds the fee up', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const readPayouts = await watchPayouts(payment, usdc);
     const { transactionHash } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
@@ -110,7 +111,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await readPayouts()).toEqual({ merchant: 99_500_000n, treasury: 500_000n });
   });
 
-  it('2. Reverted transaction that emitted a token log before reverting -> no transfer row, no event', async () => {
+  it('stores nothing for a transaction that reverts after its token transfer', async () => {
     const { emitThenRevert } = harness.contracts;
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const { depositAddress } = payment;
@@ -160,7 +161,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('3. The same block read twice -> one row keyed (caip2, tx hash, source)', async () => {
+  it('stores a transfer once when its block is read twice', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const { blockNumber, transactionHash } = await ethereum.pay(
       payment.depositAddress,
@@ -186,7 +187,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('4. RPC returns a null block, then the real one -> block is read again, nothing skipped', async () => {
+  it('reads a block again that the node did not have yet', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const { blockNumber } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
     let missing = 2;
@@ -202,7 +203,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     await confirmNewBlocks();
     expect(await harness.listTransfers('in')).toEqual([]);
 
-    await vi.waitFor(
+    await eventually(
       async () => {
         await monitor.runOnce();
         expect(await harness.listTransfers('in')).toMatchObject([
@@ -216,7 +217,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await harness.readPayment(payment)).toMatchObject({ status: 'paid' });
   });
 
-  it('5. Reorg at the tip after Seen -> transfer goes dropped, payment returns to Waiting, no payment.confirmed', async () => {
+  it('drops a seen transfer when its block is replaced, and the payment waits again', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     await confirmNewBlocks();
     await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
@@ -237,7 +238,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await events.countBy({ type: 'payment.confirmed' })).toBe(0);
   });
 
-  it(`6. Native ETH sent by a contract (internal call) -> credited via ${profile === 'osaka' ? 'callTracer traces' : 'EIP-7708 system logs'}`, async () => {
+  it(`credits ETH that a contract sends, found in ${profile === 'osaka' ? 'the traces of the node' : 'the EIP-7708 logs'}`, async () => {
     const payment = await harness.registerPayment({ amount: ETH_AMOUNT });
     const readPayouts = await watchPayouts(payment);
     const forward = encodeFunctionData({
@@ -265,7 +266,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('7. ERC-4337 bundle with two user operations, the second failing -> only the successful one is credited', async () => {
+  it('credits only the user operation of an ERC-4337 bundle that did not fail', async () => {
     const paid = await harness.registerPayment({ amount: ETH_AMOUNT });
     const unpaid = await harness.registerPayment({ amount: ETH_AMOUNT });
     const operation = { value: ETH_AMOUNT, callData: '0x' } as const;
@@ -320,7 +321,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       expect(await harness.listTransfers('in')).toMatchObject([{ txHash }, { txHash }]);
     }
 
-    it('8. EIP-7702 delegated EOA paying two deposits in one transaction -> two rows, two payments', async () => {
+    it('credits both when an EIP-7702 wallet sends it', async () => {
       const { batch7702Delegate } = harness.contracts;
       const wallet = createWalletClient({
         account: privateKeyToAccount(delegatedEoaKey),
@@ -356,7 +357,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       for (const { id } of payments) await webhookReceiver.waitForEvent('payment.forwarded', id);
     });
 
-    it('9. Safe MultiSend paying two deposits -> two rows from one transaction', async () => {
+    it('credits both when a Safe sends it with MultiSend', async () => {
       const { multiSend, safe } = harness.contracts;
       const transfers = payments.map(({ depositAddress }) =>
         encodePacked(
@@ -384,7 +385,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('10. Partial, then top-up -> Partial, then Paid, then swept in full', async () => {
+  it('waits for the rest of a partial payment, then forwards all of it', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     await ethereum.pay(payment.depositAddress, 40_000_000n, usdc);
     await confirmNewBlocks();
@@ -410,7 +411,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     ]);
   });
 
-  it('11. Wrong network (paid on Base fork for an Ethereum payment) -> wrong_network row, never forwarded by bot (D-126)', async () => {
+  it('reports a payment that arrives on Base instead of Ethereum, and leaves it where it is', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const { blockNumber } = await base.pay(payment.depositAddress, USDC_AMOUNT, base.usdc);
 
@@ -435,7 +436,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await base.readBalance(payment.depositAddress, base.usdc)).toBe(USDC_AMOUNT);
   });
 
-  it('12. Registration with a destination that rejects ETH -> refused with destination_rejects_native, nothing stored (D-111)', async () => {
+  it('refuses a payment to a wallet that cannot take ETH, and stores nothing', async () => {
     const destination = harness.contracts.rejectEthDest;
     const id = await harness.mintPaymentId({ destination, amount: ETH_AMOUNT });
 
@@ -445,7 +446,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await harness.dataSource.getRepository(PaymentEntity).count()).toBe(0);
   });
 
-  it('13. Destination upgraded to reject ETH after registration -> PayoutDeferred, payment Held, payment.deferred, zero fee', async () => {
+  it('holds a payment without a fee when the wallet stops taking ETH after it was created', async () => {
     const { acceptEthImpl, rejectEthDest } = harness.contracts;
     const { creationCode } = TEST_CONTRACTS.UpgradeableDestinationProxy;
     const destination = await ethereum.deploy(concatHex([creationCode, pad(acceptEthImpl)]));
@@ -476,7 +477,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('14. Reverting token beside a good token -> good asset swept with fee, bad asset deferred', async () => {
+  it('forwards the good token of a deposit and leaves the one that reverts', async () => {
     const { revertingToken } = harness.contracts;
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const readPayouts = await watchPayouts(payment, usdc);
@@ -508,7 +509,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await ethereum.readBalance(payment.depositAddress, revertingToken)).toBe(50_000_000n);
   });
 
-  it('15. Sweeper killed between broadcast and receipt -> restart finds tx by hash, zero second send', async () => {
+  it('finds its transaction again after a kill between sending and the receipt, and sends no second', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
     await confirmNewBlocks();
@@ -538,7 +539,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(await harness.listTransfers('sweep')).toMatchObject([{ txHash, status: 'confirmed' }]);
   });
 
-  it('16. ETH payment with no amount, paid again after the first forward -> both arrivals reported and forwarded', async () => {
+  it('reports and forwards ETH that arrives again at a payment without an amount', async () => {
     const payment = await harness.registerPayment();
     const readPayouts = await watchPayouts(payment);
     const readCode = (): Promise<Hex> =>
@@ -552,18 +553,15 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       expect(await readCode()).not.toBe('0x');
     }
 
-    await vi.waitFor(
-      () => {
-        const events = webhookReceiver.eventsOf(payment.id);
-        const confirmed = events.filter(({ type }) => type === 'payment.confirmed');
-        expect(confirmed.map(({ data }) => data['transfer'])).toMatchObject([
-          { amount: '100000000000000000' },
-          { amount: '200000000000000000' },
-        ]);
-        expect(events.filter(({ type }) => type === 'payment.forwarded')).toHaveLength(2);
-      },
-      { timeout: 10_000 },
-    );
+    await eventually(() => {
+      const events = webhookReceiver.eventsOf(payment.id);
+      const confirmed = events.filter(({ type }) => type === 'payment.confirmed');
+      expect(confirmed.map(({ data }) => data['transfer'])).toMatchObject([
+        { amount: '100000000000000000' },
+        { amount: '200000000000000000' },
+      ]);
+      expect(events.filter(({ type }) => type === 'payment.forwarded')).toHaveLength(2);
+    });
     expect(await readPayouts()).toEqual({
       merchant: 298_500_000_000_000_000n,
       treasury: 1_500_000_000_000_000n,

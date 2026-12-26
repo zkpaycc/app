@@ -2,16 +2,17 @@ import { RegistryProvider } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { createLogger } from '@app/domain';
 import { Redis } from 'ioredis';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import { lookupOf } from '../../../test/payment-lookup.js';
 import { ScriptedChain } from '../../../test/scripted-chain.js';
+import { REDIS_URL } from '../../../test/stores.js';
 import { BlockQueue, type QueuedBlock } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { KnownHeaders } from './known-headers.js';
 
 const NETWORK = 'eip155:8453';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 
 describe('BlockReader', () => {
   let redis: Redis;
@@ -38,7 +39,7 @@ describe('BlockReader', () => {
   });
 
   it('queues a replaced block by the hash that the next one names', async () => {
-    const { client: registry } = new RegistryProvider({ nodeEnv: 'test' });
+    const { client: registry } = new RegistryProvider();
     const chain = new ScriptedChain(NETWORK);
     const dataSource = createAppDataSource('postgresql://unused');
     const reader = new BlockReader({
@@ -59,7 +60,7 @@ describe('BlockReader', () => {
     blocks.startReading();
 
     const { header } = await chain.readBlock(102n, lookupOf());
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(queued).toEqual([{ number: 101n, hash: header.parentHash }]);
     });
   });

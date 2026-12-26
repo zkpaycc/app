@@ -3,9 +3,9 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
+import { providerAt } from '../../../../test/provider-at.js';
 import { RpcProviderPool } from '../provider-pool.js';
 import { RegistryProvider } from '../registry.js';
-import { parseRpcConfigJson } from '../rpc-config.js';
 import { eip155ChainFamily } from './eip155.js';
 
 const NETWORK = 'eip155:8453';
@@ -32,17 +32,10 @@ describe('signing in with an EVM wallet', () => {
 
   beforeEach(async () => {
     [first, second] = await Promise.all([startJsonRpcServer(), startJsonRpcServer()]);
-    const { networks } = parseRpcConfigJson(
-      JSON.stringify({
-        networks: {
-          [NETWORK]: [
-            { name: 'first', url: first.url },
-            { name: 'second', url: second.url },
-          ],
-        },
-      }),
-    );
-    pool = new RpcProviderPool({ network: NETWORK, providers: networks[NETWORK] ?? [] });
+    pool = new RpcProviderPool({
+      network: NETWORK,
+      providers: [providerAt(first.url), providerAt(second.url, { name: 'second' })],
+    });
     vi.useFakeTimers({ toFake: ['Date'], now: ISSUED_AT });
   });
 

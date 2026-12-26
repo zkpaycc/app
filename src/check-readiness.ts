@@ -1,14 +1,21 @@
 import { parseArgs } from 'node:util';
 import { createRedisClient, waitForWorkerHeartbeats } from '@app/db';
-import { createLogger, isWorkerRole, WORKER_ROLES, type WorkerRole } from '@app/domain';
+import {
+  WORKER_ROLES,
+  createLogger,
+  isWorkerRole,
+  parseReadinessConfig,
+  type WorkerRole,
+} from '@app/domain';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 export async function checkWorkerReadiness(args: readonly string[], env: Env): Promise<boolean> {
+  const { REDIS_URL, REDIS_TLS_CA_CERT, IMAGE_TAG } = parseReadinessConfig(env);
   const { values: flags } = parseArgs({
     args: [...args],
     options: {
-      'expected-tag': { type: 'string', default: env['IMAGE_DIGEST'] ?? 'dev-local' },
+      'expected-tag': { type: 'string', default: IMAGE_TAG },
       roles: { type: 'string', default: WORKER_ROLES.join(',') },
       'timeout-ms': { type: 'string', default: '300000' },
       'poll-ms': { type: 'string', default: '3000' },
@@ -18,11 +25,9 @@ export async function checkWorkerReadiness(args: readonly string[], env: Env): P
   const roles = parseRoles(flags.roles);
   const timeoutMs = parseMilliseconds('--timeout-ms', flags['timeout-ms']);
   const pollIntervalMs = parseMilliseconds('--poll-ms', flags['poll-ms']);
-  const redisUrl = env['REDIS_URL']?.trim() ?? '';
-  if (redisUrl === '') throw new Error('REDIS_URL is required for the check-readiness role.');
 
   const logger = createLogger('check-readiness');
-  const redis = createRedisClient(redisUrl, { caCertPem: env['REDIS_TLS_CA_CERT'] ?? '' });
+  const redis = createRedisClient(REDIS_URL, { caCertPem: REDIS_TLS_CA_CERT });
   try {
     logger.info('check_readiness_start', {
       expected_tag: expectedImageTag,

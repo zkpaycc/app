@@ -29,13 +29,6 @@ resource "google_project_service" "bootstrap_apis" {
   disable_on_destroy = false
 }
 
-# ---------------------------------------------------------------------------
-# CMEK-encrypted, versioned GCS bucket for Terraform remote state (OPS-01)
-# Zero GitHub WIF pools or CI service accounts exist: backend CD runs inside
-# GCP Cloud Build (approval_required = true) and Terraform runs locally via
-# Google-2FA keyless ADC (D-185).
-# ---------------------------------------------------------------------------
-
 data "google_storage_project_service_account" "gcs_account" {
   project    = var.project_id
   depends_on = [google_project_service.bootstrap_apis]

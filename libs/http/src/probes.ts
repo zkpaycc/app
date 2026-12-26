@@ -8,7 +8,6 @@ export interface ReadinessResult {
 export interface ProbeServerOptions {
   readonly role: string;
   readonly port: number;
-  readonly host?: string;
   /** While this is false, `/livez` asks the platform to replace the process. */
   readonly isAlive: () => boolean;
   readonly checkReady: () => Promise<ReadinessResult>;
@@ -23,7 +22,6 @@ export interface RunningProbeServer {
 }
 
 export async function startProbeServer(options: ProbeServerOptions): Promise<RunningProbeServer> {
-  const host = options.host ?? (process.env['NODE_ENV'] === 'production' ? '0.0.0.0' : '127.0.0.1');
   const server = createServer((request, response) => {
     const path = request.method === 'GET' ? request.url?.split('?')[0] : undefined;
     if (path === '/livez') answerLiveness(response, options);
@@ -33,7 +31,7 @@ export async function startProbeServer(options: ProbeServerOptions): Promise<Run
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(options.port, host, () => {
+    server.listen(options.port, '0.0.0.0', () => {
       server.off('error', reject);
       resolve();
     });

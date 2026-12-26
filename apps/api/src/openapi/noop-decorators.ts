@@ -12,7 +12,6 @@ export const ApiHeader: typeof swagger.ApiHeader = noopDecorator;
 export const ApiOperation: typeof swagger.ApiOperation = noopDecorator;
 export const ApiProperty: typeof swagger.ApiProperty = noopDecorator;
 export const ApiPropertyOptional: typeof swagger.ApiPropertyOptional = noopDecorator;
-export const ApiQuery: typeof swagger.ApiQuery = noopDecorator;
 export const ApiResponse: typeof swagger.ApiResponse = noopDecorator;
 export const ApiSecurity: typeof swagger.ApiSecurity = noopDecorator;
 export const ApiTags: typeof swagger.ApiTags = noopDecorator;

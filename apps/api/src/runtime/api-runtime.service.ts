@@ -1,5 +1,5 @@
 import {
-  createPoolReaderForFamily,
+  CHAIN_FAMILIES,
   createProviderPool,
   resolveProviders,
   type RegistryProvider,
@@ -63,7 +63,7 @@ export class ApiRuntimeService {
         logger,
       });
       this.pools.set(caip2, pool);
-      this.readers.set(caip2, createPoolReaderForFamily(network.family, pool));
+      this.readers.set(caip2, CHAIN_FAMILIES.get(network.family)?.createReader(pool));
     }
   }
 

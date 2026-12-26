@@ -1,7 +1,5 @@
-import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -16,8 +14,11 @@ import {
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
+import { findProgram, runInBackground } from '../child-process.js';
+import { eventually } from '../eventually.js';
 import { findFreePort } from '../free-port.js';
+import { openTemporaryFolder } from '../temporary-folder.js';
 import type { TestCoin } from './test-coin.js';
 
 export const NETWORK = 'sui:testnet';
@@ -41,36 +42,30 @@ export class SuiNetwork {
 
   private constructor(
     readonly url: string,
-    private readonly directory: string,
-    private readonly node: ChildProcess,
     readonly bank: Ed25519Keypair,
   ) {
     this.client = new SuiGrpcClient({ baseUrl: url, network: 'localnet' });
   }
 
-  static async start({ epochMs = DAY_MS } = {}): Promise<SuiNetwork> {
-    const sui = findSui();
-    const directory = await mkdtemp(join(tmpdir(), 'zkpay-sui-'));
+  static async start(
+    resources: AsyncDisposableStack,
+    { epochMs = DAY_MS } = {},
+  ): Promise<SuiNetwork> {
+    const sui = findProgram({ name: 'sui', release: 'mainnet-v1.86.1', folder: '.local/bin' });
+    const folder = await openTemporaryFolder(resources);
     await promisify(execFile)(sui, [
-      ...['genesis', '--force', '--working-dir', directory],
+      ...['genesis', '--force', '--working-dir', folder],
       ...['--committee-size', '1', '--epoch-duration-ms', String(epochMs)],
     ]);
     const port = String(await findFreePort());
-    const node = spawn(
-      sui,
-      ['start', '--network.config', directory, '--fullnode-rpc-port', port],
-      { stdio: 'ignore' },
-    );
-    const bank = await readFirstKey(join(directory, 'sui.keystore'));
-    const network = new SuiNetwork(`http://127.0.0.1:${port}`, directory, node, bank);
-    try {
-      await network.waitUntilReady();
-      await network.deployContract();
-      return network;
-    } catch (error) {
-      await network.stop();
-      throw error;
-    }
+    await runInBackground(resources, sui, [
+      ...['start', '--network.config', folder, '--fullnode-rpc-port', port],
+    ]);
+    const bank = await readFirstKey(join(folder, 'sui.keystore'));
+    const network = new SuiNetwork(`http://127.0.0.1:${port}`, bank);
+    await network.waitUntilReady();
+    await network.deployContract();
+    return network;
   }
 
   get deployment(): SchemeDeployment {
@@ -89,13 +84,6 @@ export class SuiNetwork {
 
   listAsset(asset: Asset): void {
     this.snapshot = { ...this.snapshot, assets: [...this.snapshot.assets, asset] };
-  }
-
-  async stop(): Promise<void> {
-    const exited = once(this.node, 'exit');
-    this.node.kill();
-    await exited;
-    await rm(this.directory, { recursive: true, force: true });
   }
 
   async run(transaction: Transaction) {
@@ -162,10 +150,10 @@ export class SuiNetwork {
 
   /** The node answers a little earlier than it knows who owns what. */
   private async waitUntilReady(): Promise<void> {
-    await vi.waitFor(async () => {
+    await eventually(async () => {
       const { inCoins } = await this.readBalance(this.bank.toSuiAddress());
       expect(inCoins).toBeGreaterThan(0n);
-    }, READY_WITHIN_MS);
+    }, { timeout: READY_WITHIN_MS });
   }
 
   private async deployContract(): Promise<void> {
@@ -181,17 +169,6 @@ export class SuiNetwork {
       ),
     };
   }
-}
-
-function findSui(): string {
-  const candidates = [process.env['SUI_BIN'], 'sui', join(homedir(), '.local', 'bin', 'sui')];
-  const found = candidates
-    .filter((path) => path !== undefined)
-    .find((path) => spawnSync(path, ['--version']).status === 0);
-  if (found === undefined) {
-    throw new Error('The Sui CLI was not found. Install mainnet-v1.86.1 or set SUI_BIN.');
-  }
-  return found;
 }
 
 /** Every account that genesis makes holds plenty of SUI. */

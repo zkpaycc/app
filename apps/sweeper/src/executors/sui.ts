@@ -1,5 +1,6 @@
 import type { OperatorTxEntity } from '@app/db';
 import { mapConcurrently } from '@app/domain';
+import { suiSigningDriver } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import type { BroadcastResult } from '../broadcast.js';
@@ -39,7 +40,7 @@ export class SuiSweepExecutor implements SweepExecutor {
   async sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void> {
     const { network, signing, store, economics, logger } = this.options;
     const { chain } = this;
-    const wallet = await signing.getSuiSignerAddress();
+    const wallet = await signing.getAddress(suiSigningDriver);
     const { gasCoins, spendable } = await this.readGas(wallet);
     const terms = {
       ...(await chain.readDeployment()),
@@ -88,7 +89,7 @@ export class SuiSweepExecutor implements SweepExecutor {
   ): Promise<void> {
     if (!canSign()) return;
     const { signing, store, network } = this.options;
-    const signature = await signing.signSuiSweep({
+    const signature = await signing.signSweep(suiSigningDriver, {
       network,
       paymentIds: [encodeId(balance.idBytes)],
       transaction,

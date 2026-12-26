@@ -158,7 +158,7 @@ data "google_project" "current" {
 resource "google_service_account" "cloudbuild" {
   project      = var.project_id
   account_id   = "${local.name_prefix}-cloudbuild"
-  display_name = "zkpay Cloud Build deploy SA (Google-2FA approved main rollouts)"
+  display_name = "zkpay: deploys what a person approved"
 }
 
 resource "google_project_iam_member" "cloudbuild_log_writer" {
@@ -201,7 +201,7 @@ resource "google_cloudbuild_trigger" "deploy_live" {
   project            = var.project_id
   location           = var.region
   name               = "${local.name_prefix}-deploy-live"
-  description        = "Google-2FA-approved inline Cloud Build deploy on main push (D-185)."
+  description        = "Deploys a push to main once a person has approved it."
   service_account    = google_service_account.cloudbuild.id
   include_build_logs = "INCLUDE_BUILD_LOGS_WITH_STATUS"
 
@@ -304,11 +304,6 @@ resource "google_pubsub_topic_iam_member" "cloudbuild_publisher" {
   role    = "roles/pubsub.publisher"
   member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
 }
-
-# ---------------------------------------------------------------------------
-# Native GCP Application Integration approval email (zero SMTP / zero secrets)
-# Sends from noreply-application-integration@google.com on PENDING builds.
-# ---------------------------------------------------------------------------
 
 resource "google_integrations_client" "approval_notifier" {
   count = local.approval_emails_enabled ? 1 : 0

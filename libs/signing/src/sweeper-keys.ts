@@ -2,7 +2,7 @@ import type { SweeperConfig } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Hex } from 'viem';
 import { DailyGasCap, type DailyGasCapOptions } from './daily-gas-cap.js';
-import { listSigningFamilies } from './families/index.js';
+import { SIGNING_FAMILIES } from './families/index.js';
 import { CloudKmsKeyBackend, LocalDevKeyBackend, type KeyBackend } from './kms.js';
 import { SigningService } from './signing-service.js';
 
@@ -33,7 +33,7 @@ export function createSweeperSigningService(options: {
 }
 
 function nameKmsKeys(env: Env): FamilyKeys {
-  const keys = listSigningFamilies().flatMap(({ family, keyEnv }) => {
+  const keys = SIGNING_FAMILIES.all().flatMap(({ family, keyEnv }) => {
     const name = env[keyEnv.kmsEnvVar]?.trim() ?? '';
     return name === '' ? [] : [[family, name] as const];
   });
@@ -44,7 +44,7 @@ function readLocalKeys(env: Env, nodeEnv: string): FamilyKeys {
   const familyKeyIds: Record<string, string> = {};
   const secp256k1Keys: Record<string, Hex> = {};
   const ed25519Seeds: Record<string, Uint8Array> = {};
-  for (const { family, keyEnv } of listSigningFamilies()) {
+  for (const { family, keyEnv } of SIGNING_FAMILIES.all()) {
     const { localEnvVar, localKeyId, curve } = keyEnv;
     const key = env[localEnvVar]?.trim() ?? '';
     if (key === '') continue;

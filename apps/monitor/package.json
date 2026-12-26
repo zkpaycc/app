@@ -22,14 +22,14 @@
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
     "@app/process-host": "workspace:*",
-    "@mysten/sui": "3.2.0",
-    "@scure/base": "2.5.1",
-    "@zkpay/core": "2.1.0",
-    "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.2.0",
-    "bullmq": "6.9.0",
-    "ioredis": "6.2.0",
-    "typeorm": "1.1.4",
-    "viem": "2.58.14"
+    "@mysten/sui": "catalog:",
+    "@scure/base": "catalog:",
+    "@zkpay/core": "catalog:",
+    "@zkpay/registry": "catalog:",
+    "@zkpay/sdk": "catalog:",
+    "bullmq": "catalog:",
+    "ioredis": "catalog:",
+    "typeorm": "catalog:",
+    "viem": "catalog:"
   }
 }

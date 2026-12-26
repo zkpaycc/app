@@ -11,6 +11,7 @@ import {
   DailyGasCap,
   LocalDevKeyBackend,
   SigningService,
+  suiSigningDriver,
   type SuiSweepRequest,
 } from '../index.js';
 
@@ -140,16 +141,16 @@ describe('signing a Sui sweep', () => {
     change: Partial<SuiSweepRequest>,
     signer: SigningService = signing,
   ): Promise<unknown> =>
-    signer.signSuiSweep(await request(change)).then(
+    signer.signSweep(suiSigningDriver, await request(change)).then(
       () => 'signed',
       (error: unknown) => (error as { readonly code?: string }).code ?? error,
     );
 
   it('signs exactly the bytes of the transaction', async () => {
     const signed = await request();
-    const signature = await signing.signSuiSweep(signed);
+    const signature = await signing.signSweep(suiSigningDriver, signed);
 
-    expect(await signing.getSuiSignerAddress()).toBe(wallet);
+    expect(await signing.getAddress(suiSigningDriver)).toBe(wallet);
     expect(await keypair.getPublicKey().verifyTransaction(signed.transaction, signature)).toBe(true);
   });
 

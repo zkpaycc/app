@@ -1,5 +1,8 @@
-import { SNAPSHOT_SHA256 } from '@zkpay/registry';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { SNAPSHOT_SHA256, getSnapshot } from '@zkpay/registry';
 import { describe, expect, it } from 'vitest';
+import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { RegistryProvider } from './registry.js';
 
 const BASE = 'eip155:8453';
@@ -7,19 +10,23 @@ const BASE_SEPOLIA = 'eip155:84532';
 
 describe('RegistryProvider', () => {
   it('reads the snapshot that the registry package was released with', () => {
-    const { sha256, client, isOverride } = new RegistryProvider({ nodeEnv: 'production' });
+    const { sha256, client } = new RegistryProvider();
 
     expect(sha256).toBe(SNAPSHOT_SHA256);
     expect(client.getNetwork(BASE)).toMatchObject({ family: 'eip155', testnet: false });
-    expect(isOverride).toBe(false);
   });
 
-  it('takes no other snapshot in production', () => {
-    const overridePath = '/tmp/snapshot.json';
+  it('reads another snapshot to try a network out', async () => {
+    await using resources = new AsyncDisposableStack();
+    const overridePath = join(await openTemporaryFolder(resources), 'registry.json');
+    const { networks, ...snapshot } = getSnapshot();
+    const renamed = networks.map((network) => ({ ...network, name: `Our ${network.name}` }));
+    await writeFile(overridePath, JSON.stringify({ ...snapshot, networks: renamed }));
 
-    expect(() => new RegistryProvider({ nodeEnv: 'production', overridePath })).toThrow(
-      'REGISTRY_OVERRIDE_PATH is forbidden',
-    );
+    const { sha256, client } = new RegistryProvider({ overridePath });
+
+    expect(client.getNetwork(BASE)?.name).toMatch(/^Our /);
+    expect(sha256).not.toBe(SNAPSHOT_SHA256);
   });
 
   it('knows which networks are enabled', () => {
@@ -31,7 +38,7 @@ describe('RegistryProvider', () => {
 
   it('refuses a network that the registry does not list', () => {
     expect(() => new RegistryProvider({ enabledNetworks: ['eip155:99999999'] })).toThrow(
-      'unknown network "eip155:99999999"',
+      'eip155:99999999, which the registry does not list',
     );
   });
 
@@ -42,7 +49,7 @@ describe('RegistryProvider', () => {
         new RegistryProvider({ testnetOnly: true, enabledNetworks });
 
       expect(testnetOnly([BASE_SEPOLIA]).isNetworkEnabled(BASE_SEPOLIA)).toBe(true);
-      expect(() => testnetOnly([BASE_SEPOLIA, mainnet])).toThrow(`mainnet network "${mainnet}"`);
+      expect(() => testnetOnly([BASE_SEPOLIA, mainnet])).toThrow(`the mainnet ${mainnet}`);
     },
   );
 });

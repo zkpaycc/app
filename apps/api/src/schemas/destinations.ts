@@ -32,7 +32,7 @@ export const retireDestinationBody = signedBy(z.strictObject({})).meta({
   id: 'RetireDestinationRequestDto',
 });
 
-export const destinationStatus = z.enum(['active', 'replaced', 'retired']);
+const destinationStatus = z.enum(['active', 'replaced', 'retired']);
 
 export const listDestinationsQuery = z.strictObject({
   status: destinationStatus.optional().meta({

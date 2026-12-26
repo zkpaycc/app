@@ -1,18 +1,3 @@
-# =============================================================================
-# Backend Compute: Artifact Registry, Cloud Run service, worker pools and jobs
-#
-# Everything runs from one immutable version-tagged distroless image:
-#   - `api`             : service, stateless HTTP, request-based billing
-#   - `monitor`         : worker pool, chain block/checkpoint followers
-#   - `worker`          : worker pool, sweeper and relay in one process
-#   - `migrate`         : job, expand-only migrations, run first by CD
-#   - `check-readiness` : job, waits for worker heartbeats after a rollout
-#
-# Only private destinations enter the VPC; public traffic leaves from Cloud Run
-# directly. CD owns running image tags via `lifecycle { ignore_changes }` so
-# `terraform apply` never reverts a deployed release.
-# =============================================================================
-
 locals {
   name_prefix       = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
   app_image         = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}/zkpay-app:${var.bootstrap_app_image_tag}"
@@ -94,15 +79,11 @@ locals {
   }
 }
 
-# ---------------------------------------------------------------------------
-# Artifact Registry (immutable version tags)
-# ---------------------------------------------------------------------------
-
 resource "google_artifact_registry_repository" "backend" {
   project       = var.project_id
   location      = var.region
   repository_id = "${local.name_prefix}-backend"
-  description   = "Immutable version-tagged distroless images for zkpay v2 backend (D-177)."
+  description   = "The images of the backend, one for each release"
   format        = "DOCKER"
   labels        = var.labels
 
@@ -111,7 +92,6 @@ resource "google_artifact_registry_repository" "backend" {
   }
 }
 
-# Allow all runtime service accounts to pull from Artifact Registry
 resource "google_artifact_registry_repository_iam_member" "runtime_readers" {
   for_each = toset(values(var.service_account_emails))
 
@@ -121,10 +101,6 @@ resource "google_artifact_registry_repository_iam_member" "runtime_readers" {
   role       = "roles/artifactregistry.reader"
   member     = "serviceAccount:${each.value}"
 }
-
-# ---------------------------------------------------------------------------
-# `api` service
-# ---------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_service" "api" {
   project             = var.project_id
@@ -225,8 +201,7 @@ resource "google_cloud_run_v2_service" "api" {
   }
 }
 
-# Allow the external ALB (via Serverless NEG) to invoke `api` publicly;
-# direct `.run.app` access stays blocked by `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`.
+# The load balancer calls without a login. The ingress setting of the service keeps everybody else out.
 resource "google_cloud_run_v2_service_iam_member" "api_public_invoker" {
   project  = var.project_id
   location = google_cloud_run_v2_service.api.location
@@ -234,10 +209,6 @@ resource "google_cloud_run_v2_service_iam_member" "api_public_invoker" {
   role     = "roles/run.invoker"
   member   = "allUsers"
 }
-
-# ---------------------------------------------------------------------------
-# `monitor` worker pool
-# ---------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_worker_pool" "monitor" {
   project             = var.project_id
@@ -326,10 +297,6 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
   }
 }
 
-# ---------------------------------------------------------------------------
-# `worker` worker pool (sweeper + relay)
-# ---------------------------------------------------------------------------
-
 resource "google_cloud_run_v2_worker_pool" "worker" {
   project             = var.project_id
   name                = "${local.name_prefix}-worker"
@@ -417,10 +384,6 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
     ]
   }
 }
-
-# ---------------------------------------------------------------------------
-# Jobs run by CD
-# ---------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_job" "migrate" {
   project             = var.project_id

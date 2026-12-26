@@ -21,17 +21,16 @@
     "@app/chain": "workspace:*",
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
-    "@app/http": "workspace:*",
     "@app/process-host": "workspace:*",
     "@app/signing": "workspace:*",
-    "@mysten/sui": "3.2.0",
-    "@solana/kit": "8.6.0",
-    "@zkpay/core": "2.1.0",
-    "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.2.0",
-    "ioredis": "6.2.0",
-    "pg": "8.23.1",
-    "typeorm": "1.1.4",
-    "viem": "2.58.14"
+    "@mysten/sui": "catalog:",
+    "@solana/kit": "catalog:",
+    "@zkpay/core": "catalog:",
+    "@zkpay/registry": "catalog:",
+    "@zkpay/sdk": "catalog:",
+    "ioredis": "catalog:",
+    "pg": "catalog:",
+    "typeorm": "catalog:",
+    "viem": "catalog:"
   }
 }

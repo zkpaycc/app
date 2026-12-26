@@ -1,4 +1,4 @@
-import { getChainFamily } from '@app/chain';
+import { CHAIN_FAMILIES } from '@app/chain';
 import type { SessionAuth } from '../common/http.types.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { chainOfAccount } from './wallet-member.js';
@@ -9,7 +9,7 @@ export async function isSignedByWallet(
   signature: string,
   runtime: ApiRuntimeService,
 ): Promise<boolean> {
-  const isGenuine = await getChainFamily(family)?.auth.verifyTextSignature({
+  const isGenuine = await CHAIN_FAMILIES.get(family)?.auth.verifyTextSignature({
     address,
     text,
     signature,

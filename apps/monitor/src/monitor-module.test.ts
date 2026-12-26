@@ -1,19 +1,18 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { getChainFamily, registerChainFamily, type ChainFamilyDriver } from '@app/chain';
+import { CHAIN_FAMILIES, type ChainFamilyDriver } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess, type RunningWorkerProcess } from '@app/process-host';
 import { getSnapshot } from '@zkpay/registry';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
+import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
+import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
+import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { ChainMonitor } from './chain-monitor.js';
 import { MonitorModule } from './monitor-module.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
 const SEPOLIA = 'eip155:11155111';
 const BASE_SEPOLIA = 'eip155:84532';
 
@@ -47,11 +46,9 @@ describe('MonitorModule', () => {
       DATABASE_URL,
       REDIS_URL,
       ENABLED_NETWORKS: networks.join(),
-      RPC_CONFIG_JSON: JSON.stringify({
-        networks: Object.fromEntries(
-          networks.map((network) => [network, [{ name: 'node', url: node.url }]]),
-        ),
-      }),
+      RPC_CONFIG_JSON: rpcConfigOf(
+        Object.fromEntries(networks.map((network) => [network, [providerAt(node.url)]])),
+      ),
       ...env,
     };
     host = await startWorkerProcess(parseWorkerConfig(settings), [new MonitorModule(settings)]);
@@ -62,20 +59,18 @@ describe('MonitorModule', () => {
   }
 
   it('does not start with a network that it cannot watch', async () => {
-    const driver = getChainFamily('eip155') as ChainFamilyDriver;
-    const unregister = registerChainFamily({ ...driver, family: 'other' });
+    await using resources = new AsyncDisposableStack();
+    const driver = CHAIN_FAMILIES.get('eip155') as ChainFamilyDriver;
+    resources.defer(CHAIN_FAMILIES.add({ ...driver, family: 'other' }));
     const snapshot = getSnapshot();
     const [network] = snapshot.networks;
     const networks = [...snapshot.networks, { ...network, caip2: 'other:1', family: 'other' }];
-    const folder = mkdtempSync(join(tmpdir(), 'zkpay-registry-'));
-    const path = join(folder, 'snapshot.json');
-    writeFileSync(path, JSON.stringify({ ...snapshot, networks }));
+    const path = join(await openTemporaryFolder(resources), 'snapshot.json');
+    await writeFile(path, JSON.stringify({ ...snapshot, networks }));
 
     const started = start(['other:1'], { REGISTRY_OVERRIDE_PATH: path });
 
     await expect(started).rejects.toThrow('No monitor can watch other:1');
-    rmSync(folder, { recursive: true });
-    unregister();
   });
 
   it('is ready until its network stands still', async () => {

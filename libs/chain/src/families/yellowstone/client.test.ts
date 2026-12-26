@@ -1,6 +1,7 @@
 import type { ServerHttp2Stream } from 'node:http2';
 import { base58 } from '@scure/base';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../../../test/eventually.js';
 import {
   finishResponse,
   grpcFrame,
@@ -9,6 +10,7 @@ import {
   startResponse,
   type GrpcTestServer,
 } from '../../../../../test/grpc-server.js';
+import { providerAt } from '../../../../../test/provider-at.js';
 import { RpcProviderPool } from '../../provider-pool.js';
 import { AccountFilter } from './account-filter.js';
 import { YellowstoneClient, type YellowstoneBlock } from './client.js';
@@ -74,16 +76,10 @@ describe('YellowstoneClient', () => {
 
   beforeEach(async () => {
     servers = await Promise.all([startGrpcServer(), startGrpcServer()]);
-    const capabilities = { trace: false };
     client = new YellowstoneClient(
       new RpcProviderPool({
         network: 'solana:devnet',
-        providers: servers.map(({ url }, i) => ({
-          name: `provider-${String(i)}`,
-          url,
-          transport: 'grpc' as const,
-          capabilities,
-        })),
+        providers: servers.map(({ url }) => providerAt(url, { name: url, transport: 'grpc' })),
       }),
     );
     accounts = new AccountFilter(20);
@@ -716,7 +712,7 @@ describe('YellowstoneClient', () => {
       });
 
       const done = subscribe(420n);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(requests).toHaveLength(2);
       });
       await new Promise((resolve) => setTimeout(resolve, 150));

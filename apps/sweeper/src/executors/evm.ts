@@ -1,5 +1,5 @@
 import type { OperatorTxEntity } from '@app/db';
-import type { UnsignedEip155SweepTxRequest } from '@app/signing';
+import { eip155SigningDriver, type Eip155SweepRequest } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { getAddress, hexToBytes, parseTransaction, toHex, type Address } from 'viem';
 import type { ClaimedBalance, DueBalance, SignedTransaction } from '../sweep-store.js';
@@ -14,7 +14,7 @@ import { cannotPay } from './wallet.js';
 const MOST_BALANCES = 50;
 const RAISE_FEE_AFTER_MS = 30_000;
 
-type SweepRequest = Omit<UnsignedEip155SweepTxRequest, 'network' | 'to' | 'value'>;
+type SweepRequest = Omit<Eip155SweepRequest, 'network' | 'to' | 'value'>;
 type SweepTerms = Omit<SweepRequest, 'data' | 'paymentIds' | 'replaces'>;
 
 export class EvmSweepExecutor implements SweepExecutor {
@@ -41,7 +41,7 @@ export class EvmSweepExecutor implements SweepExecutor {
 
   async sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void> {
     const { signing, store } = this.options;
-    const wallet = await signing.getEvmSignerAddress();
+    const wallet = await signing.getAddress(eip155SigningDriver);
     const nonce = await this.chain.readNextNonce(wallet);
     const droppedByReorg = await store.findNewest(wallet, nonce);
     if (droppedByReorg !== null) {
@@ -170,7 +170,7 @@ export class EvmSweepExecutor implements SweepExecutor {
   private async sign(request: SweepRequest): Promise<SignedTransaction> {
     const { signing, network } = this.options;
     const { nonce, gas, maxFeePerGas } = request;
-    const { signerAddress, rawTxHex, txHash } = await signing.signEip155Sweep({
+    const { signerAddress, rawTxHex, txHash } = await signing.signSweep(eip155SigningDriver, {
       ...request,
       network,
       to: this.factory,

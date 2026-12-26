@@ -19,13 +19,14 @@
   },
   "dependencies": {
     "@app/domain": "workspace:*",
-    "@mysten/sui": "3.2.0",
-    "@protobuf-ts/runtime": "2.11.1",
-    "@scure/base": "2.5.1",
-    "@zkpay/core": "2.1.0",
-    "@zkpay/registry": "2.0.1",
-    "@zkpay/sdk": "2.2.0",
-    "siphash": "1.2.0",
-    "viem": "2.58.14"
+    "@mysten/sui": "catalog:",
+    "@protobuf-ts/runtime": "catalog:",
+    "@scure/base": "catalog:",
+    "@zkpay/core": "catalog:",
+    "@zkpay/registry": "catalog:",
+    "@zkpay/sdk": "catalog:",
+    "siphash": "catalog:",
+    "viem": "catalog:",
+    "zod": "catalog:"
   }
 }

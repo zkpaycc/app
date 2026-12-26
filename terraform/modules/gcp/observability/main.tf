@@ -195,7 +195,7 @@ resource "google_monitoring_alert_policy" "valkey_high_memory" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nValkey runs with `maxmemory-policy noeviction` (D-167). Memory > 70% requires checking edge IP rate limits and BullMQ backlog immediately."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nValkey runs with `maxmemory-policy noeviction`. Memory > 70% requires checking edge IP rate limits and BullMQ backlog immediately."
   }
 }
 

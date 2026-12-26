@@ -1,13 +1,3 @@
-# =============================================================================
-# Cloud-Agnostic Cloudflare Edge Module (D-178)
-#
-# Zero GCP/AWS/Hetzner dependencies live in this module. Switching the backend
-# compute provider requires ONLY changing `var.api_origin_ip` (and the mTLS CA
-# bundle on the new origin).
-# =============================================================================
-
-# Export Cloudflare edge IP ranges so the origin firewall / Cloud Armor allows
-# ONLY Cloudflare edge traffic without hardcoded CIDR drift.
 data "cloudflare_ip_ranges" "this" {}
 
 locals {
@@ -41,10 +31,6 @@ locals {
   rate_limited_posts     = "http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\""
   rate_limited_nonce     = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
 }
-
-# ---------------------------------------------------------------------------
-# DNS Records (proxied orange-cloud for API + Pages custom domains)
-# ---------------------------------------------------------------------------
 
 resource "cloudflare_dns_record" "api" {
   zone_id = var.cloudflare_zone_id
@@ -108,7 +94,7 @@ resource "cloudflare_ruleset" "redirects" {
 resource "cloudflare_ruleset" "page_settings" {
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay page settings (${var.environment})"
-  description = "Keeps Cloudflare from changing our pages. We have no analytics (D-124)."
+  description = "Keeps Cloudflare from changing our pages, and from adding analytics to them."
   kind        = "zone"
   phase       = "http_config_settings"
 
@@ -126,10 +112,6 @@ resource "cloudflare_ruleset" "page_settings" {
   ]
 }
 
-# ---------------------------------------------------------------------------
-# Zone-level TLS Security Baseline
-# ---------------------------------------------------------------------------
-
 resource "cloudflare_zone_setting" "tls" {
   for_each = local.zone_tls_settings
 
@@ -138,13 +120,7 @@ resource "cloudflare_zone_setting" "tls" {
   value      = each.value
 }
 
-# ---------------------------------------------------------------------------
-# Per-Hostname Authenticated Origin Pulls (mTLS to origin ALB)
-#
-# Cloudflare requires a leaf certificate signed by a CA, and the load balancer trusts that CA.
-# Both last 10 years.
-# ---------------------------------------------------------------------------
-
+# Cloudflare wants a certificate signed by a CA, and the load balancer trusts that CA. Both last 10 years.
 resource "tls_private_key" "aop_ca" {
   algorithm   = "ECDSA"
   ecdsa_curve = "P256"
@@ -199,13 +175,7 @@ resource "cloudflare_authenticated_origin_pulls" "api" {
   ]
 }
 
-# ---------------------------------------------------------------------------
-# Edge IP Rate Limiting (protects noeviction Redis from unauth OOM, D-167)
-#
-# One rule with a 10 s window, because that is all the Free plan allows.
-# ---------------------------------------------------------------------------
-
-# The rule compares exact paths, so doubled slashes and backslashes have to be merged first.
+# The rate limit compares exact paths, so doubled slashes and backslashes have to be merged first.
 resource "cloudflare_url_normalization_settings" "edge" {
   count = local.manage_rate_limits ? 1 : 0
 
@@ -214,6 +184,7 @@ resource "cloudflare_url_normalization_settings" "edge" {
   scope   = "incoming"
 }
 
+# One rule with a 10 s window is all that the Free plan allows.
 resource "cloudflare_ruleset" "edge_rate_limits" {
   count = local.manage_rate_limits ? 1 : 0
 
@@ -221,7 +192,7 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"
-  description = "Per-IP throttling on unauthenticated api routes before traffic reaches the origin (D-167)."
+  description = "Limits how often one address may call the API routes that need no login."
   kind        = "zone"
   phase       = "http_ratelimit"
 
@@ -241,10 +212,6 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
   ]
 }
 
-# ---------------------------------------------------------------------------
-# Cloudflare Pages Projects & Custom Domains (Wrangler owns build artifacts)
-# ---------------------------------------------------------------------------
-
 resource "cloudflare_pages_project" "apps" {
   for_each = local.pages_projects
 
@@ -253,7 +220,7 @@ resource "cloudflare_pages_project" "apps" {
   production_branch = "main"
 
   lifecycle {
-    # Wrangler `pages deploy` owns runtime deployment config and build artifacts.
+    # Every deploy with Wrangler writes these.
     ignore_changes = [
       build_config,
       deployment_configs,
@@ -268,10 +235,6 @@ resource "cloudflare_pages_domain" "apps" {
   project_name = cloudflare_pages_project.apps[each.key].name
   name         = each.value
 }
-
-# ---------------------------------------------------------------------------
-# Support mail: forwarded to an inbox, answered through Cloudflare's SMTP server
-# ---------------------------------------------------------------------------
 
 resource "cloudflare_email_routing_address" "support" {
   count = var.support_inbox != null ? 1 : 0
@@ -342,11 +305,6 @@ resource "cloudflare_email_sending_subdomain" "support" {
   zone_id = var.cloudflare_zone_id
   name    = var.root_domain
 }
-
-# ---------------------------------------------------------------------------
-# Cloudflare Workers Custom Domain for `apps/realtime` (PaymentChannelDO)
-# Wrangler deploys the Worker script & DO SQLite `[[migrations]]` cleanly.
-# ---------------------------------------------------------------------------
 
 resource "cloudflare_workers_custom_domain" "realtime" {
   account_id = var.cloudflare_account_id

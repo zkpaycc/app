@@ -4,13 +4,13 @@ import {
   ETH,
   arrivalAt,
   insertPayment,
-  openEmptyDatabase,
   operatorTxOf,
   recordTransfers,
   refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
-import { countWakeUps } from '../../../test/webhooks.js';
+import { openEmptyDatabase } from '../../../test/stores.js';
+import { countWakeUps } from '../../../test/wake-ups.js';
 import {
   EventEntity,
   OperatorTxEntity,

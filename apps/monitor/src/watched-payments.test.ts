@@ -3,10 +3,9 @@ import { createAppDataSource } from '@app/db';
 import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DATABASE_URL } from '../../../test/stores.js';
 import { WatchedPayments } from './watched-payments.js';
 
-const DATABASE_URL =
-  process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
 const MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const LAST_YEAR = new Date('2025-12-01T00:00:00Z');
@@ -24,7 +23,7 @@ describe('WatchedPayments', () => {
 
   beforeEach(async () => {
     await dataSource.query('TRUNCATE payments CASCADE');
-    payments = watchedPayments(new RegistryProvider({ nodeEnv: 'test' }).client);
+    payments = watchedPayments(new RegistryProvider().client);
   });
 
   afterAll(async () => {
@@ -82,7 +81,7 @@ describe('WatchedPayments', () => {
   });
 
   it('leaves out other mainnets of a family whose addresses differ between networks', async () => {
-    const snapshot = new RegistryProvider({ nodeEnv: 'test' }).client.getSnapshot();
+    const snapshot = new RegistryProvider().client.getSnapshot();
     const networks = snapshot.networks.map((network) => ({ ...network, testnet: false }));
     payments = watchedPayments(createRegistryClient({ ...snapshot, networks }));
     await addPayments(['other'], DEVNET, TODAY);

@@ -1,9 +1,7 @@
-import { once } from 'node:events';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { GrpcTypes } from '@mysten/sui/grpc';
 import type { Network } from '@zkpay/registry';
 import { afterEach, describe, expect, it } from 'vitest';
+import { startGraphqlServer, type GraphqlTestServer } from '../../../test/graphql-server.js';
 import {
   finishResponse,
   grpcFrame,
@@ -12,10 +10,11 @@ import {
   type GrpcTestServer,
 } from '../../../test/grpc-server.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
+import { providerAt } from '../../../test/provider-at.js';
 import { createProviderPool } from './create-provider-pool.js';
 import type { RpcProviderPool } from './provider-pool.js';
 import { RegistryProvider } from './registry.js';
-import type { ProviderTransport } from './rpc-config.js';
+import type { ProviderEntry } from './rpc-config.js';
 
 const registry = new RegistryProvider().client;
 
@@ -23,12 +22,8 @@ function networkOf(caip2: string): Network {
   return registry.getNetwork(caip2) ?? expect.unreachable(caip2);
 }
 
-function poolOf(caip2: string, url: string, transport?: ProviderTransport): RpcProviderPool {
-  const provider = { name: 'only', url, capabilities: { trace: false } };
-  return createProviderPool({
-    network: networkOf(caip2),
-    providers: [transport === undefined ? provider : { ...provider, transport }],
-  });
+function poolOf(caip2: string, provider: ProviderEntry): RpcProviderPool {
+  return createProviderPool({ network: networkOf(caip2), providers: [provider] });
 }
 
 describe('createProviderPool', () => {
@@ -59,7 +54,7 @@ describe('createProviderPool', () => {
     ])('which chain it serves, on %s', async (caip2, method, ours, another) => {
       server = await startJsonRpcServer();
       const read = (): Promise<unknown> =>
-        poolOf(caip2, server.url).jsonRpc('read', [], { methodClass: 'block' });
+        poolOf(caip2, providerAt(server.url)).jsonRpc('read', [], { methodClass: 'block' });
 
       server.answers = { [method]: { result: ours }, read: { result: 'answer' } };
       expect(await read()).toBe('answer');
@@ -71,7 +66,7 @@ describe('createProviderPool', () => {
   describe('asks a Sui node', () => {
     /** First digits of the first checkpoint of a chain, which name it. */
     const [mainnet, testnet] = ['35834a8a', '4c78adac'];
-    let graphql: Server | undefined;
+    let graphql: GraphqlTestServer | undefined;
     let grpc: GrpcTestServer | undefined;
 
     afterEach(async () => {
@@ -79,22 +74,18 @@ describe('createProviderPool', () => {
       await grpc?.close();
     });
 
-    const readFrom = (url: string, transport: ProviderTransport): Promise<unknown> =>
-      poolOf('sui:testnet', url, transport).read('read', { methodClass: 'block' }, () =>
+    const readFrom = (provider: ProviderEntry): Promise<unknown> =>
+      poolOf('sui:testnet', provider).read('read', { methodClass: 'block' }, () =>
         Promise.resolve('answer'),
       );
 
     it('which chain it serves, over GraphQL', async () => {
-      let chainIdentifier = testnet;
-      graphql = createServer((_, response) => {
-        response.end(JSON.stringify({ data: { chainIdentifier } }));
-      });
-      await once(graphql.listen(0, '127.0.0.1'), 'listening');
-      const url = `http://127.0.0.1:${String((graphql.address() as AddressInfo).port)}`;
+      graphql = await startGraphqlServer({ chainIdentifier: testnet });
+      const provider = providerAt(graphql.url, { transport: 'graphql' });
 
-      expect(await readFrom(url, 'graphql')).toBe('answer');
-      chainIdentifier = mainnet;
-      await expect(readFrom(url, 'graphql')).rejects.toThrow('It does not serve sui:testnet');
+      expect(await readFrom(provider)).toBe('answer');
+      graphql.data = { chainIdentifier: mainnet };
+      await expect(readFrom(provider)).rejects.toThrow('It does not serve sui:testnet');
     });
 
     it('which chain it serves, over gRPC', async () => {
@@ -106,14 +97,17 @@ describe('createProviderPool', () => {
         finishResponse(stream, 0);
       };
 
-      expect(await readFrom(grpc.url, 'grpc')).toBe('answer');
+      const provider = providerAt(grpc.url, { transport: 'grpc' });
+
+      expect(await readFrom(provider)).toBe('answer');
       chainId = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
-      await expect(readFrom(grpc.url, 'grpc')).rejects.toThrow('It does not serve sui:testnet');
+      await expect(readFrom(provider)).rejects.toThrow('It does not serve sui:testnet');
     });
   });
 
   it('takes a Yellowstone provider as it is, which cannot name its chain', async () => {
-    const pool = poolOf('solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', 'http://127.0.0.1:1', 'grpc');
+    const provider = providerAt('http://127.0.0.1:1', { transport: 'grpc' });
+    const pool = poolOf('solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', provider);
 
     const answer = pool.read('Subscribe', { methodClass: 'head' }, () => Promise.resolve('answer'));
 

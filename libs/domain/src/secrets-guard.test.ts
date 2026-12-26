@@ -4,6 +4,7 @@ import {
   parseApiConfig,
   parseMigrateConfig,
   parseMonitorConfig,
+  parseReadinessConfig,
   parseRelayConfig,
   parseSweeperConfig,
   parseWorkerConfig,
@@ -84,6 +85,7 @@ describe.each([
   ['sweeper', parseSweeperConfig],
   ['relay', parseRelayConfig],
   ['worker', parseWorkerConfig],
+  ['check-readiness', parseReadinessConfig],
 ])('the settings of %s', (_, parse) => {
   const production = {
     NODE_ENV: 'production',

@@ -1,8 +1,8 @@
 import type { PaymentSearch } from '@app/db';
 import {
+  FAMILY_SPECS,
   canonicalTxHashForNetwork,
   canonicalWatchAddressForFamily,
-  listFamilySpecs,
 } from '@app/domain';
 import { decodeId, digest as digestOf, parsePaymentRef } from '@zkpay/core';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
@@ -13,7 +13,7 @@ export function parseSearch(text: string, { registry }: ApiRuntimeService): Paym
     referenceId: name,
     ref: readRef(name),
     digest: readDigest(name),
-    addresses: listFamilySpecs().map(({ family }) => ({
+    addresses: FAMILY_SPECS.all().map(({ family }) => ({
       family,
       address: canonicalWatchAddressForFamily(family, name),
     })),

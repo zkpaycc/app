@@ -24,7 +24,7 @@ export class HealthController {
   @ApiOperation({ summary: 'Tells whether the API is running' })
   @ApiResponse({ status: 200, type: LivenessDto })
   livez(): LivenessDto {
-    return { status: 'ok', role: 'api', version: this.runtime.config.IMAGE_DIGEST };
+    return { status: 'ok', role: 'api', version: this.runtime.config.IMAGE_TAG };
   }
 
   @Public()
@@ -41,7 +41,7 @@ export class HealthController {
     return {
       status: isReady ? 'ready' : 'not_ready',
       role: 'api',
-      version: config.IMAGE_DIGEST,
+      version: config.IMAGE_TAG,
       checks: datastores.checks,
     };
   }

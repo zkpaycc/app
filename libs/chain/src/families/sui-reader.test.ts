@@ -3,8 +3,8 @@ import { TransactionDataBuilder } from '@mysten/sui/transactions';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { providerAt } from '../../../../test/provider-at.js';
 import { RpcProviderPool } from '../provider-pool.js';
-import type { ProviderEntry } from '../rpc-config.js';
 import { createPoolSuiReader } from './sui-reader.js';
 
 const NETWORK = 'sui:testnet';
@@ -13,19 +13,21 @@ const PUBLISHER = `0x${'22'.repeat(32)}`;
 const PUBLIC_GRAPHQL_URL = getPublicRpcs(NETWORK).find((url) => url.endsWith('/graphql'));
 const GRPC_HEADER_BYTES = 5;
 
-function provider(entry: Omit<ProviderEntry, 'name' | 'capabilities'>): ProviderEntry {
-  return { name: entry.url, capabilities: { trace: false }, ...entry };
-}
-
-const FULLNODE = provider({ url: 'https://fullnode.example.test', transport: 'grpc' });
-const GRAPHQL = provider({ url: 'https://sui.example.test/query', transport: 'graphql' });
-const PAID_FULLNODE = provider({
-  url: 'https://paid-fullnode.example.test',
+const FULLNODE = providerAt('https://fullnode.example.test', {
+  name: 'fullnode',
+  transport: 'grpc',
+});
+const GRAPHQL = providerAt('https://sui.example.test/query', {
+  name: 'graphql',
+  transport: 'graphql',
+});
+const PAID_FULLNODE = providerAt('https://paid-fullnode.example.test', {
+  name: 'paid fullnode',
   transport: 'grpc',
   headers: { 'x-token': 'key' },
 });
-const PAID_GRAPHQL = provider({
-  url: 'https://paid.example.test/graphql',
+const PAID_GRAPHQL = providerAt('https://paid.example.test/graphql', {
+  name: 'paid graphql',
   transport: 'graphql',
   headers: { 'x-api-key': 'key' },
 });

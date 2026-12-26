@@ -73,7 +73,7 @@ class WorkerProcess {
     this.logger.info('worker_process_started', {
       roles: this.modules.map((module) => module.role),
       probe_port: this.probes.port,
-      image_digest: this.config.IMAGE_DIGEST,
+      image_tag: this.config.IMAGE_TAG,
     });
     return this.probes;
   }
@@ -178,7 +178,7 @@ class WorkerProcess {
         writeRedisProcessHeartbeat(this.resources.redis, {
           role: module.role,
           instanceId: this.instanceIdOf(module),
-          imageDigest: this.config.IMAGE_DIGEST,
+          imageTag: this.config.IMAGE_TAG,
           ready: datastores.ok && module.isReady(),
         }),
       ),
