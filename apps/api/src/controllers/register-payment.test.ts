@@ -174,7 +174,9 @@ describe('registering a payment id', () => {
   });
 
   it('says which rule an id breaks', async () => {
-    const refusal = await refusalOf(send({ id: `${minted.id.slice(0, -1)}q` }), 400);
+    const damagedId = `${minted.id.slice(0, -1)}${minted.id.endsWith('q') ? 'p' : 'q'}`;
+
+    const refusal = await refusalOf(send({ id: damagedId }), 400);
 
     expect(refusal).toMatchObject({
       code: 'invalid_id',
