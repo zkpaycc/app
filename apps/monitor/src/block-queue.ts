@@ -24,7 +24,7 @@ export interface BlockQueueOptions<Block> {
   readonly redis: Redis;
   readonly retryDelayMs?: number | undefined;
   readonly read: (block: Block) => Promise<void>;
-  /** A block failed every attempt and will not be tried again. */
+  /** Every attempt to read a block failed or ended the process, and it will not be tried again. */
   readonly onGivenUp: (block: Block, error: Error) => void;
   readonly onError: (error: Error) => void;
 }
@@ -99,7 +99,7 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
       maxStalledCount: MAX_ATTEMPTS,
     });
     worker.on('failed', (job, error) => {
-      if (job !== undefined && job.attemptsMade >= MAX_ATTEMPTS) onGivenUp(blockOf(job), error);
+      if (job?.finishedOn !== undefined) onGivenUp(blockOf(job), error);
     });
     worker.on('closed', () => {
       connection.disconnect();
