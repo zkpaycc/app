@@ -377,6 +377,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         status                 text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'retrying', 'delivered', 'failed')),
         attempts               integer     NOT NULL DEFAULT 0,
         attempts_before_resend integer     NOT NULL DEFAULT 0,
+        attempt_log            jsonb       NOT NULL DEFAULT '[]',
         next_attempt_at        timestamptz DEFAULT now(),
         gives_up_at            timestamptz NOT NULL,
         created_at             timestamptz NOT NULL DEFAULT now(),
@@ -392,21 +393,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE INDEX webhook_deliveries_endpoint_list
         ON webhook_deliveries (endpoint_id, livemode, type, event_seq DESC)
-    `);
-
-    await queryRunner.query(`
-      CREATE TABLE webhook_attempts (
-        event_seq      bigint      NOT NULL,
-        endpoint_id    uuid        NOT NULL,
-        attempt        integer     NOT NULL,
-        status_code    smallint,
-        duration_ms    integer     NOT NULL,
-        error          text,
-        signer_address text,
-        created_at     timestamptz NOT NULL DEFAULT now(),
-        PRIMARY KEY (event_seq, endpoint_id, attempt),
-        FOREIGN KEY (event_seq, endpoint_id) REFERENCES webhook_deliveries (event_seq, endpoint_id)
-      )
     `);
 
     await queryRunner.query(`
@@ -446,7 +432,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       END
       $$;
     `);
-    await queryRunner.query(`DROP TABLE IF EXISTS webhook_attempts CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_deliveries CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_endpoints CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);

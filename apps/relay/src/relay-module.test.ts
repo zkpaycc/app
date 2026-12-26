@@ -1,7 +1,7 @@
 import { RegistryProvider } from '@app/chain';
 import {
   EventEntity,
-  WebhookAttemptEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
   createRedisClient,
   openPing,
@@ -192,7 +192,9 @@ describe('RelayModule', () => {
       });
 
       await vi.waitFor(async () => {
-        expect(await dataSource.manager.countBy(WebhookAttemptEntity, { attempt: 2 })).toBe(1);
+        expect(await dataSource.manager.find(WebhookDeliveryEntity)).toMatchObject([
+          { status: 'delivered', attemptLog: [{ statusCode: 500 }, { statusCode: 204 }] },
+        ]);
       });
     });
 

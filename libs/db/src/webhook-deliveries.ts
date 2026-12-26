@@ -4,6 +4,9 @@ import { WebhookDeliveryEntity, type WebhookEndpointEntity } from './entities/in
 
 export const EVENTS_CHANNEL = 'zkpay_events';
 
+/** Enough for two rounds of retries, as an event can be sent again any number of times. */
+export const LOGGED_ATTEMPTS = 50;
+
 export interface DeliveryKey {
   readonly eventSeq: string;
   readonly endpointId: string;

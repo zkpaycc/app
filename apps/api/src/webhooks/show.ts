@@ -1,8 +1,8 @@
 import type {
+  DeliveryAttempt,
   EventEntity,
   OwnerDelivery,
   OwnerEvent,
-  WebhookAttemptEntity,
   WebhookEndpointEntity,
 } from '@app/db';
 import { WEBHOOK_ENVELOPE_VERSION, formatUtcSeconds, renderEvent } from '@app/domain';
@@ -37,15 +37,14 @@ export function showEvent({ event, paymentIdBytes, deliveries }: OwnerEvent) {
 
 export function showEventDetail(
   found: OwnerEvent,
-  attempts: readonly WebhookAttemptEntity[],
+  attempts: ReadonlyMap<string, readonly DeliveryAttempt[]>,
 ): EventDetailDto {
-  const byEndpoint = Map.groupBy(attempts, ({ endpointId }) => endpointId);
   return {
     ...showEvent(found),
     bodies: { [WEBHOOK_ENVELOPE_VERSION]: new TextDecoder().decode(renderEvent(found.event)) },
     deliveries: found.deliveries.map((delivery) => ({
       ...showDelivery(found.event, delivery),
-      attempts: (byEndpoint.get(delivery.endpointId) ?? []).map(showAttempt),
+      attempts: (attempts.get(delivery.endpointId) ?? []).map(showAttempt),
     })),
   };
 }
@@ -57,15 +56,15 @@ function showDelivery(event: EventEntity, delivery: OwnerDelivery) {
     envelope_version: WEBHOOK_ENVELOPE_VERSION,
     status: delivery.status,
     attempt_count: delivery.attempts,
-    last_status_code: delivery.lastStatusCode,
-    last_error: delivery.lastError,
+    last_status_code: delivery.lastAttempt?.statusCode ?? null,
+    last_error: delivery.lastAttempt?.error ?? null,
   };
 }
 
-function showAttempt(attempt: WebhookAttemptEntity): DeliveryAttemptDto {
+function showAttempt(attempt: DeliveryAttempt): DeliveryAttemptDto {
   return {
     attempt: attempt.attempt,
-    at: formatUtcSeconds(attempt.createdAt),
+    at: formatUtcSeconds(new Date(attempt.at)),
     status_code: attempt.statusCode,
     duration_ms: attempt.durationMs,
     error: attempt.error,

@@ -21,7 +21,7 @@ import { insertPayment } from '../../../../test/payments.js';
 import { startRelay } from '../../../../test/relay.js';
 import { startWebhookReceiver } from '../../../../test/webhook-receiver.js';
 import {
-  insertAttempt,
+  attemptOf,
   insertDelivery,
   insertEndpoint,
   insertEvent,
@@ -104,8 +104,11 @@ describe('events', () => {
       const endpoint = await addEndpoint();
       const older = await addEvent({ digest, type: 'payment.seen' });
       const newer = await addEvent();
-      const delivery = await addDelivery(older, endpoint, { status: 'retrying', attempts: 1 });
-      await insertAttempt(api.dataSource, delivery, { statusCode: 500, error: 'http_500' });
+      await addDelivery(older, endpoint, {
+        status: 'retrying',
+        attempts: 1,
+        attemptLog: [attemptOf({ statusCode: 500, error: 'http_500' })],
+      });
 
       expect(await list()).toEqual({
         data: [

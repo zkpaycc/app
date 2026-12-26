@@ -1,17 +1,17 @@
 import {
-  WebhookAttemptEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
   closeDeliveries,
   openDeliveries,
   openPing,
   type DeliveryKey,
-  type WebhookDeliveryEntity,
 } from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { waitForBlocked } from '../../../test/concurrent-writers.js';
 import { insertPayment, openEmptyDatabase } from '../../../test/payments.js';
 import {
+  attemptOf,
   insertDelivery,
   insertEndpoint,
   insertEvent,
@@ -63,8 +63,7 @@ describe('recordAttempt', () => {
       key.eventSeq,
     ]);
 
-  const listAttempts = (): Promise<WebhookAttemptEntity[]> =>
-    dataSource.manager.find(WebhookAttemptEntity, { where: key, order: { attempt: 'ASC' } });
+  const listAttempts = async () => (await readDelivery(dataSource, key))?.attemptLog;
 
   const reload = (): Promise<WebhookEndpointEntity> =>
     dataSource.manager.findOneByOrFail(WebhookEndpointEntity, { id: endpoint.id });
@@ -114,7 +113,10 @@ describe('recordAttempt', () => {
       await record(second, REFUSED);
 
       expect((await readDelivery(dataSource, key))?.status).toBe('delivered');
-      expect((await listAttempts()).map(({ attempt }) => attempt)).toEqual([1, 2]);
+      expect(await listAttempts()).toMatchObject([
+        { attempt: 1, ...ANSWERED },
+        { attempt: 2, ...REFUSED },
+      ]);
     });
 
     it('does not let a late failure end the attempt after it', async () => {
@@ -125,6 +127,7 @@ describe('recordAttempt', () => {
       await record({ ...slow, isLast: true }, REFUSED);
 
       expect((await readDelivery(dataSource, key))?.nextAttemptAt).not.toBeNull();
+      expect(await listAttempts()).toMatchObject([{ attempt: 1, ...REFUSED }]);
     });
 
     it('does not count a success from before the event was sent again', async () => {
@@ -144,6 +147,22 @@ describe('recordAttempt', () => {
       await record(taken, REFUSED);
 
       expect((await readDelivery(dataSource, key))?.status).toBe('failed');
+    });
+
+    it('keeps the last 50 attempts of an event that is sent again and again', async () => {
+      const attemptLog = Array.from({ length: 50 }, (_, index) => attemptOf({ attempt: index + 1 }));
+      await dataSource.manager.update(WebhookDeliveryEntity, key, {
+        attempts: 50,
+        attemptsBeforeResend: 50,
+        attemptLog,
+      });
+
+      await record(await take(), ANSWERED);
+
+      expect(await listAttempts()).toMatchObject([
+        ...attemptLog.slice(1),
+        { attempt: 51, ...ANSWERED },
+      ]);
     });
   });
 

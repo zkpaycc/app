@@ -552,6 +552,16 @@ export class WebhookEndpointEntity {
   updatedAt!: Date;
 }
 
+/** How one attempt to deliver an event ended. */
+export interface DeliveryAttempt {
+  readonly attempt: number;
+  readonly at: string;
+  readonly statusCode: number | null;
+  readonly durationMs: number;
+  readonly error: string | null;
+  readonly signerAddress: string | null;
+}
+
 /** Those with a next attempt are what the relay still has to send. */
 @Entity({ name: 'webhook_deliveries' })
 export class WebhookDeliveryEntity {
@@ -587,38 +597,15 @@ export class WebhookDeliveryEntity {
   @Column({ name: 'attempts_before_resend', type: 'integer', default: 0 })
   attemptsBeforeResend!: number;
 
+  /** The last `LOGGED_ATTEMPTS` that ended, oldest first. */
+  @Column({ name: 'attempt_log', type: 'jsonb', default: () => `'[]'::jsonb` })
+  attemptLog!: readonly DeliveryAttempt[];
+
   @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true, default: () => 'now()' })
   nextAttemptAt!: Date | null;
 
   @Column({ name: 'gives_up_at', type: 'timestamptz' })
   givesUpAt!: Date;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-}
-
-@Entity({ name: 'webhook_attempts' })
-export class WebhookAttemptEntity {
-  @PrimaryColumn({ name: 'event_seq', type: 'bigint' })
-  eventSeq!: string;
-
-  @PrimaryColumn({ name: 'endpoint_id', type: 'uuid' })
-  endpointId!: string;
-
-  @PrimaryColumn({ type: 'integer' })
-  attempt!: number;
-
-  @Column({ name: 'status_code', type: 'smallint', nullable: true })
-  statusCode!: number | null;
-
-  @Column({ name: 'duration_ms', type: 'integer' })
-  durationMs!: number;
-
-  @Column({ type: 'text', nullable: true })
-  error!: string | null;
-
-  @Column({ name: 'signer_address', type: 'text', nullable: true })
-  signerAddress!: string | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -637,5 +624,4 @@ export const ALL_V2_ENTITIES = [
   EventEntity,
   WebhookEndpointEntity,
   WebhookDeliveryEntity,
-  WebhookAttemptEntity,
 ] as const;
