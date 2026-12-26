@@ -128,13 +128,11 @@ describe('GET /v2/forwards', () => {
         gross_amount: '300',
         fee_amount: '3',
         net_amount: '297',
-        payments: expect.arrayContaining([
-          member(first, '99', '1'),
-          member(second, '198', '2'),
-        ]) as unknown,
+        payments: [member(first, '99', '1'), member(second, '198', '2')].toSorted((a, b) =>
+          a.digest < b.digest ? -1 : 1,
+        ),
       },
     ]);
-    expect(data[0]?.payments).toHaveLength(2);
   });
 
   it('shows each wallet that a transaction paid', async () => {
@@ -198,6 +196,15 @@ describe('GET /v2/forwards', () => {
     expect((await list()).data).toEqual([]);
   });
 
+  it('leaves out what a transaction held back beside what it forwarded', async () => {
+    const [forwarded, heldBack] = [await insert(), await insert()];
+    await sweepTogether([[forwarded], [heldBack, { match: 'deferred' }]]);
+
+    const { data } = await list();
+
+    expect(data).toMatchObject([{ payments: [{ id: encodeId(forwarded.idBytes) }] }]);
+  });
+
   describe('page by page', () => {
     beforeEach(async () => {
       const second = new Date('2026-02-01T00:00:00Z');
@@ -235,6 +242,20 @@ describe('GET /v2/forwards', () => {
 
       expect(forwards).toHaveLength(9);
       expect(forwards[0]).toMatchObject({ tx_hash: txHash, net_amount: '495' });
+    });
+
+    it('goes on within a transaction that forwarded more assets than a page has entries', async () => {
+      const blockTime = new Date('2026-03-01T00:00:00Z');
+      const payment = await insert();
+      const assets = ['a1', 'b2', 'c3', 'd4', 'e5'].map(
+        (byte) => `eip155:8453/erc20:0x${byte.repeat(20)}`,
+      );
+      await sweepTogether(assets.map((asset) => [payment, { asset, blockTime }]));
+
+      const forwards = await listAll('limit=1');
+
+      expect(forwards).toHaveLength(13);
+      expect(forwards.slice(0, 5).map(({ asset }) => asset.toLowerCase()).toSorted()).toEqual(assets);
     });
 
     it('refuses a cursor of another list', async () => {

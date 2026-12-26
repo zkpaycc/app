@@ -35,29 +35,27 @@ export function showEvent({ event, paymentIdBytes, deliveries }: OwnerEvent) {
   };
 }
 
-export function showEventDetail(
-  found: OwnerEvent,
-  attempts: ReadonlyMap<string, readonly DeliveryAttempt[]>,
-): EventDetailDto {
+export function showEventDetail(found: OwnerEvent): EventDetailDto {
   return {
     ...showEvent(found),
     bodies: { [WEBHOOK_ENVELOPE_VERSION]: new TextDecoder().decode(renderEvent(found.event)) },
     deliveries: found.deliveries.map((delivery) => ({
       ...showDelivery(found.event, delivery),
-      attempts: (attempts.get(delivery.endpointId) ?? []).map(showAttempt),
+      attempts: delivery.attemptLog.map(showAttempt),
     })),
   };
 }
 
 function showDelivery(event: EventEntity, delivery: OwnerDelivery) {
+  const lastAttempt = delivery.attemptLog.at(-1);
   return {
     id: deliveryId(event, delivery.endpointId),
     endpoint_id: delivery.endpointId,
     envelope_version: WEBHOOK_ENVELOPE_VERSION,
     status: delivery.status,
     attempt_count: delivery.attempts,
-    last_status_code: delivery.lastAttempt?.statusCode ?? null,
-    last_error: delivery.lastAttempt?.error ?? null,
+    last_status_code: lastAttempt?.statusCode ?? null,
+    last_error: lastAttempt?.error ?? null,
   };
 }
 

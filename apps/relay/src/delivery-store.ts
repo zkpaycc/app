@@ -90,7 +90,8 @@ export async function giveBackDelivery(
 ): Promise<void> {
   await manager.query(
     `UPDATE webhook_deliveries SET attempts = attempts - 1, next_attempt_at = now()
-     WHERE event_seq = $1 AND endpoint_id = $2 AND attempts = $3 AND next_attempt_at IS NOT NULL`,
+     WHERE event_seq = $1 AND endpoint_id = $2 AND attempts = $3 AND attempts_before_resend < $3
+       AND next_attempt_at IS NOT NULL`,
     [eventSeq, endpointId, attempt],
   );
 }
