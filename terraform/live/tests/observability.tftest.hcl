@@ -56,3 +56,22 @@ run "a_few_failed_signatures_page" {
     error_message = "It must count failures over minutes. The relay pauses after each one, so they never come at several a second."
   }
 }
+
+run "valkey_alerts_link_the_valkey_runbook" {
+  command = plan
+  module {
+    source = "../modules/gcp/observability"
+  }
+  variables {
+    valkey_has_replicas = true
+  }
+
+  assert {
+    condition = alltrue([
+      strcontains(google_monitoring_alert_policy.valkey_high_memory.documentation[0].content, "/datastores-and-relay.md#2-valkey-loss"),
+      strcontains(google_monitoring_alert_policy.valkey_evictions.documentation[0].content, "/datastores-and-relay.md#2-valkey-loss"),
+      strcontains(google_monitoring_alert_policy.valkey_replication_lag[0].documentation[0].content, "/datastores-and-relay.md#2-valkey-loss"),
+    ])
+    error_message = "Every Valkey alert must link to #2-valkey-loss in datastores-and-relay.md."
+  }
+}
