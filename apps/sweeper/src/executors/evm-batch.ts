@@ -10,7 +10,7 @@ const GAS_PER_BATCH = 10_000_000n;
 /** EIP-7825 allows no transaction to use more. */
 export const MOST_GAS = 16_777_216n;
 const SHARED_LANE = 'shared';
-/** With the shared one it makes eight. Nodes keep at least 16 waiting transactions of a wallet. */
+/** With the shared one it makes eight. Nodes have room for at least 16 of a wallet that wait. */
 const MOST_SINGLE_LANES = 7;
 
 export interface SweepItem {

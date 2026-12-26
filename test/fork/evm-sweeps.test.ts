@@ -172,14 +172,36 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
       return created;
     }
 
-    it('in one pass, and settles them all in the next', async () => {
-      const paid = await Promise.all(destinations.map((wallet) => ethereum.readBalance(wallet)));
+    async function expectAllPaid(wallets: readonly Address[]): Promise<void> {
+      const paid = await Promise.all(wallets.map((wallet) => ethereum.readBalance(wallet)));
       expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
+    }
+
+    it('in one pass, and settles them all in the next', async () => {
+      await expectAllPaid(destinations);
       const [first = 0] = await listNonces();
       expect(await listNonces()).toEqual(Array.from({ length: 8 }, (_, index) => first + index));
 
       await sweeper.runPassOnce();
       expect(await listStatuses()).toEqual(Array.from({ length: 8 }, () => 'included'));
+    });
+
+    it('and each one again, once its turn comes, that the nodes had no room for', async () => {
+      await sweeper.runPassOnce();
+      const others = await receiveForNewOnes();
+      await ethereum.rpc('evm_setAutomine', [false]);
+      await sweeper.runPassOnce();
+      const [, ...dropped] = (await harness.listForwards()).slice(8);
+      for (const { txHash } of dropped) await ethereum.rpc('anvil_dropTransaction', [txHash]);
+
+      for (let block = 0; block < 8; block += 1) {
+        await ethereum.rpc('evm_mine');
+        await sweeper.runPassOnce();
+      }
+
+      expect(dropped).toHaveLength(7);
+      expect(await listStatuses()).toEqual(Array.from({ length: 16 }, () => 'included'));
+      await expectAllPaid(others);
     });
 
     it.each<[string, string, (budget: bigint) => unknown]>([
