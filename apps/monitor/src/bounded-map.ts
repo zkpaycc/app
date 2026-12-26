@@ -5,6 +5,7 @@ export class BoundedMap<Key, Value> extends Map<Key, Value> {
   }
 
   override set(key: Key, value: Value): this {
+    this.delete(key);
     super.set(key, value);
     for (const oldest of this.keys()) {
       if (this.size <= this.limit) break;
