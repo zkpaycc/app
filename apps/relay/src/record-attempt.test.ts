@@ -8,7 +8,7 @@ import {
 } from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { waitForBlocked } from '../../../test/concurrent-writers.js';
+import { sendDuring, waitForBlocked } from '../../../test/concurrent-writers.js';
 import { insertPayment } from '../../../test/payments.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
 import {
@@ -84,6 +84,18 @@ describe('recordAttempt', () => {
       expect(await listAttempts()).toMatchObject([{ attempt: 1, ...ANSWERED }]);
     });
 
+    it('notes when the attempt ended', async () => {
+      const taken = await take();
+      const before = Date.now();
+
+      await record(taken, ANSWERED);
+
+      const [logged] = (await listAttempts()) ?? [];
+      const at = Date.parse(logged?.at ?? '');
+      expect(at).toBeGreaterThanOrEqual(before);
+      expect(at).toBeLessThanOrEqual(Date.now());
+    });
+
     it('leaves the delivery for its next attempt after a failure', async () => {
       const taken = await take();
       const before = await readDelivery(dataSource, key);
@@ -120,6 +132,35 @@ describe('recordAttempt', () => {
       ]);
     });
 
+    it('logs a late attempt before the one after it', async () => {
+      const slow = await take();
+      await makeDue();
+      const second = await take();
+
+      await record(second, ANSWERED);
+      await record(slow, REFUSED);
+
+      expect((await readDelivery(dataSource, key))?.status).toBe('delivered');
+      expect(await listAttempts()).toMatchObject([
+        { attempt: 1, ...REFUSED },
+        { attempt: 2, ...ANSWERED },
+      ]);
+    });
+
+    it('logs both of two attempts that end at the same time', async () => {
+      const slow = await take();
+      await makeDue();
+      const second = await take();
+
+      await sendDuring(
+        dataSource,
+        (other) => other.update(WebhookDeliveryEntity, key, { receiver: endpoint.id }),
+        [() => record(slow, ANSWERED), () => record(second, ANSWERED)],
+      );
+
+      expect(await listAttempts()).toMatchObject([{ attempt: 1 }, { attempt: 2 }]);
+    });
+
     it('does not let a late failure end the attempt after it', async () => {
       const slow = await take();
       await makeDue();
@@ -131,14 +172,21 @@ describe('recordAttempt', () => {
       expect(await listAttempts()).toMatchObject([{ attempt: 1, ...REFUSED }]);
     });
 
-    it('does not count a success from before the event was sent again', async () => {
+    it.each([
+      ['success', ANSWERED],
+      ['failure', REFUSED],
+    ])('does not count a %s from before the event was sent again', async (_, answer) => {
       const slow = await take();
       await closeDeliveries(dataSource.manager, [endpoint.id]);
       await openDeliveries(dataSource.manager, [{ ...key, receiver: endpoint.id }]);
+      const resent = await readDelivery(dataSource, key);
 
-      await record(slow, ANSWERED);
+      await record({ ...slow, isLast: true }, answer);
 
-      expect((await readDelivery(dataSource, key))?.status).toBe('pending');
+      expect(await readDelivery(dataSource, key)).toMatchObject({
+        status: 'pending',
+        nextAttemptAt: resent?.nextAttemptAt,
+      });
     });
 
     it('keeps a delivery closed that failed while it was closed', async () => {

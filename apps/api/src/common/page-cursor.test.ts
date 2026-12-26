@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { pageCursor, placeInTime } from './page-cursor.js';
+import { pageCursor, placeTime } from './page-cursor.js';
 
 describe('a page cursor', () => {
-  const invoices = pageCursor('invoices', placeInTime(z.string()));
+  const placeInTime = z.strictObject({ time: placeTime, key: z.string() });
+  const invoices = pageCursor('invoices', placeInTime);
   const place = { time: '1766200001000000', key: '42' };
 
   it('names the place where the next page starts', () => {
@@ -11,7 +12,7 @@ describe('a page cursor', () => {
   });
 
   it('works only for the list that gave it out', () => {
-    const receipts = pageCursor('receipts', placeInTime(z.string()));
+    const receipts = pageCursor('receipts', placeInTime);
 
     expect(z.safeDecode(receipts, z.encode(invoices, place)).success).toBe(false);
   });

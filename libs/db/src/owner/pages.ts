@@ -1,18 +1,12 @@
-import type { EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
 import type { OwnerScope } from './scope.js';
 
+/** In all SQL of the lists, `r` is a row of the table and `g` the group that it is in. */
 export interface GroupedRows {
   readonly table: string;
   /** What the index of the list has between `merchant_id, livemode` and the order. */
   readonly groups: readonly string[];
   /** The rows of the list, when its index holds only some of the table. */
   readonly only?: string;
-}
-
-export interface OwnerList<Row extends ObjectLiteral> extends GroupedRows {
-  readonly entity: EntityTarget<Row>;
-  readonly time: string;
-  readonly key: string;
 }
 
 export interface Place {
@@ -46,46 +40,6 @@ export function toPage<Row, Next>(
   return { rows: found.slice(0, limit), next: last ?? null };
 }
 
-interface ListQuery {
-  readonly livemode: boolean | undefined;
-  /** Finds the keys and times of the page, and may find more. */
-  readonly candidates: string;
-  readonly parameters: ObjectLiteral;
-}
-
-/** In all of this SQL, `r` is a row and `g` the group that it is in. */
-export async function readPage<Row extends ObjectLiteral>(
-  manager: EntityManager,
-  { entity, time, key }: OwnerList<Row>,
-  scope: OwnerScope,
-  { limit, after }: PageRequest,
-  { livemode, candidates, parameters }: ListQuery,
-): Promise<Page<Row>> {
-  const { entities, raw } = await manager
-    .createQueryBuilder(entity, 'r')
-    .addSelect(toPlaceTime(`r.${time}`), 'place_time')
-    .addSelect(`r.${key}::text`, 'place_key')
-    .where(
-      `r.${key} IN (
-         SELECT r.${key} FROM (${candidates}) AS r
-         ORDER BY r.${time} DESC, r.${key} DESC LIMIT :rows
-       )`,
-      {
-        ...parameters,
-        merchantId: scope.merchantId,
-        modes: readableModes(scope, livemode),
-        rows: limit + 1,
-        placeTime: after?.time,
-        placeKey: after?.key,
-      },
-    )
-    .orderBy(`r.${time}`, 'DESC')
-    .addOrderBy(`r.${key}`, 'DESC')
-    .getRawAndEntities<{ place_time: string; place_key: string }>();
-  const places = raw.map((row) => ({ time: row.place_time, key: row.place_key }));
-  return toPage(entities, places, limit);
-}
-
 export function readableModes({ testMode }: OwnerScope, livemode?: boolean): boolean[] {
   const allowed = testMode === null ? [true, false] : [!testMode];
   return allowed.filter((mode) => livemode === undefined || mode === livemode);
@@ -100,13 +54,6 @@ export function conditionsFor<Filter extends object>(
   );
 }
 
-export function isAfter<Row extends ObjectLiteral>(
-  { time, key }: OwnerList<Row>,
-  { after }: PageRequest,
-): string[] {
-  return after === undefined ? [] : [`(r.${time}, r.${key}) < (${PLACE_TIME}, :placeKey::bytea)`];
-}
-
 export function rowsOf(
   { table, only = 'true' }: GroupedRows,
   conditions: readonly string[],
@@ -114,44 +61,28 @@ export function rowsOf(
   return `FROM ${table} r WHERE ${['r.merchant_id = :merchantId', only, ...conditions].join(' AND ')}`;
 }
 
-function newest<Row extends ObjectLiteral>(
-  list: OwnerList<Row>,
-  conditions: readonly string[],
-): string {
-  const { time, key } = list;
-  return `
-    SELECT r.${key}, r.${time} ${rowsOf(list, conditions)}
-    ORDER BY r.${time} DESC, r.${key} DESC LIMIT :rows`;
-}
-
-/** For an index that is in the order of the list within each mode. */
-export function newestOfEachMode<Row extends ObjectLiteral>(
-  list: OwnerList<Row>,
-  onRow: readonly string[],
-): string {
-  return `
-    SELECT page.* FROM unnest(:modes::boolean[]) AS g (livemode)
-    CROSS JOIN LATERAL (${newest(list, ['r.livemode = g.livemode', ...onRow])}) AS page`;
+export function rowsOfGroup(rows: GroupedRows, conditions: readonly string[]): string {
+  const isInGroup = ['livemode', ...rows.groups].map((column) => `r.${column} = g.${column}`);
+  return rowsOf(rows, [...isInGroup, ...conditions]);
 }
 
 /** In the index every group is in the order of the list, so only the start of each is read. */
-export function newestOfEachGroup<Row extends ObjectLiteral>(
-  list: OwnerList<Row>,
+export function startOfEachGroup(
+  rows: GroupedRows,
   onGroup: readonly string[],
-  onRow: readonly string[],
+  start: string,
 ): string {
-  const isInGroup = ['livemode', ...list.groups].map((column) => `r.${column} = g.${column}`);
   return `
-    SELECT page.* FROM (${groupsOf(list)}) AS g
-    CROSS JOIN LATERAL (${newest(list, [...isInGroup, ...onRow])}) AS page
+    SELECT page.* FROM (${groupsOf(rows)}) AS g
+    CROSS JOIN LATERAL (${start}) AS page
     WHERE ${['true', ...onGroup].join(' AND ')}`;
 }
 
 /** Jumps from one group to the next in the index, so more rows cost no more. */
-export function groupsOf(list: GroupedRows): string {
-  const columnsOf = (alias: string) => list.groups.map((column) => `${alias}.${column}`).join(', ');
+function groupsOf(rows: GroupedRows): string {
+  const columnsOf = (alias: string) => rows.groups.map((column) => `${alias}.${column}`).join(', ');
   const firstWith = (...conditions: string[]) => `
-    SELECT r.livemode, ${columnsOf('r')} ${rowsOf(list, conditions)}
+    SELECT r.livemode, ${columnsOf('r')} ${rowsOf(rows, conditions)}
     ORDER BY ${columnsOf('r')} LIMIT 1`;
   const isNext = `(${columnsOf('r')}) > (${columnsOf('last')})`;
   return `

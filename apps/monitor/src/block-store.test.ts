@@ -1,5 +1,11 @@
 import { RegistryProvider } from '@app/chain';
-import { MerchantEntity, createOwnerScope, listOwnerForwards, type PaymentEntity } from '@app/db';
+import {
+  MerchantEntity,
+  createOwnerScope,
+  listOwnerForwards,
+  type ForwardFilter,
+  type PaymentEntity,
+} from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NETWORK, USDC, insertPayment } from '../../../test/payments.js';
@@ -56,9 +62,11 @@ describe('BlockStore', () => {
   });
 
   describe('a sweep', () => {
-    const insertForNewMerchant = async (): Promise<PaymentEntity> => {
+    const insertForNewMerchant = async (
+      change: Partial<PaymentEntity> = {},
+    ): Promise<PaymentEntity> => {
       const { id: merchantId } = await dataSource.getRepository(MerchantEntity).save({});
-      return insertPayment(dataSource, { merchantId });
+      return insertPayment(dataSource, { merchantId, ...change });
     };
 
     const sweepOf = (payment: PaymentEntity): Partial<ScannedBlock> => ({
@@ -75,9 +83,12 @@ describe('BlockStore', () => {
       ],
     });
 
-    const listForwardsTo = async ({ merchantId }: PaymentEntity): Promise<Buffer[]> => {
+    const listForwardsTo = async (
+      { merchantId }: PaymentEntity,
+      filter: ForwardFilter = {},
+    ): Promise<Buffer[]> => {
       const scope = createOwnerScope({ merchantId: merchantId ?? '', role: 'owner', via: 'session' });
-      const { rows } = await listOwnerForwards(dataSource.manager, scope, {}, { limit: 10 });
+      const { rows } = await listOwnerForwards(dataSource.manager, scope, filter, { limit: 10 });
       return rows.flatMap(({ payments }) => payments.map(({ digest }) => digest));
     };
 
@@ -89,6 +100,16 @@ describe('BlockStore', () => {
 
       await store.confirm({ number: 100n, hash: '0x1' });
       expect(await listForwardsTo(payment)).toEqual([payment.digest]);
+    });
+
+    it('has the mode of its payment', async () => {
+      const payment = await insertForNewMerchant({ livemode: false });
+
+      await store.save(block('0x1', sweepOf(payment)));
+      await store.confirm({ number: 100n, hash: '0x1' });
+
+      expect(await listForwardsTo(payment, { livemode: false })).toEqual([payment.digest]);
+      expect(await listForwardsTo(payment, { livemode: true })).toEqual([]);
     });
 
     it('changes the merchant when its transaction sweeps another payment after a reorg', async () => {
