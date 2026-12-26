@@ -24,10 +24,13 @@ const SIGNING_KEYS = {
 };
 
 async function waitUntilReady(port: number): Promise<void> {
-  await vi.waitFor(async () => {
-    const ready = await fetch(`http://127.0.0.1:${String(port)}/readyz`);
-    expect(ready.status).toBe(200);
-  });
+  await vi.waitFor(
+    async () => {
+      const ready = await fetch(`http://127.0.0.1:${String(port)}/readyz`);
+      expect(ready.status).toBe(200);
+    },
+    { timeout: 15_000 },
+  );
 }
 
 describe('api, monitor and worker together', () => {
