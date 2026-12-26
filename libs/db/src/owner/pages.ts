@@ -1,16 +1,18 @@
 import type { EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
 import type { OwnerScope } from './scope.js';
 
-export interface OwnerList<Row extends ObjectLiteral> {
-  readonly entity: EntityTarget<Row>;
+export interface GroupedRows {
   readonly table: string;
   /** What the index of the list has between `merchant_id, livemode` and the order. */
   readonly groups: readonly string[];
   /** The rows of the list, when its index holds only some of the table. */
   readonly only?: string;
+}
+
+export interface OwnerList<Row extends ObjectLiteral> extends GroupedRows {
+  readonly entity: EntityTarget<Row>;
   readonly time: string;
   readonly key: string;
-  readonly keyType: 'bytea' | 'uuid';
 }
 
 export interface Place {
@@ -18,6 +20,11 @@ export interface Place {
   readonly time: string;
   readonly key: string;
 }
+
+export const PLACE_TIME = `timestamptz 'epoch' + :placeTime * interval '1 microsecond'`;
+
+export const toPlaceTime = (time: string): string =>
+  `(extract(epoch FROM ${time}) * 1000000)::bigint::text`;
 
 export interface PageRequest<After = Place> {
   readonly limit: number;
@@ -56,7 +63,7 @@ export async function readPage<Row extends ObjectLiteral>(
 ): Promise<Page<Row>> {
   const { entities, raw } = await manager
     .createQueryBuilder(entity, 'r')
-    .addSelect(`(extract(epoch FROM r.${time}) * 1000000)::bigint::text`, 'place_time')
+    .addSelect(toPlaceTime(`r.${time}`), 'place_time')
     .addSelect(`r.${key}::text`, 'place_key')
     .where(
       `r.${key} IN (
@@ -94,16 +101,14 @@ export function conditionsFor<Filter extends object>(
 }
 
 export function isAfter<Row extends ObjectLiteral>(
-  { time, key, keyType }: OwnerList<Row>,
+  { time, key }: OwnerList<Row>,
   { after }: PageRequest,
 ): string[] {
-  if (after === undefined) return [];
-  const placeTime = `timestamptz 'epoch' + :placeTime * interval '1 microsecond'`;
-  return [`(r.${time}, r.${key}) < (${placeTime}, :placeKey::${keyType})`];
+  return after === undefined ? [] : [`(r.${time}, r.${key}) < (${PLACE_TIME}, :placeKey::bytea)`];
 }
 
-function rowsOf<Row extends ObjectLiteral>(
-  { table, only = 'true' }: OwnerList<Row>,
+export function rowsOf(
+  { table, only = 'true' }: GroupedRows,
   conditions: readonly string[],
 ): string {
   return `FROM ${table} r WHERE ${['r.merchant_id = :merchantId', only, ...conditions].join(' AND ')}`;
@@ -143,7 +148,7 @@ export function newestOfEachGroup<Row extends ObjectLiteral>(
 }
 
 /** Jumps from one group to the next in the index, so more rows cost no more. */
-function groupsOf<Row extends ObjectLiteral>(list: OwnerList<Row>): string {
+export function groupsOf(list: GroupedRows): string {
   const columnsOf = (alias: string) => list.groups.map((column) => `${alias}.${column}`).join(', ');
   const firstWith = (...conditions: string[]) => `
     SELECT r.livemode, ${columnsOf('r')} ${rowsOf(list, conditions)}

@@ -47,7 +47,6 @@ const PAYMENTS: OwnerList<PaymentEntity> = {
   groups: ['status', 'asset', 'kind'],
   time: 'created_at',
   key: 'digest',
-  keyType: 'bytea',
 };
 
 const IS_UNDECIDED = `r.resolution IS NULL

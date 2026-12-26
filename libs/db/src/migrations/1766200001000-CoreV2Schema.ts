@@ -202,6 +202,8 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         status                 text          NOT NULL CHECK (status IN ('detected', 'confirmed', 'dropped')),
         match                  text          NOT NULL,
         digest                 bytea         REFERENCES payments(digest),
+        merchant_id            uuid          REFERENCES merchants(id),
+        livemode               boolean,
         detected_at            timestamptz   NOT NULL DEFAULT now(),
         confirmed_at           timestamptz,
         CONSTRAINT transfers_unique_fact UNIQUE (network, tx_hash, direction, source)
@@ -227,25 +229,10 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         ON transfers (deposit_bytes)
         WHERE match = 'unknown_asset'
     `);
-
     await queryRunner.query(`
-      CREATE TABLE forwards (
-        id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-        merchant_id  uuid        NOT NULL REFERENCES merchants(id),
-        livemode     boolean     NOT NULL,
-        tx_hash      text        NOT NULL,
-        asset        text        NOT NULL,
-        destination  text        NOT NULL,
-        swept_by     text,
-        block_time   timestamptz NOT NULL,
-        net_amount   numeric     NOT NULL CHECK (net_amount >= 0),
-        fee_amount   numeric     NOT NULL CHECK (fee_amount >= 0),
-        CONSTRAINT forwards_one_per_wallet UNIQUE (merchant_id, tx_hash, asset, destination)
-      )
-    `);
-    await queryRunner.query(`
-      CREATE INDEX forwards_list
-        ON forwards (merchant_id, livemode, asset, block_time DESC, id DESC)
+      CREATE INDEX transfers_forwards
+        ON transfers (merchant_id, livemode, asset, block_time DESC, tx_hash DESC)
+        WHERE match = 'swept' AND status = 'confirmed' AND merchant_id IS NOT NULL
     `);
 
     await queryRunner.query(`
@@ -393,6 +380,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         status                 text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'retrying', 'delivered', 'failed')),
         attempts               integer     NOT NULL DEFAULT 0,
         attempts_before_resend integer     NOT NULL DEFAULT 0,
+        attempt_log            jsonb       NOT NULL DEFAULT '[]',
         next_attempt_at        timestamptz DEFAULT now(),
         gives_up_at            timestamptz NOT NULL,
         created_at             timestamptz NOT NULL DEFAULT now(),
@@ -408,21 +396,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE INDEX webhook_deliveries_endpoint_list
         ON webhook_deliveries (endpoint_id, livemode, type, event_seq DESC)
-    `);
-
-    await queryRunner.query(`
-      CREATE TABLE webhook_attempts (
-        event_seq      bigint      NOT NULL,
-        endpoint_id    uuid        NOT NULL,
-        attempt        integer     NOT NULL,
-        status_code    smallint,
-        duration_ms    integer     NOT NULL,
-        error          text,
-        signer_address text,
-        created_at     timestamptz NOT NULL DEFAULT now(),
-        PRIMARY KEY (event_seq, endpoint_id, attempt),
-        FOREIGN KEY (event_seq, endpoint_id) REFERENCES webhook_deliveries (event_seq, endpoint_id)
-      )
     `);
 
     await queryRunner.query(`
@@ -462,13 +435,11 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       END
       $$;
     `);
-    await queryRunner.query(`DROP TABLE IF EXISTS webhook_attempts CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_deliveries CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS webhook_endpoints CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS events CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS unswept_balances CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS operator_txs CASCADE`);
-    await queryRunner.query(`DROP TABLE IF EXISTS forwards CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS transfers CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS payments CASCADE`);
     await queryRunner.query(`DROP TABLE IF EXISTS destinations CASCADE`);

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { RegistryProvider } from '@app/chain';
+import { MerchantEntity, createOwnerScope, listOwnerForwards, type PaymentEntity } from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NETWORK, USDC, insertPayment } from '../../../test/payments.js';
@@ -12,12 +13,14 @@ import { WatchedPayments } from './watched-payments.js';
 const SUI = 'sui:testnet';
 const at = (second: number): Date => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
 
-describe('BlockStore.save', () => {
+describe('BlockStore', () => {
   const registry = new RegistryProvider().client;
   let dataSource: DataSource;
+  let store: BlockStore;
 
   beforeAll(async () => {
     dataSource = await openEmptyDatabase();
+    store = new BlockStore({ network: NETWORK, dataSource, registry });
   });
 
   beforeEach(async () => {
@@ -26,6 +29,21 @@ describe('BlockStore.save', () => {
 
   afterAll(async () => {
     await dataSource.destroy();
+  });
+
+  const block = (number: bigint, hash: string, found: Partial<ScannedBlock>): ScannedBlock => ({
+    header: { number, hash, parentHash: '0x0', parentNumber: number - 1n, time: at(0) },
+    candidates: [],
+    sweepFacts: [],
+    ...found,
+  });
+
+  const watched = (payment: PaymentEntity): WatchedPayment => ({
+    digest: payment.digest,
+    network: payment.network,
+    asset: payment.asset,
+    address: payment.watchAddress,
+    addressBytes: payment.depositBytes,
   });
 
   it('stores a coin whose type is longer than an index entry can be, and the payment beside it', async () => {
@@ -44,7 +62,7 @@ describe('BlockStore.save', () => {
     const payments = new WatchedPayments({ family: 'sui', network: SUI, dataSource, registry });
     const gain = (coinType: string) => ({ address: deposit, coinType, amount: 100n });
 
-    const block = await new SuiRecordReader(SUI, registry).read(
+    const read = await new SuiRecordReader(SUI, registry).read(
       {
         sequenceNumber: 8n,
         digest: 'digest-8',
@@ -62,7 +80,7 @@ describe('BlockStore.save', () => {
       },
       payments,
     );
-    await new BlockStore({ network: SUI, dataSource, registry }).save(block, at(0));
+    await new BlockStore({ network: SUI, dataSource, registry }).save(read, at(0));
 
     expect(await dataSource.query('SELECT match FROM transfers ORDER BY match')).toEqual([
       { match: 'expected' },
@@ -71,20 +89,16 @@ describe('BlockStore.save', () => {
   });
 
   describe('a transaction that is in a block of two forks', () => {
-    let store: BlockStore;
     let payment: WatchedPayment;
 
     beforeEach(async () => {
-      store = new BlockStore({ network: NETWORK, dataSource, registry });
-      const { digest, network, asset, watchAddress, depositBytes } = await insertPayment(dataSource);
-      payment = { digest, network, asset, address: watchAddress, addressBytes: depositBytes };
+      payment = watched(await insertPayment(dataSource));
     });
 
-    const paidIn = (number: bigint, hash: string, amount: bigint): ScannedBlock => ({
-      header: { number, hash, parentHash: '0x0', parentNumber: number - 1n, time: at(0) },
-      candidates: [{ txHash: '0xa', source: 'log:0', payment, asset: USDC, amount, method: 'log' }],
-      sweepFacts: [],
-    });
+    const paidIn = (number: bigint, hash: string, amount: bigint): ScannedBlock =>
+      block(number, hash, {
+        candidates: [{ txHash: '0xa', source: 'log:0', payment, asset: USDC, amount, method: 'log' }],
+      });
 
     const readRow = async (): Promise<object | undefined> => {
       const [row] = await dataSource.query<object[]>(
@@ -138,6 +152,54 @@ describe('BlockStore.save', () => {
       await store.save(paidIn(101n, 'new', 60n), at(1));
 
       expect(await readRow()).toMatchObject({ hash: 'new', status: 'detected', pending: '60' });
+    });
+  });
+
+  describe('a sweep', () => {
+    const insertForNewMerchant = async (): Promise<PaymentEntity> => {
+      const { id: merchantId } = await dataSource.getRepository(MerchantEntity).save({});
+      return insertPayment(dataSource, { merchantId });
+    };
+
+    const sweepOf = (payment: PaymentEntity): Partial<ScannedBlock> => ({
+      sweepFacts: [
+        {
+          txHash: '0xa',
+          source: 'log:0',
+          payment: watched(payment),
+          asset: USDC,
+          kind: 'swept',
+          merchantAmount: 99n,
+          feeAmount: 1n,
+        },
+      ],
+    });
+
+    const listForwardsTo = async ({ merchantId }: PaymentEntity): Promise<Buffer[]> => {
+      const scope = createOwnerScope({ merchantId: merchantId ?? '', role: 'owner', via: 'session' });
+      const { rows } = await listOwnerForwards(dataSource.manager, scope, {}, { limit: 10 });
+      return rows.flatMap(({ payments }) => payments.map(({ digest }) => digest));
+    };
+
+    it('is a forward of the merchant once its block is final', async () => {
+      const payment = await insertForNewMerchant();
+
+      await store.save(block(100n, 'old', sweepOf(payment)), at(1));
+      expect(await listForwardsTo(payment)).toEqual([]);
+
+      await store.confirm({ number: 100n, hash: 'old' });
+      expect(await listForwardsTo(payment)).toEqual([payment.digest]);
+    });
+
+    it('changes the merchant when its transaction sweeps another payment after a reorg', async () => {
+      const [before, after] = [await insertForNewMerchant(), await insertForNewMerchant()];
+
+      await store.save(block(100n, 'old', sweepOf(before)), at(1));
+      await store.save(block(100n, 'new', sweepOf(after)), at(2));
+      await store.confirm({ number: 100n, hash: 'new' });
+
+      expect(await listForwardsTo(before)).toEqual([]);
+      expect(await listForwardsTo(after)).toEqual([after.digest]);
     });
   });
 });

@@ -9,7 +9,6 @@ import {
 } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import { PaymentEntity, type TransferEntity } from './entities/index.js';
-import { recordForwards } from './forwards.js';
 import { updatePaidAt, type CountedPayment } from './paid-at.js';
 import { viewPayments } from './payment-views.js';
 import { toByteaText } from './query-utils.js';
@@ -56,7 +55,6 @@ export async function applyTransitions(
   const payments = await lockPayments(manager, digests);
   const confirmed = changed.filter(({ status }) => status === 'confirmed');
   await updateUnsweptBalances(manager, confirmed);
-  await recordForwards(manager, confirmed);
   const unconfirmed = await readUnconfirmed(manager, digests);
   const unswept = await readUnsweptFacts(manager, digests);
   const transfers = Map.groupBy(changed, ({ digest }) => digest?.toString('hex'));

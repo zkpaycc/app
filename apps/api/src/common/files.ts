@@ -54,10 +54,10 @@ export function fileName(subject: string, { from, to }: FileRange, extension: st
 }
 
 /** Other requests wait while a page is worked on, so there is one at a time for all files together. */
-export async function* readPages<Row>(
-  read: (page: PageRequest) => Promise<Page<Row>>,
+export async function* readPages<Row, Next = Place>(
+  read: (page: PageRequest<Next>) => Promise<Page<Row, Next>>,
 ): AsyncGenerator<readonly Row[]> {
-  let after: Place | undefined;
+  let after: Next | undefined;
   do {
     const page = { limit: ROWS_PER_PAGE, after };
     const { rows, next } = await inTurn(() => read(page));

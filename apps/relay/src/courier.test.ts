@@ -1,5 +1,4 @@
 import {
-  WebhookAttemptEntity,
   WebhookEndpointEntity,
   type DeliveryKey,
   type EventEntity,
@@ -60,8 +59,7 @@ describe('Courier', () => {
 
   const deliverNext = (): Promise<void> => courier.deliverNext('answering', endpoint.id);
 
-  const listAttempts = (): Promise<WebhookAttemptEntity[]> =>
-    dataSource.manager.findBy(WebhookAttemptEntity, key);
+  const listAttempts = async () => (await readDelivery(dataSource, key))?.attemptLog;
 
   it('sends what the SDK takes for a webhook of ours', async () => {
     await deliverNext();
