@@ -1,4 +1,4 @@
-import type { ForwardWithPayments } from '@app/db';
+import type { OwnerForward } from '@app/db';
 import {
   formatDisplayIdentifierForNetwork,
   formatPaymentRefWithHyphen,
@@ -22,8 +22,13 @@ export const FORWARD_COLUMNS: Columns<ForwardLedgerItemDto> = {
   payment_refs: ({ payments }) => payments.map(({ ref }) => ref).join(';'),
 };
 
-export function showForward({ forward, payments }: ForwardWithPayments): ForwardLedgerItemDto {
+const add = (amounts: readonly string[]): bigint =>
+  amounts.reduce((sum, amount) => sum + BigInt(amount), 0n);
+
+export function showForward({ payments, ...forward }: OwnerForward): ForwardLedgerItemDto {
   const [network = ''] = forward.asset.split('/');
+  const net = add(payments.map(({ netAmount }) => netAmount));
+  const fee = add(payments.map(({ feeAmount }) => feeAmount));
   const display = (value: string): string => formatDisplayIdentifierForNetwork(network, value);
   return {
     network,
@@ -32,9 +37,9 @@ export function showForward({ forward, payments }: ForwardWithPayments): Forward
     destination: display(forward.destination),
     swept_by: forward.sweptBy === null ? null : display(forward.sweptBy),
     block_time: formatUtcSeconds(forward.blockTime),
-    gross_amount: (BigInt(forward.netAmount) + BigInt(forward.feeAmount)).toString(10),
-    fee_amount: forward.feeAmount,
-    net_amount: forward.netAmount,
+    gross_amount: (net + fee).toString(10),
+    fee_amount: fee.toString(10),
+    net_amount: net.toString(10),
     payments: payments.map((payment) => ({
       id: encodeId(payment.idBytes),
       digest: payment.digest.toString('hex'),

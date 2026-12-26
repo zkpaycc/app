@@ -312,41 +312,6 @@ export class PaymentEntity {
   updatedAt!: Date;
 }
 
-/** What one transaction brought one wallet of a merchant, in one asset. */
-@Entity({ name: 'forwards' })
-export class ForwardEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ name: 'merchant_id', type: 'uuid' })
-  merchantId!: string;
-
-  @Column({ type: 'boolean' })
-  livemode!: boolean;
-
-  @Column({ name: 'tx_hash', type: 'text' })
-  txHash!: string;
-
-  @Column({ type: 'text' })
-  asset!: string;
-
-  /** The wallet, as a CAIP-10 account on the network of the transaction. */
-  @Column({ type: 'text' })
-  destination!: string;
-
-  @Column({ name: 'swept_by', type: 'text', nullable: true })
-  sweptBy!: string | null;
-
-  @Column({ name: 'block_time', type: 'timestamptz' })
-  blockTime!: Date;
-
-  @Column({ name: 'net_amount', type: 'numeric' })
-  netAmount!: string;
-
-  @Column({ name: 'fee_amount', type: 'numeric' })
-  feeAmount!: string;
-}
-
 /** Money that reached a deposit (`in`) or left it (`sweep`). It counts once `status` is `confirmed`. */
 @Entity({ name: 'transfers' })
 export class TransferEntity {
@@ -409,6 +374,13 @@ export class TransferEntity {
 
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
+
+  /** Copied with `livemode` from the payment, so that one index lists the forwards of a merchant. */
+  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
+  merchantId!: string | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  livemode!: boolean | null;
 
   @Column({ name: 'detected_at', type: 'timestamptz', default: () => 'now()' })
   detectedAt!: Date;
@@ -579,6 +551,16 @@ export class WebhookEndpointEntity {
   updatedAt!: Date;
 }
 
+/** How one attempt to deliver an event ended. */
+export interface DeliveryAttempt {
+  readonly attempt: number;
+  readonly at: string;
+  readonly statusCode: number | null;
+  readonly durationMs: number;
+  readonly error: string | null;
+  readonly signerAddress: string | null;
+}
+
 /** Those with a next attempt are what the relay still has to send. */
 @Entity({ name: 'webhook_deliveries' })
 export class WebhookDeliveryEntity {
@@ -614,38 +596,15 @@ export class WebhookDeliveryEntity {
   @Column({ name: 'attempts_before_resend', type: 'integer', default: 0 })
   attemptsBeforeResend!: number;
 
+  /** The last `LOGGED_ATTEMPTS` that ended, oldest first. */
+  @Column({ name: 'attempt_log', type: 'jsonb', default: () => `'[]'::jsonb` })
+  attemptLog!: readonly DeliveryAttempt[];
+
   @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true, default: () => 'now()' })
   nextAttemptAt!: Date | null;
 
   @Column({ name: 'gives_up_at', type: 'timestamptz' })
   givesUpAt!: Date;
-
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
-  createdAt!: Date;
-}
-
-@Entity({ name: 'webhook_attempts' })
-export class WebhookAttemptEntity {
-  @PrimaryColumn({ name: 'event_seq', type: 'bigint' })
-  eventSeq!: string;
-
-  @PrimaryColumn({ name: 'endpoint_id', type: 'uuid' })
-  endpointId!: string;
-
-  @PrimaryColumn({ type: 'integer' })
-  attempt!: number;
-
-  @Column({ name: 'status_code', type: 'smallint', nullable: true })
-  statusCode!: number | null;
-
-  @Column({ name: 'duration_ms', type: 'integer' })
-  durationMs!: number;
-
-  @Column({ type: 'text', nullable: true })
-  error!: string | null;
-
-  @Column({ name: 'signer_address', type: 'text', nullable: true })
-  signerAddress!: string | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -659,11 +618,9 @@ export const ALL_V2_ENTITIES = [
   MerchantActionEntity,
   PaymentEntity,
   TransferEntity,
-  ForwardEntity,
   OperatorTxEntity,
   UnsweptBalanceEntity,
   EventEntity,
   WebhookEndpointEntity,
   WebhookDeliveryEntity,
-  WebhookAttemptEntity,
 ] as const;

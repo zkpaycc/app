@@ -734,7 +734,7 @@
             "type": "number"
           },
           "attempts": {
-            "description": "Oldest first",
+            "description": "The last 50, oldest first",
             "items": {
               "$ref": "#/components/schemas/DeliveryAttemptDto"
             },
@@ -4387,7 +4387,7 @@
             "session": []
           }
         ],
-        "summary": "Read one event, with the exact bodies we sent and every delivery attempt",
+        "summary": "Read one event, with the exact bodies we sent and its delivery attempts",
         "tags": [
           "Events"
         ]

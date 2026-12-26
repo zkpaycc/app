@@ -60,7 +60,7 @@ export class EventsController {
   @Scopes('payments:read')
   @Get(':id')
   @ApiOperation({
-    summary: 'Read one event, with the exact bodies we sent and every delivery attempt',
+    summary: 'Read one event, with the exact bodies we sent and its delivery attempts',
   })
   @ApiResponse({ status: 200, type: EventDetailDto })
   async getEvent(

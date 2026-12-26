@@ -5,9 +5,11 @@ export const NOT_OF_THIS_LIST = 'must be a next_cursor that this list gave you';
 /** At most 16 digits, which every time in Postgres has until the year 2286. */
 const MICROSECONDS = /^\d{1,16}$/;
 
+export const placeTime = z.string().regex(MICROSECONDS);
+
 /** For a list that goes by time, where the key orders the rows of one time. */
 export const placeInTime = (key: z.ZodType<string, string>) =>
-  z.strictObject({ time: z.string().regex(MICROSECONDS), key });
+  z.strictObject({ time: placeTime, key });
 
 export function pageCursor<Place>(list: string, place: z.ZodType<Place, Place>) {
   const envelope = z.strictObject({ list: z.literal(list), after: place });

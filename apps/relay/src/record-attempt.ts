@@ -1,13 +1,14 @@
-import { WebhookAttemptEntity } from '@app/db';
+import { LOGGED_ATTEMPTS, type DeliveryAttempt, type WebhookDeliveryEntity } from '@app/db';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { TakenDelivery } from './delivery-store.js';
 import { recordFailure, recordPingFailure, recordPingSuccess, recordSuccess } from './endpoint-health.js';
 
-export interface Attempt {
-  readonly statusCode: number | null;
-  readonly error: string | null;
-  readonly durationMs: number;
-  readonly signerAddress: string | null;
+export type Attempt = Omit<DeliveryAttempt, 'attempt' | 'at'>;
+
+interface Outcome {
+  readonly status: WebhookDeliveryEntity['status'];
+  /** SQL for whether the attempt still decides, as the delivery can have moved on since it began. */
+  readonly stillCounts: string;
 }
 
 /** Locks the endpoint before the delivery, as deleting an endpoint does. */
@@ -18,23 +19,18 @@ export async function recordAttempt(
 ): Promise<void> {
   await dataSource.transaction(async (manager) => {
     await recordHealth(manager, delivery, attempt.error === null);
-    if (attempt.error === null) await complete(manager, delivery);
-    else await keepOrGiveUp(manager, delivery);
-    await insertAttempt(manager, delivery, attempt);
+    await moveOn(manager, delivery, attempt);
   });
 }
 
 /** Says nothing about the endpoint, as nobody could be sent this event. */
 export async function recordUnsendable(
-  dataSource: DataSource,
+  { manager }: DataSource,
   delivery: TakenDelivery,
   error: string,
 ): Promise<void> {
   const attempt = { statusCode: null, error, durationMs: 0, signerAddress: null };
-  await dataSource.transaction(async (manager) => {
-    await keepOrGiveUp(manager, { ...delivery, isLast: true });
-    await insertAttempt(manager, delivery, attempt);
-  });
+  await moveOn(manager, { ...delivery, isLast: true }, attempt);
 }
 
 async function recordHealth(
@@ -48,40 +44,33 @@ async function recordHealth(
   else await recordFailure(manager, endpointId, isLast);
 }
 
-/** Also when the delivery was closed or tried again since, as the receiver has the event. */
-async function complete(
+async function moveOn(
   manager: EntityManager,
-  { eventSeq, endpointId, attempt }: TakenDelivery,
-): Promise<void> {
-  await manager.query(
-    `UPDATE webhook_deliveries SET status = 'delivered', next_attempt_at = NULL
-     WHERE event_seq = $1 AND endpoint_id = $2 AND attempts_before_resend < $3`,
-    [eventSeq, endpointId, attempt],
-  );
-}
-
-async function insertAttempt(
-  manager: EntityManager,
-  { eventSeq, endpointId, attempt: number }: TakenDelivery,
+  delivery: TakenDelivery,
   attempt: Attempt,
 ): Promise<void> {
-  await manager.insert(WebhookAttemptEntity, {
-    eventSeq,
-    endpointId,
-    attempt: number,
-    ...attempt,
-  });
-}
-
-async function keepOrGiveUp(
-  manager: EntityManager,
-  { eventSeq, endpointId, attempt, isLast }: TakenDelivery,
-): Promise<void> {
+  const { eventSeq, endpointId, attempt: number } = delivery;
+  const { status, stillCounts } = outcomeOf(delivery, attempt);
+  const ended: DeliveryAttempt = { attempt: number, at: new Date().toISOString(), ...attempt };
   await manager.query(
     `UPDATE webhook_deliveries
-     SET status = CASE WHEN $4 THEN 'failed' ELSE 'retrying' END,
-         next_attempt_at = CASE WHEN $4 THEN NULL ELSE next_attempt_at END
-     WHERE event_seq = $1 AND endpoint_id = $2 AND attempts = $3 AND next_attempt_at IS NOT NULL`,
-    [eventSeq, endpointId, attempt, isLast],
+     SET status = CASE WHEN ${stillCounts} THEN $4 ELSE status END,
+         next_attempt_at = CASE WHEN ${stillCounts} AND $4 <> 'retrying' THEN NULL
+                                ELSE next_attempt_at END,
+         attempt_log = jsonb_path_query_array(
+           attempt_log || $5::jsonb, '$[last - ${String(LOGGED_ATTEMPTS - 1)} to last]')
+     WHERE event_seq = $1 AND endpoint_id = $2`,
+    [eventSeq, endpointId, number, status, JSON.stringify(ended)],
   );
+}
+
+function outcomeOf({ isLast }: TakenDelivery, { error }: Attempt): Outcome {
+  if (error === null) {
+    // The receiver has the event, even when the delivery was closed or tried again since.
+    return { status: 'delivered', stillCounts: 'attempts_before_resend < $3' };
+  }
+  return {
+    status: isLast ? 'failed' : 'retrying',
+    stillCounts: 'attempts = $3 AND next_attempt_at IS NOT NULL',
+  };
 }
