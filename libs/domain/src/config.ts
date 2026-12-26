@@ -113,23 +113,9 @@ export type RelayConfig = z.infer<typeof RelayEnvSchema> & NetworkScope & {
   readonly localWebhookPrivateKeys: readonly string[];
 };
 
-function parseCsv(value: string): string[] {
-  return value
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-}
-
-function uniqueOrdered(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const v of values) {
-    if (!seen.has(v)) {
-      seen.add(v);
-      out.push(v);
-    }
-  }
-  return out;
+function parseUniqueCsv(value: string): string[] {
+  const values = value.split(',').map((entry) => entry.trim());
+  return [...new Set(values)].filter((entry) => entry !== '');
 }
 
 export function parseDailyGasFeeCapsJson(
@@ -174,7 +160,7 @@ function parseNetworkScope(
 ): NetworkScope {
   return {
     providerAuth: parseProviderAuth(env),
-    enabledNetworks: parseCsv(parsed.ENABLED_NETWORKS),
+    enabledNetworks: parseUniqueCsv(parsed.ENABLED_NETWORKS),
     testnetOnly: parsed.NETWORK_ENV === 'testnet',
   };
 }
@@ -220,8 +206,8 @@ export function parseApiConfig(env: Environment): ApiConfig {
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
-    issuanceClosedNetworks: parseCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
-    corsOrigins: parseCsv(parsed.CORS_ORIGINS),
+    issuanceClosedNetworks: parseUniqueCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
+    corsOrigins: parseUniqueCsv(parsed.CORS_ORIGINS),
   };
 }
 
@@ -260,7 +246,7 @@ export function parseRelayConfig(env: Environment): RelayConfig {
   return {
     ...parsed,
     ...parseNetworkScope(parsed, env),
-    kmsWebhookKeyNames: uniqueOrdered(parseCsv(parsed.KMS_WEBHOOK_KEY_NAMES)),
-    localWebhookPrivateKeys: uniqueOrdered(parseCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS)),
+    kmsWebhookKeyNames: parseUniqueCsv(parsed.KMS_WEBHOOK_KEY_NAMES),
+    localWebhookPrivateKeys: parseUniqueCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS),
   };
 }

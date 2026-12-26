@@ -114,6 +114,12 @@ describe('the configuration of a process', () => {
     expect(parseRelayConfig(env).localWebhookPrivateKeys).toEqual([webhookKey]);
   });
 
+  it('takes a network once that is named twice', () => {
+    const env = { ...STORES, NODE_ENV: 'test', ENABLED_NETWORKS: 'eip155:1, eip155:8453,eip155:1' };
+
+    expect(parseWorkerConfig(env).enabledNetworks).toEqual(['eip155:1', 'eip155:8453']);
+  });
+
   it('gives modules that share a process the same settings for it', () => {
     const env = {
       ...STORES,
