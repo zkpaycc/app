@@ -258,6 +258,18 @@ describe('GET /v2/forwards', () => {
       expect(forwards.slice(0, 5).map(({ asset }) => asset.toLowerCase()).toSorted()).toEqual(assets);
     });
 
+    it('goes on after transactions that forwarded live and test payments', async () => {
+      const blockTime = new Date('2026-03-01T00:00:00Z');
+      for (let i = 0; i < 5; i += 1) {
+        await sweepTogether([
+          [await insert(), { blockTime }],
+          [await insert({ livemode: false }), { blockTime }],
+        ]);
+      }
+
+      expect(await listAll('limit=2')).toHaveLength(13);
+    });
+
     it('refuses a cursor of another list', async () => {
       await insert();
       const { next_cursor: foreign } = await bodyOf<Page>(
