@@ -208,7 +208,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
     await queryRunner.query(`
       CREATE INDEX transfers_payment
-        ON transfers (digest, direction, block_time DESC)
+        ON transfers (digest, direction, block_time DESC, id DESC)
         WHERE digest IS NOT NULL
     `);
     await queryRunner.query(`
