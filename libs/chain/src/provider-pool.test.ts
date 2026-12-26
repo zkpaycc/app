@@ -238,8 +238,10 @@ describe('RpcProviderPool', () => {
   });
 
   describe('our own limit on the calls a second', () => {
+    const TEN_A_SECOND = { capabilities: { trace: false, rateLimitRps: 10 } };
+
     it('spreads the calls', async () => {
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }]);
+      const pool = newPool([TEN_A_SECOND]);
       const startedAt = performance.now();
 
       for (let i = 0; i < 6; i += 1) await readHeight(pool);
@@ -248,17 +250,47 @@ describe('RpcProviderPool', () => {
     });
 
     it('does not take the wait for a provider that does not answer', async () => {
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }]);
+      const pool = newPool([TEN_A_SECOND]);
       await readHeight(pool, { ...HEAD, rateLimitCost: 25 });
 
       expect(await readHeight(pool)).toBe('0x1');
     });
 
     it('asks another provider rather than wait for more than a second', async () => {
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }, {}]);
+      const pool = newPool([TEN_A_SECOND, {}]);
       await readHeight(pool, { ...HEAD, rateLimitCost: 11 });
 
       expect(await readHeight(pool)).toBe('0x2');
+    });
+
+    describe('for a caller that is waited for itself', () => {
+      const poolWithin = (answerWithinMs: number, ...entries: Partial<ProviderEntry>[]) =>
+        newPool(entries, { answerWithinMs });
+
+      it('counts the wait into the time of the call', async () => {
+        const pool = poolWithin(1_000, TEN_A_SECOND);
+        await readHeight(pool, { ...HEAD, rateLimitCost: 5 });
+        const startedAt = performance.now();
+        const call = pool.read('eth_call', BLOCK, () => new Promise(() => undefined));
+        const failure = call.catch(() => performance.now() - startedAt);
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        expect(await failure).toBe(1_000);
+      });
+
+      it('asks another provider when the wait would take more than half of it', async () => {
+        const pool = poolWithin(1_000, TEN_A_SECOND, {});
+        await readHeight(pool, { ...HEAD, rateLimitCost: 6 });
+
+        expect(await readHeight(pool)).toBe('0x2');
+      });
+
+      it('fails at once when there is no other one', async () => {
+        const pool = poolWithin(1_000, TEN_A_SECOND);
+        await readHeight(pool, { ...HEAD, rateLimitCost: 6 });
+
+        await expect(readHeight(pool)).rejects.toThrow('none is available right now');
+      });
     });
   });
 

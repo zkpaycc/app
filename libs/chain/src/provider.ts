@@ -30,7 +30,10 @@ export interface ProviderContext {
   readonly network: string;
   /** Asked before the first call to a provider, which is left out for good when it says yes. */
   readonly servesOtherNetwork?: ProviderCall<boolean>;
-  /** For a caller that is waited for itself. Every kind of call has a limit without it. */
+  /**
+   * For a caller that is waited for itself: the time for one provider, our own wait for its turn
+   * included. Every kind of call has a limit without it.
+   */
   readonly answerWithinMs?: number;
   readonly logger?: StructuredLogger;
 }
@@ -62,7 +65,8 @@ export class Provider {
       this.cooldown.isOver &&
       this.cooldownOf(method).isOver &&
       (this.isOnOurNetwork || this.networkCheckCooldown.isOver) &&
-      !this.healthOf(methodClass).breaker.isPaused
+      !this.healthOf(methodClass).breaker.isPaused &&
+      this.pace.waitMs <= this.longestWaitMs
     );
   }
 
@@ -78,10 +82,11 @@ export class Provider {
     cost?: number,
   ): Promise<T> {
     const recordHealth = this.beginCall(methodClass);
+    const limitMs = this.limitMsOf(methodClass, this.pace.waitMs);
     await this.pace.takeTurn(cost);
     const startedAt = performance.now();
     try {
-      const value = await withTimeLimit(this.limitMsOf(methodClass), async (signal) => {
+      const value = await withTimeLimit(limitMs, async (signal) => {
         await this.assertOnOurNetwork(signal);
         return this.heedLimits(this.cooldownOf(method), () => call(this.entry, signal));
       });
@@ -105,8 +110,14 @@ export class Provider {
     await open(this.entry);
   }
 
-  private limitMsOf(methodClass: RpcMethodClass): number {
-    return Math.min(TIMEOUT_MS[methodClass], this.context.answerWithinMs ?? Infinity);
+  /** Leaves the provider at least half of the time that a caller gives. */
+  private get longestWaitMs(): number {
+    return (this.context.answerWithinMs ?? Infinity) / 2;
+  }
+
+  private limitMsOf(methodClass: RpcMethodClass, waitMs = 0): number {
+    const { answerWithinMs = Infinity } = this.context;
+    return Math.min(TIMEOUT_MS[methodClass], answerWithinMs - waitMs);
   }
 
   private async assertOnOurNetwork(signal: AbortSignal): Promise<void> {
