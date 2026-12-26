@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { OperatorTxEntity, PaymentEntity, type TransferEntity } from '@app/db';
+import { OperatorTxEntity, PaymentEntity, lockPayments, type TransferEntity } from '@app/db';
 import { createLogger } from '@app/domain';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
 import {
   ETH,
   NETWORK,
@@ -86,6 +87,12 @@ describe('SweepStore', () => {
       `SELECT attempts, last_error AS error, operator_tx_id IS NOT NULL AS claimed,
               round(extract(epoch FROM next_attempt_at - now()) / 60)::int AS minutes
        FROM unswept_balances ORDER BY amount, digest`,
+    );
+
+  const listWaitingForLocks = (): Promise<object[]> =>
+    dataSource.query(
+      `SELECT FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'`,
     );
 
   const listStatuses = async (): Promise<string[]> =>
@@ -218,6 +225,23 @@ describe('SweepStore', () => {
       expect(await listStatuses()).toHaveLength(1);
     });
 
+    it('waits for the monitor, which writes the payment before the balance too', async () => {
+      const { digest } = await pay();
+      const due = await listDue();
+      let reserving: Promise<OperatorTxEntity> | undefined;
+
+      await dataSource.transaction(async (monitor) => {
+        await lockPayments(monitor, [digest]);
+        reserving = store.reserve(sign(), due);
+        await eventually(async () => {
+          expect(await listWaitingForLocks()).toHaveLength(1);
+        });
+        await monitor.query('UPDATE unswept_balances SET amount = amount + 1');
+      });
+
+      await expect(reserving).resolves.toMatchObject({ status: 'signed' });
+    });
+
     it('takes all of the balances or none', async () => {
       const first = await pay();
       const [taken] = await listDue();
@@ -245,6 +269,7 @@ describe('SweepStore', () => {
       });
 
       it('replaces the earlier one after that expired', async () => {
+        await store.recordReception(earlier, { reception: 'accepted', answer: '' });
         await store.expire([earlier], 'expired');
 
         expect(await store.reserve(again, await listDue())).toMatchObject({
@@ -303,6 +328,19 @@ describe('SweepStore', () => {
 
       await operatorTxs.update({ id }, { createdAt: new Date(midnight - 1) });
       expect(await readSpent()).toBe(0n);
+    });
+
+    it('counts what is signed again today, however long ago the first try expired', async () => {
+      const signed = sign({ feeCap: '100' });
+      const first = await store.reserve(signed, []);
+      await store.expire([first], 'expired');
+      await dataSource
+        .getRepository(OperatorTxEntity)
+        .update({ id: first.id }, { createdAt: new Date('2026-01-01T00:00:00Z') });
+
+      await store.reserve(signed, []);
+
+      expect(await readSpent()).toBe(100n);
     });
 
     it('leaves out other wallets and networks', async () => {

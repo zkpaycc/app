@@ -23,7 +23,11 @@ import {
 } from '../../../../test/payments.js';
 import { providerAt } from '../../../../test/provider-at.js';
 import { HOOK_WITHOUT_PROGRAM, PAUSABLE } from '../../../../test/solana/mint-extensions.js';
-import { SolanaNode } from '../../../../test/solana/solana-node.js';
+import {
+  FINAL_AFTER_BLOCKS,
+  SolanaNode,
+  VALID_FOR_BLOCKS,
+} from '../../../../test/solana/solana-node.js';
 import { SolanaVm, type Mint } from '../../../../test/solana/solana-vm.js';
 import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
 import { createNetworkSweeper, type CreateSweeperOptions } from '../create-sweeper.js';
@@ -368,6 +372,20 @@ describe('SolanaSweepExecutor', () => {
       expect(await listTransactions()).toEqual([]);
     });
 
+    it('whose sweep would fail, and keeps the start of the error', async () => {
+      const payment = await pay(SOL, 10_000_000n);
+      const err = { InstructionError: [2, { BorshIoError: 'x'.repeat(600) }] };
+      node.simulationChange = { err };
+
+      await sweeper.runPassOnce();
+
+      expect(await readBalance(payment)).toMatchObject({
+        attempts: 1,
+        lastError: `The sweep would fail: ${JSON.stringify(err).slice(0, 500)}`,
+      });
+      expect(await listTransactions()).toEqual([]);
+    });
+
     it('whose transaction failed on the chain', async () => {
       const payment = await pay(SOL, 10_000_000n);
       node.isCrowded = true;
@@ -503,6 +521,21 @@ describe('SolanaSweepExecutor', () => {
 
       expect(await listStatuses()).toEqual(['broadcast']);
       expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
+    });
+
+    it('and sends it until the last block that can take it is final', async () => {
+      await pay(SOL, 10_000_000n);
+      node.isCrowded = true;
+      await sweeper.runPassOnce();
+
+      node.mineBlocks(VALID_FOR_BLOCKS + FINAL_AFTER_BLOCKS);
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['broadcast']);
+      expect(node.sent).toHaveLength(2);
+
+      node.mineBlocks(1);
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['expired', 'broadcast']);
     });
 
     it('and offers more in a new one when it is too late for the first', async () => {
