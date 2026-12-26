@@ -89,15 +89,12 @@ jobs:
       - name: Refuse changes to a migration that is already on the base branch
         if: github.event_name == 'pull_request'
         run: |
-          CHANGED=$(git diff --name-status HEAD^1 HEAD -- libs/db/src/migrations/)
-          if [ -n "$CHANGED" ]; then
-            echo "$CHANGED"
-            VIOLATIONS=$(printf '%s\n' "$CHANGED" | awk 'NF > 0 && $1 != "A" && !($1 == "M" && ($2 == "libs/db/src/migrations/index.ts" || $2 == "libs/db/src/migrations/1766200001000-CoreV2Schema.ts"))')
-            if [ -n "$VIOLATIONS" ]; then
-              echo "ERROR: Existing migrations on the base branch must not be modified, renamed, or deleted:"
-              echo "$VIOLATIONS"
-              exit 1
-            fi
+          CHANGED=$(git diff --name-status HEAD^1 HEAD -- 'libs/db/src/migrations/[0-9]*.ts')
+          VIOLATIONS=$(printf '%s\n' "$CHANGED" | awk 'NF > 0 && $1 != "A" && !($1 == "M" && $2 == "libs/db/src/migrations/1766200001000-CoreV2Schema.ts")')
+          if [ -n "$VIOLATIONS" ]; then
+            echo "ERROR: Existing migrations on the base branch must not be modified, renamed, or deleted:"
+            echo "$VIOLATIONS"
+            exit 1
           fi
 
       - name: Run the tests
