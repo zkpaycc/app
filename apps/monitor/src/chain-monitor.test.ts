@@ -7,8 +7,19 @@ import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest, encodeId } from '@zkpay
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from 'vitest';
 import { eventually } from '../../../test/eventually.js';
+import { BlockStore } from './block-store.js';
 import type { BlockStreamer } from './families/adapter.js';
 import { ScriptedChain, type ScriptedTransfer } from '../../../test/scripted-chain.js';
 import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
@@ -79,6 +90,7 @@ describe('ChainMonitor', () => {
       dataSource,
       redis,
       registry,
+      pollIntervalMs: 20,
       retryDelayMs: 20,
       ...options,
       logger: createLogger('test', { sink }),
@@ -156,6 +168,10 @@ describe('ChainMonitor', () => {
 
   const rewindTo = (height: number): Promise<unknown> =>
     redis.set(`zkpay:monitor:cursor:${BASE}`, height);
+
+  const expectCursor = async (height: number): Promise<void> => {
+    expect(await redis.get(`zkpay:monitor:cursor:${BASE}`)).toBe(String(height));
+  };
 
   const messages = (): string[] => logs.map(({ message }) => message);
 
@@ -633,6 +649,19 @@ describe('ChainMonitor', () => {
     expect(await statusOf()).toBe('waiting');
   });
 
+  it('asks for a newer block than the last one after a minute without any', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    chain.addBlock(101n);
+    await monitor.runOnce();
+    const tip = vi.spyOn(chain, 'tip');
+    await monitor.runOnce();
+    vi.advanceTimersByTime(61_000);
+    await monitor.runOnce();
+    vi.useRealTimers();
+
+    expect(tip.mock.calls).toEqual([[101n], [102n]]);
+  });
+
   describe('its progress', () => {
     const pass = (minutes: number): void => {
       vi.advanceTimersByTime(minutes * 60_000);
@@ -1100,6 +1129,208 @@ describe('ChainMonitor', () => {
   });
 
   describe('with a stream', () => {
+    function openStream(from: bigint, to: bigint): Mock<BlockStreamer['stream']> {
+      const stream = vi.fn<BlockStreamer['stream']>(async ({ signal, payments, onBlock }) => {
+        for (let number = from; number <= to; number += 1n) {
+          await onBlock(await chain.streamed(number, payments));
+        }
+        await once(signal, 'abort');
+      });
+      chain.streamer = { stream };
+      return stream;
+    }
+
+    it('stores what comes while no node answers', async () => {
+      chain.addBlock(101n, [pay()]);
+      chain.isDown = true;
+      openStream(101n, 101n);
+      monitor.start();
+
+      await eventually(() => expectStatus('seen'));
+    });
+
+    it('stays open while no node can list the blocks it left out', async () => {
+      chain.listHeights = () => Promise.reject(new Error('node is down'));
+      chain.addBlocks(101n, 102n);
+      chain.addBlock(103n, [pay()]);
+      const stream = openStream(102n, 103n);
+      monitor.start();
+
+      await eventually(() => expectStatus('seen'));
+      expect(stream).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads a block after a restart that it left out and no node listed before', async () => {
+      const listHeights = vi.fn(() => Promise.resolve([]));
+      chain.listHeights = listHeights;
+      chain.addBlock(101n, [pay()]);
+      chain.addBlocks(102n, 180n);
+      openStream(102n, 180n);
+      const saved = vi.spyOn(BlockStore.prototype, 'save');
+      monitor.start();
+      await eventually(() => {
+        expect(saved.mock.lastCall?.[0].header.number).toBe(180n);
+      });
+      listHeights.mockClear();
+      await eventually(() => {
+        expect(listHeights.mock.calls.length).toBeGreaterThan(1);
+      });
+      await monitor.stop();
+      delete chain.streamer;
+      delete chain.listHeights;
+      monitor = newMonitor();
+
+      monitor.start();
+
+      await eventually(() => expectStatus('seen'));
+    });
+
+    it('reads none of the blocks that came, however many there are', async () => {
+      chain.addBlocks(101n, 1_300n);
+      chain.tipHeight = 100n;
+      openStream(101n, 1_300n);
+      monitor.start();
+
+      await eventually(() => expectCursor(1_300));
+      expect(chain.reads).toEqual([100n]);
+      expect(messages()).toEqual([]);
+    });
+
+    it('reads a block that it leaves out on the way', async () => {
+      chain.addBlock(101n);
+      chain.addBlock(102n, [pay()]);
+      chain.addBlock(103n);
+      chain.tipHeight = 100n;
+      chain.streamer = {
+        stream: async ({ signal, payments, onBlock }) => {
+          await onBlock(await chain.streamed(101n, payments));
+          await eventually(() => expectCursor(101));
+          await onBlock(await chain.streamed(103n, payments));
+          await once(signal, 'abort');
+        },
+      };
+      monitor.start();
+
+      await eventually(() => expectStatus('seen'));
+      expect(chain.reads).toEqual([100n, 102n]);
+    });
+
+    it('leaves what comes after its end to the nodes', async () => {
+      chain.addBlock(101n);
+      const stream = vi
+        .fn<BlockStreamer['stream']>()
+        .mockRejectedValue(new Error('connection refused'))
+        .mockImplementationOnce(async ({ payments, onBlock }) => {
+          await onBlock(await chain.streamed(101n, payments));
+        });
+      chain.streamer = { stream };
+      monitor.start();
+      await eventually(() => {
+        expect(stream.mock.calls.length).toBeGreaterThan(1);
+      });
+
+      chain.addBlock(102n, [pay()]);
+
+      await eventually(() => expectStatus('seen'));
+    });
+
+    it('names the blocks that are too old once, though no node lists the others', async () => {
+      const listHeights = vi.fn(() => Promise.reject(new Error('node is down')));
+      chain.listHeights = listHeights;
+      chain.addBlocks(1_999n, 2_000n);
+      chain.tipHeight = 100n;
+      openStream(2_000n, 2_000n);
+      monitor.start();
+
+      await eventually(() => {
+        expect(listHeights.mock.calls.length).toBeGreaterThan(2);
+      });
+      const jumps = logs.filter(({ message }) => message === 'monitor_jumped');
+      expect(jumps).toMatchObject([{ from: '100', to: '1000' }]);
+    });
+
+    it('gives up a block that no node lists once 1,000 came after it, and says so', async () => {
+      chain.listHeights = () => Promise.resolve([]);
+      chain.addBlocks(101n, 1_200n);
+      chain.tipHeight = 100n;
+      openStream(102n, 1_200n);
+      monitor.start();
+
+      await eventually(() => expectCursor(1_200));
+      expect(logs).toMatchObject([{ message: 'monitor_jumped', from: '100', to: '101' }]);
+    });
+
+    it('goes on after the last block that came when it breaks', async () => {
+      chain.addBlocks(101n, 102n);
+      chain.tipHeight = 100n;
+      const resumedAfter: (bigint | undefined)[] = [];
+      chain.streamer = {
+        stream: async ({ signal, payments, resumeAfter, onBlock }) => {
+          resumedAfter.push(await resumeAfter());
+          if (resumedAfter.length > 1) return once(signal, 'abort');
+          await onBlock(await chain.streamed(101n, payments));
+          await onBlock(await chain.streamed(102n, payments));
+          await eventually(() => expectCursor(102));
+          throw new Error('connection reset');
+        },
+      };
+      monitor.start();
+
+      await eventually(() => {
+        expect(resumedAfter).toEqual([100n, 102n]);
+      });
+    });
+
+    describe('while no node answers', () => {
+      const resumedAfter = vi.fn();
+
+      beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ['performance'] });
+        chain.addBlock(101n);
+        await monitor.runOnce();
+        chain.isDown = true;
+        resumedAfter.mockReset();
+        chain.streamer = {
+          stream: async ({ signal, resumeAfter }) => {
+            resumedAfter(await resumeAfter());
+            await once(signal, 'abort');
+          },
+        };
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('goes on after the last block of this minute', async () => {
+        vi.advanceTimersByTime(59_000);
+        monitor.start();
+
+        await eventually(() => {
+          expect(resumedAfter).toHaveBeenCalledExactlyOnceWith(101n);
+        });
+      });
+
+      it('starts at the present when no block came for a minute', async () => {
+        vi.advanceTimersByTime(61_000);
+        monitor.start();
+
+        await eventually(() => {
+          expect(resumedAfter).toHaveBeenCalledExactlyOnceWith(undefined);
+        });
+      });
+
+      it('starts at the present after a restart', async () => {
+        await monitor.stop();
+        monitor = newMonitor();
+        monitor.start();
+
+        await eventually(() => {
+          expect(resumedAfter).toHaveBeenCalledExactlyOnceWith(undefined);
+        });
+      });
+    });
+
     it('stores streamed blocks, and reads those the stream left out or filtered too early', async () => {
       const [early, live] = [`0x${'22'.repeat(20)}`, `0x${'33'.repeat(20)}`];
       await addPayment(early);
@@ -1114,6 +1345,7 @@ describe('ChainMonitor', () => {
         chain.addBlock(101n, [pay()]);
         chain.addBlock(102n, [pay('0xb', { to: early })]);
         chain.addBlock(103n, [pay('0xc', { to: live })]);
+        chain.tipHeight = 100n;
         chain.incomplete.add(102n);
         const early102 = await chain.streamed(102n, payments);
         chain.incomplete.clear();
@@ -1170,6 +1402,7 @@ describe('ChainMonitor', () => {
           chain.addBlock(102n, [pay()]);
           chain.addBlock(103n);
           chain.addBlock(104n);
+          chain.tipHeight = 100n;
           await onBlock(await chain.streamed(103n, payments));
           listed = 103n;
           await onBlock(await chain.streamed(104n, payments));
