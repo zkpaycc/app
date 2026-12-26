@@ -1,4 +1,4 @@
-import type { DataSource, EntityManager } from 'typeorm';
+import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ETH,
@@ -9,6 +9,7 @@ import {
   refusalOf,
   sweepOf,
 } from '../../../test/payments.js';
+import { countReadRows } from '../../../test/read-rows.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
 import { countWakeUps } from '../../../test/webhooks.js';
 import {
@@ -406,20 +407,10 @@ describe('applyTransitions', () => {
         ...Array.from({ length: times }, () => arrivalAt(target, { amount: '1' })),
       );
 
-    const countReadRows = async (manager: EntityManager): Promise<number> => {
-      const [{ rows } = { rows: 0 }] = await manager.query<{ rows: number }[]>(
-        `SELECT coalesce(sum(seq_tup_read + idx_tup_fetch), 0)::int AS rows
-         FROM pg_stat_xact_user_tables`,
-      );
-      return rows;
-    };
-
     const readForOneMore = (target: PaymentEntity): Promise<number> =>
       dataSource.transaction(async (manager) => {
         const saved = await manager.save(manager.create(TransferEntity, arrivalAt(target)));
-        const before = await countReadRows(manager);
-        await applyTransitions(manager, [target.digest], [saved]);
-        return (await countReadRows(manager)) - before;
+        return countReadRows(manager, () => applyTransitions(manager, [target.digest], [saved]));
       });
 
     it.each([

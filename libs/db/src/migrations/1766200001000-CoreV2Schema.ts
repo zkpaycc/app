@@ -171,7 +171,8 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
     await queryRunner.query(`
       CREATE INDEX payments_undecided
-        ON payments (merchant_id, livemode, amount_status, exceptions, created_at DESC, digest DESC)
+        ON payments (merchant_id, livemode, amount_status, exceptions, created_at DESC, digest DESC,
+                     status, network, asset, kind)
         WHERE merchant_id IS NOT NULL AND resolution IS NULL
           AND (cardinality(exceptions) > 0 OR amount_status = 'partial')
     `);
