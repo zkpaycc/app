@@ -1,17 +1,11 @@
-import { LOGGED_ATTEMPTS, type DeliveryAttempt, type WebhookDeliveryEntity } from '@app/db';
+import { LOGGED_ATTEMPTS, WebhookDeliveryEntity, type DeliveryAttempt } from '@app/db';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { TakenDelivery } from './delivery-store.js';
 import { recordFailure, recordPingFailure, recordPingSuccess, recordSuccess } from './endpoint-health.js';
 
 export type Attempt = Omit<DeliveryAttempt, 'attempt' | 'at'>;
 
-interface Outcome {
-  readonly status: WebhookDeliveryEntity['status'];
-  /** SQL for whether the attempt still decides, as the delivery can have moved on since it began. */
-  readonly stillCounts: string;
-}
-
-/** Locks the endpoint before the delivery, as deleting an endpoint does. */
+/** Changes the endpoint first, as deleting one does. The other way round the two could deadlock. */
 export async function recordAttempt(
   dataSource: DataSource,
   delivery: TakenDelivery,
@@ -19,18 +13,20 @@ export async function recordAttempt(
 ): Promise<void> {
   await dataSource.transaction(async (manager) => {
     await recordHealth(manager, delivery, attempt.error === null);
-    await moveOn(manager, delivery, attempt);
+    await recordOutcome(manager, delivery, attempt);
   });
 }
 
 /** Says nothing about the endpoint, as nobody could be sent this event. */
 export async function recordUnsendable(
-  { manager }: DataSource,
+  dataSource: DataSource,
   delivery: TakenDelivery,
   error: string,
 ): Promise<void> {
   const attempt = { statusCode: null, error, durationMs: 0, signerAddress: null };
-  await moveOn(manager, { ...delivery, isLast: true }, attempt);
+  await dataSource.transaction((manager) =>
+    recordOutcome(manager, { ...delivery, isLast: true }, attempt),
+  );
 }
 
 async function recordHealth(
@@ -44,33 +40,38 @@ async function recordHealth(
   else await recordFailure(manager, endpointId, isLast);
 }
 
-async function moveOn(
+async function recordOutcome(
   manager: EntityManager,
-  delivery: TakenDelivery,
+  { eventSeq, endpointId, attempt: number, isLast }: TakenDelivery,
   attempt: Attempt,
 ): Promise<void> {
-  const { eventSeq, endpointId, attempt: number } = delivery;
-  const { status, stillCounts } = outcomeOf(delivery, attempt);
+  const key = { eventSeq, endpointId };
+  const delivery = await manager.findOneOrFail(WebhookDeliveryEntity, {
+    where: key,
+    lock: { mode: 'pessimistic_write' },
+  });
   const ended: DeliveryAttempt = { attempt: number, at: new Date().toISOString(), ...attempt };
-  await manager.query(
-    `UPDATE webhook_deliveries
-     SET status = CASE WHEN ${stillCounts} THEN $4 ELSE status END,
-         next_attempt_at = CASE WHEN ${stillCounts} AND $4 <> 'retrying' THEN NULL
-                                ELSE next_attempt_at END,
-         attempt_log = jsonb_path_query_array(
-           attempt_log || $5::jsonb, '$[last - ${String(LOGGED_ATTEMPTS - 1)} to last]')
-     WHERE event_seq = $1 AND endpoint_id = $2`,
-    [eventSeq, endpointId, number, status, JSON.stringify(ended)],
-  );
+  await manager.update(WebhookDeliveryEntity, key, {
+    ...outcomeOf(ended, isLast, delivery),
+    attemptLog: withAttempt(delivery.attemptLog, ended),
+  });
 }
 
-function outcomeOf({ isLast }: TakenDelivery, { error }: Attempt): Outcome {
-  if (error === null) {
-    // The receiver has the event, even when the delivery was closed or tried again since.
-    return { status: 'delivered', stillCounts: 'attempts_before_resend < $3' };
-  }
-  return {
-    status: isLast ? 'failed' : 'retrying',
-    stillCounts: 'attempts = $3 AND next_attempt_at IS NOT NULL',
-  };
+/** The delivery can have moved on while the attempt was under way. */
+function outcomeOf(
+  { attempt, error }: DeliveryAttempt,
+  isLast: boolean,
+  { attempts, attemptsBeforeResend, nextAttemptAt }: WebhookDeliveryEntity,
+): Partial<Pick<WebhookDeliveryEntity, 'status' | 'nextAttemptAt'>> {
+  const wasSentAgain = attempt <= attemptsBeforeResend;
+  if (wasSentAgain) return {};
+  // The receiver has the event, even when the delivery was closed or tried again since.
+  if (error === null) return { status: 'delivered', nextAttemptAt: null };
+  const isOver = attempt < attempts || nextAttemptAt === null;
+  if (isOver) return {};
+  return isLast ? { status: 'failed', nextAttemptAt: null } : { status: 'retrying' };
+}
+
+function withAttempt(log: readonly DeliveryAttempt[], ended: DeliveryAttempt): DeliveryAttempt[] {
+  return [...log, ended].toSorted((a, b) => a.attempt - b.attempt).slice(-LOGGED_ATTEMPTS);
 }

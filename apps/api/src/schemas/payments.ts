@@ -5,12 +5,15 @@ import {
   PAYMENT_STATUSES,
 } from '@app/domain';
 import { z } from 'zod';
-import { pageCursor, placeInTime } from '../common/page-cursor.js';
+import { pageCursor, placeTime } from '../common/page-cursor.js';
 import { cursorMeta, livemode, pageLimit, time } from './lists.js';
 import { oneLine, storableText } from './text.js';
 
 const DIGEST = /^\\x[0-9a-f]{64}$/;
-export const paymentCursor = pageCursor('payments', placeInTime(z.string().regex(DIGEST)));
+export const paymentCursor = pageCursor(
+  'payments',
+  z.strictObject({ time: placeTime, key: z.string().regex(DIGEST) }),
+);
 
 export const networkName = z.string().meta({
   description: 'A network name in lower case, or a CAIP-2 id',
