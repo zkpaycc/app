@@ -121,6 +121,7 @@ export async function listOwnerForwards(
   return toPage(forwards, places, limit);
 }
 
+/** Each of them once, although one with live and test payments is in two groups. */
 function newestTransactions(filter: ForwardFilter, after: ForwardPlace | undefined): string {
   const onGroup = conditionsFor(filter, {
     network: `split_part(g.asset, '/', 1) = :network`,
@@ -135,6 +136,7 @@ function newestTransactions(filter: ForwardFilter, after: ForwardPlace | undefin
     ORDER BY r.block_time DESC, r.tx_hash DESC LIMIT :transactions`;
   return `
     ${startOfEachGroup(SWEEPS, onGroup, newestInAsset)}
+    GROUP BY page.asset, page.block_time, page.tx_hash
     ORDER BY page.block_time DESC, page.tx_hash DESC, page.asset DESC LIMIT :transactions`;
 }
 
