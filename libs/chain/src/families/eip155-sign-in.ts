@@ -36,7 +36,8 @@ export const eip155Auth: FamilyAuthDriver = {
       throw signInFailed();
     }
     const chain = `${FAMILY}:${String(chainId)}`;
-    if (!isChainAllowed(chain, context)) {
+    const pool = context.getPool(chain);
+    if (pool === undefined) {
       throw new ApiDomainError(
         401,
         API_ERROR_CODES.siweChainUnsupported,
@@ -44,7 +45,7 @@ export const eip155Auth: FamilyAuthDriver = {
       );
     }
     const address = canonicalAccountAddress(FAMILY, fields.address) as Address;
-    const wallet = await findSigner({ address, message, signature }, context.getPool(chain));
+    const wallet = await findSigner({ address, message, signature }, pool);
     if (wallet === undefined) throw signInFailed();
     return {
       account: `${chain}:${address}`,
@@ -83,18 +84,6 @@ function isValid(
 
 function isRecent(issuedMs: number, nonceMs: number): boolean {
   return issuedMs >= nonceMs - CLOCK_DIFFERENCE_MS && issuedMs <= Date.now() + CLOCK_DIFFERENCE_MS;
-}
-
-function isChainAllowed(
-  chain: string,
-  { enabledNetworks, registry }: VerifySignInContext,
-): boolean {
-  const networks =
-    enabledNetworks.length > 0
-      ? enabledNetworks
-      : registry.listNetworks({ family: FAMILY }).map(({ caip2 }) => caip2);
-  const ours = networks.filter((network) => network.startsWith(`${FAMILY}:`));
-  return ours.length === 0 || ours.includes(chain);
 }
 
 async function findSigner(

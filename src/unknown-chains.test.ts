@@ -21,7 +21,7 @@ import {
   mintInventedId,
 } from '../test/invented-family.js';
 import { providerAt, rpcConfigOf } from '../test/provider-at.js';
-import { withNetworks, type NetworkRecords } from '../test/registry.js';
+import { withNetworks, withOpenNetworks, type NetworkRecords } from '../test/registry.js';
 
 const CHAIN_ID = 777_777;
 const EVM_NETWORK = `eip155:${String(CHAIN_ID)}`;
@@ -83,13 +83,15 @@ describe('chains that this code has never seen', () => {
     addInventedFamily(resources, inventedChain);
 
     const settings = {
-      ENABLED_NETWORKS: `${EVM_NETWORK},${INVENTED_NETWORK}`,
       RPC_CONFIG_JSON: rpcConfigOf({
         [EVM_NETWORK]: [providerAt(anvil.url)],
         [INVENTED_NETWORK]: [providerAt('https://invented.example')],
       }),
     };
-    const registry = withNetworks(getSnapshot(), [EVM_RECORDS, INVENTED_RECORDS]);
+    const registry = withNetworks(withOpenNetworks(getSnapshot(), []), [
+      EVM_RECORDS,
+      INVENTED_RECORDS,
+    ]);
     api = resources.adopt(await startApi(settings, registry), (started) => started.close());
     await startWorkers(settings);
   });
@@ -126,7 +128,7 @@ describe('chains that this code has never seen', () => {
     );
   }
 
-  it.concurrent('serves an EVM chain after a registry entry, a node and a setting', async () => {
+  it.concurrent('serves an EVM chain after a registry entry and a node', async () => {
     const destination = privateKeyToAddress(generatePrivateKey());
     const price = parseEther('1');
     const { id, deposit_address: deposit } = await bodyOf<Payment>(

@@ -113,9 +113,7 @@ module "gcp_compute" {
     solana = module.gcp_kms.solana_operator_key_version_name
   }
   kms_webhook_key_names     = var.kms_webhook_key_names
-  network_env               = var.network_env
   valkey_server_ca_pem      = module.gcp_data.valkey_server_ca_pem
-  enabled_networks          = var.enabled_networks
   sweeper_daily_gas_caps    = var.sweeper_daily_gas_caps
   issuance_closed_networks  = var.issuance_closed_networks
   pay_origin                = "https://${local.pay_hostname}"

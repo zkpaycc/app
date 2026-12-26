@@ -44,9 +44,6 @@ export function findContract(
   const closed = (message: string, details?: Readonly<Record<string, unknown>>) =>
     unprocessable(API_ERROR_CODES.networkNotActive, message, blame('network'), details);
   if (network === undefined) throw closed('zkpay does not know the network of this id.');
-  if (!registry.isNetworkEnabled(network.caip2)) {
-    throw closed(`Network "${network.caip2}" is not enabled on this server.`);
-  }
   if (config.issuanceClosedNetworks.includes(network.caip2)) {
     throw closed(
       `Network "${network.caip2}" is closed for new payments. Payments you already created keep working.`,

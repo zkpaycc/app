@@ -2,6 +2,7 @@ import {
   CHAIN_FAMILIES,
   ContractChecks,
   createProviderPool,
+  listServedNetworks,
   resolveProviders,
   type RegistryProvider,
   type RpcProviderPool,
@@ -53,17 +54,16 @@ export class ApiRuntimeService {
     this.registry = options.registry;
 
     const logger = createLogger('api');
-    for (const [caip2, providers] of resolveProviders(this.config)) {
-      const network = this.registry.client.getNetwork(caip2);
-      if (network === undefined) throw new Error(`The registry does not list ${caip2}`);
+    const served = listServedNetworks(this.registry.client);
+    for (const { network, providers } of resolveProviders(this.config, served)) {
       const pool = createProviderPool({
         network,
         providers,
         answerWithinMs: NODE_ANSWERS_WITHIN_MS,
         logger,
       });
-      this.pools.set(caip2, pool);
-      this.readers.set(caip2, CHAIN_FAMILIES.get(network.family)?.createReader(pool));
+      this.pools.set(network.caip2, pool);
+      this.readers.set(network.caip2, CHAIN_FAMILIES.get(network.family)?.createReader(pool));
     }
   }
 

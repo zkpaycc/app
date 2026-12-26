@@ -36,17 +36,12 @@ describe('signing in with a Solana wallet', () => {
     registry,
   });
 
-  function signIn(
-    body: Record<string, unknown>,
-    nodeEnv = 'production',
-    enabledNetworks = [MAINNET],
-  ) {
+  function signIn(body: Record<string, unknown>, nodeEnv = 'production') {
     return auth.verifySignIn({
       stored,
       nonce: NONCE,
       body,
       nodeEnv,
-      enabledNetworks,
       registry,
       getPool: () => undefined,
     });
@@ -86,11 +81,7 @@ describe('signing in with a Solana wallet', () => {
   });
 
   it('is on a testnet outside of production', async () => {
-    const networks = [MAINNET, DEVNET];
-
-    expect(await signIn(signedBy(wallet.key), 'development', networks)).toMatchObject({
-      chain: DEVNET,
-    });
+    expect(await signIn(signedBy(wallet.key), 'development')).toMatchObject({ chain: DEVNET });
   });
 
   it.each([

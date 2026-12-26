@@ -46,7 +46,7 @@ flowchart LR
 
 `sweeper` and `relay` are the only roles that may share a process. Each still writes its own Redis heartbeat, and `main.js sweeper` and `main.js relay` still run alone, so splitting the worker into two pools needs no application change. It takes a second pool in Terraform, and that pool added to `scripts/deploy-live.sh`, `rollout-and-verify.sh` and the Cloud Build config. `main.js migrate` applies migrations and exits. `main.js check-readiness` waits until `monitor`, `sweeper` and `relay` all report the expected image tag.
 
-For local signing, `LOCAL_EVM_PRIVATE_KEY` is the sweeper's operator key and `LOCAL_WEBHOOK_PRIVATE_KEYS` (comma-separated, first one is primary) holds the relay's webhook keys. Without one the relay sends nothing and never reports ready. Compose uses the first account of Anvil, which everybody knows. Production accepts only Cloud KMS.
+For local signing, `LOCAL_EVM_PRIVATE_KEY`, `LOCAL_SOLANA_KEYPAIR_JSON` and `LOCAL_SUI_PRIVATE_KEY` are the sweeper's operator keys, and `LOCAL_WEBHOOK_PRIVATE_KEYS` (comma-separated, first one is primary) holds the relay's webhook keys. Without one the relay sends nothing and never reports ready, and neither does the sweeper while an open network has no key. Compose sets only the webhook key, the first account of Anvil, which everybody knows. Production accepts only Cloud KMS.
 
 ## Quickstart
 
@@ -66,7 +66,7 @@ The tests start their own Postgres and Valkey through Testcontainers, so Docker 
 | `pnpm test:scale` | Measures reads and writes in a database of the live size that holds a year of payments. It writes 200,000 of them first, or `SCALE_PAYMENTS`, and a database that you name keeps them for the next run | A few minutes |
 | `pnpm test:live` | Takes a recent transfer from each public testnet and checks that the monitor confirms the payment. CI leaves it out, because public nodes can be down | Nothing |
 
-For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`.
+For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`. `docker compose up -d --build` starts the processes too, on the public nodes of every testnet that is open in `@zkpay/registry`.
 
 ## Deploy
 

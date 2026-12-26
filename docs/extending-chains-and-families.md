@@ -96,7 +96,7 @@ A family can also list facts that the registry states and the chain can change (
    ```
 
    `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A live stream only uses a provider that names its transport. `auth` names the environment variable that holds the key as `<header>: <key>`, and Terraform creates a secret for each one. All `capabilities` are optional: `trace` when the provider can trace blocks, `"blockReceipts": false` when an EVM provider cannot give all receipts of a block at once, `maxBatchSize` and `rateLimitRps` for its limits, and any flag of the family's own.
-3. Add the CAIP-2 id to `ENABLED_NETWORKS` and restart `api`, `monitor` and `worker`.
+3. Restart `api`, `monitor` and `worker`. They serve every network with a scheme deployment that is `active` or `issuance-closed`, and do not start while one of those has no provider.
 
 ## Adding a family
 

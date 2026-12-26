@@ -63,10 +63,6 @@ describe('the configuration of a process', () => {
     expect(parseApiConfig({ ...API_ENV, REDIS_TLS_CA_CERT: '   ' }).REDIS_TLS_CA_CERT).toBeUndefined();
   });
 
-  it('says when only test networks may be enabled', () => {
-    expect(parseApiConfig({ ...API_ENV, NETWORK_ENV: 'testnet' }).testnetOnly).toBe(true);
-  });
-
   it('reads what a day of gas may cost on each network, and where operator money goes', () => {
     const sweeper = parseSweeperConfig({
       ...STORES,
@@ -115,9 +111,9 @@ describe('the configuration of a process', () => {
   });
 
   it('takes a network once that is named twice', () => {
-    const env = { ...STORES, NODE_ENV: 'test', ENABLED_NETWORKS: 'eip155:1, eip155:8453,eip155:1' };
+    const env = { ...API_ENV, ISSUANCE_CLOSED_NETWORKS: 'eip155:1, eip155:8453,eip155:1' };
 
-    expect(parseWorkerConfig(env).enabledNetworks).toEqual(['eip155:1', 'eip155:8453']);
+    expect(parseApiConfig(env).issuanceClosedNetworks).toEqual(['eip155:1', 'eip155:8453']);
   });
 
   it('gives modules that share a process the same settings for it', () => {
@@ -125,11 +121,14 @@ describe('the configuration of a process', () => {
       ...STORES,
       NODE_ENV: 'test',
       PROBE_PORT: '9102',
-      ENABLED_NETWORKS: 'eip155:1,eip155:8453',
+      SOLANA_RPC_AUTH: 'x-api-key: key',
     };
     const worker = parseWorkerConfig(env);
 
-    expect(worker).toMatchObject({ PROBE_PORT: 9102, enabledNetworks: ['eip155:1', 'eip155:8453'] });
+    expect(worker).toMatchObject({
+      PROBE_PORT: 9102,
+      providerAuth: { SOLANA_RPC_AUTH: { 'x-api-key': 'key' } },
+    });
     expect(parseSweeperConfig(env)).toMatchObject(worker);
     expect(parseRelayConfig(env)).toMatchObject(worker);
   });

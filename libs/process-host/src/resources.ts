@@ -11,11 +11,7 @@ export interface ProcessResources {
 }
 
 export async function openProcessResources(config: WorkerConfig): Promise<ProcessResources> {
-  const registry = new RegistryProvider({
-    overridePath: config.REGISTRY_OVERRIDE_PATH,
-    enabledNetworks: config.enabledNetworks,
-    testnetOnly: config.testnetOnly,
-  });
+  const registry = new RegistryProvider({ overridePath: config.REGISTRY_OVERRIDE_PATH });
 
   const dataSource = createAppDataSource(config.DATABASE_URL, DATABASE_LIMITS.worker);
   await dataSource.initialize();

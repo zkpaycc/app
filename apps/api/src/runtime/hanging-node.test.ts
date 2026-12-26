@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evmAnswers } from '../../../../test/api-nodes.js';
-import { SEPOLIA, WALLET, bodyOf, startApi, type TestApi } from '../../../../test/api.js';
+import {
+  SEPOLIA,
+  WALLET,
+  bodyOf,
+  openRegistry,
+  startApi,
+  type TestApi,
+} from '../../../../test/api.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
 import { providerAt, rpcConfigOf } from '../../../../test/provider-at.js';
 
@@ -16,10 +23,10 @@ describe('while the first node of a network does not answer', () => {
     hanging.delayMs = 60_000;
     working.answers = evmAnswers(SEPOLIA);
     const providers = [providerAt(hanging.url), providerAt(working.url, { name: 'working' })];
-    api = await startApi({
-      ENABLED_NETWORKS: SEPOLIA,
-      RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: providers }),
-    });
+    api = await startApi(
+      { RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: providers }) },
+      openRegistry([SEPOLIA]),
+    );
   });
 
   afterEach(async () => {

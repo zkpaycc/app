@@ -209,7 +209,7 @@ describe('creating a payment from its terms', () => {
   it.each<[string, Body, number, string, string]>([
     ['no network', { network: undefined }, 400, 'invalid_request', 'network'],
     ['a network zkpay does not know', { network: 'dogechain' }, 400, 'invalid_request', 'network'],
-    ['a network this server does not run', { network: 'sepolia' }, 422, 'network_not_active', 'network'],
+    ['a network that is not open', { network: 'sepolia' }, 422, 'network_not_active', 'network'],
     ['no asset', { asset: undefined }, 400, 'invalid_request', 'asset'],
     ['an unknown asset', { asset: 'DOGE' }, 422, 'asset_not_supported', 'asset'],
     ['an unlisted token', { asset: `${SEPOLIA}/erc20:0x${'ab'.repeat(20)}` }, 422, 'asset_not_supported', 'asset'],

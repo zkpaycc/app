@@ -19,7 +19,7 @@ import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-r
 import { insertPayment } from '../../../test/payments.js';
 import { providerAt } from '../../../test/provider-at.js';
 import { devnetAnswers } from '../../../test/recorded-contracts.js';
-import { withNetworks } from '../../../test/registry.js';
+import { withNetworks, writeRegistry } from '../../../test/registry.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
 import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { storeWatchList } from './watch-list.js';
@@ -114,7 +114,7 @@ describe('storeWatchList', () => {
       [
         'WATCH_IDS_PATH lists ids that cannot be watched',
         'line 2: Payment ID bech32m checksum verification failed',
-        `line 4: ${BASE_SEPOLIA} is not in ENABLED_NETWORKS`,
+        `line 4: no provider is configured for ${BASE_SEPOLIA}`,
         'line 5: the registry does not list its network',
         'line 6: the registry does not list the asset it asks for',
         'line 7: its quote expires after the year 9999',
@@ -190,11 +190,7 @@ describe('storeWatchList', () => {
   it('takes the ids of a family that this code has never seen', async () => {
     await using added = new AsyncDisposableStack();
     addInventedFamily(added, new InventedChain());
-    const overridePath = join(folder, 'registry.json');
-    await writeFile(
-      overridePath,
-      JSON.stringify(withNetworks(getSnapshot(), [INVENTED_RECORDS])),
-    );
+    const overridePath = await writeRegistry(added, withNetworks(getSnapshot(), [INVENTED_RECORDS]));
     const extended = new RegistryProvider({ overridePath });
 
     const readers = new Map([[INVENTED_NETWORK, undefined]]);

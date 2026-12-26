@@ -3,8 +3,14 @@ import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import {
+  RegistryProvider,
+  listConfiguredNetworks,
+  listServedNetworks,
+  resolveProviders,
+} from '@app/chain';
 import { PaymentEntity } from '@app/db';
-import { PAYMENT_STATUSES, parseWorkerConfig } from '@app/domain';
+import { PAYMENT_STATUSES, parseMonitorConfig, parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess } from '@app/process-host';
 import { NETWORKS } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
@@ -82,8 +88,6 @@ describe('a monitor that somebody else runs', () => {
       PROBE_PORT: String(await findFreePort()),
       DATABASE_URL,
       REDIS_URL,
-      ENABLED_NETWORKS: SEPOLIA,
-      NETWORK_ENV: 'testnet',
       RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: [providerAt(node.url)] }),
       WATCH_IDS_PATH: join(folder, 'watch-ids.txt'),
     };
@@ -178,7 +182,6 @@ describe('the example that comes with it', () => {
     it('gives the monitor no setting of the services that sign or serve accounts', () => {
       expect(Object.keys(project.services.monitor.environment).sort()).toEqual([
         'DATABASE_URL',
-        'ENABLED_NETWORKS',
         'POSTGRES_PASSWORD',
         'PROBE_PORT',
         'REDIS_URL',
@@ -197,9 +200,11 @@ describe('the example that comes with it', () => {
         WATCH_IDS_PATH: onThisMachine(environment['WATCH_IDS_PATH']),
       };
 
-      expect(() => new MonitorModule(env)).not.toThrow();
-      expect(parseWorkerConfig(env)).toMatchObject({ enabledNetworks: [SEPOLIA] });
-      expect(env.WATCH_IDS_PATH).toMatch(/watch-ids\.txt$/);
+      const config = parseMonitorConfig(env);
+      const served = listServedNetworks(new RegistryProvider().client);
+      const watched = resolveProviders(config, listConfiguredNetworks(config, served));
+      expect(watched.map(({ network }) => network.caip2)).toEqual([SEPOLIA]);
+      expect(config.WATCH_IDS_PATH).toMatch(/watch-ids\.txt$/);
     });
   });
 

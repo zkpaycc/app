@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { PROVIDER_AUTH_VARIABLE, type AuthHeaders, type WorkerConfig } from '@app/domain';
-import { getSnapshot } from '@zkpay/registry';
+import type { Network } from '@zkpay/registry';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
-import { CHAIN_FAMILIES, type ChainFamilyDriver } from './families/index.js';
+import { CHAIN_FAMILIES } from './families/index.js';
 
 const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest']);
 
@@ -42,30 +42,43 @@ const RpcConfigFileSchema = z.object({
 export type ProviderTransport = z.infer<typeof ProviderTransportSchema>;
 export type ProviderEntry = z.infer<typeof ProviderEntrySchema>;
 export type RpcConfigFile = z.infer<typeof RpcConfigFileSchema>;
-export type NetworkProviders = ReadonlyMap<string, readonly ProviderEntry[]>;
 
-type ProviderSettings = Pick<
-  WorkerConfig,
-  'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH' | 'enabledNetworks' | 'providerAuth'
->;
+export interface NetworkProviders {
+  readonly network: Network;
+  readonly providers: readonly ProviderEntry[];
+}
 
-/** Of every enabled network. Without a config, testnets get the public nodes of the registry. */
-export function resolveProviders({
-  enabledNetworks,
-  providerAuth,
-  ...source
-}: ProviderSettings): NetworkProviders {
+type RpcConfigSource = Pick<WorkerConfig, 'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH'>;
+
+/** Without a config, testnets get the public nodes of the registry. */
+export function resolveProviders(
+  { providerAuth, ...source }: RpcConfigSource & Pick<WorkerConfig, 'providerAuth'>,
+  networks: readonly Network[],
+): readonly NetworkProviders[] {
   const config = readRpcConfig(source);
-  return new Map(
-    enabledNetworks.map((network) => {
-      const listed = config === undefined ? listPublicProviders(network) : config.networks[network];
-      if (!listed?.length) throw new Error(`Config error: no provider for ${network}`);
-      const providers = listed.map((provider) => withAuthHeader(provider, network, providerAuth));
-      const problem = driverOf(network)?.findConfigProblem?.(providers);
-      if (problem !== undefined) throw new Error(`Config error: ${network} ${problem}`);
-      return [network, providers];
-    }),
-  );
+  return networks.map((network) => {
+    const { caip2, family } = network;
+    const listed = config === undefined ? listPublicProviders(network) : config.networks[caip2];
+    if (!listed?.length) throw new Error(`Config error: no provider for ${caip2}`);
+    const providers = listed.map((provider) => withAuthHeader(provider, caip2, providerAuth));
+    const problem = CHAIN_FAMILIES.get(family)?.findConfigProblem?.(providers);
+    if (problem !== undefined) throw new Error(`Config error: ${caip2} ${problem}`);
+    return { network, providers };
+  });
+}
+
+/** For somebody who serves only the networks that they configured nodes for. */
+export function listConfiguredNetworks(
+  source: RpcConfigSource,
+  served: readonly Network[],
+): readonly Network[] {
+  const config = readRpcConfig(source);
+  if (config === undefined) return served;
+  return Object.keys(config.networks).map((caip2) => {
+    const network = served.find((candidate) => candidate.caip2 === caip2);
+    if (network !== undefined) return network;
+    throw new Error(`Config error: the RPC config names ${caip2}, which is not open in the registry`);
+  });
 }
 
 export function parseRpcConfigJson(json: string): RpcConfigFile {
@@ -75,33 +88,25 @@ export function parseRpcConfigJson(json: string): RpcConfigFile {
 function readRpcConfig({
   RPC_CONFIG_JSON: json,
   RPC_CONFIG_PATH: path,
-}: Pick<ProviderSettings, 'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH'>): RpcConfigFile | undefined {
+}: RpcConfigSource): RpcConfigFile | undefined {
   if (json?.trim()) return parseRpcConfigJson(json);
   if (path?.trim()) return parseRpcConfigJson(readFileSync(path, 'utf8'));
   return undefined;
 }
 
-function listPublicProviders(network: string): readonly ProviderEntry[] {
-  if (isMainnet(network)) {
+function listPublicProviders({ caip2, family, testnet }: Network): readonly ProviderEntry[] {
+  if (!testnet) {
     throw new Error(
-      `Config error: ${network} is a mainnet, so RPC_CONFIG_JSON or RPC_CONFIG_PATH must name its providers`,
+      `Config error: ${caip2} is a mainnet, so RPC_CONFIG_JSON or RPC_CONFIG_PATH must name its providers`,
     );
   }
-  return getPublicRpcs(network).map((url, index) =>
+  return getPublicRpcs(caip2).map((url, index) =>
     ProviderEntrySchema.parse({
       name: `public-${String(index + 1)}`,
       url,
-      transport: driverOf(network)?.inferPublicRpcTransport?.(url),
+      transport: CHAIN_FAMILIES.get(family)?.inferPublicRpcTransport?.(url),
     }),
   );
-}
-
-function driverOf(network: string): ChainFamilyDriver | undefined {
-  return CHAIN_FAMILIES.get(network.split(':')[0] ?? '');
-}
-
-function isMainnet(network: string): boolean {
-  return getSnapshot().networks.some(({ caip2, testnet }) => caip2 === network && !testnet);
 }
 
 function withAuthHeader(

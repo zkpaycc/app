@@ -70,10 +70,9 @@ variable "rpc_config_json" {
 
   validation {
     condition = alltrue([
-      for network in split(",", var.enabled_networks) :
-      length(try(jsondecode(var.rpc_config_json).networks[trimspace(network)], [])) > 0
+      for providers in values(jsondecode(var.rpc_config_json).networks) : length(providers) > 0
     ])
-    error_message = "Every enabled network needs at least one provider in rpc_config_json."
+    error_message = "Every network in rpc_config_json needs at least one provider."
   }
 }
 
@@ -83,10 +82,10 @@ variable "sweeper_daily_gas_caps" {
 
   validation {
     condition = alltrue([
-      for network in split(",", var.enabled_networks) :
-      can(regex("^[1-9][0-9]*$", var.sweeper_daily_gas_caps[trimspace(network)]))
+      for network in keys(jsondecode(var.rpc_config_json).networks) :
+      can(regex("^[1-9][0-9]*$", var.sweeper_daily_gas_caps[network]))
     ])
-    error_message = "Every enabled network needs a daily gas cap, as a whole number of the smallest unit."
+    error_message = "Every network in rpc_config_json needs a daily gas cap, as a whole number of the smallest unit."
   }
 }
 
@@ -105,25 +104,10 @@ variable "kms_webhook_key_names" {
   default     = []
 }
 
-variable "network_env" {
-  description = "Network environment guard passed as NETWORK_ENV ('testnet' refuses mainnet CAIP-2 at boot; 'all' allows both testnet and mainnet)."
-  type        = string
-
-  validation {
-    condition     = contains(["testnet", "mainnet", "all"], var.network_env)
-    error_message = "network_env must be one of \"testnet\", \"mainnet\", or \"all\"."
-  }
-}
-
 variable "valkey_server_ca_pem" {
   description = "PEM CA certificate bundle for Memorystore for Valkey TLS server verification (SERVER_AUTHENTICATION)."
   type        = string
   default     = ""
-}
-
-variable "enabled_networks" {
-  description = "The CAIP-2 ids of the networks we serve, separated by commas."
-  type        = string
 }
 
 variable "issuance_closed_networks" {

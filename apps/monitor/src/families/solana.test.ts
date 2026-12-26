@@ -1,6 +1,7 @@
 import { AccountFilter, RegistryProvider } from '@app/chain';
 import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
+import { createRegistryClient } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../../../../test/eventually.js';
@@ -18,7 +19,7 @@ import {
   type YellowstoneNode,
 } from '../../../../test/solana/yellowstone-node.js';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
-import { withPlannedDeployments } from '../../../../test/registry.js';
+import { withOpenNetworks } from '../../../../test/registry.js';
 import type {
   BlockScanner,
   CandidateTransfer,
@@ -178,7 +179,7 @@ describe('Solana adapter', () => {
       const { scanner } = createSolanaAdapter({
         network: NETWORK,
         pool: chain.pool(),
-        registry: withPlannedDeployments(registry.client),
+        registry: createRegistryClient(withOpenNetworks(registry.client.getSnapshot(), [])),
       });
 
       const { sweepFacts } = await scanner.readBlock(100n, watching(deposit));

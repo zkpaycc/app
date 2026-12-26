@@ -1,5 +1,5 @@
 import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
-import { resolvePrimaryFamilyNetwork, type VerifySignInContext } from './contract.js';
+import type { VerifySignInContext } from './contract.js';
 
 /** The same text for every reason, so that it does not tell which check failed. */
 export function signInFailed(): ApiDomainError {
@@ -27,10 +27,11 @@ export function nonceOf({ nonce }: Readonly<Record<string, unknown>>): string {
 /** The network that a session belongs to when the signed message does not name one. */
 export function signInNetwork(
   family: string,
-  { registry, nodeEnv, enabledNetworks }: VerifySignInContext,
+  { registry, nodeEnv }: VerifySignInContext,
 ): string {
   const isTestnet = nodeEnv !== 'production';
-  const network = resolvePrimaryFamilyNetwork(registry, family, isTestnet, enabledNetworks);
+  const networks = registry.listNetworks({ family });
+  const network = networks.find(({ testnet }) => testnet === isTestnet) ?? networks[0];
   if (network === undefined) {
     throw new ApiDomainError(
       401,
@@ -38,5 +39,5 @@ export function signInNetwork(
       `The registry has no ${family} network for sign-in.`,
     );
   }
-  return network;
+  return network.caip2;
 }

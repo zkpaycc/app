@@ -1,4 +1,9 @@
-import { createProviderPool, resolveProviders, type NetworkProviders } from '@app/chain';
+import {
+  createProviderPool,
+  listServedNetworks,
+  resolveProviders,
+  type NetworkProviders,
+} from '@app/chain';
 import { parseSweeperConfig, type SweeperConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
 import { createSweeperSigningService, type SigningService } from '@app/signing';
@@ -15,7 +20,7 @@ export interface SweeperModuleOverrides {
 export class SweeperModule implements ProcessModule {
   readonly role = 'sweeper';
   private readonly config: SweeperConfig;
-  private readonly providers: NetworkProviders;
+  private networks: readonly NetworkProviders[] = [];
   private readonly sweepers = new Map<string, NetworkSweeper>();
 
   constructor(
@@ -23,7 +28,6 @@ export class SweeperModule implements ProcessModule {
     private readonly overrides: SweeperModuleOverrides = {},
   ) {
     this.config = parseSweeperConfig(env);
-    this.providers = resolveProviders(this.config);
   }
 
   start(context: ModuleContext): Promise<void> {
@@ -35,7 +39,7 @@ export class SweeperModule implements ProcessModule {
 
   /** Payments of a network that nobody sweeps would wait without anyone noticing. */
   isReady(): boolean {
-    return this.config.enabledNetworks.every((network) => this.sweepers.has(network));
+    return this.networks.every(({ network }) => this.sweepers.has(network.caip2));
   }
 
   async stop(): Promise<void> {
@@ -50,17 +54,18 @@ export class SweeperModule implements ProcessModule {
   private startNetworks(context: ModuleContext): void {
     const { config, env } = this;
     const registry = context.registry.client;
-    const networks = config.enabledNetworks.flatMap((id) => registry.getNetwork(id) ?? []);
-    for (const network of networks) this.assertCostsAreLimited(network);
+    this.networks = resolveProviders(config, listServedNetworks(registry));
+    for (const { network } of this.networks) this.assertCostsAreLimited(network);
     const signing = createSweeperSigningService({
       config,
       env,
       registry,
       readSpentToday: (network, wallet) => readSpentToday(context.dataSource, network, wallet),
     });
-    for (const network of networks) {
-      if (signing.hasFamilyKey(network.family)) this.startNetwork(network, context, signing);
-      else context.logger.error('sweeper_without_key', { network: network.caip2 });
+    for (const resolved of this.networks) {
+      const { caip2, family } = resolved.network;
+      if (signing.hasFamilyKey(family)) this.startNetwork(resolved, context, signing);
+      else context.logger.error('sweeper_without_key', { network: caip2 });
     }
     context.logger.info('sweeper_started', { networks: [...this.sweepers.keys()] });
   }
@@ -78,12 +83,11 @@ export class SweeperModule implements ProcessModule {
   }
 
   private startNetwork(
-    network: Network,
+    { network, providers }: NetworkProviders,
     { dataSource, redis, registry, instanceId, logger }: ModuleContext,
     signing: SigningService,
   ): void {
     const { caip2 } = network;
-    const providers = this.providers.get(caip2) ?? [];
     const sweeper = createNetworkSweeper({
       network: caip2,
       leaseHolder: instanceId,

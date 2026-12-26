@@ -1,22 +1,25 @@
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { CHAIN_FAMILIES, type ChainFamilyDriver } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess, type RunningWorkerProcess } from '@app/process-host';
-import { getSnapshot } from '@zkpay/registry';
+import { getSnapshot, type Snapshot } from '@zkpay/registry';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { INVENTED_NETWORK, INVENTED_RECORDS } from '../../../test/invented-family.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
+import { withNetworks, withOpenNetworks, writeRegistry } from '../../../test/registry.js';
 import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
-import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { ChainMonitor } from './chain-monitor.js';
 import { MonitorModule } from './monitor-module.js';
 
 const SEPOLIA = 'eip155:11155111';
 const BASE_SEPOLIA = 'eip155:84532';
+const registryOpenOn = (...networks: readonly string[]): Snapshot =>
+  withOpenNetworks(getSnapshot(), networks);
 
 describe('MonitorModule', () => {
+  let resources: AsyncDisposableStack;
   let node: JsonRpcTestServer;
   let host: RunningWorkerProcess | undefined;
 
@@ -28,6 +31,7 @@ describe('MonitorModule', () => {
   });
 
   beforeEach(async () => {
+    resources = new AsyncDisposableStack();
     node = await startJsonRpcServer();
   });
 
@@ -37,19 +41,23 @@ describe('MonitorModule', () => {
     await host?.shutdown();
     host = undefined;
     node.close();
+    await resources.disposeAsync();
   });
 
-  async function start(networks: string[], env: Record<string, string> = {}): Promise<void> {
+  async function start(
+    registry: Snapshot,
+    nodes: Readonly<Record<string, JsonRpcTestServer>>,
+  ): Promise<void> {
+    const providers = Object.entries(nodes).map(
+      ([network, { url }]) => [network, [providerAt(url)]] as const,
+    );
     const settings = {
       NODE_ENV: 'test',
       PROBE_PORT: '0',
       DATABASE_URL,
       REDIS_URL,
-      ENABLED_NETWORKS: networks.join(),
-      RPC_CONFIG_JSON: rpcConfigOf(
-        Object.fromEntries(networks.map((network) => [network, [providerAt(node.url)]])),
-      ),
-      ...env,
+      REGISTRY_OVERRIDE_PATH: await writeRegistry(resources, registry),
+      RPC_CONFIG_JSON: rpcConfigOf(Object.fromEntries(providers)),
     };
     host = await startWorkerProcess(parseWorkerConfig(settings), [new MonitorModule(settings)]);
   }
@@ -58,24 +66,40 @@ describe('MonitorModule', () => {
     return (await fetch(`http://127.0.0.1:${String(host?.probes.port)}/readyz`)).status;
   }
 
+  it('watches the networks that the registry has open, and no other', async () => {
+    const planned = await startJsonRpcServer();
+    resources.defer(() => {
+      planned.close();
+    });
+
+    await start(registryOpenOn(SEPOLIA), { [SEPOLIA]: node, [BASE_SEPOLIA]: planned });
+
+    await eventually(() => {
+      expect(node.requests).not.toEqual([]);
+    });
+    expect(planned.requests).toEqual([]);
+  });
+
+  it('does not start while an open network has no node', async () => {
+    const started = start(registryOpenOn(SEPOLIA, BASE_SEPOLIA), { [SEPOLIA]: node });
+
+    await expect(started).rejects.toThrow(`Config error: no provider for ${BASE_SEPOLIA}`);
+  });
+
   it('does not start with a network that it cannot watch', async () => {
-    await using resources = new AsyncDisposableStack();
     const driver = CHAIN_FAMILIES.get('eip155') as ChainFamilyDriver;
-    resources.defer(CHAIN_FAMILIES.add({ ...driver, family: 'other' }));
-    const snapshot = getSnapshot();
-    const [network] = snapshot.networks;
-    const networks = [...snapshot.networks, { ...network, caip2: 'other:1', family: 'other' }];
-    const path = join(await openTemporaryFolder(resources), 'snapshot.json');
-    await writeFile(path, JSON.stringify({ ...snapshot, networks }));
+    resources.defer(CHAIN_FAMILIES.add({ ...driver, family: 'invented' }));
 
-    const started = start(['other:1'], { REGISTRY_OVERRIDE_PATH: path });
+    const started = start(withNetworks(registryOpenOn(), [INVENTED_RECORDS]), {
+      [INVENTED_NETWORK]: node,
+    });
 
-    await expect(started).rejects.toThrow('No monitor can watch other:1');
+    await expect(started).rejects.toThrow(`No monitor can watch ${INVENTED_NETWORK}`);
   });
 
   it('is ready until its network stands still', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
-    await start([SEPOLIA]);
+    await start(registryOpenOn(SEPOLIA), { [SEPOLIA]: node });
 
     expect(await readiness()).toBe(200);
     vi.advanceTimersByTime(5 * 60_000 + 1);
@@ -83,7 +107,7 @@ describe('MonitorModule', () => {
   });
 
   it('is not ready while one of its networks stands still', async () => {
-    await start([SEPOLIA, BASE_SEPOLIA]);
+    await start(registryOpenOn(SEPOLIA, BASE_SEPOLIA), { [SEPOLIA]: node, [BASE_SEPOLIA]: node });
     const progress = vi.spyOn(ChainMonitor.prototype, 'isMakingProgress');
     progress.mockImplementation(function (this: ChainMonitor) {
       return this === progress.mock.contexts[0];

@@ -1,7 +1,14 @@
 import type { Response } from 'supertest';
 import { createSiweMessage } from 'viem/siwe';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DASHBOARD_ORIGIN, SEPOLIA, bodyOf, startApi, type TestApi } from '../../../../test/api.js';
+import {
+  DASHBOARD_ORIGIN,
+  SEPOLIA,
+  bodyOf,
+  openRegistry,
+  startApi,
+  type TestApi,
+} from '../../../../test/api.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
 import { providerAt, rpcConfigOf } from '../../../../test/provider-at.js';
 
@@ -15,10 +22,10 @@ describe('signing in with a contract wallet', () => {
   beforeEach(async () => {
     [first, second] = await Promise.all([startJsonRpcServer(), startJsonRpcServer()]);
     const providers = [providerAt(first.url), providerAt(second.url, { name: 'second' })];
-    api = await startApi({
-      ENABLED_NETWORKS: SEPOLIA,
-      RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: providers }),
-    });
+    api = await startApi(
+      { RPC_CONFIG_JSON: rpcConfigOf({ [SEPOLIA]: providers }) },
+      openRegistry([SEPOLIA]),
+    );
   });
 
   afterEach(async () => {

@@ -33,7 +33,6 @@ describe('signing in with a Sui wallet', () => {
       nonce: NONCE,
       body,
       nodeEnv,
-      enabledNetworks: ['sui:mainnet', 'sui:testnet'],
       registry,
       getPool: () => undefined,
     });

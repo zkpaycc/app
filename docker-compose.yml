@@ -54,7 +54,6 @@ services:
       JWT_SECRET: local-dev-only-jwt-secret-not-for-production-use-64-bytes-000000
       JWT_ISSUER: http://localhost:3000
       IP_HASH_PEPPER: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      ENABLED_NETWORKS: ''
       PAY_ORIGIN: http://localhost:3001
     ports:
       - '3000:3000'
@@ -74,7 +73,6 @@ services:
       PROBE_PORT: '9101'
       DATABASE_URL: postgresql://zkpay:zkpay_dev_password@postgres:5432/zkpay
       REDIS_URL: redis://redis:6379
-      ENABLED_NETWORKS: ''
       IMAGE_TAG: dev-local
     depends_on:
       migrate:
@@ -92,7 +90,6 @@ services:
       PROBE_PORT: '9102'
       DATABASE_URL: postgresql://zkpay:zkpay_dev_password@postgres:5432/zkpay
       REDIS_URL: redis://redis:6379
-      ENABLED_NETWORKS: ''
       IMAGE_TAG: dev-local
       LOCAL_WEBHOOK_PRIVATE_KEYS: '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80'
     depends_on:
