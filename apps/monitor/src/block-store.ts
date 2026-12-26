@@ -27,6 +27,7 @@ const BLOCK_COLUMNS = [
   'match',
   'digest',
   'status',
+  'detected_at',
 ];
 
 const PAGE_SIZE = 100;
@@ -43,6 +44,8 @@ interface TransferValues {
   readonly [column: string]: string | null;
 }
 
+type Place = Readonly<Record<string, string>>;
+
 interface WrittenTransfer {
   readonly id: string;
   readonly previous_digest?: Buffer | null;
@@ -52,14 +55,18 @@ interface WrittenTransfer {
 export class BlockStore {
   constructor(private readonly options: BlockStoreOptions) {}
 
-  /** Stores what a block holds as detected. It counts as paid once `confirm` proves the block final. */
-  async save({ header, candidates, sweepFacts }: ScannedBlock): Promise<void> {
+  /**
+   * Stores what a block holds as detected. It counts as paid once `confirm` proves the block final.
+   * A transaction that is in blocks of two forks belongs to the one with the later `readAt`.
+   */
+  async save({ header, candidates, sweepFacts }: ScannedBlock, readAt: Date): Promise<void> {
     const { dataSource, registry } = this.options;
-    const arrivals = candidates.map((candidate) => this.toArrival(header, candidate));
+    const place = this.placeOf(header, readAt);
+    const arrivals = candidates.map((candidate) => this.toArrival(place, candidate));
     const sweeps = sweepFacts.filter(({ asset }) => isListed(asset, registry));
     const transfers = [
       ...(await leaveOutExcessUnknownAssets(dataSource, arrivals)),
-      ...sweeps.map((sweep) => this.toSweep(header, sweep)),
+      ...sweeps.map((sweep) => this.toSweep(place, sweep)),
     ];
     if (transfers.length === 0) return;
     await this.change((manager) => upsert(manager, transfers));
@@ -139,11 +146,11 @@ export class BlockStore {
     });
   }
 
-  private toArrival(header: BlockHeader, candidate: CandidateTransfer): TransferValues {
+  private toArrival(place: Place, candidate: CandidateTransfer): TransferValues {
     const { network, registry } = this.options;
     const { match, digest } = matchCandidateTransfer(candidate, network, registry);
     return {
-      ...this.placeIn(header),
+      ...place,
       direction: 'in',
       tx_hash: candidate.txHash,
       source: candidate.source,
@@ -158,9 +165,9 @@ export class BlockStore {
     };
   }
 
-  private toSweep(header: BlockHeader, sweep: SweepFact): TransferValues {
+  private toSweep(place: Place, sweep: SweepFact): TransferValues {
     return {
-      ...this.placeIn(header),
+      ...place,
       direction: 'sweep',
       tx_hash: sweep.txHash,
       source: sweep.source,
@@ -176,12 +183,13 @@ export class BlockStore {
     };
   }
 
-  private placeIn({ number, hash, time }: BlockHeader): Readonly<Record<string, string>> {
+  private placeOf({ number, hash, time }: BlockHeader, readAt: Date): Place {
     return {
       network: this.options.network,
       block_number: number.toString(10),
       block_hash: hash,
       block_time: time.toISOString(),
+      detected_at: readAt.toISOString(),
       status: 'detected',
     };
   }
@@ -201,7 +209,8 @@ function upsert(
      ON CONFLICT (${key}) DO UPDATE
      SET (${values}) = (${BLOCK_COLUMNS.map((column) => `EXCLUDED.${column}`).join(', ')})
      WHERE transfers.status = 'dropped'
-        OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash)
+        OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash
+            AND transfers.detected_at <= EXCLUDED.detected_at)
      RETURNING id, old.digest AS previous_digest`,
     [JSON.stringify(transfers)],
   );

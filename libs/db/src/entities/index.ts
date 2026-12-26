@@ -410,6 +410,7 @@ export class TransferEntity {
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
 
+  /** When the monitor began to read the block that holds it. */
   @Column({ name: 'detected_at', type: 'timestamptz', default: () => 'now()' })
   detectedAt!: Date;
 

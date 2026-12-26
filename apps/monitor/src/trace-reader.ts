@@ -9,13 +9,17 @@ export interface TraceReaderOptions {
   readonly known: KnownHeaders;
 }
 
+export interface TracedBlock extends BlockId {
+  readonly readAt: Date;
+}
+
 /** Adds to a stored block what only its trace shows. */
 export class TraceReader {
   constructor(private readonly options: TraceReaderOptions) {}
 
-  async read(block: BlockId): Promise<void> {
+  async read(block: TracedBlock): Promise<void> {
     const { tracer, payments, store, known } = this.options;
     const traced = await tracer.traceBlock(block, payments);
-    if (!known.isReplaced(traced.header)) await store.save(traced);
+    if (!known.isReplaced(block)) await store.save(traced, block.readAt);
   }
 }

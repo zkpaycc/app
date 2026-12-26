@@ -9,9 +9,9 @@ import { BlockQueue, type QueuedBlock } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { confirmFinalBlocks } from './confirm-final-blocks.js';
-import type { BlockId, BlockStreamer, FamilyAdapter, ScannedBlock } from './families/adapter.js';
+import type { BlockStreamer, FamilyAdapter, ScannedBlock } from './families/adapter.js';
 import { KnownHeaders } from './known-headers.js';
-import { TraceReader } from './trace-reader.js';
+import { TraceReader, type TracedBlock } from './trace-reader.js';
 import { WatchedPayments } from './watched-payments.js';
 
 const POLL_INTERVAL_MS = 4_000;
@@ -46,7 +46,7 @@ export class ChainMonitor {
   private readonly cursor: BlockCursor;
   private readonly known = new KnownHeaders();
   private readonly blocks: BlockQueue;
-  private readonly traces: BlockQueue<BlockId> | undefined;
+  private readonly traces: BlockQueue<TracedBlock> | undefined;
   private readonly feed: BlockFeed;
   private readonly reader: BlockReader;
   private readonly stopping = new AbortController();
@@ -109,7 +109,7 @@ export class ChainMonitor {
   }
 
   /** In the order in which a block passes them. */
-  private get queues(): readonly (BlockQueue | BlockQueue<BlockId>)[] {
+  private get queues(): readonly (BlockQueue | BlockQueue<TracedBlock>)[] {
     return this.traces === undefined ? [this.blocks] : [this.blocks, this.traces];
   }
 
@@ -162,7 +162,7 @@ export class ChainMonitor {
     const { number } = block.header;
     let mustBeRead = block.mayMissPayments === true;
     try {
-      await this.reader.save(block);
+      await this.reader.save(block, new Date());
     } catch (error) {
       this.logger.warn('monitor_streamed_block_unsaved', { block: number.toString(10), error });
       mustBeRead = true;

@@ -508,6 +508,74 @@ describe('ChainMonitor', () => {
       });
     });
 
+    describe('and its transaction is two blocks higher now', () => {
+      const expectInNewBlock = async (): Promise<void> => {
+        await eventually(async () => {
+          expect(await listTransfers()).toMatchObject([{ block: 104 }]);
+        });
+      };
+
+      const replaceBlocks = (payment: ScriptedTransfer): void => {
+        chain.rollBackTo(101n);
+        chain.addBlocks(102n, 103n);
+        chain.addBlock(104n, [payment]);
+        chain.unreadable.add(103n);
+      };
+
+      beforeEach(async () => {
+        await dataSource.query('TRUNCATE events, transfers CASCADE');
+      });
+
+      it('keeps the payment when a node sends the old block after the new one', async () => {
+        const read = chain.readBlock.bind(chain);
+        const isSent = Promise.withResolvers<undefined>();
+        vi.spyOn(chain, 'readBlock').mockImplementationOnce(async (...request) => {
+          const oldBlock = await read(...request);
+          await isSent.promise;
+          return oldBlock;
+        });
+        chain.addBlock(102n, [pay()]);
+        const readsOldBlock = monitor.runOnce();
+        await eventually(() => {
+          expect(chain.reads).toContain(102n);
+        });
+        replaceBlocks(pay());
+        const readsNewBlock = monitor.runOnce();
+        await expectInNewBlock();
+
+        isSent.resolve(undefined);
+        await Promise.all([readsOldBlock, readsNewBlock]);
+
+        await expectInNewBlock();
+      });
+
+      it('keeps the payment when the old block is traced after the new one', async () => {
+        await monitor.stop();
+        chain.tracer = chain;
+        monitor = newMonitor();
+        chain.addBlock(102n, [pay('0xa', { isTraced: true })]);
+        const trace = chain.traceBlock.bind(chain);
+        const isTraced = Promise.withResolvers<undefined>();
+        const traces = vi.spyOn(chain, 'traceBlock').mockImplementation(async (block, payments) => {
+          const traced = await trace(block, payments);
+          if (block.number === 102n) await isTraced.promise;
+          return traced;
+        });
+        const readsOldBlock = monitor.runOnce();
+        await eventually(() => {
+          expect(traces).toHaveBeenCalled();
+        });
+        replaceBlocks(pay('0xa', { isTraced: true }));
+        const readsNewBlock = monitor.runOnce();
+        await expectInNewBlock();
+
+        isTraced.resolve(undefined);
+        await Promise.all([readsOldBlock, readsNewBlock]);
+
+        await expectInNewBlock();
+      });
+    });
+
     it('finds a new payment in a block that was replaced while the monitor was down', async () => {
       chain.addBlock(102n);
       await monitor.runOnce();
