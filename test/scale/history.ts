@@ -32,11 +32,7 @@ type Story = 'forwarded' | 'tooSmall' | 'unlisted' | 'waiting';
 export async function writeHistory(dataSource: DataSource, count: number): Promise<void> {
   await writeMerchants(dataSource);
   await dataSource.query('ALTER TABLE events ALTER fanned_out_at SET DEFAULT now()');
-  const starts = Array.from(
-    { length: Math.ceil(count / PAYMENTS_PER_TRANSACTION) },
-    (_, index) => index * PAYMENTS_PER_TRANSACTION,
-  );
-  await mapConcurrently(starts, WRITERS, (start) =>
+  await mapConcurrently(startsOf(count, PAYMENTS_PER_TRANSACTION), WRITERS, (start) =>
     dataSource.transaction((manager) => writePayments(manager, start, count)),
   );
   await writeDonations(dataSource, Math.ceil(count / PAYMENTS_PER_DONATION));
@@ -190,11 +186,7 @@ async function writeDeliveries(dataSource: DataSource): Promise<void> {
   const [{ newest }] = await dataSource.query<[{ readonly newest: string }]>(
     'SELECT max(seq) AS newest FROM events',
   );
-  const starts = Array.from(
-    { length: Math.ceil(Number(newest) / EVENTS_PER_STATEMENT) },
-    (_, index) => index * EVENTS_PER_STATEMENT,
-  );
-  await mapConcurrently(starts, WRITERS, (start) =>
+  await mapConcurrently(startsOf(Number(newest), EVENTS_PER_STATEMENT), WRITERS, (start) =>
     dataSource.query(
       `INSERT INTO webhook_deliveries
          (event_seq, endpoint_id, attempt, status, status_code, duration_ms)
@@ -204,6 +196,10 @@ async function writeDeliveries(dataSource: DataSource): Promise<void> {
       [start, start + EVENTS_PER_STATEMENT],
     ),
   );
+}
+
+function startsOf(count: number, step: number): number[] {
+  return Array.from({ length: Math.ceil(count / step) }, (_, index) => index * step);
 }
 
 function storyOf(n: number): Story {
