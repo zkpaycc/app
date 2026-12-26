@@ -261,9 +261,9 @@ Set the project and region first, from the `app` repo, and check the line it pri
 source scripts/gcp-login.sh
 ```
 
-Run this right after deploying a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. A release that renames or drops a column fails on the old schema until the reset is done, so get approval for the reset before you deploy it.
+Run this before you approve the deploy of a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. On the old schema the new `worker` never gets ready, and the rollout then puts the old `monitor` and `worker` back beside the new `api`.
 
-This permanently deletes every merchant, API key, webhook endpoint and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 to step 5. Never run it once mainnet is enabled.
+This permanently deletes every merchant, API key, webhook endpoint and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 until step 5 is done. Never run it once mainnet is enabled.
 
 1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
 
@@ -300,19 +300,19 @@ This permanently deletes every merchant, API key, webhook endpoint and payment r
    gcloud sql databases create zkpay --instance=zkpay-pg18 --project="$PROJECT_ID"
    ```
 
-4. Build the schema.
-
-   ```bash
-   gcloud run jobs execute zkpay-migrate --project="$PROJECT_ID" --region="$REGION" --wait
-   ```
-
-5. Start everything again and check it.
+4. Start everything again. No process gets ready before the schema exists, which is fine until the next step.
 
    ```bash
    gcloud run services update zkpay-api --project="$PROJECT_ID" --region="$REGION" --scaling=auto
    for pool in zkpay-monitor zkpay-worker; do
      gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=1
    done
+   ```
+
+5. Approve the build of the new release. Its rollout runs `migrate` before it changes anything else, and ends with a check that every process is ready. Without a new release, build the schema with the running one and check it yourself:
+
+   ```bash
+   gcloud run jobs execute zkpay-migrate --project="$PROJECT_ID" --region="$REGION" --wait
    gcloud run jobs execute zkpay-check-readiness --project="$PROJECT_ID" --region="$REGION" --wait
    curl -fsS https://api.zkpay.cc/readyz
    ```
