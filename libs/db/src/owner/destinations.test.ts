@@ -1,5 +1,5 @@
 import type { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { openEmptyDatabase } from '../../../../test/stores.js';
 import { DestinationEntity, MerchantEntity } from '../entities/index.js';
 import {
@@ -24,6 +24,10 @@ describe('the destinations of a merchant', () => {
     );
     if (first === undefined || second === undefined) throw new Error('Two merchants expected');
     [owner, stranger] = [first, second];
+  });
+
+  beforeEach(async () => {
+    await dataSource.getRepository(DestinationEntity).deleteAll();
     const added = await activateOwnerDestination(dataSource.manager, owner, {
       family: 'eip155',
       destination: Buffer.alloc(20, 1),
@@ -37,13 +41,23 @@ describe('the destinations of a merchant', () => {
     await dataSource.destroy();
   });
 
+  const readStatus = async (): Promise<string> => {
+    const { status } = await dataSource.getRepository(DestinationEntity).findOneByOrFail({ id });
+    return status;
+  };
+
   it.each([
     ['replaced', replaceOwnerDestination],
     ['retired', retireOwnerDestination],
   ])('cannot be %s by another merchant', async (_change, stopUsing) => {
     expect(await stopUsing(dataSource.manager, stranger, id)).toBeNull();
+    expect(await readStatus()).toBe('active');
+  });
 
-    const kept = await dataSource.getRepository(DestinationEntity).findOneByOrFail({ id });
-    expect(kept.status).toBe('active');
+  it('stay retired when another request replaces them', async () => {
+    await retireOwnerDestination(dataSource.manager, owner, id);
+
+    expect(await replaceOwnerDestination(dataSource.manager, owner, id)).toBeNull();
+    expect(await readStatus()).toBe('retired');
   });
 });

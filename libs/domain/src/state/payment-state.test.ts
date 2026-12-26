@@ -107,6 +107,15 @@ describe('the state of a payment', () => {
     });
   });
 
+  it.each(['reusable', 'per_customer'])('never ends for a %s payment that asks for an amount', (kind) => {
+    const facts = factsWith({ received: received(100n) });
+
+    expect(computeState({ ...single, kind }, facts)).toMatchObject({
+      status: 'arrivals',
+      exceptions: [],
+    });
+  });
+
   it('keeps a wrong asset next to a correct payment as an exception', () => {
     const facts = factsWith({ received: received(100n), hasWrongAsset: true });
 

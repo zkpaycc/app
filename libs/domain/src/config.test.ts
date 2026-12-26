@@ -33,6 +33,7 @@ describe('the configuration of a process', () => {
       'SIGNER_BACKEND',
       () => parseSweeperConfig({ ...STORES, NODE_ENV: 'production', SIGNER_BACKEND: 'local-dev' }),
     ],
+    ['SIGNER_BACKEND', () => parseRelayConfig({ ...RELAY_ENV, SIGNER_BACKEND: 'local-dev' })],
     ['ALLOW_LOCAL_WEBHOOKS', () => parseApiConfig({ ...API_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
     ['ALLOW_LOCAL_WEBHOOKS', () => parseRelayConfig({ ...RELAY_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
   ])('refuses the development setting %s in production', (name, parse) => {
@@ -45,6 +46,10 @@ describe('the configuration of a process', () => {
   ])('lets webhooks of the %s go to this machine only where that is asked for', (_, usual, local) => {
     expect(usual().ALLOW_LOCAL_WEBHOOKS).toBe(false);
     expect(local().ALLOW_LOCAL_WEBHOOKS).toBe(true);
+  });
+
+  it('refuses a secret of fewer than 32 bytes for its tokens', () => {
+    expect(() => parseApiConfig({ ...API_ENV, JWT_SECRET: 'b'.repeat(31) })).toThrow(/JWT_SECRET/);
   });
 
   it.each([
@@ -123,9 +128,10 @@ describe('the configuration of a process', () => {
     expect(parseRelayConfig(env)).toMatchObject(worker);
   });
 
-  it('refuses a probe port that changes with each start in production', () => {
-    expect(() =>
-      parseWorkerConfig({ ...STORES, NODE_ENV: 'production', PROBE_PORT: '0' }),
-    ).toThrow(/PROBE_PORT/);
+  it.each([
+    ['PORT', () => parseApiConfig({ ...API_ENV, PORT: '0' })],
+    ['PROBE_PORT', () => parseWorkerConfig({ ...STORES, NODE_ENV: 'production', PROBE_PORT: '0' })],
+  ])('refuses a %s that changes with each start in production', (name, parse) => {
+    expect(parse).toThrow(`Config error: ${name}`);
   });
 });

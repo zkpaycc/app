@@ -103,6 +103,22 @@ describe('applyTransitions', () => {
       expect(await reload()).toMatchObject({ status: 'waiting', receivedPending: '0' });
     });
 
+    it('hands an arrival over when it pays another payment after a reorg', async () => {
+      const other = await insertPayment(dataSource);
+      await arrive({ status: 'detected', amount: '5' });
+      await arrive({ status: 'detected', amount: '7' });
+
+      await dataSource.transaction(async (manager) => {
+        const { digest } = payment;
+        const arrival = await manager.findOneByOrFail(TransferEntity, { digest, amount: '5' });
+        const moved = await manager.save(Object.assign(arrival, { digest: other.digest }));
+        await applyTransitions(manager, [digest, other.digest], [moved]);
+      });
+
+      expect(await reload()).toMatchObject({ status: 'seen', receivedPending: '7' });
+      expect(await reload(other)).toMatchObject({ status: 'seen', receivedPending: '5' });
+    });
+
     it('adds up arrivals, and is late when they completed the payment after the quote', async () => {
       await arrive({ amount: '40' });
       await arrive({ amount: '60', blockTime: AFTER_QUOTE_END });
