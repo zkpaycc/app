@@ -19,7 +19,6 @@ import {
 import {
   createOwnerScope,
   getOwnerEvent,
-  listOwnerAttempts,
   listOwnerEvents,
   listResendTargets,
   resendOwnerEvent,
@@ -79,13 +78,13 @@ describe('events of a merchant', () => {
         endpointId: endpoint.id,
         status: 'delivered',
         attempts: 2,
-        lastAttempt: answered,
+        attemptLog: [answered],
       }),
       expect.objectContaining({
         endpointId: other.id,
         status: 'pending',
         attempts: 0,
-        lastAttempt: null,
+        attemptLog: [],
       }),
     ]);
   });
@@ -93,16 +92,16 @@ describe('events of a merchant', () => {
   it('show the last answer while the next attempt is under way', async () => {
     const endpoint = await addEndpoint();
     const event = await insertEvent(dataSource, { merchantId });
-    const lastAttempt = attemptOf({ statusCode: 500, error: 'http_500' });
+    const attemptLog = [attemptOf({ statusCode: 500, error: 'http_500' })];
     await insertDelivery(dataSource, event, endpoint, {
       status: 'retrying',
       attempts: 2,
-      attemptLog: [lastAttempt],
+      attemptLog,
     });
 
     const [listed] = await list();
 
-    expect(listed?.deliveries).toMatchObject([{ attempts: 2, lastAttempt }]);
+    expect(listed?.deliveries).toMatchObject([{ attempts: 2, attemptLog }]);
   });
 
   it('name their payment', async () => {
@@ -208,7 +207,6 @@ describe('events of a merchant', () => {
     const found = await getOwnerEvent(dataSource.manager, scope, event.id);
 
     expect(found?.deliveries).toEqual([]);
-    expect(await listOwnerAttempts(dataSource.manager, scope, event.seq)).toEqual(new Map());
   });
 
   it('stay with their merchant', async () => {
@@ -218,19 +216,19 @@ describe('events of a merchant', () => {
     expect(await getOwnerEvent(dataSource.manager, scope, event.id)).toBeNull();
   });
 
-  it('list the attempts of each delivery', async () => {
+  it('are shown one by one with all logged attempts of each delivery', async () => {
     const [endpoint, other] = [await addEndpoint(), await addEndpoint()];
     const event = await insertEvent(dataSource, { merchantId });
     const attemptLog = [attemptOf({ error: 'timeout' }), attemptOf({ attempt: 2 })];
     await insertDelivery(dataSource, event, endpoint, { attempts: 2, attemptLog });
     await insertDelivery(dataSource, event, other);
 
-    expect(await listOwnerAttempts(dataSource.manager, scope, event.seq)).toEqual(
-      new Map([
-        [endpoint.id, attemptLog],
-        [other.id, []],
-      ]),
-    );
+    const found = await getOwnerEvent(dataSource.manager, scope, event.id);
+
+    expect(found?.deliveries).toMatchObject([
+      { endpointId: endpoint.id, attemptLog },
+      { endpointId: other.id, attemptLog: [] },
+    ]);
   });
 
   describe('that are sent again', () => {
