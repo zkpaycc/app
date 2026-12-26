@@ -11,9 +11,12 @@ export interface ProcessHeartbeat {
   readonly ready: boolean;
 }
 
-export interface AwaitedWorkers {
+interface ExpectedWorkers {
   readonly roles: readonly WorkerRole[];
   readonly expectedImageTag: string;
+}
+
+export interface AwaitedWorkers extends ExpectedWorkers {
   readonly timeoutMs: number;
   readonly pollIntervalMs: number;
 }
@@ -22,6 +25,8 @@ export interface WorkerHeartbeats {
   readonly ok: boolean;
   readonly readyRoles: readonly WorkerRole[];
   readonly missingRoles: readonly WorkerRole[];
+  /** Why nobody could be asked in the end. */
+  readonly error?: unknown;
 }
 
 export async function writeRedisProcessHeartbeat(
@@ -34,18 +39,31 @@ export async function writeRedisProcessHeartbeat(
 
 export async function waitForWorkerHeartbeats(
   redis: Redis,
-  { roles, expectedImageTag, timeoutMs, pollIntervalMs }: AwaitedWorkers,
+  { timeoutMs, pollIntervalMs, ...expected }: AwaitedWorkers,
 ): Promise<WorkerHeartbeats> {
   const deadline = performance.now() + timeoutMs;
   for (;;) {
-    const heartbeats = await redis.mget(roles.map((role) => heartbeatKey(role, expectedImageTag)));
-    const readyRoles = roles.filter((_role, index) => heartbeats[index] !== null);
-    const missingRoles = roles.filter((role) => !readyRoles.includes(role));
+    const heartbeats = await readHeartbeats(redis, expected);
     const remainingMs = deadline - performance.now();
-    if (missingRoles.length === 0 || remainingMs <= 0) {
-      return { ok: missingRoles.length === 0, readyRoles, missingRoles };
-    }
+    if (heartbeats.ok || remainingMs <= 0) return heartbeats;
     await sleep(Math.min(pollIntervalMs, remainingMs));
+  }
+}
+
+async function readHeartbeats(
+  redis: Redis,
+  { roles, expectedImageTag }: ExpectedWorkers,
+): Promise<WorkerHeartbeats> {
+  try {
+    const instances = await redis.mget(roles.map((role) => heartbeatKey(role, expectedImageTag)));
+    const missingRoles = roles.filter((_role, i) => instances[i] === null);
+    return {
+      ok: missingRoles.length === 0,
+      readyRoles: roles.filter((role) => !missingRoles.includes(role)),
+      missingRoles,
+    };
+  } catch (error) {
+    return { ok: false, readyRoles: [], missingRoles: roles, error };
   }
 }
 

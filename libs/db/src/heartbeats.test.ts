@@ -1,7 +1,8 @@
 import { WORKER_ROLES, type WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { REDIS_URL } from '../../../test/stores.js';
+import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { waitForWorkerHeartbeats, writeRedisProcessHeartbeat } from './heartbeats.js';
 import { createRedisClient } from './index.js';
 
@@ -31,8 +32,8 @@ describe('worker heartbeats', () => {
       ...change,
     });
 
-  const waitForAll = (timeoutMs = 0) =>
-    waitForWorkerHeartbeats(redis, {
+  const waitForAll = (timeoutMs = 0, reader = redis) =>
+    waitForWorkerHeartbeats(reader, {
       roles: WORKER_ROLES,
       expectedImageTag: VERSION,
       timeoutMs,
@@ -81,5 +82,40 @@ describe('worker heartbeats', () => {
     const lifetime = await redis.pttl(key);
     expect(lifetime).toBeGreaterThan(10_000);
     expect(lifetime).toBeLessThanOrEqual(20_000);
+  });
+
+  describe('on a network that loses answers', () => {
+    let network: UnreliableNetwork;
+    let reader: Redis;
+
+    beforeEach(async () => {
+      const proxied = await UnreliableNetwork.before(REDIS_URL);
+      network = proxied.network;
+      reader = createRedisClient(proxied.url).on('error', () => {});
+      await reader.ping();
+      await Promise.all(WORKER_ROLES.map((role) => report(role)));
+    });
+
+    afterEach(async () => {
+      reader.disconnect();
+      await network.close();
+    });
+
+    it('are asked for again', async () => {
+      network.forgetConnections();
+
+      expect(await waitForAll(5_000, reader)).toMatchObject({ ok: true });
+    });
+
+    it('come with the reason when the last question had no answer', async () => {
+      network.goDown();
+
+      expect(await waitForAll(0, reader)).toEqual({
+        ok: false,
+        readyRoles: [],
+        missingRoles: WORKER_ROLES,
+        error: expect.any(Error) as Error,
+      });
+    });
   });
 });

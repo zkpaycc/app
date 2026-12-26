@@ -28,13 +28,16 @@ export async function checkWorkerReadiness(args: readonly string[], env: Env): P
 
   const logger = createLogger('check-readiness');
   const redis = createRedisClient(REDIS_URL, { caCertPem: REDIS_TLS_CA_CERT });
+  redis.on('error', (error) => {
+    logger.warn('redis_connection_failed', { error });
+  });
   try {
     logger.info('check_readiness_start', {
       expected_tag: expectedImageTag,
       roles,
       timeout_ms: timeoutMs,
     });
-    const { ok, readyRoles, missingRoles } = await waitForWorkerHeartbeats(redis, {
+    const { ok, readyRoles, missingRoles, error } = await waitForWorkerHeartbeats(redis, {
       roles,
       expectedImageTag,
       timeoutMs,
@@ -46,7 +49,7 @@ export async function checkWorkerReadiness(args: readonly string[], env: Env): P
       missing_roles: missingRoles,
     };
     if (ok) logger.info('check_readiness_passed', result);
-    else logger.error('check_readiness_failed', result);
+    else logger.error('check_readiness_failed', { ...result, error });
     return ok;
   } finally {
     await redis.quit().catch(() => {});

@@ -1,8 +1,9 @@
 import { createRedisClient, writeRedisProcessHeartbeat } from '@app/db';
 import type { WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { REDIS_URL } from '../test/stores.js';
+import { UnreliableNetwork } from '../test/unreliable-network.js';
 import { checkWorkerReadiness } from './check-readiness.js';
 
 const RELEASE = 'v2.1.0-check';
@@ -62,6 +63,27 @@ describe('checkWorkerReadiness', () => {
     await reportRoles();
 
     expect(await check('--roles=monitor,relay', '--timeout-ms=1')).toBe(false);
+  });
+
+  it('fails and says why when Valkey never answers', async () => {
+    const { network, url } = await UnreliableNetwork.before(REDIS_URL);
+    network.goDown();
+    const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      const env = { REDIS_URL: url, IMAGE_TAG: RELEASE };
+      expect(await checkWorkerReadiness(['--timeout-ms=100', '--poll-ms=20'], env)).toBe(false);
+
+      const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)) as { message: string });
+      expect(lines.map(({ message }) => message)).toContain('redis_connection_failed');
+      expect(lines.at(-1)).toMatchObject({
+        message: 'check_readiness_failed',
+        missing_roles: ['monitor', 'sweeper', 'relay'],
+        error: { message: expect.stringContaining('max retries') as string },
+      });
+    } finally {
+      log.mockRestore();
+      await network.close();
+    }
   });
 
   it('names the setting that is missing', async () => {
