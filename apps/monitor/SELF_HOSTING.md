@@ -57,7 +57,7 @@ Everything the monitor finds is in your PostgreSQL database:
 
 - `transfers` (`direction = 'in'`): every confirmed and pending credit keyed uniquely by `(network, tx_hash, direction, source)`.
 - `transfers` (`direction = 'sweep'`): every on-chain `Swept` or `PayoutDeferred` event, whoever triggered it (your own wallet, `zkpay-recover` or any third party).
-- `payments`: canonical status (`waiting`, `seen`, `partial`, `paid`, `overpaid`, `paid_late`, `wrong_asset`, `wrong_network`, `held`), `received_confirmed`, `received_pending`, and `settlement_status`.
+- `payments`: `status` (`waiting`, `seen`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`, `held`, and `arrivals` for a payment that takes any amount), `received_confirmed`, `received_pending`, and `settlement_status`.
 - `events`: append-only transactional outbox (`payment.seen`, `payment.partial`, `payment.confirmed`, `payment.forwarded`, `payment.deferred`, etc.) written in the exact same database transaction as each state transition.
 
 Example query for newly confirmed payments:
