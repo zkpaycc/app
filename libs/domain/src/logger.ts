@@ -55,12 +55,13 @@ export function redactLogString(value: string): string {
     );
 }
 
-function redactRecursive(value: unknown, depth: number, seen: WeakSet<object>): unknown {
+/** `holders` are the objects that `value` is inside of, the outermost first. */
+function redactInside(holders: readonly object[], value: unknown): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') return redactLogString(value);
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'bigint') return value.toString(10);
-  if (depth >= MAX_REDACT_DEPTH) return '[MAX_DEPTH]';
+  if (holders.length >= MAX_REDACT_DEPTH) return '[MAX_DEPTH]';
 
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
@@ -68,42 +69,38 @@ function redactRecursive(value: unknown, depth: number, seen: WeakSet<object>): 
   if (value instanceof Uint8Array) {
     return `bytes(${String(value.byteLength)})`;
   }
-  if (value instanceof Error) return describeError(value, depth, seen);
   if (typeof value !== 'object') {
     return typeof value === 'symbol' ? value.toString() : '[UNSERIALIZABLE]';
   }
+  if (holders.includes(value)) return '[CIRCULAR]';
 
-  if (seen.has(value)) return '[CIRCULAR]';
-  seen.add(value);
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactRecursive(item, depth + 1, seen));
-  }
-
+  const redactHeld = (held: unknown): unknown => redactInside([...holders, value], held);
+  if (value instanceof Error) return describeError(value, redactHeld);
+  if (Array.isArray(value)) return value.map(redactHeld);
   return Object.fromEntries(
     Object.entries(value).map(([field, held]) => [
       field,
-      isHidden(field) ? REDACTED_VALUE : redactRecursive(held, depth + 1, seen),
+      isHidden(field) ? REDACTED_VALUE : redactHeld(held),
     ]),
   );
 }
 
 function describeError(
   error: Error,
-  depth: number,
-  seen: WeakSet<object>,
+  redactHeld: (held: unknown) => unknown,
 ): Readonly<Record<string, unknown>> {
   const { name, message, cause } = error;
   return {
     name,
     message: redactLogString(message),
     ...('code' in error && typeof error.code === 'string' && { code: error.code }),
-    ...(cause instanceof Error && { cause: redactRecursive(cause, depth + 1, seen) }),
+    ...(error instanceof AggregateError && { errors: error.errors.map(redactHeld) }),
+    ...(cause instanceof Error && { cause: redactHeld(cause) }),
   };
 }
 
 export function redactLogValue(value: unknown): unknown {
-  return redactRecursive(value, 0, new WeakSet<object>());
+  return redactInside([], value);
 }
 
 export interface StructuredLoggerOptions {
