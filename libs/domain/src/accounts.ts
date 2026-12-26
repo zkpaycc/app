@@ -51,7 +51,7 @@ export function canonicalizeJcs(value: unknown): string {
     if (!Number.isFinite(value)) {
       throw new RangeError('Non-finite numbers are not valid in JCS');
     }
-    return Object.is(value, -0) ? '0' : JSON.stringify(value);
+    return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalizeJcs(item)).join(',')}]`;
