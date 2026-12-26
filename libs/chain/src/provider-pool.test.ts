@@ -4,6 +4,7 @@ import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-r
 import { callJsonRpc, type JsonRpcBatchItemResult } from './json-rpc.js';
 import { RpcProviderPool, type CallOptions, type RpcProviderPoolOptions } from './provider-pool.js';
 import { parseRpcConfigJson, type ProviderEntry } from './rpc-config.js';
+import { RateLimitedError } from './rpc-errors.js';
 
 vi.mock('node:timers/promises', () => import('../../../test/virtual-time.js'));
 
@@ -491,6 +492,21 @@ describe('RpcProviderPool', () => {
       await readHeight(pool, BLOCK);
 
       expect(asked).toEqual(['first', 'second']);
+    });
+
+    it('gets a pause for every method when only the question for its network is limited', async () => {
+      const servesOtherNetwork = vi
+        .fn<() => Promise<boolean>>()
+        .mockResolvedValue(false)
+        .mockRejectedValueOnce(new RateLimitedError('first', 'HTTP 429', { methodOnly: true }));
+      const pool = newPool([{}], { servesOtherNetwork });
+      await expect(readHeight(pool)).rejects.toThrow('HTTP 429');
+
+      await expect(pool.jsonRpc('eth_call', [], BLOCK)).rejects.toThrow('none is available');
+      vi.advanceTimersByTime(1_500);
+      expect(await pool.jsonRpc('eth_call', [], BLOCK)).toBe('0x');
+      expect(await readHeight(pool)).toBe('0x1');
+      expect(servesOtherNetwork).toHaveBeenCalledTimes(2);
     });
 
     it('is asked again as long as nobody knows its network', async () => {

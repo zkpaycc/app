@@ -45,6 +45,7 @@ export class Provider {
   private isOnOurNetwork = false;
   private readonly pace: Pace;
   private readonly cooldown = new Cooldown();
+  private readonly networkCheckCooldown = new Cooldown();
   private readonly methodCooldowns = new Map<string, Cooldown>();
   private readonly healths = new Map<RpcMethodClass, Health>();
 
@@ -60,6 +61,7 @@ export class Provider {
       !this.isOnOtherNetwork &&
       this.cooldown.isOver &&
       this.cooldownOf(method).isOver &&
+      (this.isOnOurNetwork || this.networkCheckCooldown.isOver) &&
       !this.healthOf(methodClass).breaker.isPaused
     );
   }
@@ -81,17 +83,11 @@ export class Provider {
     try {
       const value = await withTimeLimit(this.limitMsOf(methodClass), async (signal) => {
         await this.assertOnOurNetwork(signal);
-        return call(this.entry, signal);
+        return this.heedLimits(this.cooldownOf(method), () => call(this.entry, signal));
       });
-      this.cooldown.recordAnswer();
-      this.cooldownOf(method).recordAnswer();
       recordHealth(true);
       return value;
     } catch (error) {
-      if (error instanceof RateLimitedError) {
-        const cooldown = error.methodOnly ? this.cooldownOf(method) : this.cooldown;
-        cooldown.start(error.retryAfterMs);
-      }
       // How a simulation ends is up to the code that it runs, not to the provider.
       const isHealthy =
         methodClass === 'simulation' ||
@@ -116,7 +112,11 @@ export class Provider {
   private async assertOnOurNetwork(signal: AbortSignal): Promise<void> {
     if (this.isOnOurNetwork) return;
     const { network, servesOtherNetwork, logger } = this.context;
-    if (await servesOtherNetwork?.(this.entry, signal)) {
+    const servesOther = await this.heedLimits(
+      this.networkCheckCooldown,
+      async () => servesOtherNetwork?.(this.entry, signal),
+    );
+    if (servesOther) {
       if (!this.isOnOtherNetwork) {
         logger?.error('rpc_provider_on_other_network', { network, provider: this.entry.name });
       }
@@ -124,6 +124,21 @@ export class Provider {
       throw new Error(`It does not serve ${network}`);
     }
     this.isOnOurNetwork = true;
+  }
+
+  private async heedLimits<T>(methodCooldown: Cooldown, call: () => Promise<T>): Promise<T> {
+    try {
+      const value = await call();
+      this.cooldown.recordAnswer();
+      methodCooldown.recordAnswer();
+      return value;
+    } catch (error) {
+      if (error instanceof RateLimitedError) {
+        const cooldown = error.methodOnly ? methodCooldown : this.cooldown;
+        cooldown.start(error.retryAfterMs);
+      }
+      throw error;
+    }
   }
 
   /** Returns what takes the outcome of the call. */
