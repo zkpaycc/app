@@ -56,6 +56,9 @@ class WorkerProcess {
   ) {
     this.name = modules.map((module) => module.role).join('+');
     this.logger = this.createRoleLogger(this.name);
+    resources.redis.on('error', (error) => {
+      this.logger.warn('redis_connection_failed', { error });
+    });
   }
 
   async start(): Promise<RunningProbeServer> {

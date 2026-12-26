@@ -8,6 +8,7 @@ import type { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../../../test/eventually.js';
 import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
+import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import type { ModuleContext, ProcessModule } from './process-module.js';
 import { startWorkerProcess, type RunningWorkerProcess } from './worker-process.js';
 
@@ -135,6 +136,33 @@ describe('startWorkerProcess', () => {
       checks: { postgres: { ok: true }, redis: { ok: false }, relay: { ok: true } },
     });
     await running.shutdown().catch(() => {});
+  });
+
+  it('logs why it lost its connection to Valkey', async () => {
+    const { network, url } = await UnreliableNetwork.before(REDIS_URL);
+    const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      const running = await startWorkerProcess(
+        { ...config, NODE_ENV: 'development', REDIS_URL: url },
+        [relay],
+      );
+      network.goDown();
+      await eventually(() => {
+        const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)) as object);
+        expect(lines).toContainEqual(
+          expect.objectContaining({
+            service: 'relay',
+            message: 'redis_connection_failed',
+            error: expect.anything() as unknown,
+          }),
+        );
+      });
+      network.comeUp();
+      await running.shutdown();
+    } finally {
+      log.mockRestore();
+      await network.close();
+    }
   });
 
   describe('/livez', () => {
