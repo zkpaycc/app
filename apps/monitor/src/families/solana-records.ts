@@ -9,40 +9,21 @@ import {
   type SweepFact,
   type WatchedPayment,
 } from './adapter.js';
+import type { SolanaBalanceChange } from './solana-balances.js';
 import { isPaymentAccount, type SolanaToken } from './solana-payment-account.js';
-import type { SolanaSweep, SolanaTokenBalance } from './solana-sweeps.js';
+import type { SolanaSweep } from './solana-sweeps.js';
 
-export interface SolanaOwnedTokenBalance extends SolanaTokenBalance {
-  readonly mint: string;
-  readonly owner?: string | undefined;
-  /** The token program. Nodes can leave it out. */
-  readonly program?: string | undefined;
-}
-
-/** What payments are read from, in the same form whether a block was fetched or streamed. */
-export interface SolanaBalanceChanges {
-  readonly accountKeys: readonly string[];
-  readonly preBalances: readonly bigint[];
-  readonly postBalances: readonly bigint[];
-  readonly preTokenBalances: readonly SolanaOwnedTokenBalance[];
-  readonly postTokenBalances: readonly SolanaOwnedTokenBalance[];
-}
-
+/** What records are read from, in the same form whether a block was fetched or streamed. */
 export interface SuccessfulTransaction {
   readonly txHash: string;
-  readonly changes: SolanaBalanceChanges;
+  readonly accountKeys: readonly string[];
+  readonly changes: readonly SolanaBalanceChange[];
   readonly sweeps: readonly SolanaSweep[];
 }
 
-type ReadTransaction = SuccessfulTransaction & { readonly credits: readonly AccountCredit[] };
-
-interface AccountCredit {
-  readonly owner: string;
-  readonly account: string;
-  /** `null` for SOL. */
-  readonly tokenBalance: SolanaOwnedTokenBalance | null;
-  readonly amount: bigint;
-}
+type ReadTransaction = SuccessfulTransaction & {
+  readonly credits: readonly SolanaBalanceChange[];
+};
 
 /** Turns the successful transactions of a block into the payments and sweeps to store. */
 export class SolanaRecordReader {
@@ -71,13 +52,12 @@ export class SolanaRecordReader {
   }
 
   private toCandidates(
-    { txHash, changes, credits }: ReadTransaction,
+    { txHash, accountKeys, credits }: ReadTransaction,
     watched: ReadonlyMap<string, WatchedPayment>,
   ): CandidateTransfer[] {
-    return credits.flatMap(({ owner, account, amount, tokenBalance }) => {
+    return credits.flatMap(({ owner, account, amount, token }) => {
       const payment = watched.get(owner);
       if (payment === undefined) return [];
-      const token = tokenBalance === null ? null : toToken(tokenBalance);
       if (!isPaymentAccount({ deposit: owner, account, token })) {
         this.logger.warn('monitor_other_token_account_paid', {
           network: this.network,
@@ -93,7 +73,7 @@ export class SolanaRecordReader {
           txHash,
           source: buildSolanaDeltaSource(account),
           payment,
-          from: `${this.network}:${feePayerOf(changes)}`,
+          from: `${this.network}:${feePayerOf(accountKeys)}`,
           asset: this.assetId(token),
           amount,
           method: 'delta',
@@ -103,7 +83,7 @@ export class SolanaRecordReader {
   }
 
   private toSweepFacts(
-    { txHash, changes, sweeps }: ReadTransaction,
+    { txHash, accountKeys, sweeps }: ReadTransaction,
     watched: ReadonlyMap<string, WatchedPayment>,
   ): SweepFact[] {
     const facts: SweepFact[] = [];
@@ -119,7 +99,7 @@ export class SolanaRecordReader {
         txHash,
         payment,
         asset: this.assetId(token),
-        sweptBy: feePayerOf(changes),
+        sweptBy: feePayerOf(accountKeys),
       };
       facts.push(
         kind === 'swept'
@@ -149,30 +129,14 @@ export class SolanaRecordReader {
 }
 
 /** An account gained what its balance grew by plus what the transaction swept out of it. */
-function* listCredits({ changes, sweeps }: SuccessfulTransaction): Generator<AccountCredit> {
-  const { accountKeys, preBalances, postBalances, preTokenBalances, postTokenBalances } = changes;
-  for (const [i, account] of accountKeys.entries()) {
-    const amount = (postBalances[i] ?? 0n) - (preBalances[i] ?? 0n) + sweptOutOf(account, sweeps);
-    if (amount > 0n) yield { owner: account, account, tokenBalance: null, amount };
-  }
-
-  const tokensBefore = new Map(preTokenBalances.map((b) => [b.accountIndex, b.amount]));
-  for (const tokenBalance of postTokenBalances) {
-    const { accountIndex, owner, amount: after } = tokenBalance;
-    const account = accountKeys[accountIndex];
-    if (owner === undefined || account === undefined) continue;
-    const amount = after - (tokensBefore.get(accountIndex) ?? 0n) + sweptOutOf(account, sweeps);
-    if (amount > 0n) yield { owner, account, tokenBalance, amount };
+function* listCredits({ changes, sweeps }: SuccessfulTransaction): Generator<SolanaBalanceChange> {
+  for (const change of changes) {
+    const amount = change.amount + sweptOutOf(change.account, sweeps);
+    if (amount > 0n) yield { ...change, amount };
   }
 }
 
-/** Refuses a balance without its token program: the associated account cannot be told without it. */
-function toToken({ mint, program }: SolanaOwnedTokenBalance): SolanaToken {
-  if (!program) throw new Error(`Solana balance of mint ${mint} does not name its token program`);
-  return { mint, program };
-}
-
-function feePayerOf({ accountKeys: [feePayer] }: SolanaBalanceChanges): string {
+function feePayerOf([feePayer]: readonly string[]): string {
   if (feePayer === undefined) throw new Error('Solana transaction has no fee payer');
   return feePayer;
 }

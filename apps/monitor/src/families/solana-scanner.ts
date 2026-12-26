@@ -1,21 +1,20 @@
 import type { BlockHeader, BlockScanner, PaymentLookup, ScannedBlock } from './adapter.js';
-import type {
-  SolanaBalanceChanges,
-  SolanaOwnedTokenBalance,
-  SolanaRecordReader,
-} from './solana-records.js';
+import { listBalanceChanges } from './solana-balances.js';
+import type { SolanaRecordReader } from './solana-records.js';
 import type { RpcBlock, SolanaBlockRpc } from './solana-rpc.js';
 import { readSolanaSweeps, type SolanaSweep } from './solana-sweeps.js';
 import {
+  accountKeysOf,
+  metaOf,
+  toSolanaBalances,
   toSolanaTransaction,
-  type RpcSolanaBalances,
-  type RpcSolanaTokenBalance,
+  type RpcSolanaMeta,
   type RpcSolanaTransaction,
 } from './solana-transaction.js';
 
 interface RpcTransaction {
   readonly transaction: { readonly signatures: readonly string[] };
-  readonly meta: RpcSolanaBalances | null;
+  readonly meta: RpcSolanaMeta | null;
 }
 
 /** Comes without instructions. Its keys include the loaded addresses. */
@@ -51,14 +50,14 @@ export class SolanaScanner implements BlockScanner {
       'accounts',
       (block: RpcBlock<RpcAccountsTransaction>) => ({
         header: toHeader(slot, block),
-        transactions: block.transactions
-          .filter(isSuccessful)
-          .map((tx) => ({ txHash: txHashOf(tx), changes: toBalanceChanges(tx) })),
+        transactions: block.transactions.filter(isSuccessful).map((tx) => {
+          const accountKeys = tx.transaction.accountKeys.map(({ pubkey }) => pubkey);
+          const balances = toSolanaBalances(accountKeys, metaOf(tx));
+          return { txHash: txHashOf(tx), accountKeys, changes: listBalanceChanges(balances) };
+        }),
       }),
     );
-    const mayHoldSweeps = transactions.some(({ changes }) =>
-      changes.accountKeys.some((key) => this.programIds.has(key)),
-    );
+    const mayHoldSweeps = transactions.some(({ accountKeys }) => this.isProgramAmong(accountKeys));
     const sweeps = mayHoldSweeps ? await this.readSweeps(header) : NO_SWEEPS;
     return this.records.read(
       header,
@@ -73,19 +72,14 @@ export class SolanaScanner implements BlockScanner {
       if (block.blockhash !== hash) throw new Error(`The node has another block ${String(number)}`);
       return new Map(
         block.transactions
-          .filter((tx) => isSuccessful(tx) && this.mentionsProgram(tx))
+          .filter((tx) => isSuccessful(tx) && this.isProgramAmong(accountKeysOf(tx)))
           .map((tx) => [txHashOf(tx), readSolanaSweeps(toSolanaTransaction(tx), this.programIds)]),
       );
     });
   }
 
-  private mentionsProgram({ transaction, meta }: RpcSolanaTransaction): boolean {
-    const keys = [
-      ...transaction.message.accountKeys,
-      ...(meta?.loadedAddresses?.writable ?? []),
-      ...(meta?.loadedAddresses?.readonly ?? []),
-    ];
-    return keys.some((key) => this.programIds.has(key));
+  private isProgramAmong(accountKeys: readonly string[]): boolean {
+    return accountKeys.some((key) => this.programIds.has(key));
   }
 }
 
@@ -104,29 +98,8 @@ function isSuccessful(tx: RpcTransaction): boolean {
   return metaOf(tx).err === null;
 }
 
-function metaOf<Meta>({ meta }: { readonly meta: Meta | null }): Meta {
-  if (meta === null) throw new Error('Solana transaction has no metadata');
-  return meta;
-}
-
 function txHashOf({ transaction: { signatures } }: RpcTransaction): string {
   const [txHash] = signatures;
   if (txHash === undefined) throw new Error('Solana transaction has no signature');
   return txHash;
-}
-
-function toBalanceChanges(tx: RpcAccountsTransaction): SolanaBalanceChanges {
-  const meta = metaOf(tx);
-  return {
-    accountKeys: tx.transaction.accountKeys.map(({ pubkey }) => pubkey),
-    preBalances: meta.preBalances.map(BigInt),
-    postBalances: meta.postBalances.map(BigInt),
-    preTokenBalances: (meta.preTokenBalances ?? []).map(toOwnedTokenBalance),
-    postTokenBalances: (meta.postTokenBalances ?? []).map(toOwnedTokenBalance),
-  };
-}
-
-function toOwnedTokenBalance(balance: RpcSolanaTokenBalance): SolanaOwnedTokenBalance {
-  const { accountIndex, mint, owner, programId, uiTokenAmount } = balance;
-  return { accountIndex, mint, owner, program: programId, amount: BigInt(uiTokenAmount.amount) };
 }

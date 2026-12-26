@@ -8,6 +8,7 @@ import { SolanaChain } from '../../../../test/solana/solana-chain.js';
 import {
   SolanaVm,
   type Mint,
+  type RpcTokenBalance,
   type RpcTransaction,
   type ZkpayDeposit,
 } from '../../../../test/solana/solana-vm.js';
@@ -34,6 +35,16 @@ const watching = (...deposits: ZkpayDeposit[]): PaymentLookup =>
   lookupOf(...deposits.map(({ address }) => watchedPayment(NETWORK, address)));
 
 const registry = new RegistryProvider();
+
+const withTokenBalances =
+  (change: Partial<RpcTokenBalance>) =>
+  (tx: RpcTransaction): RpcTransaction => ({
+    ...tx,
+    meta: {
+      ...tx.meta,
+      postTokenBalances: tx.meta.postTokenBalances.map((balance) => ({ ...balance, ...change })),
+    },
+  });
 
 describe('Solana adapter', () => {
   let vm: SolanaVm;
@@ -378,20 +389,18 @@ describe('Solana adapter', () => {
       },
     );
 
-    it('refuses a balance that does not name its token program', async () => {
-      const paid = await vm.run([vm.mintTo(deposit.address, mint, 1_000_000n)]);
-      const postTokenBalances = paid.meta.postTokenBalances.map(
-        ({ programId: _programId, ...balance }) => balance,
-      );
-      const cut = { ...paid, meta: { ...paid.meta, postTokenBalances } };
-
-      await expect(read(cut as unknown as RpcTransaction)).rejects.toThrow('token program');
-    });
   });
 
   describe('when the node falls short', () => {
-    const withoutInnerInstructions = (tx: RpcTransaction): RpcTransaction =>
-      ({ ...tx, meta: { ...tx.meta, innerInstructions: null } }) as unknown as RpcTransaction;
+    const withMeta =
+      (change: object) =>
+      (tx: RpcTransaction): RpcTransaction => ({ ...tx, meta: { ...tx.meta, ...change } });
+    const withoutInnerInstructions = withMeta({ innerInstructions: null });
+    const withFirstAccount = ({ transaction, meta }: RpcTransaction): RpcTransaction => {
+      const { message } = transaction;
+      const accountKeys = message.accountKeys.slice(0, 1);
+      return { transaction: { ...transaction, message: { ...message, accountKeys } }, meta };
+    };
     let sweep: RpcTransaction;
 
     beforeEach(async () => {
@@ -474,6 +483,31 @@ describe('Solana adapter', () => {
         const { sweepFacts } = await scanner.readBlock(100n, watching(deposit));
 
         expect(sweepFacts).toMatchObject([{ kind: 'swept' }]);
+      });
+
+      it.each<[string, (tx: RpcTransaction) => RpcTransaction]>([
+        ['no owner of a token balance', withTokenBalances({ owner: '' })],
+        ['no token program of a token balance', withTokenBalances({ programId: '' })],
+        ['a token balance of no account', withTokenBalances({ accountIndex: 200 })],
+        ['no token balances', withMeta({ postTokenBalances: null })],
+        ['only the first balance before it', withMeta({ preBalances: [1_000_000_000] })],
+        ['only the first balance after it', withMeta({ postBalances: [1_000_000_000] })],
+        ['only the first account', withFirstAccount],
+      ])('asks it for a transaction that came with %s', async (_name, cut) => {
+        await vm.run([vm.transferSol(deposit.address, 5_000_000n)]);
+        const paid = await vm.run([
+          vm.transferSol(deposit.address, 2_000_000n),
+          ...vm.payToken(deposit.address, usdc, 1_000_000n),
+        ]);
+        chain.addBlock(101, [cut(paid)]);
+        next.addBlock(101, [paid]);
+
+        const { candidates } = await scanner.readBlock(101n, watching(deposit));
+
+        expect(candidates).toMatchObject([
+          { asset: SOL, amount: 2_000_000n },
+          { asset: tokenAsset(usdc), amount: 1_000_000n },
+        ]);
       });
 
       it('asks it for the slots with a block when the first one knows none', async () => {
@@ -634,6 +668,18 @@ describe('Solana adapter', () => {
         [100n, 103n].map((slot) => newAdapter().scanner.readBlock(slot, watching(deposit))),
       );
       expect(streamed).toEqual(polled);
+    });
+
+    it.each([
+      [{ owner: '' }, 'does not name its owner or token program'],
+      [{ programId: '' }, 'does not name its owner or token program'],
+      [{ accountIndex: 200 }, 'has no account 200'],
+    ])('ends when a token balance comes with %o', async (cut, reason) => {
+      const paid = await vm.run(vm.payToken(deposit.address, usdc, 1_000_000n));
+      chain.addBlock(100, [withTokenBalances(cut)(paid)]);
+      await open([99, 100]);
+
+      await expect(readTo(100)).rejects.toThrow(reason);
     });
 
     it('asks for the sweep program and every deposit', async () => {

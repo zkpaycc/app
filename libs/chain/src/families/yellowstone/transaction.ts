@@ -40,7 +40,7 @@ export interface YellowstoneTransaction {
   readonly postTokenBalances: readonly YellowstoneTokenBalance[];
 }
 
-/** Throws when the provider left out anything a payment or a sweep is read from. */
+/** Throws when the provider sent only a part of the transaction. */
 export function toYellowstoneTransaction({
   slot,
   transaction: info,

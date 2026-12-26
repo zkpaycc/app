@@ -1,12 +1,12 @@
 import { base58 } from '@scure/base';
+import type { SolanaBalances, SolanaOwnedTokenBalance } from './solana-balances.js';
 import type {
   SolanaInnerInstruction,
   SolanaInstruction,
-  SolanaTokenBalance,
   SolanaTransaction,
 } from './solana-sweeps.js';
 
-export interface RpcSolanaTokenBalance {
+interface RpcSolanaTokenBalance {
   readonly accountIndex: number;
   readonly mint: string;
   readonly owner?: string;
@@ -30,7 +30,7 @@ interface RpcSolanaInnerInstruction extends RpcSolanaInstruction {
   readonly stackHeight?: number | null;
 }
 
-export interface RpcSolanaBalances {
+export interface RpcSolanaMeta {
   readonly err: unknown;
   readonly preBalances: readonly number[];
   readonly postBalances: readonly number[];
@@ -38,7 +38,7 @@ export interface RpcSolanaBalances {
   readonly postTokenBalances?: readonly RpcSolanaTokenBalance[] | null;
 }
 
-interface RpcSolanaTransactionMeta extends RpcSolanaBalances {
+interface RpcSolanaFullMeta extends RpcSolanaMeta {
   readonly innerInstructions?:
     | readonly {
         readonly index: number;
@@ -60,34 +60,51 @@ export interface RpcSolanaTransaction {
       readonly instructions: readonly RpcSolanaInstruction[];
     };
   };
-  readonly meta: RpcSolanaTransactionMeta | null;
+  readonly meta: RpcSolanaFullMeta | null;
 }
 
 /** Converts a transaction of a full block, throwing when the node left out data a sweep is read from. */
 export function toSolanaTransaction(tx: RpcSolanaTransaction): SolanaTransaction {
-  const { meta } = tx;
-  if (meta === null) throw new Error('Solana transaction has no metadata');
+  const meta = metaOf(tx);
   const { innerInstructions } = meta;
   if (innerInstructions === undefined || innerInstructions === null) {
     throw new Error('Solana transaction has no inner instruction record');
   }
 
   return {
-    accountKeys: [
-      ...tx.transaction.message.accountKeys,
-      ...(meta.loadedAddresses?.writable ?? []),
-      ...(meta.loadedAddresses?.readonly ?? []),
-    ],
+    ...toSolanaBalances(accountKeysOf(tx), meta),
     failed: meta.err !== null,
     instructions: tx.transaction.message.instructions.map(toInstruction),
     innerInstructions: innerInstructions.map((group) => ({
       index: group.index,
       instructions: group.instructions.map(toInnerInstruction),
     })),
-    preBalances: meta.preBalances.map(BigInt),
-    postBalances: meta.postBalances.map(BigInt),
-    preTokenBalances: (meta.preTokenBalances ?? []).map(toTokenBalance),
-    postTokenBalances: (meta.postTokenBalances ?? []).map(toTokenBalance),
+  };
+}
+
+export function accountKeysOf({ transaction, meta }: RpcSolanaTransaction): readonly string[] {
+  const { writable = [], readonly = [] } = meta?.loadedAddresses ?? {};
+  return [...transaction.message.accountKeys, ...writable, ...readonly];
+}
+
+export function metaOf<Meta>({ meta }: { readonly meta: Meta | null }): Meta {
+  if (meta === null) throw new Error('Solana transaction has no metadata');
+  return meta;
+}
+
+export function toSolanaBalances(
+  accountKeys: readonly string[],
+  { preBalances, postBalances, preTokenBalances, postTokenBalances }: RpcSolanaMeta,
+): SolanaBalances<SolanaOwnedTokenBalance> {
+  if (!preTokenBalances || !postTokenBalances) {
+    throw new Error('Solana transaction has no token balance record');
+  }
+  return {
+    accountKeys,
+    preBalances: preBalances.map(BigInt),
+    postBalances: postBalances.map(BigInt),
+    preTokenBalances: preTokenBalances.map(toTokenBalance),
+    postTokenBalances: postTokenBalances.map(toTokenBalance),
   };
 }
 
@@ -103,6 +120,7 @@ function toInnerInstruction(ix: RpcSolanaInnerInstruction): SolanaInnerInstructi
   return { ...toInstruction(ix), stackHeight: ix.stackHeight ?? null };
 }
 
-function toTokenBalance(balance: RpcSolanaTokenBalance): SolanaTokenBalance {
-  return { accountIndex: balance.accountIndex, amount: BigInt(balance.uiTokenAmount.amount) };
+function toTokenBalance(balance: RpcSolanaTokenBalance): SolanaOwnedTokenBalance {
+  const { accountIndex, mint, owner, programId, uiTokenAmount } = balance;
+  return { accountIndex, mint, owner, program: programId, amount: BigInt(uiTokenAmount.amount) };
 }

@@ -6,6 +6,7 @@ import type {
   ScannedBlock,
   StreamSession,
 } from './adapter.js';
+import { listBalanceChanges } from './solana-balances.js';
 import type { SolanaRecordReader } from './solana-records.js';
 import { readSolanaSweeps } from './solana-sweeps.js';
 
@@ -64,7 +65,8 @@ export class SolanaStreamer implements BlockStreamer {
       .filter(({ failed }) => !failed)
       .map((tx) => ({
         txHash: tx.signature,
-        changes: tx,
+        accountKeys: tx.accountKeys,
+        changes: listBalanceChanges(tx),
         sweeps: readSolanaSweeps(tx, this.programIds),
       }));
     const scanned = await this.records.read(header, transactions, payments);
