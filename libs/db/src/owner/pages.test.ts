@@ -1,11 +1,12 @@
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ETH, insertPayment } from '../../../../test/payments.js';
+import { ETH, insertPayment, recordTransfers, sweepOf } from '../../../../test/payments.js';
 import { countReadRows } from '../../../../test/read-rows.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
 import { MerchantEntity } from '../entities/index.js';
 import {
   createOwnerScope,
+  listOwnerForwards,
   listOwnerPayments,
   type OwnerScope,
   type PaymentFilter,
@@ -63,5 +64,21 @@ describe('a page of a list', () => {
     });
 
     expect(readRows).toBeLessThan(10);
+  });
+
+  it('reads no more of a long list of forwards than it shows', async () => {
+    const payment = await insertPayment(dataSource, { merchantId });
+    const sweeps = Array.from({ length: 300 }, (_, minute) =>
+      sweepOf(payment, { blockTime: new Date(Date.UTC(2026, 0, 1, 0, minute)) }),
+    );
+    await recordTransfers(dataSource, payment, ...sweeps);
+
+    const readRows = await dataSource.transaction(async (manager) => {
+      await manager.query('ANALYZE transfers');
+      await manager.query('SET LOCAL enable_seqscan = off');
+      return countReadRows(manager, () => listOwnerForwards(manager, scope, {}, { limit: 5 }));
+    });
+
+    expect(readRows).toBeLessThan(50);
   });
 });
