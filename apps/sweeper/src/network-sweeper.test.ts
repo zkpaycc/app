@@ -57,7 +57,7 @@ describe('NetworkSweeper', () => {
     return new NetworkSweeper({
       network: NETWORK,
       store: new SweepStore(dataSource, NETWORK, logger),
-      economics: new SweepEconomics({ network: NETWORK, registry, redis, margin: 1.5 }),
+      economics: new SweepEconomics({ network: NETWORK, registry, redis, margin: 1.5, logger }),
       lease: new SweepLease(redis, NETWORK, 'ours'),
       executor: { trackInFlight, sweep },
       anchors: [payment.anchor],

@@ -1,4 +1,5 @@
 import { readSweepThreshold } from '@app/db';
+import type { StructuredLogger } from '@app/domain';
 import type { Asset, RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 
@@ -46,6 +47,7 @@ export interface SweepEconomicsOptions {
   readonly margin: number;
   /** Without them every sweep counts as worth its cost, which is right on a testnet. */
   readonly prices?: DualSourcePriceReader | undefined;
+  readonly logger: StructuredLogger;
 }
 
 export class SweepEconomics {
@@ -59,9 +61,10 @@ export class SweepEconomics {
   }
 
   async readThresholds(): Promise<Map<string, bigint>> {
+    const { redis, logger } = this.options;
     const thresholds = await Promise.all(
       [...this.assets].map(async ([id, asset]): Promise<[string, bigint][]> => {
-        const threshold = await readSweepThreshold(this.options.redis, asset);
+        const threshold = await readSweepThreshold(redis, asset, logger);
         if (threshold === null) return [];
         return [[id, threshold > SMALLEST_SWEEP ? threshold : SMALLEST_SWEEP]];
       }),

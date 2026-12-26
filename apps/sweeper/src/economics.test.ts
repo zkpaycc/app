@@ -1,4 +1,5 @@
 import { createRedisClient, publishAssetPolicy } from '@app/db';
+import { createLogger } from '@app/domain';
 import { createRegistryClient, getSnapshot, type Asset, type RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -60,6 +61,7 @@ describe('DualSourcePriceReader', () => {
 });
 
 describe('SweepEconomics', () => {
+  const logger = createLogger('test');
   let redis: Redis;
   const prices = new Map<string, number>();
 
@@ -90,6 +92,7 @@ describe('SweepEconomics', () => {
       redis,
       margin: 1.5,
       prices: new DualSourcePriceReader({ primary: source, secondary: source }),
+      logger,
       ...change,
     });
   };
@@ -110,13 +113,14 @@ describe('SweepEconomics', () => {
 
     it('rise with the costs we published', async () => {
       const sweepThreshold = 5n * 10n ** 18n;
-      await publishAssetPolicy(redis, {
+      const policy = {
         network: BNB_CHAIN,
         asset: usdt,
         minAmount: '0',
         sweepThreshold: sweepThreshold.toString(10),
         inputs: {},
-      });
+      };
+      await publishAssetPolicy(redis, policy, logger);
 
       expect((await createEconomics().readThresholds()).get(usdt)).toBe(sweepThreshold);
     });

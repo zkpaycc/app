@@ -5,7 +5,7 @@ import {
   type NewPayment,
   type OwnerScope,
 } from '@app/db';
-import { canonicalWatchAddressForFamily } from '@app/domain';
+import { canonicalWatchAddressForFamily, createLogger } from '@app/domain';
 import type { AnyFamilyAdapter, DecodedId } from '@zkpay/core';
 import { assertOwnMode } from '../../common/refusals.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
@@ -18,6 +18,8 @@ import { findContract, verifyAnchor } from './contract.js';
 import { assertSameDeposit } from './deposit.js';
 import { assertOwnerSignedFor, checkDestination } from './destination.js';
 import { assertTermsKnown, chooseKind, findListedAsset, readQuoteExpiry } from './terms.js';
+
+const logger = createLogger('api');
 
 export interface IdToCheck {
   readonly decoded: DecodedId;
@@ -58,7 +60,7 @@ export async function checkNewPayment(
   if (webhookUrl !== undefined) await assertWebhookUrlAllowed(webhookUrl, 'webhook_url', runtime);
 
   const [sweepThreshold, toleranceBps] = await Promise.all([
-    readSweepThreshold(runtime.redis, asset),
+    readSweepThreshold(runtime.redis, asset, logger),
     readTolerance(scope, runtime),
   ]);
   const payment: NewPayment = {

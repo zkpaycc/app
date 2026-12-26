@@ -27,6 +27,7 @@
     "@zkpay/registry": "catalog:",
     "ioredis": "catalog:",
     "pg": "catalog:",
-    "typeorm": "catalog:"
+    "typeorm": "catalog:",
+    "zod": "catalog:"
   }
 }
