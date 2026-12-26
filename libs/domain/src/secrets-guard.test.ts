@@ -53,7 +53,7 @@ describe('assertNoPublicSecret', () => {
     expect(check(value)).toThrow(/^Config error: JWT_SECRET holds a secret that is public$/);
   });
 
-  it('knows the leaked phrase, by its hash only', () => {
+  it('knows the retired phrase, by its hash only', () => {
     expect(Object.values(PUBLIC_SECRETS_SHA256)).toContain(
       'e488f226c1f5478749524bfdbbf034a1b1e0d0266d55a278bdcd265a4b122e3e',
     );
