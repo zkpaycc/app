@@ -302,6 +302,21 @@ describe('GET /v2/forwards', () => {
     });
   });
 
+  it('adds up two sweeps of one payment in one transaction', async () => {
+    const payment = await insert();
+    await sweepTogether([
+      [payment, { amount: '99', feeAmount: '1' }],
+      [payment, { amount: '198', feeAmount: '2' }],
+    ]);
+
+    const { data } = await list();
+
+    expect(data).toMatchObject([
+      { net_amount: '297', payments: [{ merchant_amount: '297', fee_amount: '3' }] },
+    ]);
+    expect(data[0]?.payments).toHaveLength(1);
+  });
+
   describe('for different callers', () => {
     it('holds nothing of another merchant, not even of a transaction they share', async () => {
       const other = await api.openMerchant();
@@ -343,7 +358,7 @@ describe('GET /v2/forwards', () => {
       ).toMatchObject({ code: 'forbidden', details: { reason: 'key_mode_mismatch' } });
     });
 
-    it('splits a transaction that forwarded a live and a test payment by mode', async () => {
+    it('shows a key only the payments of its mode, even of a transaction with both', async () => {
       const asset = `${SEPOLIA}/slip44:60`;
       const live = await insert({ destinationCaip10: `eip155:8453:${WALLET_A}` });
       const test = await insert({

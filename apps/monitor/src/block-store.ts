@@ -195,16 +195,16 @@ function upsert(
 ): Promise<WrittenTransfer[]> {
   const key = KEY_COLUMNS.join(', ');
   const values = [...BLOCK_COLUMNS, ...PAYMENT_COLUMNS];
-  const read = (from: string, columns: readonly string[]) =>
+  const columnsOf = (from: string, columns: readonly string[]) =>
     columns.map((column) => `${from}.${column}`).join(', ');
   return manager.query<WrittenTransfer[]>(
     `INSERT INTO transfers (${key}, ${values.join(', ')})
-     SELECT ${read('t', [...KEY_COLUMNS, ...BLOCK_COLUMNS])}, ${read('p', PAYMENT_COLUMNS)}
+     SELECT ${columnsOf('t', [...KEY_COLUMNS, ...BLOCK_COLUMNS])}, ${columnsOf('p', PAYMENT_COLUMNS)}
      FROM jsonb_populate_recordset(NULL::transfers, $1::jsonb) AS t
      LEFT JOIN payments AS p USING (digest)
-     ORDER BY ${read('t', KEY_COLUMNS)}
+     ORDER BY ${columnsOf('t', KEY_COLUMNS)}
      ON CONFLICT (${key}) DO UPDATE
-     SET (${values.join(', ')}) = (${read('EXCLUDED', values)})
+     SET (${values.join(', ')}) = (${columnsOf('EXCLUDED', values)})
      WHERE transfers.status = 'dropped'
         OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash)
      RETURNING id, old.digest AS previous_digest`,
