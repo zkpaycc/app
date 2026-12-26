@@ -3,9 +3,8 @@ import { In, type EntityManager } from 'typeorm';
 import {
   EventEntity,
   PaymentEntity,
-  WebhookDeliveryEntity,
-  WebhookEndpointEntity,
   type DeliveryAttempt,
+  type WebhookDeliveryEntity,
 } from '../entities/index.js';
 import { openDeliveries, wakeRelay, type DeliveryKey } from '../webhook-deliveries.js';
 import { readableModes, toPage, type Page, type PageRequest } from './pages.js';
@@ -16,7 +15,8 @@ const HIGHEST_SEQ = '9223372036854775807';
 export interface OwnerDelivery extends DeliveryKey {
   readonly status: WebhookDeliveryEntity['status'];
   readonly attempts: number;
-  readonly lastAttempt: DeliveryAttempt | null;
+  /** Oldest first, and in a list of events only the last one. */
+  readonly attemptLog: readonly DeliveryAttempt[];
 }
 
 export interface OwnerEvent {
@@ -38,6 +38,9 @@ export interface ResendTarget {
   readonly wasSent: boolean;
   readonly isInProgress: boolean;
 }
+
+const WHOLE_LOG = 'd.attempt_log';
+const END_OF_LOG = `jsonb_path_query_array(d.attempt_log, '$[last]')`;
 
 export async function listOwnerEvents(
   manager: EntityManager,
@@ -64,7 +67,7 @@ export async function listOwnerEvents(
     .orderBy('ev.seq', 'DESC')
     .getMany();
   const { rows, next } = toPage(found, found, limit);
-  return { rows: await addDeliveries(manager, scope, rows), next };
+  return { rows: await addDeliveries(manager, scope, rows, END_OF_LOG), next };
 }
 
 export async function findOwnerEvent(
@@ -86,22 +89,8 @@ export async function getOwnerEvent(
   id: string,
 ): Promise<OwnerEvent | null> {
   const event = await findOwnerEvent(manager, scope, id);
-  const [found] = await addDeliveries(manager, scope, event === null ? [] : [event]);
+  const [found] = await addDeliveries(manager, scope, event === null ? [] : [event], WHOLE_LOG);
   return found ?? null;
-}
-
-/** Of each endpoint that the event went to, by its id. */
-export async function listOwnerAttempts(
-  manager: EntityManager,
-  { merchantId }: OwnerScope,
-  eventSeq: string,
-): Promise<ReadonlyMap<string, readonly DeliveryAttempt[]>> {
-  const deliveries = await manager
-    .createQueryBuilder(WebhookDeliveryEntity, 'd')
-    .innerJoin(WebhookEndpointEntity, 'e', 'e.id = d.endpoint_id')
-    .where('d.event_seq = :eventSeq AND e.merchant_id = :merchantId', { eventSeq, merchantId })
-    .getMany();
-  return new Map(deliveries.map(({ endpointId, attemptLog }) => [endpointId, attemptLog]));
 }
 
 /** Locks them, so that none can be deleted or disabled before the transaction ends. */
@@ -160,11 +149,12 @@ async function addDeliveries(
   manager: EntityManager,
   { merchantId }: OwnerScope,
   events: readonly EventEntity[],
+  log: typeof WHOLE_LOG | typeof END_OF_LOG,
 ): Promise<OwnerEvent[]> {
   if (events.length === 0) return [];
   const deliveries = await manager.query<OwnerDelivery[]>(
     `SELECT d.event_seq AS "eventSeq", d.endpoint_id AS "endpointId", d.status, d.attempts,
-            d.attempt_log -> -1 AS "lastAttempt"
+            ${log} AS "attemptLog"
      FROM webhook_deliveries d
      JOIN webhook_endpoints e ON e.id = d.endpoint_id AND e.merchant_id = $1
      WHERE d.event_seq = ANY($2)
