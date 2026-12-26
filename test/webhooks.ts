@@ -2,10 +2,10 @@ import {
   EVENTS_CHANNEL,
   EventEntity,
   MerchantEntity,
-  WebhookAttemptEntity,
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
   receiverOf,
+  type DeliveryAttempt,
   type DeliveryKey,
 } from '@app/db';
 import { generateEventId } from '@app/domain';
@@ -101,18 +101,16 @@ export async function insertDelivery(
 }
 
 /** The first one, which got no answer, unless it is changed. */
-export async function insertAttempt(
-  dataSource: DataSource,
-  { eventSeq, endpointId }: DeliveryKey,
-  change: Partial<WebhookAttemptEntity> = {},
-): Promise<void> {
-  await dataSource.manager.insert(WebhookAttemptEntity, {
-    eventSeq,
-    endpointId,
+export function attemptOf(change: Partial<DeliveryAttempt> = {}): DeliveryAttempt {
+  return {
     attempt: 1,
+    at: '2026-01-01T00:00:00.000Z',
+    statusCode: null,
     durationMs: 20,
+    error: null,
+    signerAddress: null,
     ...change,
-  });
+  };
 }
 
 export async function readDelivery(

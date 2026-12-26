@@ -1,3 +1,4 @@
+import { LOGGED_ATTEMPTS } from '@app/db';
 import { ApiProperty } from '#openapi-decorators';
 
 const EVENT_EXAMPLE = 'evt_01KDSYWEJRNZNVM0JSY01JJQXD';
@@ -97,7 +98,10 @@ export class DeliveryAttemptDto {
 }
 
 export class DetailedDeliveryDto extends EventDeliveryDto {
-  @ApiProperty({ type: [DeliveryAttemptDto], description: 'Oldest first' })
+  @ApiProperty({
+    type: [DeliveryAttemptDto],
+    description: `The last ${String(LOGGED_ATTEMPTS)}, oldest first`,
+  })
   attempts!: DeliveryAttemptDto[];
 }
 

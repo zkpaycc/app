@@ -203,8 +203,12 @@ describe('GET /v2/forwards', () => {
       const second = new Date('2026-02-01T00:00:00Z');
       const blockTime = new Date('2026-02-01T00:00:00.500Z');
       const [usdc, eth] = [await insert(), await insert({ asset: ETH })];
+      const toA = await insert({ destinationCaip10: `eip155:8453:${WALLET_A}` });
+      const toB = await insert({ destinationCaip10: `eip155:8453:${WALLET_B}` });
       await sweepTogether([
         [usdc, { blockTime }],
+        [toA, { blockTime }],
+        [toB, { blockTime }],
         [eth, { blockTime }],
       ]);
       for (const time of [second, second, blockTime, new Date('2026-01-15T00:00:00Z')]) {
@@ -215,20 +219,22 @@ describe('GET /v2/forwards', () => {
     it.each([1, 2, 3, 100])('gives every forward once, newest first, %i at a time', async (limit) => {
       const forwards = await listAll(`limit=${String(limit)}`);
 
-      const names = forwards.map(({ tx_hash: tx, asset }) => `${tx} ${asset}`);
-      expect(names).toHaveLength(6);
-      expect(new Set(names).size).toBe(6);
+      const names = forwards.map(({ tx_hash: tx, asset, destination }) => [tx, asset, destination].join());
+      expect(names).toHaveLength(8);
+      expect(new Set(names).size).toBe(8);
       const times = forwards.map(({ block_time: time }) => time);
       expect(times).toEqual(times.toSorted().toReversed());
     });
 
-    it('does not tell how many forwards there are in all accounts', async () => {
-      const { next_cursor: cursor } = await list('?limit=1');
-      const { after } = JSON.parse(Buffer.from(cursor ?? '', 'base64url').toString()) as {
-        after: { key: string };
-      };
+    it('goes on after a transaction that forwarded more payments than a page has entries', async () => {
+      const blockTime = new Date('2026-03-01T00:00:00Z');
+      const payments = await Promise.all(Array.from({ length: 5 }, () => insert()));
+      const txHash = await sweepTogether(payments.map((payment) => [payment, { blockTime }]));
 
-      expect(after.key).not.toMatch(/^\d+$/);
+      const forwards = await listAll('limit=1');
+
+      expect(forwards).toHaveLength(9);
+      expect(forwards[0]).toMatchObject({ tx_hash: txHash, net_amount: '495' });
     });
 
     it('refuses a cursor of another list', async () => {
@@ -240,6 +246,16 @@ describe('GET /v2/forwards', () => {
 
       expect(
         await refusalOf(merchant.owner.get(`/v2/forwards?cursor=${foreign ?? ''}`), 400),
+      ).toMatchObject({ code: 'invalid_request', param: 'cursor' });
+    });
+
+    it('refuses a cursor with text that Postgres cannot take', async () => {
+      const after = { time: '0', txHash: '0x\0', asset: USDC, destination: WALLET_A };
+      const text = JSON.stringify({ list: 'forwards', after });
+      const cursor = Buffer.from(text).toString('base64url');
+
+      expect(
+        await refusalOf(merchant.owner.get(`/v2/forwards?cursor=${cursor}`), 400),
       ).toMatchObject({ code: 'invalid_request', param: 'cursor' });
     });
   });
@@ -325,6 +341,28 @@ describe('GET /v2/forwards', () => {
       expect(
         await refusalOf(merchant.liveKey.get('/v2/forwards?livemode=false'), 403),
       ).toMatchObject({ code: 'forbidden', details: { reason: 'key_mode_mismatch' } });
+    });
+
+    it('splits a transaction that forwarded a live and a test payment by mode', async () => {
+      const asset = `${SEPOLIA}/slip44:60`;
+      const live = await insert({ destinationCaip10: `eip155:8453:${WALLET_A}` });
+      const test = await insert({
+        network: SEPOLIA,
+        asset,
+        destinationCaip10: `${SEPOLIA}:${WALLET_A}`,
+        livemode: false,
+      });
+      await sweepTogether([
+        [live, { network: SEPOLIA, asset, amount: '10' }],
+        [test, { amount: '20' }],
+      ]);
+
+      const { data } = await list();
+      expect(data.map(({ net_amount: net, payments }) => [net, payments.length])).toEqual([
+        ['30', 2],
+      ]);
+      expect((await list('', merchant.liveKey)).data).toMatchObject([{ net_amount: '10' }]);
+      expect((await list('', merchant.testKey)).data).toMatchObject([{ net_amount: '20' }]);
     });
   });
 
