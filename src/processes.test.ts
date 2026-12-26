@@ -3,12 +3,13 @@ import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { eventually } from '../test/eventually.js';
 import { findFreePort } from '../test/free-port.js';
 import { startJsonRpcServer } from '../test/json-rpc-server.js';
 import { providerAt, rpcConfigOf } from '../test/provider-at.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../test/stores.js';
+import { UnreliableNetwork } from '../test/unreliable-network.js';
 
 const BASE_SEPOLIA = 'eip155:84532';
 const SIGNING_KEYS = {
@@ -130,6 +131,57 @@ describe('node dist/main.js', () => {
         expect.objectContaining({ severity: 'INFO', message }) as unknown,
       ),
     );
+  });
+
+  describe('while it cannot reach Postgres yet', () => {
+    let network: UnreliableNetwork;
+    let url: string;
+
+    beforeEach(async () => {
+      ({ network, url } = await UnreliableNetwork.before(DATABASE_URL));
+      network.goDown();
+    });
+
+    afterEach(async () => {
+      await network.close();
+    });
+
+    async function runUntilItFailedToConnect(
+      args: readonly string[],
+      env: Readonly<Record<string, string>> = {},
+    ): Promise<ChildProcess> {
+      const child = run(args, { ...env, DATABASE_URL: url });
+      const lines = linesOf(child);
+      await eventually(() => {
+        expect(lines.join()).toContain('database_connection_failed');
+      });
+      return child;
+    }
+
+    it('waits to start the api', async () => {
+      const port = String(await findFreePort());
+      await runUntilItFailedToConnect(['api'], { ...API_ENV, PORT: port });
+
+      network.comeUp();
+
+      await waitUntilReady(port);
+    });
+
+    it('waits to migrate', async () => {
+      const migrate = await runUntilItFailedToConnect(['migrate']);
+
+      network.comeUp();
+
+      expect(await exitCodeOf(migrate)).toBe(0);
+    });
+
+    it('ends at once when it is told to stop', async () => {
+      const worker = await runUntilItFailedToConnect(['sweeper', 'relay']);
+
+      worker.kill('SIGTERM');
+
+      expect(await once(worker, 'exit')).toEqual([null, 'SIGTERM']);
+    });
   });
 
   it('says in the log why the api cannot start, and exits with 1', async () => {

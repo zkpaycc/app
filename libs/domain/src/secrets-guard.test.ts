@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   parseApiConfig,
-  parseMigrateConfig,
+  parseDatabaseConfig,
   parseMonitorConfig,
   parseReadinessConfig,
   parseRelayConfig,
@@ -80,7 +80,7 @@ describe('docker-compose.yml', () => {
 
 describe.each([
   ['api', parseApiConfig],
-  ['migrate', parseMigrateConfig],
+  ['migrate', parseDatabaseConfig],
   ['monitor', parseMonitorConfig],
   ['sweeper', parseSweeperConfig],
   ['relay', parseRelayConfig],

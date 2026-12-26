@@ -1,4 +1,4 @@
-import { parseMigrateConfig } from '@app/domain';
+import { parseDatabaseConfig } from '@app/domain';
 import { createAppDataSource } from './data-source.js';
 import { DATABASE_LIMITS } from './database-limits.js';
 import { assertLocalDatabase } from './local-database.js';
@@ -15,4 +15,4 @@ export async function revertLastMigration(databaseUrl: string): Promise<void> {
   }
 }
 
-if (import.meta.main) await revertLastMigration(parseMigrateConfig(process.env).DATABASE_URL);
+if (import.meta.main) await revertLastMigration(parseDatabaseConfig(process.env).DATABASE_URL);

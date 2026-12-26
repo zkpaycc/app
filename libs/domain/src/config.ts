@@ -17,7 +17,7 @@ const AnyEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });
 
-const MigrateEnvSchema = AnyEnvSchema.extend({
+const DatabaseEnvSchema = AnyEnvSchema.extend({
   DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
 });
 
@@ -27,7 +27,7 @@ const ReadinessEnvSchema = AnyEnvSchema.extend({
   IMAGE_TAG: z.string().min(1).default('dev-local'),
 });
 
-const BaseEnvSchema = MigrateEnvSchema.extend({
+const BaseEnvSchema = DatabaseEnvSchema.extend({
   ...ReadinessEnvSchema.shape,
   NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
   REGISTRY_OVERRIDE_PATH: z.string().min(1).optional(),
@@ -96,7 +96,7 @@ interface NetworkScope {
   readonly testnetOnly: boolean;
 }
 
-export type MigrateConfig = z.infer<typeof MigrateEnvSchema>;
+export type DatabaseConfig = z.infer<typeof DatabaseEnvSchema>;
 export type ReadinessConfig = z.infer<typeof ReadinessEnvSchema>;
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & NetworkScope & {
   readonly issuanceClosedNetworks: readonly string[];
@@ -203,8 +203,8 @@ function assertPublicWebhooksInProduction(parsed: {
   }
 }
 
-export function parseMigrateConfig(env: Environment): MigrateConfig {
-  return parseEnv(MigrateEnvSchema, env);
+export function parseDatabaseConfig(env: Environment): DatabaseConfig {
+  return parseEnv(DatabaseEnvSchema, env);
 }
 
 export function parseReadinessConfig(env: Environment): ReadinessConfig {

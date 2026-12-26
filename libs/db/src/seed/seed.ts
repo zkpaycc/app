@@ -14,7 +14,7 @@ import {
   canonicalWatchAddressForFamily,
   depositByteLengthForFamily,
   formatFamilyRawBytes,
-  parseMigrateConfig,
+  parseDatabaseConfig,
 } from '@app/domain';
 import { createAppDataSource } from '../data-source.js';
 import { DATABASE_LIMITS } from '../database-limits.js';
@@ -113,6 +113,6 @@ function quoteEndOf(epochSeconds: bigint | undefined): Date | null {
 }
 
 if (import.meta.main) {
-  const { inserted, total } = await seedFormatVectors(parseMigrateConfig(process.env).DATABASE_URL);
+  const { inserted, total } = await seedFormatVectors(parseDatabaseConfig(process.env).DATABASE_URL);
   console.log(`Added ${String(inserted)} of ${String(total)} payments`);
 }
