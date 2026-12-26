@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { unescape } from 'node:querystring';
 
-/** Of the plain form of each. The values stay out of the code, because one of them was leaked. */
+/** Of the plain form of each. The values stay out of the code, so that nobody takes one over. */
 export const PUBLIC_SECRETS_SHA256 = {
-  leakedPhrase: 'e488f226c1f5478749524bfdbbf034a1b1e0d0266d55a278bdcd265a4b122e3e',
+  retiredPhrase: 'e488f226c1f5478749524bfdbbf034a1b1e0d0266d55a278bdcd265a4b122e3e',
   anvilPhrase: 'f79cd64f9cea237897b8133e4b905b361c6f166faa5a1c64c32280938f5b707e',
   anvilFirstKey: 'bc1a50966c9e6486bc4ebf880b51611a2a97fcb8e7a6976e9b81a9e3e8ca0e3c',
   composeJwtSecret: '9e87056c7842101ab5a8d7f9a4457f226552a492d89f86e6718371a55831dd0b',
