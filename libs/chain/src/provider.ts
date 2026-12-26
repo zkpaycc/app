@@ -75,8 +75,7 @@ export class Provider {
     call: ProviderCall<T>,
     cost?: number,
   ): Promise<T> {
-    const { breaker, answerTimes } = this.healthOf(methodClass);
-    breaker.begin();
+    const recordHealth = this.beginCall(methodClass);
     await this.pace.takeTurn(cost);
     const startedAt = performance.now();
     try {
@@ -86,7 +85,7 @@ export class Provider {
       });
       this.cooldown.recordAnswer();
       this.cooldownOf(method).recordAnswer();
-      this.recordHealth(methodClass, true);
+      recordHealth(true);
       return value;
     } catch (error) {
       if (error instanceof RateLimitedError) {
@@ -98,10 +97,10 @@ export class Provider {
         methodClass === 'simulation' ||
         error instanceof ContractCallError ||
         error instanceof RateLimitedError;
-      this.recordHealth(methodClass, isHealthy);
+      recordHealth(isHealthy);
       throw error;
     } finally {
-      answerTimes.record(performance.now() - startedAt);
+      this.healthOf(methodClass).answerTimes.record(performance.now() - startedAt);
     }
   }
 
@@ -127,14 +126,18 @@ export class Provider {
     this.isOnOurNetwork = true;
   }
 
-  private recordHealth(methodClass: RpcMethodClass, isHealthy: boolean): void {
+  /** Returns what takes the outcome of the call. */
+  private beginCall(methodClass: RpcMethodClass): (isHealthy: boolean) => void {
     const { breaker } = this.healthOf(methodClass);
-    const wasPaused = breaker.isPaused;
-    breaker.record(isHealthy);
-    if (breaker.isPaused === wasPaused) return;
-    const fields = { network: this.context.network, provider: this.entry.name, methodClass };
-    if (breaker.isPaused) this.context.logger?.warn('rpc_provider_paused', fields);
-    else this.context.logger?.info('rpc_provider_resumed', fields);
+    const record = breaker.begin();
+    return (isHealthy) => {
+      const wasPaused = breaker.isPaused;
+      record(isHealthy);
+      if (breaker.isPaused === wasPaused) return;
+      const fields = { network: this.context.network, provider: this.entry.name, methodClass };
+      if (breaker.isPaused) this.context.logger?.warn('rpc_provider_paused', fields);
+      else this.context.logger?.info('rpc_provider_resumed', fields);
+    };
   }
 
   private healthOf(methodClass: RpcMethodClass): Health {

@@ -359,6 +359,20 @@ describe('RpcProviderPool', () => {
       expect(await readHeight(pool)).toBe('0x1');
     });
 
+    it('gets no longer pause when a call from before it ends', async () => {
+      const pool = newPool([{}]);
+      const answer = Promise.withResolvers<string>();
+      const earlierCall = pool.read('eth_blockNumber', HEAD, () => answer.promise);
+      await breakFirst(pool);
+      first.refuse = undefined;
+      vi.advanceTimersByTime(1_000);
+      answer.resolve('0x1');
+      await earlierCall;
+
+      vi.advanceTimersByTime(29_000);
+      expect(await readHeight(pool)).toBe('0x1');
+    });
+
     it('gets it when 10 of the last 20 calls failed, not after 10 in all', async () => {
       const pool = newPool([{}]);
       first.refuse = () => ({ status: 503 });
