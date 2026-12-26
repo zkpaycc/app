@@ -313,11 +313,12 @@ describe('Sui adapter', () => {
     });
   });
 
-  it('proves a checkpoint final by its digest', async () => {
+  it('proves a checkpoint final by its digest, without its transactions', async () => {
     node.addCheckpoint(8n);
     const final = await adapter.finality.readFinalChain(8n, { headerAt: () => undefined });
     expect(final.height).toBe(8n);
     expect(await final.hashAt(8n)).toBe('digest-8');
+    expect(node.askedFields).toEqual([['sequence_number', 'digest']]);
   });
 
   it('delivers the checkpoints of the live stream', async () => {

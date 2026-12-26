@@ -15,7 +15,7 @@ function clientOf(...urls: readonly string[]): SuiCheckpointClient {
   return new SuiCheckpointClient(new RpcProviderPool({ network: 'sui:testnet', providers }));
 }
 
-describe('readCheckpoint', () => {
+describe('reading a checkpoint', () => {
   let first: SuiNode;
   let second: SuiNode;
   let client: SuiCheckpointClient;
@@ -56,6 +56,14 @@ describe('readCheckpoint', () => {
 
   it('refuses a checkpoint that no node has', async () => {
     await expect(read()).rejects.toThrow();
+  });
+
+  it('asks for the digest alone when that is all that is needed', async () => {
+    first.addCheckpoint(8n, { digest: undefined });
+    second.addCheckpoint(8n);
+
+    expect(await client.readDigest(8n)).toBe('digest-8');
+    expect(second.askedFields).toEqual([['sequence_number', 'digest']]);
   });
 });
 
