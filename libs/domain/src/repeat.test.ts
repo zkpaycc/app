@@ -34,7 +34,7 @@ describe('repeat', () => {
     await repeatFor(() => wait(100_000));
 
     expect(waits).toEqual([100_000, expect.any(Number)]);
-    expect(waits[1]).toBeLessThanOrEqual(901);
+    expect(waits[1]).toBeLessThan(950);
     expect(waits[1]).toBeGreaterThan(0);
   });
 

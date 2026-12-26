@@ -37,7 +37,7 @@ export interface Receipt {
 }
 
 export class AnvilChain {
-  readonly proxy = new RpcFaultProxy();
+  readonly proxy = new RpcFaultProxy(() => this.untilMined());
   readonly network: string;
   readonly usdc: Address;
   private readonly chainId: number;
@@ -132,6 +132,15 @@ export class AnvilChain {
 
   async nextBlockNumber(): Promise<bigint> {
     return BigInt(await this.rpc<Hex>('eth_blockNumber')) + 1n;
+  }
+
+  /** Anvil answers before it has mined, and a test would sometimes read the state from before. */
+  private async untilMined(): Promise<void> {
+    if (!(await this.rpc<boolean>('anvil_getAutomine'))) return;
+    await vi.waitUntil(async () => {
+      const { pending } = await this.rpc<{ pending: Hex }>('txpool_status');
+      return Number(pending) === 0;
+    }, { timeout: 10_000, interval: 5 });
   }
 
   private listArguments(port: string): string[] {
