@@ -155,7 +155,7 @@ resource "google_sql_user" "migrate" {
 }
 
 # ---------------------------------------------------------------------------
-# Managed Valkey (BullMQ 6, nonces, rate limits, projection cache; OPS-04)
+# Managed Valkey (BullMQ 6, nonces, rate limits; OPS-04)
 # Explicit maxmemory-policy = noeviction (paired with edge IP rate limits, D-167).
 # ---------------------------------------------------------------------------
 

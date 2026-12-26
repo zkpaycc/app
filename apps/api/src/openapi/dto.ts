@@ -172,10 +172,10 @@ export class PayerPaymentDto implements PayerPaymentProjection {
   @ApiProperty({ type: ReceivedTotalsDto })
   received!: ReceivedTotalsDto;
 
-  @ApiProperty({ type: [PayerTransferDto] })
+  @ApiProperty({ type: [PayerTransferDto], description: 'The newest 20, oldest first' })
   transfers!: PayerTransferDto[];
 
-  @ApiProperty({ type: [PayerSettlementDto] })
+  @ApiProperty({ type: [PayerSettlementDto], description: 'The newest 20, oldest first' })
   settlements!: PayerSettlementDto[];
 
   @ApiProperty({ type: [String] })
@@ -189,6 +189,12 @@ export class PayerPaymentDto implements PayerPaymentProjection {
 
   @ApiProperty()
   created_at!: string;
+
+  @ApiProperty({
+    example: 3,
+    description: 'Grows with every change. Of two copies, the one with the higher number is newer',
+  })
+  sequence!: number;
 }
 
 export class PaymentWarningDto {
@@ -210,14 +216,9 @@ export class PaymentResponseDto extends PayerPaymentDto {
   warnings?: PaymentWarningDto[];
 }
 
-export class PaymentEventPaymentDto extends PayerPaymentDto {
-  @ApiProperty({ example: 3 })
-  sequence!: number;
-}
-
 export class PaymentEventDataDto implements PaymentEventData {
-  @ApiProperty({ type: PaymentEventPaymentDto })
-  payment!: PaymentEventPaymentDto;
+  @ApiProperty({ type: PayerPaymentDto })
+  payment!: PayerPaymentDto;
 
   @ApiPropertyOptional({ type: PayerTransferDto })
   transfer?: PayerTransferDto;

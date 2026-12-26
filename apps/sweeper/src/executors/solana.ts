@@ -1,7 +1,7 @@
 import type { RpcProviderPool } from '@app/chain';
 import {
   OperatorTxEntity,
-  applyTransition,
+  applyTransitions,
 } from '@app/db';
 import { createLogger, type StructuredLogger } from '@app/domain';
 import type { SigningService, SolanaInstructionSummary } from '@app/signing';
@@ -682,10 +682,7 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
             digests: [candidate.digest],
           });
 
-          await applyTransition(mgr, candidate.digest, {
-            kind: 'sweep',
-            operatorTxId: txRow.id,
-          });
+          await applyTransitions(mgr, [candidate.digest]);
           return txRow.id;
         });
 
@@ -706,10 +703,7 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
               `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`,
               [txRowId],
             );
-            await applyTransition(mgr, candidate.digest, {
-              kind: 'sweep',
-              operatorTxId: txRowId,
-            });
+            await applyTransitions(mgr, [candidate.digest]);
           });
           failedCount += 1;
           await recordSweepDepositFailure(
@@ -780,9 +774,7 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
               `UPDATE operator_txs SET status = 'reverted', included_block = $2::numeric, updated_at = now() WHERE id = $1`,
               [tx.id, String(status.slot)],
             );
-            for (const d of tx.digests) {
-              await applyTransition(mgr, d, { kind: 'sweep', operatorTxId: tx.id });
-            }
+            await applyTransitions(mgr, tx.digests);
             if (tx.digests.length === 0) return [];
             return mgr.query(
               `SELECT DISTINCT deposit_bytes FROM payments WHERE digest = ANY($1::bytea[])`,
@@ -820,9 +812,7 @@ export class SolanaSweepExecutor implements FamilySweepExecutor {
             `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`,
             [tx.id],
           );
-          for (const d of tx.digests) {
-            await applyTransition(mgr, d, { kind: 'sweep', operatorTxId: tx.id });
-          }
+          await applyTransitions(mgr, tx.digests);
         });
         expired += 1;
       }

@@ -1,5 +1,5 @@
 import type { ProviderEntry, RpcProviderPool } from '@app/chain';
-import { OperatorTxEntity, applyTransition } from '@app/db';
+import { OperatorTxEntity, applyTransitions } from '@app/db';
 import type { SigningService } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { schemeConstants as evmSchemeConstants } from '@zkpay/sdk/evm';
@@ -440,13 +440,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
         digests: allDigests,
       });
 
-      for (const item of readyItems) {
-        await applyTransition(mgr, item.candidate.digest, {
-          kind: 'sweep',
-          operatorTxId: txRow.id,
-        });
-      }
-
+      await applyTransitions(mgr, allDigests);
       return txRow.id;
     });
 
@@ -485,12 +479,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
         `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = $1`,
         [txRowId],
       );
-      for (const item of readyItems) {
-        await applyTransition(mgr, item.candidate.digest, {
-          kind: 'sweep',
-          operatorTxId: txRowId,
-        });
-      }
+      await applyTransitions(mgr, allDigests);
     });
     if (this.redis !== undefined) {
       for (const item of readyItems) {
@@ -550,9 +539,7 @@ export class EvmSweepExecutor implements FamilySweepExecutor {
               `UPDATE operator_txs SET status = 'reverted', included_block = $2::numeric, broadcast_at = COALESCE(broadcast_at, now()), updated_at = now() WHERE id = $1`,
               [tx.id, blkNum],
             );
-            for (const d of tx.digests) {
-              await applyTransition(mgr, d, { kind: 'sweep', operatorTxId: tx.id });
-            }
+            await applyTransitions(mgr, tx.digests);
             if (tx.digests.length === 0) return [];
             return mgr.query(
               `SELECT DISTINCT deposit_bytes FROM payments WHERE digest = ANY($1::bytea[])`,

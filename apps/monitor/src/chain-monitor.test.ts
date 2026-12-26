@@ -21,6 +21,13 @@ const USDC = `${BASE}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
 const DEPOSIT = `0x${'11'.repeat(20)}`;
 const PRICE = 2_000_000n;
 
+interface StoredPayment {
+  readonly status: string;
+  readonly received: string;
+  readonly pending: string;
+  readonly version: number;
+}
+
 describe('ChainMonitor', () => {
   const registry = new RegistryProvider({ nodeEnv: 'test' }).client;
   let dataSource: DataSource;
@@ -116,13 +123,18 @@ describe('ChainMonitor', () => {
     ...change,
   });
 
-  async function statusOf(address = DEPOSIT): Promise<string | undefined> {
-    const [row] = await dataSource.query<{ status: string }[]>(
-      'SELECT status FROM payments WHERE watch_address = $1',
+  async function paymentOf(address = DEPOSIT): Promise<StoredPayment | undefined> {
+    const [payment] = await dataSource.query<StoredPayment[]>(
+      `SELECT status, received_confirmed AS received, received_pending AS pending,
+              state_version AS version
+       FROM payments WHERE watch_address = $1`,
       [address],
     );
-    return row?.status;
+    return payment;
   }
+
+  const statusOf = async (address?: string): Promise<string | undefined> =>
+    (await paymentOf(address))?.status;
 
   const listTransfers = (): Promise<object[]> =>
     dataSource.query(
@@ -174,10 +186,10 @@ describe('ChainMonitor', () => {
       expect(await statusOf(elsewhere)).not.toBe('paid');
     });
 
-    it('is stored once when its block is read again', async () => {
+    it('does not change when its block is read again', async () => {
       chain.addBlock(101n, [pay()]);
-      chain.final = 101n;
       await monitor.runOnce();
+      const before = await paymentOf();
       await rewindTo(100);
       await monitor.stop();
       monitor = newMonitor();
@@ -186,8 +198,20 @@ describe('ChainMonitor', () => {
 
       expect(chain.reads.filter((height) => height === 101n)).toHaveLength(2);
       expect(await listTransfers()).toHaveLength(1);
-      expect(await statusOf()).toBe('paid');
+      expect(await paymentOf()).toEqual(before);
     });
+  });
+
+  it('stores a block with thousands of transfers', async () => {
+    const payouts = Array.from({ length: 5_000 }, (_, index) =>
+      pay(`0x${index.toString(16)}`, { amount: 1n }),
+    );
+    chain.addBlock(101n, payouts);
+    chain.final = 101n;
+
+    await monitor.runOnce();
+
+    expect(await paymentOf()).toMatchObject({ received: '5000', pending: '0' });
   });
 
   it('stores blocks that pay the same payment at the same time', async () => {
@@ -215,6 +239,33 @@ describe('ChainMonitor', () => {
       expect(await listTransfers()).toMatchObject([{ status: 'confirmed' }]);
       expect(await statusOf()).toBe('paid');
     });
+  });
+
+  it('counts money that is found in a final block later, and nothing in it twice', async () => {
+    chain.addBlock(101n, [pay('0xa', { amount: 1n }), pay('0xb', { amount: 2n })]);
+    chain.incomplete.add(101n);
+    chain.final = 101n;
+    await monitor.runOnce();
+    expect(await paymentOf()).toMatchObject({ received: '1' });
+
+    chain.incomplete.clear();
+
+    await eventually(async () => {
+      expect(await paymentOf()).toMatchObject({ received: '3', pending: '0' });
+    });
+  });
+
+  it('tells that money arrived before it tells that the same block forwarded it', async () => {
+    chain.addBlock(101n, [pay('0xb'), pay('0xa', { isSweep: true })]);
+    chain.final = 101n;
+
+    await monitor.runOnce();
+
+    expect(await dataSource.query('SELECT type FROM events ORDER BY seq')).toEqual([
+      { type: 'payment.seen' },
+      { type: 'payment.confirmed' },
+      { type: 'payment.forwarded' },
+    ]);
   });
 
   describe('a sweep', () => {
@@ -289,6 +340,19 @@ describe('ChainMonitor', () => {
 
       expect(await listTransfers()).toMatchObject([{ block: 102, status: 'confirmed' }]);
       expect(await statusOf()).not.toBe('paid');
+    });
+
+    it('takes money back from a payment whose transaction now pays another', async () => {
+      const other = `0x${'22'.repeat(20)}`;
+      await addPayment(other);
+      chain.addBlock(101n, [pay('0xa', { to: other })]);
+      chain.addBlock(102n);
+      chain.final = 102n;
+
+      await monitor.runOnce();
+
+      expect(await statusOf()).toBe('waiting');
+      expect(await statusOf(other)).toBe('paid');
     });
 
     it('finds a payment that is new in a replaced block', async () => {

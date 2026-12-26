@@ -1,4 +1,5 @@
-import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+import type { EventData } from '@app/domain';
+import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn, VirtualColumn } from 'typeorm';
 
 @Entity({ name: 'merchants' })
 export class MerchantEntity {
@@ -280,20 +281,27 @@ export class PaymentEntity {
   @Column({ name: 'received_confirmed', type: 'numeric', default: '0' })
   receivedConfirmed!: string;
 
+  /** The part of `receivedConfirmed` from blocks made before the quote ended. */
+  @Column({ name: 'received_in_time', type: 'numeric', default: '0' })
+  receivedInTime!: string;
+
   @Column({ name: 'received_pending', type: 'numeric', default: '0' })
   receivedPending!: string;
 
-  @Column({ name: 'first_seen_at', type: 'timestamptz', nullable: true })
-  firstSeenAt!: Date | null;
-
+  /** The time of the block that completed the payment. */
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
   paidAt!: Date | null;
 
-  @Column({ name: 'status_changed_at', type: 'timestamptz', nullable: true })
-  statusChangedAt!: Date | null;
-
-  @Column({ name: 'destination_retired_at', type: 'timestamptz', nullable: true })
-  destinationRetiredAt!: Date | null;
+  /** When the merchant retired the wallet this payment goes to, unless they use it again. */
+  @VirtualColumn({
+    type: 'timestamptz',
+    query: (payment) => `
+      SELECT CASE d.status WHEN 'retired' THEN d.updated_at END FROM destinations d
+      WHERE d.merchant_id = ${payment}.merchant_id AND d.family = ${payment}.family
+        AND d.destination = ${payment}.destination
+      ORDER BY d.updated_at DESC LIMIT 1`,
+  })
+  readonly destinationRetiredAt!: Date | null;
 
   @Column({ name: 'state_version', type: 'integer', default: 0 })
   stateVersion!: number;
@@ -305,14 +313,7 @@ export class PaymentEntity {
   updatedAt!: Date;
 }
 
-/**
- * Unified on-chain transfer & sweep settlement ledger:
- * - `direction = 'in'`: incoming deposit (`amount` = received, `fee_amount = 0`, `match` in
- *   `'expected' | 'wrong_asset' | 'wrong_network' | 'unknown_asset'`).
- * - `direction = 'sweep'`: outgoing sweep settlement (`amount` = merchant net, `fee_amount` = protocol
- *   fee, `from_address` = swept_by caller, `match` in `'swept' | 'deferred'`). Unfinalized sweeps
- *   are inserted with `status = 'detected'` and promote atomically to `'confirmed'` at finality.
- */
+/** Money that reached a deposit (`in`) or left it (`sweep`). It counts once `status` is `confirmed`. */
 @Entity({ name: 'transfers' })
 export class TransferEntity {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })
@@ -342,12 +343,14 @@ export class TransferEntity {
   @Column({ name: 'deposit_bytes', type: 'bytea' })
   depositBytes!: Buffer;
 
+  /** The payer, or who swept. */
   @Column({ name: 'from_address', type: 'text', nullable: true })
   fromAddress!: string | null;
 
   @Column({ type: 'text' })
   asset!: string;
 
+  /** What arrived, or what the merchant got. */
   @Column({ type: 'numeric', precision: 78, scale: 0 })
   amount!: string;
 
@@ -363,11 +366,13 @@ export class TransferEntity {
   @Column({ type: 'text' })
   status!: string;
 
-  @Column({ type: 'text', default: 'payment' })
-  role!: string;
-
-  @Column({ type: 'text', nullable: true })
-  match!: string | null;
+  /**
+   * What the transfer means for its payment. `in`: `expected`, `wrong_asset`, `wrong_network`,
+   * `unknown_asset`, or `internal` for money a sweep moved. `sweep`: `swept`, or `deferred` when the
+   * destination refused the money.
+   */
+  @Column({ type: 'text' })
+  match!: string;
 
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
@@ -379,10 +384,27 @@ export class TransferEntity {
   confirmedAt!: Date | null;
 }
 
-/**
- * Pre-broadcast signed operator transaction ledger (sweeps, evacuations).
- * Persisted before broadcast so crashes never lose or reuse EVM nonces or RBF fee-bump history.
- */
+/** What a deposit still holds of an asset, counting final transfers only. Nothing left, no row. */
+@Entity({ name: 'unswept_balances' })
+export class UnsweptBalanceEntity {
+  @PrimaryColumn({ type: 'bytea' })
+  digest!: Buffer;
+
+  @PrimaryColumn({ type: 'text' })
+  asset!: string;
+
+  @Column({ type: 'text' })
+  network!: string;
+
+  @Column({ type: 'numeric' })
+  amount!: string;
+
+  /** The block in which the destination refused the money, unless a later sweep worked. */
+  @Column({ name: 'refused_block', type: 'numeric', precision: 20, scale: 0, nullable: true })
+  refusedBlock!: string | null;
+}
+
+/** Every transaction the operator signed, stored before it is sent so that a crash loses none. */
 @Entity({ name: 'operator_txs' })
 export class OperatorTxEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -455,7 +477,7 @@ export class EventEntity {
   merchantId!: string | null;
 
   @Column({ type: 'jsonb' })
-  data!: Record<string, unknown>;
+  data!: EventData;
 
   @Column({ name: 'dedupe_key', type: 'text' })
   dedupeKey!: string;
@@ -555,6 +577,7 @@ export const ALL_V2_ENTITIES = [
   PaymentEntity,
   TransferEntity,
   OperatorTxEntity,
+  UnsweptBalanceEntity,
   EventEntity,
   WebhookEndpointEntity,
   WebhookDeliveryEntity,

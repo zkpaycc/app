@@ -1,323 +1,273 @@
-import { encodeId } from '@zkpay/core';
 import {
   INTERNAL_STATE_CHANGED_EVENT,
-  buildPaymentEventData,
-  canonicalTxHashForNetwork,
+  addTransfer,
   computeState,
-  formatFactKey,
-  formatFamilyRawBytes,
   generateEventId,
-  serializePayerProjection,
-  type PayerPaymentProjection,
-  type PayerSettlementProjection,
-  type PayerTransferProjection,
-  type StateEventSpec,
-  type StateOutput,
-  type StateSettlementRow,
-  type StateTransferRow,
+  listTransferEvents,
+  projectSettlement,
+  projectTransfer,
+  type PaymentEventData,
+  type PaymentTerms,
+  type Received,
+  type TransferEvent,
 } from '@app/domain';
 import type { EntityManager } from 'typeorm';
-import {
-  OperatorTxEntity,
-  PaymentEntity,
-  TransferEntity,
-} from './entities/index.js';
+import { PaymentEntity, type TransferEntity } from './entities/index.js';
+import { viewPayments, type ViewedPayment } from './payment-views.js';
+import { toByteaText } from './query-utils.js';
+import { updateUnsweptBalances } from './unswept-balances.js';
 
-export type TransitionFactChange =
-  | { readonly kind: 'transfer'; readonly network: string; readonly txHash: string; readonly source: string }
-  | { readonly kind: 'settlement'; readonly network: string; readonly txHash: string; readonly source: string }
-  | { readonly kind: 'sweep'; readonly operatorTxId: string };
+interface PaymentEvent extends TransferEvent {
+  readonly cause: Omit<PaymentEventData, 'payment'>;
+}
+
+interface MovedPayment {
+  readonly payment: PaymentEntity;
+  readonly events: readonly PaymentEvent[];
+}
+
+interface FactsRow {
+  readonly digest: Buffer;
+  readonly pending: string;
+  readonly is_unswept: boolean;
+  readonly is_refused: boolean;
+  readonly is_being_swept: boolean;
+}
 
 const PAID_STATUSES = new Set(['paid', 'paid_within_tolerance', 'overpaid', 'paid_late']);
 
 /**
- * Builds the canonical payer projection (`GET /v2/payments/{key}`, realtime push, and webhook `data.payment`)
- * from a payment row and its unified `transfers` rows (incoming `'in'` + confirmed `'sweep'`).
+ * Moves payments on after their transfers or sweeps changed, and stores the events that tell about
+ * it, in the transaction of the change.
+ *
+ * `changed` are the transfers of these payments that this transaction wrote. One that became
+ * confirmed has to be passed exactly once, because its amount is added to the totals here.
  */
-export function buildPayerProjectionFromEntities(
-  payment: PaymentEntity,
-  allTransfers: readonly TransferEntity[],
-): PayerPaymentProjection {
-  const idText = encodeId(payment.idBytes);
-  const anchorDisplay = formatFamilyRawBytes(payment.family, payment.anchor);
-  const anchorCaip10 = `${payment.network}:${anchorDisplay}`;
-
-  const incoming = allTransfers.filter((t) => t.direction === 'in');
-  const confirmedSweeps = allTransfers.filter(isConfirmedSweep);
-
-  return serializePayerProjection(
-    {
-      idText,
-      digestHex: payment.digest.toString('hex'),
-      ref: payment.ref,
-      scheme: `${payment.family}/${String(payment.scheme)}`,
-      network: payment.network,
-      anchorCaip10,
-      destinationCaip10: payment.destinationCaip10,
-      depositAddress: payment.depositAddress,
-      asset: payment.asset,
-      amount: payment.amount !== null ? BigInt(payment.amount) : null,
-      quoteExpiry: payment.quoteExpiry,
-      kind: payment.kind,
-      livemode: payment.livemode,
-      status: payment.status,
-      amountStatus: payment.amountStatus,
-      settlementStatus: payment.settlementStatus,
-      destinationRetiredAt: payment.destinationRetiredAt,
-      toleranceBps: payment.toleranceBps,
-      receivedConfirmed: BigInt(payment.receivedConfirmed),
-      receivedPending: BigInt(payment.receivedPending),
-      exceptions: payment.exceptions,
-      metadata: payment.metadata,
-      redirectUrl: payment.redirectUrl,
-      createdAt: payment.createdAt,
-    },
-    incoming.map((t) => ({
-      network: t.network,
-      txHash: t.txHash,
-      source: t.source,
-      asset: t.asset,
-      amount: BigInt(t.amount),
-      fromAddress: t.fromAddress,
-      status: t.status,
-      blockNumber: BigInt(t.blockNumber),
-      blockTime: t.blockTime,
-      role: t.role,
-      match: t.match,
-    })),
-    confirmedSweeps.map((s) => ({
-      network: s.network,
-      txHash: s.txHash,
-      source: s.source,
-      asset: s.asset,
-      merchantAmount: BigInt(s.amount),
-      feeAmount: BigInt(s.feeAmount),
-      kind: s.match ?? 'swept',
-      sweptBy: s.fromAddress,
-      blockTime: s.blockTime,
-    })),
-  );
-}
-
-/**
- * Runs the pure state machine under `SELECT ... FOR NO KEY UPDATE` on `payments`, which lets
- * others insert rows that point at the payment and so cannot deadlock with them. Updates status columns
- * and `state_version`, writes every emitted event with `ON CONFLICT (dedupe_key) DO NOTHING`, and
- * executes `NOTIFY zkpay_events` inside the caller's transaction (`API-03`).
- */
-export async function applyTransition(
+export async function applyTransitions(
   manager: EntityManager,
-  digest: Buffer,
-  _change?: TransitionFactChange,
-): Promise<StateOutput> {
-  const payment = await manager
-    .getRepository(PaymentEntity)
-    .createQueryBuilder('p')
-    .setLock('for_no_key_update')
-    .where('p.digest = :digest', { digest })
-    .getOne();
-
-  if (payment === null) {
-    throw new Error(`applyTransition: payment ${digest.toString('hex')} not found`);
-  }
-
-  const allTransfers = await manager
-    .getRepository(TransferEntity)
-    .createQueryBuilder('t')
-    .where('t.digest = :digest', { digest })
-    .getMany();
-
-  const sweepsInFlight = await manager
-    .getRepository(OperatorTxEntity)
-    .createQueryBuilder('ot')
-    .where('ot.network = :network', { network: payment.network })
-    .andWhere(`ot.purpose = 'sweep'`)
-    .andWhere(`ot.status IN ('signed', 'broadcast')`)
-    .andWhere(':digest = ANY(ot.digests)', { digest })
-    .getCount();
-
-  const incomingRows = allTransfers.filter((t) => t.direction === 'in');
-  const confirmedSweepRows = allTransfers.filter(isConfirmedSweep);
-
-  const stateTransfers: StateTransferRow[] = incomingRows.map((t) => ({
-    network: t.network,
-    txHash: t.txHash,
-    source: t.source,
-    asset: t.asset,
-    amount: BigInt(t.amount),
-    status: t.status as StateTransferRow['status'],
-    role: t.role as StateTransferRow['role'],
-    match: (t.match ?? 'unknown_asset') as StateTransferRow['match'],
-    blockNumber: BigInt(t.blockNumber),
-    blockTime: t.blockTime,
-  }));
-
-  const stateSettlements: StateSettlementRow[] = confirmedSweepRows.map((s) => ({
-    network: s.network,
-    txHash: s.txHash,
-    source: s.source,
-    asset: s.asset,
-    kind: (s.match ?? 'swept') as StateSettlementRow['kind'],
-    merchantAmount: BigInt(s.amount),
-    feeAmount: BigInt(s.feeAmount),
-    blockNumber: BigInt(s.blockNumber),
-  }));
-
-  const output = computeState(
-    {
-      payment: {
-        digestHex: payment.digest.toString('hex'),
-        network: payment.network,
-        kind: payment.kind,
-        asset: payment.asset,
-        amount: payment.amount !== null ? BigInt(payment.amount) : null,
-        quoteExpiry: payment.quoteExpiry,
-        toleranceBps: payment.toleranceBps,
-        sweepThreshold: BigInt(payment.sweepThreshold),
-      },
-      transfers: stateTransfers,
-      settlements: stateSettlements,
-      sweepsInFlight,
-    },
-    {
-      status: payment.status,
-      amountStatus: payment.amountStatus,
-      settlementStatus: payment.settlementStatus,
-      exceptions: payment.exceptions,
-      stateVersion: payment.stateVersion,
-    },
-  );
-
-  await savePaymentState(manager, payment, output);
-
-  let inserted = await insertEvents(manager, payment, allTransfers, output.events);
-  if (inserted === 0 && output.changed && output.events.length > 0) {
-    inserted = await insertEvents(manager, payment, allTransfers, [
-      {
-        type: INTERNAL_STATE_CHANGED_EVENT,
-        dedupeKey: `${INTERNAL_STATE_CHANGED_EVENT}:${digest.toString('hex')}:${String(payment.stateVersion)}`,
-      },
-    ]);
-  }
-  if (inserted > 0) await manager.query(`NOTIFY zkpay_events`);
-
-  return output;
-}
-
-async function savePaymentState(
-  manager: EntityManager,
-  payment: PaymentEntity,
-  output: StateOutput,
+  digests: readonly Buffer[],
+  changed: readonly TransferEntity[] = [],
 ): Promise<void> {
-  const receivedConfirmed = output.receivedConfirmed.toString(10);
-  const receivedPending = output.receivedPending.toString(10);
-  const totalsChanged =
-    payment.receivedConfirmed !== receivedConfirmed || payment.receivedPending !== receivedPending;
-  if (!output.changed && !totalsChanged) return;
-
-  const now = new Date();
-  payment.status = output.status;
-  payment.amountStatus = output.amountStatus;
-  payment.settlementStatus = output.settlementStatus;
-  payment.exceptions = [...output.exceptions];
-  payment.receivedConfirmed = receivedConfirmed;
-  payment.receivedPending = receivedPending;
-  payment.stateVersion = output.nextStateVersion;
-  payment.updatedAt = now;
-  if (output.amountStatus !== 'waiting') payment.firstSeenAt ??= now;
-  if (PAID_STATUSES.has(output.amountStatus)) payment.paidAt ??= now;
-  if (output.changed) payment.statusChangedAt = now;
-
-  await manager.getRepository(PaymentEntity).save(payment);
+  const payments = await lockPayments(manager, digests);
+  await updateUnsweptBalances(
+    manager,
+    changed.filter(({ status }) => status === 'confirmed'),
+  );
+  const facts = await readFacts(manager, digests);
+  const transfers = Map.groupBy(changed, ({ digest }) => digest?.toString('hex'));
+  const moved = payments.flatMap((payment) => {
+    const key = payment.digest.toString('hex');
+    const known = facts.get(key);
+    return known === undefined ? [] : movePayment(payment, known, transfers.get(key) ?? []);
+  });
+  if (moved.length === 0) return;
+  await savePayments(manager, moved);
+  await storeEvents(manager, moved);
 }
 
 /**
- * Stores the events not stored before and returns how many that was. The state machine names every
- * event of the payment's whole history each time, so the known ones are dropped in one query.
+ * Locks in one order, so that two transactions never wait for each other. `NO KEY` lets others insert
+ * rows that point at the payments.
  */
-async function insertEvents(
+async function lockPayments(
   manager: EntityManager,
-  payment: PaymentEntity,
-  allTransfers: readonly TransferEntity[],
-  events: readonly StateEventSpec[],
-): Promise<number> {
-  if (events.length === 0) return 0;
+  digests: readonly Buffer[],
+): Promise<PaymentEntity[]> {
+  return manager
+    .createQueryBuilder(PaymentEntity, 'p')
+    .setLock('for_no_key_update')
+    .where('p.digest = ANY(:digests)', { digests })
+    .orderBy('p.digest')
+    .getMany();
+}
 
-  const stored: Array<{ dedupe_key: string }> = await manager.query(
-    `SELECT dedupe_key FROM events WHERE dedupe_key = ANY($1::text[])`,
-    [events.map(({ dedupeKey }) => dedupeKey)],
+async function readFacts(
+  manager: EntityManager,
+  digests: readonly Buffer[],
+): Promise<ReadonlyMap<string, FactsRow>> {
+  const rows = await manager.query<FactsRow[]>(
+    `SELECT p.digest,
+            (SELECT coalesce(sum(t.amount), 0)::text FROM transfers t
+             WHERE t.digest = p.digest AND t.status = 'detected' AND t.match = 'expected'
+            ) AS pending,
+            EXISTS (SELECT FROM unswept_balances b
+                    WHERE b.digest = p.digest AND b.asset = p.asset AND b.amount > 0
+            ) AS is_unswept,
+            EXISTS (SELECT FROM unswept_balances b
+                    WHERE b.digest = p.digest AND b.refused_block IS NOT NULL
+            ) AS is_refused,
+            EXISTS (SELECT FROM operator_txs o
+                    WHERE o.network = p.network AND o.purpose = 'sweep'
+                      AND o.status IN ('signed', 'broadcast') AND p.digest = ANY(o.digests)
+            ) AS is_being_swept
+     FROM payments p WHERE p.digest = ANY($1::bytea[])`,
+    [digests],
   );
-  const known = new Set(stored.map(({ dedupe_key }) => dedupe_key));
-  const fresh = events.filter(({ dedupeKey }) => !known.has(dedupeKey));
-  if (fresh.length === 0) return 0;
+  return new Map(rows.map((row) => [row.digest.toString('hex'), row]));
+}
 
-  const projection = buildPayerProjectionFromEntities(payment, allTransfers);
-  const transfers = indexTransfers(projection);
-  const settlements = indexSettlements(projection, allTransfers);
-  const data = fresh.map(({ triggerTransferKey = '', triggerSettlementKey = '' }) => {
-    const transfer = transfers.get(triggerTransferKey);
-    const settlement = settlements.get(triggerSettlementKey);
-    return JSON.stringify(
-      buildPaymentEventData(projection, payment.stateVersion, {
-        ...(transfer !== undefined ? { transfer } : {}),
-        ...(settlement !== undefined ? { settlement } : {}),
-      }),
-    );
+function movePayment(
+  payment: PaymentEntity,
+  facts: FactsRow,
+  changed: readonly TransferEntity[],
+): MovedPayment[] {
+  const { received, paidAt, events } = countTransfers(payment, BigInt(facts.pending), changed);
+  const hasReceived = (mismatch: string): boolean =>
+    payment.exceptions.includes(mismatch) ||
+    changed.some(({ match, status }) => match === mismatch && status === 'confirmed');
+  const state = computeState(termsOf(payment), {
+    received,
+    hasWrongAsset: hasReceived('wrong_asset'),
+    hasWrongNetwork: hasReceived('wrong_network'),
+    isUnswept: facts.is_unswept,
+    isBeingSwept: facts.is_being_swept,
+    isRefused: facts.is_refused,
   });
 
-  const inserted: unknown[] = await manager.query(
-    `
-    INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-    SELECT e.id, e.type, $1, $2, e.data, e.dedupe_key
-    FROM unnest($3::text[], $4::text[], $5::jsonb[], $6::text[])
-      WITH ORDINALITY AS e (id, type, data, dedupe_key, position)
-    ORDER BY e.position
-    ON CONFLICT (dedupe_key) DO NOTHING
-    RETURNING seq
-    `,
-    [
-      payment.digest,
-      payment.merchantId,
-      fresh.map(() => generateEventId()),
-      fresh.map(({ type }) => type),
-      data,
-      fresh.map(({ dedupeKey }) => dedupeKey),
-    ],
-  );
-  return inserted.length;
+  const isSame =
+    payment.status === state.status &&
+    payment.amountStatus === state.amountStatus &&
+    payment.settlementStatus === state.settlementStatus &&
+    payment.exceptions.join() === state.exceptions.join() &&
+    BigInt(payment.receivedPending) === received.pending;
+  if (isSame && changed.length === 0) return [];
+
+  const next = Object.assign(payment, {
+    ...state,
+    exceptions: [...state.exceptions],
+    receivedConfirmed: received.confirmed.toString(10),
+    receivedInTime: received.inTime.toString(10),
+    receivedPending: received.pending.toString(10),
+    paidAt: payment.paidAt ?? (PAID_STATUSES.has(state.amountStatus) ? paidAt : null),
+    stateVersion: payment.stateVersion + 1,
+  });
+  return [{ payment: next, events }];
 }
 
-function isConfirmedSweep({ direction, status }: TransferEntity): boolean {
-  return direction === 'sweep' && status === 'confirmed';
-}
-
-function indexTransfers(projection: PayerPaymentProjection): Map<string, PayerTransferProjection> {
-  return new Map(
-    projection.transfers.map((t) => [formatFactKey(t.network, t.tx_hash, t.source), t]),
-  );
-}
-
-/** A projected settlement has no source, so it is paired with its sweep by its other fields. */
-function indexSettlements(
-  projection: PayerPaymentProjection,
-  allTransfers: readonly TransferEntity[],
-): Map<string, PayerSettlementProjection> {
-  const byContent = new Map(
-    projection.settlements.map((s) => [
-      JSON.stringify([s.network, s.tx_hash, s.asset.toLowerCase(), s.merchant_amount, s.fee_amount]),
-      s,
-    ]),
-  );
-  const byFactKey = new Map<string, PayerSettlementProjection>();
-  for (const sweep of allTransfers.filter(isConfirmedSweep)) {
-    const { network, txHash, source, asset, amount, feeAmount } = sweep;
-    const canonicalHash = canonicalTxHashForNetwork(network, txHash);
-    const settlement = byContent.get(
-      JSON.stringify([network, canonicalHash, asset.toLowerCase(), amount, feeAmount]),
-    );
-    if (settlement !== undefined) {
-      byFactKey.set(formatFactKey(network, txHash, source), settlement);
+function countTransfers(
+  payment: PaymentEntity,
+  pending: bigint,
+  changed: readonly TransferEntity[],
+): { received: Received; paidAt: Date | null; events: readonly PaymentEvent[] } {
+  const terms = termsOf(payment);
+  const digest = payment.digest.toString('hex');
+  const events: PaymentEvent[] = [];
+  let paidAt: Date | null = null;
+  let received: Received = {
+    confirmed: BigInt(payment.receivedConfirmed),
+    inTime: BigInt(payment.receivedInTime),
+    pending,
+  };
+  for (const transfer of changed) {
+    const cause =
+      transfer.direction === 'in'
+        ? { transfer: projectTransfer(transfer) }
+        : { settlement: projectSettlement(transfer) };
+    for (const event of listTransferEvents({ digest, terms, before: received, transfer })) {
+      events.push({ ...event, cause });
+      if (event.type === 'payment.confirmed') paidAt ??= transfer.blockTime;
     }
+    received = addTransfer(terms, received, transfer);
   }
-  return byFactKey;
+  return { received, paidAt, events };
+}
+
+function termsOf(payment: PaymentEntity): PaymentTerms {
+  return {
+    kind: payment.kind,
+    amount: payment.amount === null ? null : BigInt(payment.amount),
+    quoteExpiry: payment.quoteExpiry,
+    toleranceBps: payment.toleranceBps,
+    sweepThreshold: BigInt(payment.sweepThreshold),
+  };
+}
+
+async function savePayments(
+  manager: EntityManager,
+  moved: readonly MovedPayment[],
+): Promise<void> {
+  const rows = moved.map(({ payment }) => ({
+    digest: toByteaText(payment.digest),
+    status: payment.status,
+    amount_status: payment.amountStatus,
+    settlement_status: payment.settlementStatus,
+    exceptions: payment.exceptions,
+    received_confirmed: payment.receivedConfirmed,
+    received_in_time: payment.receivedInTime,
+    received_pending: payment.receivedPending,
+    paid_at: payment.paidAt,
+    state_version: payment.stateVersion,
+  }));
+  await manager.query(
+    `UPDATE payments
+     SET status = next.status,
+         amount_status = next.amount_status,
+         settlement_status = next.settlement_status,
+         exceptions = next.exceptions,
+         received_confirmed = next.received_confirmed,
+         received_in_time = next.received_in_time,
+         received_pending = next.received_pending,
+         paid_at = next.paid_at,
+         state_version = next.state_version,
+         updated_at = now()
+     FROM jsonb_populate_recordset(NULL::payments, $1::jsonb) AS next
+     WHERE payments.digest = next.digest`,
+    [JSON.stringify(rows)],
+  );
+}
+
+/** Every change stores an event, as open checkout pages learn about it from there. */
+async function storeEvents(
+  manager: EntityManager,
+  moved: readonly MovedPayment[],
+): Promise<void> {
+  const viewed = await viewPayments(
+    manager,
+    moved.map(({ payment }) => payment),
+  );
+  const events = new Map(moved.map((move) => [move.payment, move.events]));
+  const told = await insertEvents(manager, viewed, (payment) => events.get(payment) ?? []);
+  const untold = viewed.filter(({ payment }) => !told.has(payment.digest.toString('hex')));
+  await insertEvents(manager, untold, (payment) => [stateChangedEvent(payment)]);
+  await manager.query('NOTIFY zkpay_events');
+}
+
+function stateChangedEvent(payment: PaymentEntity): PaymentEvent {
+  const type = INTERNAL_STATE_CHANGED_EVENT;
+  const version = `${payment.digest.toString('hex')}:${String(payment.stateVersion)}`;
+  return { type, dedupeKey: `${type}:${version}`, cause: {} };
+}
+
+async function insertEvents(
+  manager: EntityManager,
+  viewed: readonly ViewedPayment[],
+  listEvents: (payment: PaymentEntity) => readonly PaymentEvent[],
+): Promise<ReadonlySet<string>> {
+  if (viewed.length === 0) return new Set();
+  const rows = viewed.map(({ payment, view }) => ({
+    digest: toByteaText(payment.digest),
+    merchant_id: payment.merchantId,
+    view,
+    events: listEvents(payment).map(({ type, dedupeKey, cause }, position) => ({
+      position,
+      id: generateEventId(),
+      type,
+      dedupe_key: dedupeKey,
+      cause,
+    })),
+  }));
+  const inserted = await manager.query<{ digest: Buffer }[]>(
+    `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
+     SELECT event.id, event.type, payment.digest, payment.merchant_id,
+            jsonb_build_object('payment', payment.view) || event.cause, event.dedupe_key
+     FROM jsonb_to_recordset($1::jsonb)
+            AS payment (digest bytea, merchant_id uuid, view jsonb, events jsonb),
+          jsonb_to_recordset(payment.events)
+            AS event (position int, id text, type text, dedupe_key text, cause jsonb)
+     ORDER BY payment.digest, event.position
+     ON CONFLICT (dedupe_key) DO NOTHING
+     RETURNING digest`,
+    [JSON.stringify(rows)],
+  );
+  return new Set(inserted.map(({ digest }) => digest.toString('hex')));
 }

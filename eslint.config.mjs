@@ -179,9 +179,7 @@ export default defineConfig(
         projectService: {
           allowDefaultProject: [
             'eslint.config.mjs',
-            'vitest.config.ts',
-            'vitest.fork.config.ts',
-            'vitest.live.config.ts',
+            'vitest.*.ts',
             'tools/*.ts',
           ],
         },

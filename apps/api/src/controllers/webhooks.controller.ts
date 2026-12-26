@@ -644,26 +644,12 @@ export class WebhooksController {
         paymentId = encodeId(pay.idBytes);
       }
     }
-    const bodies: Record<string, string> = {};
-    const body2 = new TextDecoder().decode(
-      renderEvent(
-        {
-          id: event.id,
-          type: event.type,
-          created_at: event.createdAt,
-          data: event.data,
-        },
-        2,
-      ),
-    );
-    bodies['2'] = body2;
-
     return {
       id: event.id,
       type: event.type,
       created_at: formatUtcSeconds(event.createdAt),
       payment: paymentId,
-      bodies,
+      bodies: { 2: new TextDecoder().decode(renderEvent(event)) },
       deliveries: deliveries.map((d) => ({
         id: `${event.seq}:${d.endpointId}`,
         endpoint_id: d.endpointId,

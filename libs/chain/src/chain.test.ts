@@ -1,6 +1,7 @@
 import { SNAPSHOT_SHA256 } from '@zkpay/registry';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  ContractCallError,
   HashDisagreementError,
   ReadOnlyProviderError,
   RegistryProvider,
@@ -513,18 +514,16 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
   describe('circuit breaker', () => {
     const failing = { methodClass: 'transaction' } as const;
 
-    function newPool(answer: () => unknown): RpcProviderPool {
+    function newPool(answer: object, names = ['node']): RpcProviderPool {
       return new RpcProviderPool({
         network: 'solana:mainnet',
         jitterMs: 0,
-        providers: [
-          {
-            name: 'node',
-            url: 'https://node.example.com',
-            capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
-          },
-        ],
-        fetchFn: () => Promise.resolve(Response.json({ jsonrpc: '2.0', id: 1, result: answer() })),
+        providers: names.map((name) => ({
+          name,
+          url: `https://${name}.example.com`,
+          capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
+        })),
+        fetchFn: () => Promise.resolve(Response.json({ jsonrpc: '2.0', id: 1, ...answer })),
       });
     }
 
@@ -536,14 +535,14 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
     }
 
     it('opens for the failing kind of request only', async () => {
-      const pool = newPool(() => 'wrong');
+      const pool = newPool({ result: 'wrong' });
       await askInVain(pool, failing);
       expect(pool.getMetrics()[0]?.openBreakers).toEqual(['transaction']);
       expect((await pool.jsonRpc('getBlock', [], { methodClass: 'block' })).value).toBe('wrong');
     });
 
     it('stays closed when a provider does not know the answer yet', async () => {
-      const pool = newPool(() => null);
+      const pool = newPool({ result: null });
       const patient: CallOptions = { ...failing, isInconclusive: (value) => value === null };
       for (let i = 0; i < 25; i += 1) {
         expect((await pool.jsonRpc('getTransaction', [], patient)).value).toBeNull();
@@ -552,6 +551,26 @@ describe('@app/chain RegistryProvider & RpcProviderPool (MON-03)', () => {
 
       await askInVain(pool, failing);
       expect(pool.getMetrics()[0]?.openBreakers).toEqual(['transaction']);
+    });
+
+    it.each([
+      { code: 3, message: 'execution reverted' },
+      { code: -32000, message: 'out of gas' },
+      { code: -32000, message: 'invalid opcode: INVALID' },
+      { code: -32000, message: 'invalid jump destination' },
+      { code: -32000, message: 'gas required exceeds allowance (100000)' },
+      { code: -32003, message: 'out of gas: gas required exceeds: 100000' },
+      { code: -32003, message: 'EVM error: InvalidFEOpcode' },
+    ])('stays closed when a contract fails with "$message", and asks no other provider', async (error) => {
+      const pool = newPool({ error }, ['node', 'other']);
+      for (let i = 0; i < 25; i += 1) {
+        const call = pool.jsonRpc('eth_call', [], { methodClass: 'block' });
+        await expect(call).rejects.toEqual(new ContractCallError(error.message));
+      }
+      expect(pool.getMetrics()).toMatchObject([
+        { name: 'node', calls: 25, errors: 0, openBreakers: [] },
+        { name: 'other', calls: 0 },
+      ]);
     });
   });
 

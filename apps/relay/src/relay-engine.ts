@@ -5,14 +5,12 @@ import {
   WebhookEndpointEntity,
   ZKPAY_QUEUES,
   parseBullMqConnection,
-  setCachedPayerProjection,
   type WebhookJobData,
 } from '@app/db';
 import {
   WebhookBodyTooLargeError,
   createLogger,
   renderEvent,
-  type EventRowLike,
   type PayerPaymentProjection,
   type StructuredLogger,
 } from '@app/domain';
@@ -38,7 +36,6 @@ const REALTIME_PUSH_TIMEOUT_MS = 3_000;
 export interface RelayMetrics {
   fannedOutEvents: number;
   realtimePushed: number;
-  projectionCacheUpdated: number;
   deliveriesSucceeded: number;
   deliveriesRetried: number;
   deliveriesFailed: number;
@@ -87,20 +84,6 @@ export interface WebhookAttemptResult {
   readonly errorCode?: string;
 }
 
-/**
- * Core webhook relay, Redis payer-projection updater, and Cloudflare DO realtime publisher
- * powered by **BullMQ 6** (`WH-02`, `WH-03`, `WH-05`, `D-167`, `D-173`):
- * - Outbox fan-out from `events WHERE fanned_out_at IS NULL FOR UPDATE SKIP LOCKED`
- * - Updates Redis payer projection cache (`zkpay:proj:<digest>`) on every payment event
- * - Pushes non-blocking realtime frames to Cloudflare Durable Objects (`POST /internal/publish/:digest`)
- * - Enqueues every webhook delivery onto BullMQ 6 (`zkpay-webhooks`) with deterministic `jobId`,
- *   3-day exponential backoff, `DelayedError` host/endpoint rate-limiting, and append-only audit
- *   rows in `webhook_deliveries`
- * - Signs every attempt fresh via `@app/signing` (`signWebhook` -> EIP-712 `eip712v1`)
- * - Delivers via `@app/http` (`ssrfSafePost`, zero redirects, pinned IP, 64 KiB cap)
- * - Handles `webhook.ping` endpoint promotion + Redis `webhook:ping:<event_id>` notification
- * - Tracks endpoint health (`failing` at 24h, `disabled` at 7d)
- */
 export class RelayEngine {
   private readonly ds: DataSource;
   private readonly redis: Redis | undefined;
@@ -131,7 +114,6 @@ export class RelayEngine {
   readonly metrics: RelayMetrics = {
     fannedOutEvents: 0,
     realtimePushed: 0,
-    projectionCacheUpdated: 0,
     deliveriesSucceeded: 0,
     deliveriesRetried: 0,
     deliveriesFailed: 0,
@@ -267,22 +249,15 @@ export class RelayEngine {
     void pass.then(() => this.fanOutPasses.delete(pass));
   }
 
-  /**
-   * Claims unfanned events (`FOR UPDATE SKIP LOCKED`), marks `fanned_out_at`, refreshes Redis
-   * payer projection cache, pushes realtime frames to Cloudflare DO, and enqueues matching
-   * webhook deliveries onto BullMQ 6 (`zkpay-webhooks`).
-   */
   async fanOutEvents(limit = 100): Promise<{
     readonly eventsCount: number;
     readonly queuedJobs: readonly WebhookJobData[];
   }> {
     const realtimeItems: Array<{
-      readonly digestHex: string;
       readonly paymentId: string | null;
       readonly seq: number;
       readonly id: string;
       readonly type: string;
-      readonly stateVersion: number | null;
       readonly payment: PayerPaymentProjection | null;
     }> = [];
     const jobsToEnqueue: Array<{ readonly data: WebhookJobData; readonly isPing: boolean }> = [];
@@ -316,7 +291,7 @@ export class RelayEngine {
         if (ev.digest !== null) {
           const payment =
             typeof ev.data['payment'] === 'object' && ev.data['payment'] !== null
-              ? (ev.data['payment'] as PayerPaymentProjection & { readonly sequence?: unknown })
+              ? (ev.data['payment'] as PayerPaymentProjection)
               : null;
           const paymentId =
             typeof payment?.id === 'string' && payment.id.length > 0
@@ -324,19 +299,11 @@ export class RelayEngine {
               : ev.payment_id_bytes !== null
                 ? encodeId(ev.payment_id_bytes)
                 : null;
-          const stateVersion =
-            typeof ev.data['state_version'] === 'number'
-              ? ev.data['state_version']
-              : typeof payment?.sequence === 'number'
-                ? payment.sequence
-                : null;
           realtimeItems.push({
-            digestHex: ev.digest.toString('hex'),
             paymentId,
             seq: Number(ev.seq),
             id: ev.id,
             type: ev.type,
-            stateVersion,
             payment,
           });
         }
@@ -432,16 +399,7 @@ export class RelayEngine {
 
     this.metrics.fannedOutEvents += eventsCount;
 
-    // Post-commit 1: update Redis payer projection cache + push non-blocking realtime DO frame
     for (const item of realtimeItems) {
-      if (this.redis !== undefined && item.payment !== null && item.stateVersion !== null) {
-        await this.cachePayerProjection(
-          this.redis,
-          item.digestHex,
-          item.stateVersion,
-          item.payment,
-        );
-      }
       if (this.realtimePushUrl !== undefined && !this.stopping) {
         await this.pushRealtimeFrame(item).catch(() => {
           // Best-effort realtime push: checkout clients reconcile via GET /v2/payments/:key
@@ -449,7 +407,6 @@ export class RelayEngine {
       }
     }
 
-    // Post-commit 2: enqueue webhook jobs onto BullMQ 6 with deterministic jobIds
     if (this.queue !== undefined && jobsToEnqueue.length > 0) {
       await this.queue.addBulk(
         jobsToEnqueue.map(({ data, isPing }) => ({
@@ -472,28 +429,11 @@ export class RelayEngine {
     };
   }
 
-  /** Never throws: the events are already marked as fanned out, so their webhooks must follow. */
-  private async cachePayerProjection(
-    redis: Redis,
-    digestHex: string,
-    stateVersion: number,
-    payment: PayerPaymentProjection,
-  ): Promise<void> {
-    try {
-      await setCachedPayerProjection(redis, digestHex, stateVersion, payment);
-      this.metrics.projectionCacheUpdated += 1;
-    } catch (error) {
-      this.logger.warn('relay_projection_cache_failed', { digest: digestHex, error });
-    }
-  }
-
   private async pushRealtimeFrame(item: {
-    readonly digestHex: string;
     readonly paymentId: string | null;
     readonly seq: number;
     readonly id: string;
     readonly type: string;
-    readonly stateVersion: number | null;
     readonly payment: PayerPaymentProjection | null;
   }): Promise<void> {
     if (this.realtimePushUrl === undefined || item.paymentId === null) return;
@@ -519,8 +459,9 @@ export class RelayEngine {
             seq: item.seq,
             id: item.id,
             type: item.type,
-            ...(item.stateVersion !== null ? { state_version: item.stateVersion } : {}),
-            ...(item.payment !== null ? { payment: item.payment } : {}),
+            ...(item.payment !== null
+              ? { state_version: item.payment.sequence, payment: item.payment }
+              : {}),
           }),
           signal: controller.signal,
         },
@@ -592,17 +533,9 @@ export class RelayEngine {
 
     const targetUrl = isPing && endpoint.pendingUrl !== null ? endpoint.pendingUrl : endpoint.url;
 
-    // 1. Render exact canonical bytes (`WH-01`)
-    const eventRow: EventRowLike = {
-      id: event.id,
-      type: event.type,
-      created_at: event.createdAt,
-      data: event.data,
-    };
-
     let bodyBytes: Uint8Array;
     try {
-      bodyBytes = renderEvent(eventRow, 2);
+      bodyBytes = renderEvent(event);
     } catch (err) {
       if (err instanceof WebhookBodyTooLargeError) {
         this.metrics.bodyTooLarge += 1;

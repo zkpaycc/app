@@ -173,7 +173,6 @@ export async function selectSweepCandidates(
         AND p.anchor = ANY($3::bytea[])
         AND t.direction = 'in'
         AND t.status = 'confirmed'
-        AND t.role = 'payment'
         AND t.match IN ('expected', 'wrong_asset')
       GROUP BY t.digest, t.network, t.asset
     ),

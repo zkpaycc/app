@@ -22,12 +22,10 @@ import {
   getOwnerApiKey,
   getOwnerDestination,
   getOwnerWallet,
-  invalidateCachedPayerProjection,
   listOwnerApiKeys,
   listOwnerDestinationChanges,
   listOwnerDestinations,
   listOwnerWallets,
-  unwrapReturningRows,
 } from '@app/db';
 import {
   API_ERROR_CODES,
@@ -791,13 +789,13 @@ export class MerchantsController {
   @Owner('owner', 'staff')
   @Get('destinations')
   @ApiOperation({ summary: 'List your destinations' })
-  @ApiQuery({ name: 'status', required: false, enum: ['active', 'retired'] })
+  @ApiQuery({ name: 'status', required: false, enum: ['active', 'replaced', 'retired'] })
   async listDestinations(@Req() req: ZkpayRequest, @Query('status') status?: string) {
     const scope = requireOwnerScope(req);
     const mgr = this.runtime.dataSource.manager;
     const allRows = await listOwnerDestinations(mgr, scope);
     const rows =
-      status === 'active' || status === 'retired'
+      status === 'active' || status === 'replaced' || status === 'retired'
         ? allRows.filter((r) => r.status === status)
         : allRows;
 
@@ -893,7 +891,7 @@ export class MerchantsController {
         );
         if (match !== undefined) {
           oldCaip10 = match.caip10;
-          match.status = 'retired';
+          match.status = 'replaced';
           match.updatedAt = new Date();
           await mgr.getRepository(DestinationEntity).save(match);
         } else {
@@ -964,7 +962,7 @@ export class MerchantsController {
   @Post('destinations/:id/retire')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Retire a destination immediately. Payments that already use it get a destination_retired_at',
+    summary: 'Retire a destination immediately. Payments to it show destination_retired_at from then on',
   })
   async retireDestination(@Req() req: ZkpayRequest, @Param('id') destinationId: string) {
     const scope = requireOwnerScope(req);
@@ -982,22 +980,10 @@ export class MerchantsController {
     });
 
     const retiredAt = new Date();
-    const { changeRow, affectedDigests } = await this.runtime.dataSource.transaction(async (mgr) => {
+    const changeRow = await this.runtime.dataSource.transaction(async (mgr) => {
       existing.status = 'retired';
       existing.updatedAt = retiredAt;
       await mgr.getRepository(DestinationEntity).save(existing);
-
-      // Flag all existing merchant payments bound to this destination (`D-147`)
-      const rawUpdated: unknown = await mgr.query(
-        `
-        UPDATE payments
-        SET destination_retired_at = COALESCE(destination_retired_at, $3), updated_at = $3
-        WHERE merchant_id = $1 AND family = $2 AND destination = $4
-        RETURNING digest
-        `,
-        [scope.merchantId, existing.family, retiredAt, existing.destination],
-      );
-      const updatedDigests = unwrapReturningRows<{ digest: Buffer }>(rawUpdated);
 
       const change = await this.authService.recordActionSignature(mgr, actionPayload, {
         family: existing.family,
@@ -1035,12 +1021,8 @@ export class MerchantsController {
         ],
       );
       await mgr.query(`NOTIFY zkpay_events`);
-      return { changeRow: change, affectedDigests: updatedDigests.map((r) => r.digest) };
+      return change;
     });
-
-    await Promise.all(
-      affectedDigests.map((d) => invalidateCachedPayerProjection(this.runtime.redis, d.toString('hex'))),
-    );
 
     return {
       id: existing.id,

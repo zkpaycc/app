@@ -14,7 +14,6 @@ import {
   WebhookDeliveryEntity,
   WebhookEndpointEntity,
   createAppDataSource,
-  getCachedPayerProjection,
 } from '@app/db';
 import { parseApiConfig } from '@app/domain';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
@@ -36,10 +35,11 @@ import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { NETWORKS, type Snapshot } from '@zkpay/registry';
 import { Redis } from 'ioredis';
 import request from 'supertest';
-import { Repository, type DataSource, type ObjectLiteral } from 'typeorm';
+import { IsNull, Not, Repository, type DataSource, type ObjectLiteral } from 'typeorm';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { arrivalAt, recordTransfers } from '../../../test/payments.js';
 import { AUTH_ACCESS_META_KEY, type RouteAccessMeta } from './auth/decorators.js';
 import { buildSolanaSignInText, type SolanaSignInInput } from './auth/verifiers.js';
 import { createApiNestApp } from './index.js';
@@ -103,6 +103,8 @@ interface PaymentViewBody {
   readonly quote_expiry: string | null;
   readonly warnings?: readonly { readonly code: string; readonly message: string }[];
   readonly digest: string;
+  readonly sequence: number;
+  readonly transfers: readonly unknown[];
   readonly livemode: boolean;
   readonly destination_retired_at?: string | null;
   readonly owner?: {
@@ -288,7 +290,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
   let subscriberRedis: Redis;
   let runtime: ApiRuntimeService;
   let app: NestExpressApplication;
-  let baseUrl = '';
   let initialized = false;
 
   const ownerA = privateKeyToAccount(OWNER_A_KEY);
@@ -368,8 +369,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
 
     app = await createApiNestApp(runtime);
     await app.listen(0, '127.0.0.1');
-    const addr = (app.getHttpServer() as { address(): { port: number } }).address();
-    baseUrl = `http://127.0.0.1:${String(addr.port)}`;
     initialized = true;
   });
 
@@ -1069,6 +1068,10 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       .set('Authorization', `Bearer ${liveKeyB}`)
       .send({ resolution: 'ignored' })
       .expect(404);
+    const resolvedPayments = await dataSource
+      .getRepository(PaymentEntity)
+      .findBy({ resolution: Not(IsNull()) });
+    expect(resolvedPayments.map(({ digest }) => digest.toString('hex'))).toEqual([baseMainnetDigest]);
 
     // Forwards ledger (`D-172`) JSON + CSV + owner isolation over unified `transfers (direction='sweep')`
     await dataSource.getRepository(TransferEntity).save({
@@ -1085,7 +1088,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       feeTo: 'treasury',
       method: 'sweep',
       status: 'confirmed',
-      role: 'sweep',
       match: 'swept',
       blockNumber: '123456',
       blockHash: `0x${'cc'.repeat(32)}`,
@@ -1178,25 +1180,70 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
     expect(bodyOf<{ data: unknown[] }>(changesRes).data.length).toBeGreaterThanOrEqual(3);
   });
 
-  // -------------------------------------------------------------------------
-  // 7. Redis Payer Cache + ETag/304
-  // -------------------------------------------------------------------------
-  it('API-06: public GET serves Redis cache with ETag/304', async () => {
-    const firstGet = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`);
-    expect(firstGet.status).toBe(200);
-    const etag = firstGet.headers.get('etag');
-    expect(etag).toMatch(/^W\/"[0-9]+"$/);
-    expect(firstGet.headers.get('cache-control')).toContain('s-maxage=2');
-    const firstJson = (await firstGet.json()) as { id: string; digest: string };
-    expect(firstJson.id).toBe(baseMainnetPaymentId);
-    expect(firstJson.digest).toBe(baseMainnetDigest);
-
-    const notMod = await fetch(`${baseUrl}/v2/payments/${baseMainnetPaymentId}`, {
-      headers: { 'if-none-match': etag ?? '' },
+  it('does not warn the payers of a wallet that another one replaced', async () => {
+    const id = mintTestEvmPaymentId({
+      chainIdHex: '0x2105',
+      destination: MERCHANT_B_PAYOUT_DEST,
+      nonceByte: 0x45,
     });
-    expect(notMod.status).toBe(304);
+    await request(app.getHttpServer())
+      .post('/v2/payments')
+      .set('Authorization', `Bearer ${liveKeyB}`)
+      .send({ id })
+      .expect(201);
+    const change = {
+      family: 'eip155',
+      destination: '0x4444444444444444444444444444444444444444',
+      replaces: `eip155:1:${MERCHANT_B_PAYOUT_DEST}`,
+    };
+    const signature = await signOwnerAction(app, ownerBToken, ownerB, 'destination.set', change);
 
-    await request(app.getHttpServer()).get(`/r/${baseMainnetDigest}`).expect(404);
+    await request(app.getHttpServer())
+      .post('/v2/destinations')
+      .set('Authorization', `Bearer ${ownerBToken}`)
+      .set('Origin', ORIGIN)
+      .send({ ...change, ...signature })
+      .expect(201);
+
+    const replaced = await request(app.getHttpServer())
+      .get('/v2/destinations?status=replaced')
+      .set('Authorization', `Bearer ${ownerBToken}`)
+      .set('Origin', ORIGIN)
+      .expect(200);
+    expect(bodyOf<{ data: unknown[] }>(replaced).data).toMatchObject([
+      { destination: change.replaces, status: 'replaced' },
+    ]);
+    const shown = await request(app.getHttpServer()).get(`/v2/payments/${id}`).expect(200);
+    expect(bodyOf<PaymentViewBody>(shown).destination_retired_at).toBeNull();
+  });
+
+  it('answers a public read in full only when something changed', async () => {
+    const read = (etag = ''): request.Test =>
+      request(app.getHttpServer())
+        .get(`/v2/payments/${baseMainnetPaymentId}`)
+        .set('If-None-Match', etag);
+    const first = await read().expect(200).expect('cache-control', 'no-cache');
+    const etag = must(first.headers['etag'], 'etag');
+    expect(bodyOf<PaymentViewBody>(first).digest).toBe(baseMainnetDigest);
+    await read(etag).expect(304);
+
+    const digest = Buffer.from(baseMainnetDigest, 'hex');
+    const payment = await dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
+    await recordTransfers(dataSource, payment, arrivalAt(payment, { amount: '1' }));
+
+    const changed = bodyOf<PaymentViewBody>(await read(etag).expect(200));
+    expect(changed.sequence).toBe(payment.stateVersion + 1);
+    expect(changed.transfers).toHaveLength(1);
+  });
+
+  it('shows its owner more, and keeps that out of every cache', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/v2/payments/${baseMainnetPaymentId}`)
+      .set('Authorization', `Bearer ${liveKeyA}`)
+      .expect(200)
+      .expect('cache-control', 'private, no-store');
+
+    expect(bodyOf<PaymentViewBody>(res).owner).toMatchObject({ resolution: 'refunded' });
   });
 
   describe('pinning a destination that cannot take the native coin', () => {
@@ -1632,21 +1679,6 @@ describe('apps/api v2 full e2e (Postgres 18.6 + Redis 8.12.2 + NestJS 12)', () =
       const conflict = await send('26000000').expect(409);
       expect(bodyOf<ErrorBody>(conflict).error.code).toBe('idempotency_conflict');
     });
-  });
-
-  it('caches the payer view before it answers a payment read', async () => {
-    const setNow = redis.set.bind(redis) as (...args: unknown[]) => Promise<unknown>;
-    const slowSet = vi.spyOn(redis, 'set').mockImplementation((async (...args: unknown[]) => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      return setNow(...args);
-    }) as typeof redis.set);
-    try {
-      await redis.del(`zkpay:proj:${baseMainnetDigest}`);
-      await request(app.getHttpServer()).get(`/v2/payments/${baseMainnetPaymentId}`).expect(200);
-      expect(await getCachedPayerProjection(redis, baseMainnetDigest)).not.toBeNull();
-    } finally {
-      slowSet.mockRestore();
-    }
   });
 
   // -------------------------------------------------------------------------

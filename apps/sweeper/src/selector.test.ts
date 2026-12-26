@@ -108,7 +108,6 @@ describe('selectSweepCandidates', () => {
       depositBytes: Buffer.from(deposit.addressBytes),
       method: 'delta',
       direction: 'in',
-      role: 'payment',
       match: 'expected',
       status: 'confirmed',
       asset: NATIVE_SOL,

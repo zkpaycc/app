@@ -32,7 +32,7 @@ export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProve
   isDown = false;
   readonly unreadable = new Set<bigint>();
   readonly unprovable = new Set<bigint>();
-  /** Blocks served without their transfers, and known to be cut short. */
+  /** Blocks served without their last transfer, and known to be cut short. */
   readonly incomplete = new Set<bigint>();
   readonly reads: bigint[] = [];
   listHeights?: (from: bigint, to: bigint) => Promise<readonly bigint[]>;
@@ -108,16 +108,16 @@ export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProve
       if (found === undefined) throw new Error(`No node has block ${number.toString(10)}`);
       return found;
     });
-    const watched = await payments.byAddress(block.transfers.map(({ to }) => to));
-    const matched = block.transfers.flatMap((transfer) => {
+    const mayMissPayments = this.incomplete.has(number);
+    const transfers = mayMissPayments ? block.transfers.slice(0, -1) : block.transfers;
+    const watched = await payments.byAddress(transfers.map(({ to }) => to));
+    const matched = transfers.flatMap((transfer) => {
       const payment = watched.get(transfer.to);
       return payment === undefined ? [] : [{ ...transfer, source: 'log:0', payment }];
     });
-    if (this.incomplete.has(number)) {
-      return { header: block.header, candidates: [], sweepFacts: [], mayMissPayments: true };
-    }
     return {
       header: block.header,
+      mayMissPayments,
       candidates: matched
         .filter(({ isSweep }) => isSweep !== true)
         .map((transfer) => ({ ...transfer, internal: false, method: 'log' })),
