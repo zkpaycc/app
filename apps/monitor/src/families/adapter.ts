@@ -68,7 +68,6 @@ export interface ScannedBlock {
   readonly needsTrace?: boolean;
 }
 
-/** Reads the chain by height. */
 export interface BlockScanner {
   /** The newest height. Asks the next node when one is below `atLeast`. */
   tip(atLeast: bigint): Promise<bigint>;

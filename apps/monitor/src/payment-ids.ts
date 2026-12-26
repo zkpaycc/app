@@ -28,7 +28,6 @@ export class PaymentIds {
 
   constructor(
     private readonly registry: RegistryProvider,
-    /** One for every network that is enabled. */
     private readonly readers: ReadonlyMap<string, unknown>,
   ) {}
 

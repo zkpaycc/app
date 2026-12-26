@@ -152,7 +152,6 @@ export class Provider {
     }
   }
 
-  /** Returns what takes the outcome of the call. */
   private beginCall(methodClass: RpcMethodClass): (isHealthy: boolean) => void {
     const { breaker } = this.healthOf(methodClass);
     const record = breaker.begin();

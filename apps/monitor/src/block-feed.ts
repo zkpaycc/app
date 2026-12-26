@@ -13,7 +13,6 @@ export interface BlockFeedOptions {
   readonly queue: BlockQueue;
   readonly cursor: BlockCursor;
   readonly logger: StructuredLogger;
-  /** How many blocks a reorg can replace. */
   readonly reorgWindow: bigint;
   /** Where a network without a cursor starts. The tip when left out. */
   readonly firstBlock?: bigint | undefined;

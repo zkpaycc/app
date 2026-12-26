@@ -13,7 +13,6 @@ export interface TracedBlock extends BlockId {
   readonly readAt: Date;
 }
 
-/** Adds to a stored block what only its trace shows. */
 export class TraceReader {
   constructor(private readonly options: TraceReaderOptions) {}
 

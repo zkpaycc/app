@@ -30,7 +30,6 @@ export interface ChainMonitorOptions {
   readonly logger?: StructuredLogger;
   readonly firstBlock?: bigint;
   readonly pollIntervalMs?: number;
-  /** Before a failed block is read again. Doubles with every attempt. */
   readonly retryDelayMs?: number;
 }
 

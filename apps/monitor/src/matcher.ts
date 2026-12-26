@@ -12,7 +12,6 @@ export function isListed(asset: string, registry: RegistryClient): boolean {
   return registry.getAsset(asset) !== undefined;
 }
 
-/** Decides what a transfer to a deposit on `network` means for its payment. */
 export function matchCandidateTransfer(
   { asset, payment }: CandidateTransfer,
   network: string,

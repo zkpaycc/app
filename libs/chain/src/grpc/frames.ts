@@ -16,7 +16,6 @@ export class FrameReader {
   private buffered = 0;
   private needed = HEADER_BYTES;
 
-  /** True when the bytes so far end in the middle of a message. */
   get isMidMessage(): boolean {
     return this.buffered > 0;
   }

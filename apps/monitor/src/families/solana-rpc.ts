@@ -28,7 +28,6 @@ const BLOCK_READS = {
   full: { commitment: 'confirmed', methodClass: 'fullBlock' },
 } as const satisfies Record<string, ReadOptions>;
 
-/** The JSON-RPC calls about slots and blocks. */
 export class SolanaBlockRpc {
   constructor(private readonly pool: RpcProviderPool) {}
 

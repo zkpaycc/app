@@ -16,7 +16,7 @@ export interface SolanaSignInInput {
 export interface StoredSignInNonce {
   readonly family: string;
   readonly origin: string;
-  readonly t: number; // issued ms
+  readonly issuedAtMs: number;
   readonly address?: string;
   readonly input?: SolanaSignInInput;
   readonly text?: string;

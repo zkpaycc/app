@@ -98,12 +98,10 @@ export class BlockStore {
     } while (blocks.length === PAGE_SIZE);
   }
 
-  /** Counts the transfers of a block that is proven final. */
   async confirm(block: BlockId): Promise<void> {
     await this.settle(block, 'confirmed');
   }
 
-  /** Takes back the transfers of a block that the final chain left out. */
   async drop(block: BlockId): Promise<void> {
     await this.settle(block, 'dropped');
   }

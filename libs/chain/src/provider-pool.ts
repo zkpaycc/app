@@ -37,7 +37,6 @@ interface ProviderChoice {
 }
 
 export interface CallOptions<T = unknown> extends ProviderChoice {
-  /** How many calls the provider counts this as. */
   readonly rateLimitCost?: number;
   /** Whether a value can come from a provider that lags, so that the next one is asked too. */
   readonly isInconclusive?: (value: T) => boolean;

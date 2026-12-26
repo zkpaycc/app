@@ -24,7 +24,6 @@ export interface BlockQueueOptions<Block> {
   readonly redis: Redis;
   readonly retryDelayMs?: number | undefined;
   readonly read: (block: Block) => Promise<void>;
-  /** Every attempt to read a block failed or ended the process, and it will not be tried again. */
   readonly onGivenUp: (block: Block, error: Error) => void;
   readonly onError: (error: Error) => void;
 }

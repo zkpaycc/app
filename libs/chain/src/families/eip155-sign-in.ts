@@ -17,7 +17,7 @@ const CLOCK_DIFFERENCE_MS = 60_000;
 
 export const eip155Auth: FamilyAuthDriver = {
   issueSignInChallenge({ origin, nowMs }) {
-    return { stored: { family: FAMILY, origin, t: nowMs } };
+    return { stored: { family: FAMILY, origin, issuedAtMs: nowMs } };
   },
 
   extractSignInNonce({ message, signature }) {
@@ -76,7 +76,7 @@ function isValid(
 ): boolean {
   const { uri = '', issuedAt } = message;
   if (!URL.canParse(uri) || new URL(uri).origin !== stored.origin) return false;
-  if (issuedAt === undefined || !isRecent(issuedAt.getTime(), stored.t)) return false;
+  if (issuedAt === undefined || !isRecent(issuedAt.getTime(), stored.issuedAtMs)) return false;
   const { host, protocol } = new URL(stored.origin);
   return validateSiweMessage({ message, nonce, domain: host, scheme: protocol.replace(':', '') });
 }

@@ -23,7 +23,6 @@ export type JsonRpcBatchItemResult<T = unknown> =
   | { readonly ok: true; readonly result: T }
   | { readonly ok: false; readonly error: RpcErrorObject };
 
-/** One answer for each call of a batch, in their order. */
 export type BatchAnswers<Results extends readonly unknown[]> = {
   readonly [Index in keyof Results]: JsonRpcBatchItemResult<Results[Index]>;
 };
