@@ -3,20 +3,25 @@ import {
   computeState,
   countTransfers,
   generateEventId,
+  goalOf,
   type PaymentEvent,
   type PaymentSoFar,
 } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import { PaymentEntity, type TransferEntity } from './entities/index.js';
 import { recordForwards } from './forwards.js';
+import { updatePaidAt, type CountedPayment } from './paid-at.js';
 import { viewPayments } from './payment-views.js';
 import { toByteaText } from './query-utils.js';
 import { readUnsweptFacts, updateUnsweptBalances, type UnsweptFacts } from './unswept-balances.js';
 import { wakeRelay } from './webhook-deliveries.js';
 
-interface MovedPayment {
-  readonly payment: PaymentEntity;
+interface MovedPayment extends CountedPayment {
   readonly events: readonly PaymentEvent[];
+}
+
+interface ToldPayment extends Pick<MovedPayment, 'payment' | 'events'> {
+  readonly shared: object;
 }
 
 interface UnconfirmedRow {
@@ -61,6 +66,7 @@ export async function applyTransitions(
     return movePayment(payment, facts, transfers.get(key) ?? []);
   });
   if (moved.length === 0) return;
+  await updatePaidAt(manager, moved);
   await savePayments(manager, moved);
   await storeEvents(manager, moved);
 }
@@ -106,7 +112,7 @@ function movePayment(
   changed: readonly TransferEntity[],
 ): MovedPayment[] {
   const before = toPaymentSoFar(payment, facts);
-  const { received, paidAt, events } = countTransfers(before, changed);
+  const { received, events } = countTransfers(before, changed);
   const hasReceived = (mismatch: string): boolean =>
     payment.exceptions.includes(mismatch) ||
     changed.some(({ match, status }) => match === mismatch && status === 'confirmed');
@@ -134,10 +140,9 @@ function movePayment(
     receivedConfirmed: received.confirmed.toString(10),
     receivedInTime: received.inTime.toString(10),
     receivedPending: received.pending.toString(10),
-    paidAt: payment.paidAt ?? paidAt,
     stateVersion: payment.stateVersion + 1,
   });
-  return [{ payment, events }];
+  return [{ payment, goal: goalOf(before.terms), changed, events }];
 }
 
 function toPaymentSoFar(payment: PaymentEntity, { pending }: Facts): PaymentSoFar {
@@ -223,10 +228,10 @@ function stateChangedEvent(payment: PaymentEntity): PaymentEvent {
 /** Returns the digests of the payments that have a new event, in hex. */
 async function insertEvents(
   manager: EntityManager,
-  moved: readonly (MovedPayment & { readonly shared: object })[],
+  told: readonly ToldPayment[],
 ): Promise<ReadonlySet<string>> {
-  if (moved.length === 0) return new Set();
-  const rows = moved.map(({ payment, events, shared }) => ({
+  if (told.length === 0) return new Set();
+  const rows = told.map(({ payment, events, shared }) => ({
     digest: toByteaText(payment.digest),
     merchant_id: payment.merchantId,
     livemode: payment.livemode,

@@ -115,11 +115,33 @@ describe('applyTransitions', () => {
       });
     });
 
-    it('keeps the time of the first completion when more money arrives', async () => {
-      await arrive();
-      await arrive({ blockTime: AFTER_QUOTE_END });
+    const first = { amount: '40', blockTime: QUOTE_END };
+    const completing = { amount: '60', blockTime: AFTER_QUOTE_END };
+    const extra = { amount: '100', blockTime: new Date('2026-01-01T00:00:02Z') };
 
-      expect(await reload()).toMatchObject({ status: 'overpaid', paidAt: QUOTE_END });
+    it.each([
+      [first, completing, extra],
+      [first, extra, completing],
+      [completing, first, extra],
+      [completing, extra, first],
+      [extra, first, completing],
+      [extra, completing, first],
+    ])('has the time of the block that completed it, also when %j is final before %j and %j', async (...arrivals) => {
+      for (const arrival of arrivals) await arrive(arrival);
+
+      expect(await reload()).toMatchObject({
+        receivedConfirmed: '200',
+        paidAt: completing.blockTime,
+      });
+    });
+
+    it('is not completed by a wrong asset, or by what is not final yet', async () => {
+      const later = { amount: '100', blockTime: AFTER_QUOTE_END };
+      await arrive({ ...later, asset: ETH, match: 'wrong_asset' });
+      await arrive({ ...later, status: 'detected' });
+      await arrive();
+
+      expect(await reload()).toMatchObject({ receivedConfirmed: '100', paidAt: QUOTE_END });
     });
 
     it('counts a wrong asset only once it is final, and never as received', async () => {
@@ -400,14 +422,18 @@ describe('applyTransitions', () => {
         return (await countReadRows(manager)) - before;
       });
 
-    it('reads no more for the next one than any other payment', async () => {
+    it.each([
+      ['the next one', '100', 'overpaid'],
+      ['the one that completes it', '5100', 'paid'],
+    ])('reads no more for %s than any other payment', async (_, amount, status) => {
+      payment = await insertPayment(dataSource, { amount });
       const usual = await insertPayment(dataSource);
       for (const other of [usual, ...(await insertPayments(100))]) await arriveOften(other, 9);
       await dataSource.query('ANALYZE transfers');
       await arriveOften(payment, 5_000);
 
       expect(await readForOneMore(payment)).toBeLessThan((await readForOneMore(usual)) + 100);
-      expect(await reload()).toMatchObject({ receivedConfirmed: '5100' });
+      expect(await reload()).toMatchObject({ receivedConfirmed: '5100', status });
     });
   });
 

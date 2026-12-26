@@ -18,8 +18,6 @@ export interface PaymentEvent {
 
 export interface CountedTransfers {
   readonly received: Received;
-  /** The block time of the transfer that completed the payment, if one of these did. */
-  readonly paidAt: Date | null;
   readonly events: readonly PaymentEvent[];
 }
 
@@ -28,20 +26,15 @@ export function countTransfers(
   transfers: readonly TransferRow[],
 ): CountedTransfers {
   const { terms } = payment;
-  const goal = goalOf(terms);
   const events: PaymentEvent[] = [];
-  let paidAt: Date | null = null;
   let { received } = payment;
   for (const transfer of transfers) {
     const before = received;
     received = addTransfer(terms, before, transfer);
     const types = listEventTypes(terms, transfer, before.confirmed, received.confirmed);
     events.push(...types.map((type) => eventOf(type, payment, transfer)));
-    if (goal !== undefined && before.confirmed < goal.lowest && received.confirmed >= goal.lowest) {
-      paidAt = transfer.blockTime;
-    }
   }
-  return { received, paidAt, events };
+  return { received, events };
 }
 
 function addTransfer(
