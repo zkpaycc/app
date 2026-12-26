@@ -22,13 +22,13 @@ export const FORWARD_COLUMNS: Columns<ForwardLedgerItemDto> = {
   payment_refs: ({ payments }) => payments.map(({ ref }) => ref).join(';'),
 };
 
-const add = (amounts: readonly string[]): bigint =>
-  amounts.reduce((sum, amount) => sum + BigInt(amount), 0n);
+const sum = (amounts: readonly string[]): bigint =>
+  amounts.reduce((total, amount) => total + BigInt(amount), 0n);
 
 export function showForward({ payments, ...forward }: OwnerForward): ForwardLedgerItemDto {
   const [network = ''] = forward.asset.split('/');
-  const net = add(payments.map(({ netAmount }) => netAmount));
-  const fee = add(payments.map(({ feeAmount }) => feeAmount));
+  const net = sum(payments.map(({ netAmount }) => netAmount));
+  const fee = sum(payments.map(({ feeAmount }) => feeAmount));
   const display = (value: string): string => formatDisplayIdentifierForNetwork(network, value);
   return {
     network,

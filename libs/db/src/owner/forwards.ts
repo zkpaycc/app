@@ -1,10 +1,11 @@
 import type { EntityManager } from 'typeorm';
+import { PaymentEntity, TransferEntity } from '../entities/index.js';
 import {
   PLACE_TIME,
   conditionsFor,
-  groupsOf,
   readableModes,
-  rowsOf,
+  rowsOfGroup,
+  startOfEachGroup,
   toPage,
   toPlaceTime,
   type GroupedRows,
@@ -56,11 +57,29 @@ const SWEEPS: GroupedRows = { table: 'transfers', groups: ['asset'], only: IS_FO
  */
 const SWEPT_TO = `r.network || substr(p.destination_caip10, length(p.network) + 1)`;
 
-/** The page before can end in the first one, and the last one tells whether the list goes on. */
+/** One more because the page before can end inside the first, and one to see whether the list goes on. */
 const EXTRA_TRANSACTIONS = 2;
 
-const IS_AFTER = `(forwarded."blockTime", forwarded."txHash", forwarded.asset, forwarded.destination)
+const IS_AFTER = `(r.block_time, r.tx_hash, r.asset, ${SWEPT_TO})
   < (${PLACE_TIME}, :placeTxHash, :placeAsset, :placeDestination)`;
+
+/** Without the wallet, which the index does not have, so the transaction of the place itself stays in. */
+const CAN_BE_AFTER = `(r.block_time, r.tx_hash, r.asset) <= (${PLACE_TIME}, :placeTxHash, :placeAsset)`;
+
+const COLUMNS = [
+  `${toPlaceTime('r.block_time')} AS time`,
+  'r.tx_hash AS "txHash"',
+  'r.asset AS asset',
+  `${SWEPT_TO} AS destination`,
+  'r.block_time AS "blockTime"',
+  'min(r.from_address) AS "sweptBy"',
+  'p.id_bytes AS "idBytes"',
+  'p.digest AS digest',
+  'p.ref AS ref',
+  'p.reference_id AS "referenceId"',
+  'sum(r.amount)::text AS "netAmount"',
+  'sum(r.fee_amount)::text AS "feeAmount"',
+];
 
 export async function listOwnerForwards(
   manager: EntityManager,
@@ -69,17 +88,18 @@ export async function listOwnerForwards(
   { limit, after }: PageRequest<ForwardPlace>,
 ): Promise<Page<OwnerForward, ForwardPlace>> {
   const rows = await manager
-    .createQueryBuilder()
-    .select('*')
-    .from(`(${forwardedPayments(filter, after)})`, 'forwarded')
-    .where(after === undefined ? 'true' : IS_AFTER)
-    .orderBy({
-      'forwarded."blockTime"': 'DESC',
-      'forwarded."txHash"': 'DESC',
-      'forwarded.asset': 'DESC',
-      'forwarded.destination': 'DESC',
-      'forwarded.digest': 'ASC',
-    })
+    .createQueryBuilder(TransferEntity, 'r')
+    .innerJoin(PaymentEntity, 'p', 'p.digest = r.digest')
+    .select(COLUMNS)
+    .where(`r.merchant_id = :merchantId AND r.livemode = ANY(:modes) AND ${IS_FORWARD}`)
+    .andWhere(`(r.asset, r.block_time, r.tx_hash) IN (${newestTransactions(filter, after)})`)
+    .andWhere(after === undefined ? 'true' : IS_AFTER)
+    .groupBy('r.network, r.asset, r.block_time, r.tx_hash, p.digest')
+    .orderBy('r.block_time', 'DESC')
+    .addOrderBy('r.tx_hash', 'DESC')
+    .addOrderBy('r.asset', 'DESC')
+    .addOrderBy(SWEPT_TO, 'DESC')
+    .addOrderBy('p.digest', 'ASC')
     .setParameters({
       ...filter,
       merchantId: scope.merchantId,
@@ -101,40 +121,20 @@ export async function listOwnerForwards(
   return toPage(forwards, places, limit);
 }
 
-function forwardedPayments(filter: ForwardFilter, after: ForwardPlace | undefined): string {
-  return `
-    SELECT ${toPlaceTime('r.block_time')} AS time, r.tx_hash AS "txHash", r.asset,
-           ${SWEPT_TO} AS destination, r.block_time AS "blockTime",
-           min(r.from_address) AS "sweptBy",
-           p.id_bytes AS "idBytes", p.digest, p.ref, p.reference_id AS "referenceId",
-           sum(r.amount)::text AS "netAmount", sum(r.fee_amount)::text AS "feeAmount"
-    FROM (${newestTransactions(filter, after)}) AS newest
-    JOIN transfers r USING (asset, block_time, tx_hash)
-    JOIN payments p USING (digest)
-    WHERE r.merchant_id = :merchantId AND r.livemode = ANY(:modes) AND ${IS_FORWARD}
-    GROUP BY r.network, r.asset, r.block_time, r.tx_hash, p.digest`;
-}
-
 function newestTransactions(filter: ForwardFilter, after: ForwardPlace | undefined): string {
   const onGroup = conditionsFor(filter, {
     network: `split_part(g.asset, '/', 1) = :network`,
     assets: 'g.asset = ANY(:assets)',
   });
   const onRow = [
-    'r.livemode = g.livemode',
-    'r.asset = g.asset',
     ...conditionsFor(filter, { from: 'r.block_time >= :from', before: 'r.block_time < :before' }),
-    ...(after === undefined
-      ? []
-      : [`(r.block_time, r.tx_hash, r.asset) <= (${PLACE_TIME}, :placeTxHash, :placeAsset)`]),
+    ...(after === undefined ? [] : [CAN_BE_AFTER]),
   ];
+  const newestInAsset = `
+    SELECT DISTINCT r.asset, r.block_time, r.tx_hash ${rowsOfGroup(SWEEPS, onRow)}
+    ORDER BY r.block_time DESC, r.tx_hash DESC LIMIT :transactions`;
   return `
-    SELECT DISTINCT page.* FROM (${groupsOf(SWEEPS)}) AS g
-    CROSS JOIN LATERAL (
-      SELECT DISTINCT r.asset, r.block_time, r.tx_hash ${rowsOf(SWEEPS, onRow)}
-      ORDER BY r.block_time DESC, r.tx_hash DESC LIMIT :transactions
-    ) AS page
-    WHERE ${['true', ...onGroup].join(' AND ')}
+    ${startOfEachGroup(SWEEPS, onGroup, newestInAsset)}
     ORDER BY page.block_time DESC, page.tx_hash DESC, page.asset DESC LIMIT :transactions`;
 }
 

@@ -2,15 +2,18 @@ import type { PaymentException, PaymentResolution } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import { PaymentEntity } from '../entities/index.js';
 import {
+  PLACE_TIME,
   conditionsFor,
-  isAfter,
-  newestOfEachGroup,
-  newestOfEachMode,
-  readPage,
   readableModes,
-  type OwnerList,
+  rowsOf,
+  rowsOfGroup,
+  startOfEachGroup,
+  toPage,
+  toPlaceTime,
+  type GroupedRows,
   type Page,
   type PageRequest,
+  type Place,
 } from './pages.js';
 import type { OwnerScope } from './scope.js';
 
@@ -41,23 +44,19 @@ export interface PaymentDecision {
   readonly refundTxHash: string | null;
 }
 
-const PAYMENTS: OwnerList<PaymentEntity> = {
-  entity: PaymentEntity,
-  table: 'payments',
-  groups: ['status', 'asset', 'kind'],
-  time: 'created_at',
-  key: 'digest',
-};
+const PAYMENTS: GroupedRows = { table: 'payments', groups: ['status', 'asset', 'kind'] };
 
 const IS_UNDECIDED = `r.resolution IS NULL
   AND (cardinality(r.exceptions) > 0 OR r.amount_status = 'partial')`;
 
 /** Behind the order of the list, its index has every column that `conditionsOnGroup` can ask for. */
-const UNDECIDED: OwnerList<PaymentEntity> = {
-  ...PAYMENTS,
+const UNDECIDED: GroupedRows = {
+  table: 'payments',
   groups: ['amount_status', 'exceptions'],
   only: IS_UNDECIDED,
 };
+
+const IS_AFTER = `(r.created_at, r.digest) < (${PLACE_TIME}, :placeKey::bytea)`;
 
 const conditionsOnGroup = (filter: PaymentFilter, alias: 'g' | 'r'): string[] =>
   conditionsFor(filter, {
@@ -86,7 +85,7 @@ export async function listOwnerPayments(
   manager: EntityManager,
   scope: OwnerScope,
   filter: PaymentFilter,
-  page: PageRequest,
+  { limit, after }: PageRequest,
 ): Promise<Page<PaymentEntity>> {
   const { search, livemode, ...asked } = filter;
   const onRow = [
@@ -95,13 +94,32 @@ export async function listOwnerPayments(
       createdBefore: 'r.created_at < :createdBefore',
       referenceId: 'lower(r.reference_id) = lower(:referenceId) AND r.reference_id = :referenceId',
     }),
-    ...isAfter(PAYMENTS, page),
+    ...(after === undefined ? [] : [IS_AFTER]),
   ];
-  return readPage(manager, PAYMENTS, scope, page, {
-    livemode,
-    candidates: candidatesFor(filter, onRow),
-    parameters: { ...asked, ...(search === undefined ? {} : parametersOf(search)) },
-  });
+  const { entities, raw } = await manager
+    .createQueryBuilder(PaymentEntity, 'r')
+    .addSelect(toPlaceTime('r.created_at'), 'time')
+    .addSelect('r.digest::text', 'key')
+    .where(
+      `r.digest IN (
+         SELECT r.digest FROM (${candidatesFor(filter, onRow)}) AS r
+         ORDER BY r.created_at DESC, r.digest DESC LIMIT :rows
+       )`,
+      {
+        ...asked,
+        ...(search === undefined ? {} : parametersOf(search)),
+        merchantId: scope.merchantId,
+        modes: readableModes(scope, livemode),
+        rows: limit + 1,
+        placeTime: after?.time,
+        placeKey: after?.key,
+      },
+    )
+    .orderBy('r.created_at', 'DESC')
+    .addOrderBy('r.digest', 'DESC')
+    .getRawAndEntities<Place>();
+  const places = raw.map(({ time, key }) => ({ time, key }));
+  return toPage(entities, places, limit);
 }
 
 export async function getOwnerPaymentByDigest(
@@ -154,10 +172,30 @@ function candidatesFor(filter: PaymentFilter, onRow: readonly string[]): string 
     ...(exception === undefined ? [] : [IS_UNDECIDED, ...conditionsOnException(filter, 'r')]),
     ...onRow,
   ];
-  if (search === undefined) return newestOfEachMode(PAYMENTS, conditions);
-  return WAYS_TO_FIND.map((way) => `(${newestOfEachMode(PAYMENTS, [way, ...conditions])})`).join(
-    ' UNION ',
-  );
+  if (search === undefined) return newestOfEachMode(conditions);
+  return WAYS_TO_FIND.map((way) => `(${newestOfEachMode([way, ...conditions])})`).join(' UNION ');
+}
+
+/** The index of `reference_id` is in the order of the list within each mode. */
+function newestOfEachMode(conditions: readonly string[]): string {
+  const rows = rowsOf(PAYMENTS, ['r.livemode = g.livemode', ...conditions]);
+  return `
+    SELECT page.* FROM unnest(:modes::boolean[]) AS g (livemode)
+    CROSS JOIN LATERAL (${newest(rows)}) AS page`;
+}
+
+function newestOfEachGroup(
+  payments: GroupedRows,
+  onGroup: readonly string[],
+  onRow: readonly string[],
+): string {
+  return startOfEachGroup(payments, onGroup, newest(rowsOfGroup(payments, onRow)));
+}
+
+function newest(rows: string): string {
+  return `
+    SELECT r.digest, r.created_at ${rows}
+    ORDER BY r.created_at DESC, r.digest DESC LIMIT :rows`;
 }
 
 function conditionsOnException({ exception }: PaymentFilter, alias: 'g' | 'r'): string[] {
