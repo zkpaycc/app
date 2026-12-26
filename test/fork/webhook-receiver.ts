@@ -37,8 +37,15 @@ export class VerifiedWebhookReceiver {
     this.destinations.set(paymentId, destination);
   }
 
+  /** By their `sequence`, because webhooks can arrive in any order. */
   eventsOf(paymentId: string): WebhookEvent[] {
-    return this.accepted.filter(({ data }) => data.payment?.id === paymentId);
+    return this.accepted
+      .flatMap((event) => {
+        const { payment } = event.data;
+        return payment?.id === paymentId ? [{ event, sequence: payment.sequence }] : [];
+      })
+      .toSorted((a, b) => a.sequence - b.sequence)
+      .map(({ event }) => event);
   }
 
   async waitForEvent(type: string, paymentId: string): Promise<void> {
