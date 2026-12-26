@@ -378,6 +378,8 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     expect(await ethereum.readBalance(first.destination)).toBe(0n);
     const [second] = await receive(newWallet());
     await sweeper.runPassOnce();
+    expect(await listStatuses()).toEqual(['signed']);
+    await sweeper.runPassOnce();
     expect(await ethereum.readBalance(first.destination)).toBeGreaterThan(0n);
 
     await sweeper.runPassOnce();

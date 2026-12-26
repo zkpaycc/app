@@ -1,20 +1,23 @@
 import {
   FAILED_AFTER_TRIES,
   OperatorTxEntity,
+  PaymentEntity,
   applyTransitions,
   deleteEmptyBalances,
   lockPayments,
   unwrapReturningRows,
 } from '@app/db';
 import type { StructuredLogger } from '@app/domain';
-import { In, Not, type DataSource, type EntityManager } from 'typeorm';
+import { In, MoreThanOrEqual, type DataSource, type EntityManager } from 'typeorm';
 import type { BroadcastResult } from './broadcast.js';
 
 const RETRY_REFUSED_AFTER_SECONDS = 60;
 /** After as long as the balance has waited so far, from a minute to a day. */
 const LOOK_AGAIN = `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '1 day')`;
+/** A mined sweep is final by then on every network, and recorded if it moved money. */
+const IN_AN_HOUR = `now() + interval '1 hour'`;
 /** Each sweep that is mined costs gas, and a destination can make it fail on purpose. */
-const SWEEP_AGAIN = `CASE WHEN b.attempts + 1 < ${String(FAILED_AFTER_TRIES)} THEN now() + interval '1 hour' END`;
+const SWEEP_AGAIN = `CASE WHEN b.attempts + 1 < ${String(FAILED_AFTER_TRIES)} THEN ${IN_AN_HOUR} END`;
 
 export interface DueBalance {
   readonly digest: Buffer;
@@ -33,7 +36,7 @@ export interface SweepFailure extends BalanceKey {
   readonly reason: string;
 }
 
-export type ClaimedBalance = BalanceKey & Pick<DueBalance, 'idBytes' | 'depositAddress'>;
+export type ClaimedBalance = BalanceKey & Pick<DueBalance, 'depositAddress'>;
 
 export type SignedTransaction = Pick<
   OperatorTxEntity,
@@ -46,11 +49,6 @@ export interface Inclusion {
   readonly revertReason?: string;
   /** Balances that the transaction did not move although it worked. */
   readonly failures?: readonly SweepFailure[];
-}
-
-interface ReleasedBalance extends BalanceKey {
-  /** The monitor already recorded that a transaction moved it. */
-  readonly isRecorded: boolean;
 }
 
 /** Counts the highest cost of each transaction. Of the versions of a nonce only one is mined. */
@@ -122,21 +120,16 @@ export class SweepStore {
     });
   }
 
-  findNewest(signerAddress: string, nonce: bigint): Promise<OperatorTxEntity | null> {
-    return this.dataSource.getRepository(OperatorTxEntity).findOne({
-      where: {
-        network: this.network,
-        signerAddress,
-        nonce: nonce.toString(10),
-        status: Not('expired'),
-      },
-      order: { createdAt: 'DESC' },
-    });
+  async listPaymentIds({ digests }: OperatorTxEntity): Promise<Buffer[]> {
+    const payments = await this.dataSource
+      .getRepository(PaymentEntity)
+      .find({ select: { idBytes: true }, where: { digest: In(digests) } });
+    return payments.map(({ idBytes }) => idBytes);
   }
 
   listClaimed(versions: readonly OperatorTxEntity[]): Promise<ClaimedBalance[]> {
     return this.dataSource.query<ClaimedBalance[]>(
-      `SELECT b.digest, b.asset, p.id_bytes AS "idBytes", p.deposit_address AS "depositAddress"
+      `SELECT b.digest, b.asset, p.deposit_address AS "depositAddress"
        FROM unswept_balances b
        JOIN payments p USING (digest)
        WHERE b.operator_tx_id = ANY($1::uuid[])`,
@@ -193,8 +186,6 @@ export class SweepStore {
   async settle(versions: readonly OperatorTxEntity[], inclusion: Inclusion): Promise<void> {
     const { txHash, revertReason, failures = [] } = inclusion;
     const status = revertReason === undefined ? 'included' : 'reverted';
-    const reasonFor = (balance: BalanceKey): string | null =>
-      revertReason ?? failures.find((failure) => isSame(failure, balance))?.reason ?? null;
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
         `UPDATE operator_txs
@@ -202,11 +193,14 @@ export class SweepStore {
          WHERE id = ANY($1::uuid[])`,
         [idsOf(versions), txHash, status],
       );
-      const released = await release(manager, versions);
-      const unrecorded = released.filter(({ isRecorded }) => !isRecorded);
-      const outcomes = unrecorded.map((balance) => ({ ...balance, reason: reasonFor(balance) }));
-      await this.countAttempts(manager, outcomes, SWEEP_AGAIN);
-      await deleteEmptyBalances(manager, digestsOf(released));
+      await releaseRecorded(manager, versions);
+      const unrecorded = await awaitRecord(manager, versions);
+      const failed =
+        revertReason === undefined
+          ? failures
+          : unrecorded.map((balance) => ({ ...balance, reason: revertReason }));
+      await this.countFailures(manager, failed, SWEEP_AGAIN);
+      await deleteEmptyBalances(manager, digestsIn(versions));
     });
     this.logger.info('sweep_mined', {
       network: this.network,
@@ -214,6 +208,34 @@ export class SweepStore {
       status,
       reason: revertReason,
     });
+  }
+
+  /**
+   * After a reorg the next nonce can be one that we used. Every transaction from there on is under way
+   * again then, with what it sweeps. A failure stays counted, as it is still the same try.
+   */
+  async reopen(signerAddress: string, nextNonce: bigint): Promise<boolean> {
+    const dropped = await this.dataSource.getRepository(OperatorTxEntity).findBy({
+      network: this.network,
+      signerAddress,
+      nonce: MoreThanOrEqual(nextNonce.toString(10)),
+      status: In(['included', 'reverted', 'replaced']),
+    });
+    if (dropped.length === 0) return false;
+    await this.change(digestsIn(dropped), async (manager) => {
+      await manager.query(
+        `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL, updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [idsOf(dropped)],
+      );
+      await manager.query(
+        `UPDATE unswept_balances SET operator_tx_id = mined_tx_id, mined_tx_id = NULL
+         WHERE digest = ANY($1::bytea[]) AND mined_tx_id = ANY($2::uuid[])`,
+        [digestsIn(dropped), idsOf(dropped)],
+      );
+    });
+    for (const transaction of dropped) this.log('warn', 'sweep_dropped_by_reorg', transaction);
+    return true;
   }
 
   /** Says nothing about the payments, so it counts no attempt. */
@@ -245,7 +267,7 @@ export class SweepStore {
   async fail(failures: readonly SweepFailure[]): Promise<void> {
     if (failures.length === 0) return;
     await this.change(digestsOf(failures), (manager) =>
-      this.countAttempts(manager, failures, LOOK_AGAIN),
+      this.countFailures(manager, failures, LOOK_AGAIN),
     );
   }
 
@@ -315,29 +337,27 @@ export class SweepStore {
     return manager.findOneByOrFail(OperatorTxEntity, { id: stored.id });
   }
 
-  /** Without a reason the money should have moved, and only a sweep that nobody recorded is repeated. */
-  private async countAttempts(
+  private async countFailures(
     manager: EntityManager,
-    outcomes: readonly (BalanceKey & { readonly reason: string | null })[],
+    failures: readonly SweepFailure[],
     nextAttemptAt: string,
   ): Promise<void> {
-    if (outcomes.length === 0) return;
-    const counted = unwrapReturningRows<BalanceKey & { reason: string | null; isGivenUp: boolean }>(
+    if (failures.length === 0) return;
+    const counted = unwrapReturningRows<SweepFailure & { readonly isGivenUp: boolean }>(
       await manager.query(
         `UPDATE unswept_balances AS b
-         SET attempts = b.attempts + 1,
-             last_error = outcome.reason,
+         SET attempts = b.attempts + 1, last_error = failure.reason, mined_tx_id = NULL,
              next_attempt_at = ${nextAttemptAt}
-         FROM unnest($1::bytea[], $2::text[], $3::text[]) AS outcome (digest, asset, reason)
-         WHERE b.digest = outcome.digest AND b.asset = outcome.asset AND b.operator_tx_id IS NULL
+         FROM unnest($1::bytea[], $2::text[], $3::text[]) AS failure (digest, asset, reason)
+         WHERE b.digest = failure.digest AND b.asset = failure.asset AND b.operator_tx_id IS NULL
          RETURNING b.digest, b.asset, b.last_error AS reason, b.next_attempt_at IS NULL AS "isGivenUp"`,
-        [...keysOf(outcomes), outcomes.map(({ reason }) => reason)],
+        [...keysOf(failures), failures.map(({ reason }) => reason)],
       ),
     );
     for (const { digest, asset, reason, isGivenUp } of counted) {
       const details = { network: this.network, digest: digest.toString('hex'), asset, reason };
       if (isGivenUp) this.logger.error('sweep_given_up', details);
-      else if (reason !== null) this.logger.warn('sweep_failed', details);
+      else this.logger.warn('sweep_failed', details);
     }
   }
 
@@ -359,7 +379,7 @@ async function claim(
   const claimed = unwrapReturningRows(
     await manager.query(
       `UPDATE unswept_balances AS b
-       SET operator_tx_id = $3
+       SET operator_tx_id = $3, mined_tx_id = NULL
        FROM unnest($1::bytea[], $2::text[]) AS balance (digest, asset)
        WHERE b.digest = balance.digest AND b.asset = balance.asset AND b.operator_tx_id IS NULL
        RETURNING b.digest`,
@@ -371,21 +391,35 @@ async function claim(
   }
 }
 
-async function release(
+/** The monitor can be the first to see a sweep, and has then said what happens to the balance. */
+async function releaseRecorded(
   manager: EntityManager,
   versions: readonly OperatorTxEntity[],
-): Promise<ReleasedBalance[]> {
-  return unwrapReturningRows<ReleasedBalance>(
+): Promise<void> {
+  await manager.query(
+    `UPDATE unswept_balances AS b
+     SET operator_tx_id = NULL
+     WHERE b.operator_tx_id = ANY($1::uuid[]) AND EXISTS (
+       SELECT FROM operator_txs o
+       JOIN transfers t USING (network, tx_hash)
+       WHERE o.id = ANY($1::uuid[]) AND t.digest = b.digest AND t.asset = b.asset
+         AND t.match = 'swept' AND t.status = 'confirmed'
+     )`,
+    [idsOf(versions)],
+  );
+}
+
+async function awaitRecord(
+  manager: EntityManager,
+  versions: readonly OperatorTxEntity[],
+): Promise<BalanceKey[]> {
+  return unwrapReturningRows<BalanceKey>(
     await manager.query(
-      `UPDATE unswept_balances AS b
-       SET operator_tx_id = NULL
-       WHERE b.operator_tx_id = ANY($1::uuid[])
-       RETURNING b.digest, b.asset, EXISTS (
-         SELECT FROM operator_txs o
-         JOIN transfers t USING (network, tx_hash)
-         WHERE o.id = ANY($1::uuid[]) AND t.digest = b.digest AND t.asset = b.asset
-           AND t.match = 'swept' AND t.status = 'confirmed'
-       ) AS "isRecorded"`,
+      `UPDATE unswept_balances
+       SET operator_tx_id = NULL, mined_tx_id = operator_tx_id, last_error = NULL,
+           next_attempt_at = ${IN_AN_HOUR}
+       WHERE operator_tx_id = ANY($1::uuid[])
+       RETURNING digest, asset`,
       [idsOf(versions)],
     ),
   );
@@ -405,8 +439,4 @@ function digestsIn(versions: readonly OperatorTxEntity[]): Buffer[] {
 
 function idsOf(versions: readonly OperatorTxEntity[]): string[] {
   return versions.map(({ id }) => id);
-}
-
-function isSame(a: BalanceKey, b: BalanceKey): boolean {
-  return a.asset === b.asset && a.digest.equals(b.digest);
 }

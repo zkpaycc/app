@@ -55,8 +55,7 @@ export async function readUnsweptFacts(
     `SELECT b.digest,
             bool_or(b.asset = p.asset AND b.amount > 0) AS is_unswept,
             bool_or(b.is_refused) AS is_refused,
-            bool_or(b.operator_tx_id IS NOT NULL OR b.attempts > 0 AND b.last_error IS NULL)
-              AS is_being_swept,
+            bool_or(b.operator_tx_id IS NOT NULL OR b.mined_tx_id IS NOT NULL) AS is_being_swept,
             bool_or(b.attempts >= $2 AND b.last_error IS NOT NULL) AS has_forward_failed
      FROM unswept_balances b JOIN payments p USING (digest)
      WHERE b.digest = ANY($1::bytea[])
@@ -161,7 +160,8 @@ async function startOver(
   if (balances.length === 0) return;
   await manager.query(
     `UPDATE unswept_balances AS b
-     SET waiting_since = now(), attempts = 0, next_attempt_at = now(), last_error = NULL
+     SET waiting_since = now(), attempts = 0, next_attempt_at = now(), last_error = NULL,
+         mined_tx_id = NULL
      FROM unnest($1::bytea[], $2::text[]) AS balance (digest, asset)
      WHERE b.digest = balance.digest AND b.asset = balance.asset`,
     keysOf(balances),

@@ -2,7 +2,7 @@ import type { OperatorTxEntity } from '@app/db';
 import { eip155SigningDriver, type Eip155SweepRequest } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { getAddress, hexToBytes, parseTransaction, toHex, type Address } from 'viem';
-import type { ClaimedBalance, DueBalance, SignedTransaction } from '../sweep-store.js';
+import type { DueBalance, SignedTransaction } from '../sweep-store.js';
 import type { CanSign, SweepExecutor, SweepExecutorOptions } from './contract.js';
 import { gasLimitOf, planBatches, type SweepItem } from './evm-batch.js';
 import { EvmChain, type EvmReceipt } from './evm-chain.js';
@@ -43,11 +43,7 @@ export class EvmSweepExecutor implements SweepExecutor {
     const { signing, store } = this.options;
     const wallet = await signing.getAddress(eip155SigningDriver);
     const nonce = await this.chain.readNextNonce(wallet);
-    const droppedByReorg = await store.findNewest(wallet, nonce);
-    if (droppedByReorg !== null) {
-      await this.send(droppedByReorg);
-      return;
-    }
+    if (await store.reopen(wallet, nonce)) return;
 
     const { funds, ...market } = await this.chain.readMarket(wallet);
     const offer = offerFor(market);
@@ -91,7 +87,7 @@ export class EvmSweepExecutor implements SweepExecutor {
     const signed = await this.sign({
       ...terms,
       data: encodeSweep(batch.map(({ call }) => call)),
-      paymentIds: balances.map(paymentIdOf),
+      paymentIds: balances.map(({ idBytes }) => encodeId(idBytes)),
     });
     return this.send(await this.options.store.reserve(signed, balances));
   }
@@ -137,9 +133,10 @@ export class EvmSweepExecutor implements SweepExecutor {
   ): Promise<void> {
     const { store } = this.options;
     const nonce = await this.chain.readNextNonce(signer);
-    const next = await store.findNewest(signer, nonce);
-    if (next !== null) {
-      await this.send((await this.raiseFee(next, pending.get(nonce) ?? [], canSign)) ?? next);
+    if (await store.reopen(signer, nonce)) return;
+    const newest = pending.get(nonce)?.at(-1);
+    if (newest !== undefined) {
+      await this.send((await this.raiseFee(newest, canSign)) ?? newest);
       return;
     }
     const unreachable = [...pending].flatMap(([own, versions]) => (own > nonce ? versions : []));
@@ -150,7 +147,6 @@ export class EvmSweepExecutor implements SweepExecutor {
 
   private async raiseFee(
     transaction: OperatorTxEntity,
-    versions: readonly OperatorTxEntity[],
     canSign: CanSign,
   ): Promise<OperatorTxEntity | null> {
     const { store, network } = this.options;
@@ -162,13 +158,13 @@ export class EvmSweepExecutor implements SweepExecutor {
     const { data, gas, ...offer } = parseSweep(transaction);
     const raised = raiseOffer(offer, await this.chain.readMarket(signerAddress));
     if (raised === null || !canSign()) return null;
-    const balances = await store.listClaimed(versions);
+    const paymentIds = await store.listPaymentIds(transaction);
     const signed = await this.sign({
       ...raised,
       nonce,
       gas,
       data,
-      paymentIds: balances.map(paymentIdOf),
+      paymentIds: paymentIds.map(encodeId),
       replaces: { ...offer, network, signerAddress, nonce, status },
     });
     return store.reserveReplacement(signed, transaction);
@@ -209,10 +205,6 @@ function signerOf({ signerAddress }: OperatorTxEntity): Address {
 
 function nonceOf({ nonce }: OperatorTxEntity): bigint {
   return BigInt(nonce ?? 0);
-}
-
-function paymentIdOf({ idBytes }: ClaimedBalance): string {
-  return encodeId(idBytes);
 }
 
 function parseSweep({

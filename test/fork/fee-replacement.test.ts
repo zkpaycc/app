@@ -3,7 +3,7 @@ import type { NetworkSweeper } from '@app/sweeper';
 import { numberToHex, parseGwei, toHex } from 'viem';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSelectedForkProfiles } from './config.js';
-import { useForkHarness } from './harness.js';
+import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000n;
 
@@ -19,10 +19,14 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
   const listOutcomes = async (): Promise<string[][]> =>
     (await harness.listForwards()).map(({ txHash, status }) => [txHash, status]);
 
-  async function receivePayment(): Promise<void> {
-    const { depositAddress } = await harness.registerPayment({ asset: 'USDC', amount: AMOUNT });
-    const { blockNumber } = await ethereum.pay(depositAddress, AMOUNT, ethereum.usdc);
+  const listStatuses = async (): Promise<string[]> =>
+    (await harness.listForwards()).map(({ status }) => status);
+
+  async function receivePayment(): Promise<RegisteredPayment> {
+    const payment = await harness.registerPayment({ asset: 'USDC', amount: AMOUNT });
+    const { blockNumber } = await ethereum.pay(payment.depositAddress, AMOUNT, ethereum.usdc);
     await harness.recordBlocksFrom(BigInt(blockNumber));
+    return payment;
   }
 
   async function sendForwardThatWaits(): Promise<OperatorTxEntity> {
@@ -38,8 +42,11 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     return forward;
   }
 
-  const setNextTry = (at: string): Promise<unknown> =>
-    harness.dataSource.query(`UPDATE unswept_balances SET next_attempt_at = ${at}`);
+  const setNextTry = ({ digest }: RegisteredPayment, at: string): Promise<unknown> =>
+    harness.dataSource.query(
+      `UPDATE unswept_balances SET next_attempt_at = ${at} WHERE digest = $1`,
+      [digest],
+    );
 
   async function waitAMinute(): Promise<void> {
     await harness.dataSource.query(
@@ -108,10 +115,10 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
   });
 
   it('is sent once in a pass, and holds up the next payment', async () => {
-    await receivePayment();
-    await setNextTry(`now() + interval '1 hour'`);
+    const next = await receivePayment();
+    await setNextTry(next, `now() + interval '1 hour'`);
     await sendForwardThatWaits();
-    await setNextTry('now()');
+    await setNextTry(next, 'now()');
     const send = vi.fn();
     ethereum.proxy.beforeAnswering('eth_sendRawTransaction', send);
 
@@ -149,6 +156,50 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
       [original.txHash, 'replaced'],
       [replacement.txHash, 'included'],
     ]);
+  });
+
+  describe('after a reorg dropped the block', () => {
+    let first: RegisteredPayment;
+    let next: RegisteredPayment;
+
+    beforeEach(async () => {
+      first = await receivePayment();
+      next = await receivePayment();
+      await setNextTry(next, `now() + interval '1 hour'`);
+      await sweeper.runPassOnce();
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['included']);
+      await ethereum.rpc('evm_setAutomine', [false]);
+    });
+
+    it('that it was in, raises its fee as any other', async () => {
+      const original = await newestForward();
+      await ethereum.rpc('anvil_rollback', [1]);
+      await setNextTry(first, 'now()');
+      await sweeper.runPassOnce();
+      await sweeper.runPassOnce();
+
+      const replacement = await raiseFee();
+      await mineOnly(replacement);
+      await sweeper.runPassOnce();
+
+      expect(await listOutcomes()).toEqual([
+        [original.txHash, 'replaced'],
+        [replacement.txHash, 'included'],
+      ]);
+    });
+
+    it('that the one before it was in, lets that one go first', async () => {
+      await setNextTry(next, 'now()');
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['included', 'broadcast']);
+
+      await ethereum.rpc('anvil_rollback', [1]);
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['signed', 'broadcast']);
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(['broadcast', 'broadcast']);
+    });
   });
 
   it('is sent again when the nodes forgot it', async () => {

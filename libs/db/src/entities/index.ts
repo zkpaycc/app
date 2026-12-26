@@ -437,7 +437,7 @@ export class UnsweptBalanceEntity {
   @Column({ name: 'waiting_since', type: 'timestamptz', default: () => 'now()' })
   waitingSince!: Date;
 
-  /** How many of our sweeps were mined, or refused by a simulation, since one last moved money. */
+  /** How many tries failed since a sweep last moved money, in a simulation or once mined. */
   @Column({ type: 'integer', default: 0 })
   attempts!: number;
 
@@ -451,6 +451,10 @@ export class UnsweptBalanceEntity {
   /** Set while one of our transactions is sweeping it. */
   @Column({ name: 'operator_tx_id', type: 'uuid', nullable: true })
   operatorTxId!: string | null;
+
+  /** Our transaction that was mined and should have moved it, until a sweep is recorded. */
+  @Column({ name: 'mined_tx_id', type: 'uuid', nullable: true })
+  minedTxId!: string | null;
 }
 
 /** Every transaction the operator signed, stored before it is sent so that a crash loses none. */

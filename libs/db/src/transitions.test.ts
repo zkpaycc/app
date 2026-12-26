@@ -237,11 +237,16 @@ describe('applyTransitions', () => {
         await dataSource.transaction((manager) => applyTransitions(manager, [digest]));
       }
 
-      async function signSweep(): Promise<void> {
+      async function signSweep(): Promise<string> {
         const { id } = await dataSource
           .getRepository(OperatorTxEntity)
           .save(operatorTxOf(payment));
         await changeBalance({ operatorTxId: id });
+        return id;
+      }
+
+      async function mineSweep(change: Partial<UnsweptBalanceEntity> = {}): Promise<void> {
+        await changeBalance({ operatorTxId: null, minedTxId: await signSweep(), ...change });
       }
 
       it('is pending once we signed a sweep of it', async () => {
@@ -251,15 +256,26 @@ describe('applyTransitions', () => {
       });
 
       it('is pending from the moment our sweep was mined until it is final', async () => {
-        await changeBalance({ attempts: 1 });
-
+        await mineSweep();
         expect(await reload()).toMatchObject({ settlementStatus: 'pending' });
+
+        await sweep();
+        expect(await reload()).toMatchObject({ settlementStatus: 'forwarded' });
       });
 
-      it('is pending, not failed, while nobody recorded three sweeps that were mined', async () => {
-        await changeBalance({ attempts: 3, nextAttemptAt: null });
+      it('is pending, not failed, once a sweep was mined after three tries that failed', async () => {
+        await mineSweep({ attempts: 3 });
 
         expect(await reload()).toMatchObject({ settlementStatus: 'pending', exceptions: [] });
+      });
+
+      it('is pending no more when the final sweep left money behind', async () => {
+        await arrive({ blockNumber: '1001' });
+        await mineSweep();
+
+        await sweep({ blockNumber: '1002' });
+
+        expect(await reload()).toMatchObject({ settlementStatus: 'none' });
       });
 
       it('is forwarded once the sweep is final, although our transaction is not settled', async () => {

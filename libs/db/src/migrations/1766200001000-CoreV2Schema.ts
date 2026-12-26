@@ -307,6 +307,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         next_attempt_at timestamptz DEFAULT now(),
         last_error      text,
         operator_tx_id  uuid        REFERENCES operator_txs(id),
+        mined_tx_id     uuid        REFERENCES operator_txs(id),
         PRIMARY KEY (digest, asset)
       )
     `);
