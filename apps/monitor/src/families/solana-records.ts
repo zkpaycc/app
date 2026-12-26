@@ -96,7 +96,6 @@ export class SolanaRecordReader {
           from: `${this.network}:${feePayerOf(changes)}`,
           asset: this.assetId(token),
           amount,
-          internal: false,
           method: 'delta',
         },
       ];

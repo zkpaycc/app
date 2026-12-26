@@ -66,7 +66,7 @@ export class SignInService {
       nodeEnv: config.NODE_ENV,
       enabledNetworks: config.enabledNetworks,
       registry: registry.client,
-      getProvider: (network) => this.runtime.getPool(network)?.providers[0],
+      getPool: (network) => this.runtime.getPool(network),
     });
 
     const { token, expiresAt } = signSessionToken(

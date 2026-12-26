@@ -8,7 +8,7 @@ import {
   startResponse,
   type GrpcTestServer,
 } from '../../../../test/grpc-server.js';
-import type { ProviderEntry } from '../provider-pool.js';
+import type { ProviderEntry } from '../rpc-config.js';
 import { GrpcChannels, GrpcStatusError } from './channels.js';
 
 const PATH = '/test.Service/Call';
@@ -33,7 +33,7 @@ describe('GrpcChannels', () => {
       url: server.url,
       transport: 'grpc',
       headers: { 'x-token': 'secret-token' },
-      capabilities: { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 },
+      capabilities: { trace: false },
     };
     channels = new GrpcChannels();
   });

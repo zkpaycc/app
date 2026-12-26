@@ -31,7 +31,7 @@ describe('finalityOf', () => {
   });
 
   it.each([
-    { kind: 'TBD-MON-01', value: null },
+    { kind: 'unknown', value: null },
     { kind: 'tag', value: 1 },
     { kind: 'depth', value: 'safe' },
   ])('throws under %o', (policy) => {

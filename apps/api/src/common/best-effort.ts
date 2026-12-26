@@ -14,7 +14,7 @@ export async function bestEffort(
   timeoutMs = BEST_EFFORT_TIMEOUT_MS,
 ): Promise<void> {
   try {
-    await withTimeLimit(work(), timeoutMs);
+    await withTimeLimit(timeoutMs, work);
   } catch (error) {
     logger.warn('best_effort_failed', { task, error });
   }

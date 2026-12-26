@@ -51,9 +51,7 @@ describe('BlockStore', () => {
 
     await store.save(
       block('0x1', {
-        candidates: [
-          { txHash: '0xa', source: 'log:0', payment, asset, amount: 5n, internal: false, method: 'log' },
-        ],
+        candidates: [{ txHash: '0xa', source: 'log:0', payment, asset, amount: 5n, method: 'log' }],
       }),
     );
 

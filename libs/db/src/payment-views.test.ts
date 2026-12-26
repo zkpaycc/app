@@ -75,15 +75,10 @@ describe('viewPayments', () => {
     expect(shown?.settlements.map((sweep) => sweep.merchant_amount)).toEqual(newest);
   });
 
-  it('leaves out money that a sweep moved and sweeps that are not final', async () => {
-    await recordTransfers(
-      dataSource,
-      payment,
-      arrivalAt(payment, { match: 'internal' }),
-      sweepOf(payment, { status: 'detected' }),
-    );
+  it('leaves out sweeps that are not final', async () => {
+    await recordTransfers(dataSource, payment, sweepOf(payment, { status: 'detected' }));
 
-    expect(await show(payment)).toMatchObject([{ transfers: [], settlements: [] }]);
+    expect(await show(payment)).toMatchObject([{ settlements: [] }]);
   });
 
   describe('a payout wallet that the merchant retired', () => {

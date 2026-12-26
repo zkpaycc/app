@@ -47,11 +47,8 @@ function listProgramIds(network: string, registry: RegistryClient): ReadonlySet<
     registry
       .getSnapshot()
       .schemeDeployments.filter(
-        ({ caip2, scheme, anchor }) =>
-          caip2 === network &&
-          scheme.startsWith('solana/') &&
-          anchor.length > 0 &&
-          !anchor.startsWith('TBD-'),
+        ({ caip2, scheme, status }) =>
+          caip2 === network && scheme.startsWith('solana/') && status !== 'planned',
       )
       .map(({ anchor }) => anchor),
   );

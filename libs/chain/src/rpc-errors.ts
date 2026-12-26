@@ -1,26 +1,20 @@
+const SHORTEST_WAIT_MS = 1_000;
+const LONGEST_WAIT_MS = 30_000;
+
 export class ReadOnlyProviderError extends Error {
-  readonly method: string;
+  override readonly name = 'ReadOnlyProviderError';
 
   constructor(method: string) {
-    super(`MON-03 read-only provider pool refuses write/broadcast RPC method "${method}"`);
-    this.name = 'ReadOnlyProviderError';
-    this.method = method;
+    super(`The provider pool only reads, so it does not send "${method}"`);
   }
 }
 
 export class AllProvidersFailedError extends Error {
-  readonly network: string;
-  readonly method: string;
-  readonly errors: readonly string[];
+  override readonly name = 'AllProvidersFailedError';
 
   constructor(network: string, method: string, errors: readonly string[]) {
-    super(
-      `All RPC providers failed for ${network} (${method}): ${errors.join('; ') || 'no healthy providers'}`,
-    );
-    this.name = 'AllProvidersFailedError';
-    this.network = network;
-    this.method = method;
-    this.errors = errors;
+    const reasons = errors.join('; ') || 'none is available right now';
+    super(`All RPC providers failed for ${network} (${method}): ${reasons}`);
   }
 }
 
@@ -38,22 +32,6 @@ export class ContractCallError extends NodeRefusedError {
   override readonly name = 'ContractCallError';
 }
 
-const CONTRACT_FAILURES =
-  /execution reverted|out of gas|gas required exceeds|invalid opcode|invalid jump|stack underflow|stack limit reached|write protection|EVM error/i;
-
-export function isContractFailure({ code, message = '' }: RpcErrorObject): boolean {
-  return code === 3 || CONTRACT_FAILURES.test(message);
-}
-
-export function isRateLimitRpcError(err: RpcErrorObject | undefined): boolean {
-  if (err === undefined) return false;
-  if (err.code === -32011 || err.code === -32005 || err.code === -32097 || err.code === 429) {
-    return true;
-  }
-  const msg = err.message ?? '';
-  return /rate.?limit|request limit|too many requests|throttle|compute units per second/i.test(msg);
-}
-
 interface RateLimitDetails {
   readonly retryAfterMs?: number | undefined;
   /** The provider said only the called method is used up. */
@@ -61,17 +39,48 @@ interface RateLimitDetails {
 }
 
 export class RateLimitedError extends Error {
-  readonly providerName: string;
+  override readonly name = 'RateLimitedError';
   readonly retryAfterMs: number | undefined;
   readonly methodOnly: boolean;
 
-  constructor(providerName: string, detail: string, limit: RateLimitDetails = {}) {
+  constructor(
+    providerName: string,
+    detail: string,
+    { retryAfterMs, methodOnly = false }: RateLimitDetails = {},
+  ) {
     super(`Rate limited by ${providerName}: ${detail}`);
-    this.name = 'RateLimitedError';
-    this.providerName = providerName;
-    this.retryAfterMs = limit.retryAfterMs;
-    this.methodOnly = limit.methodOnly ?? false;
+    this.retryAfterMs = retryAfterMs;
+    this.methodOnly = methodOnly;
   }
+}
+
+const CONTRACT_FAILURES =
+  /execution reverted|out of gas|gas required exceeds|invalid opcode|invalid jump|stack underflow|stack limit reached|write protection|EVM error/i;
+
+const RATE_LIMITS =
+  /rate.?limit|request limit|limit exceeded|too many requests|throttl|request rate|compute units per second/i;
+
+/** An internal error, a node behind the others and one without old transactions. */
+const ERRORS_OF_THE_NODE: readonly unknown[] = [-32603, -32005, -32011];
+
+export function isContractFailure({ code, message = '' }: RpcErrorObject): boolean {
+  return code === 3 || CONTRACT_FAILURES.test(message);
+}
+
+/** The text decides, as Solana nodes use the codes of some rate limits for other errors. */
+export function isRateLimit(error: RpcErrorObject): boolean {
+  if (isContractFailure(error)) return false;
+  return error.code === 429 || RATE_LIMITS.test(error.message ?? '');
+}
+
+export function toError(error: RpcErrorObject): Error {
+  if (isContractFailure(error)) return new ContractCallError(error.message);
+  const text = describeError(error);
+  return ERRORS_OF_THE_NODE.includes(error.code) ? new Error(text) : new NodeRefusedError(text);
+}
+
+export function describeError({ code, message = 'unknown' }: RpcErrorObject): string {
+  return `RPC error ${String(code ?? '')}: ${message}`;
 }
 
 export function rateLimitedResponse(providerName: string, { headers }: Response): RateLimitedError {
@@ -82,19 +91,10 @@ export function rateLimitedResponse(providerName: string, { headers }: Response)
   });
 }
 
-export function parseRetryAfterMs(headerVal: string | null): number | undefined {
-  if (headerVal === null || headerVal.trim().length === 0) return undefined;
-  const trimmed = headerVal.trim();
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds > 0) {
-    return Math.min(30_000, Math.max(1_000, Math.ceil(seconds * 1_000)));
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs)) {
-    const delta = dateMs - Date.now();
-    if (delta > 0) {
-      return Math.min(30_000, Math.max(1_000, delta));
-    }
-  }
-  return undefined;
+/** The header holds seconds or a date. */
+export function parseRetryAfterMs(header: string | null): number | undefined {
+  const text = header?.trim() ?? '';
+  const seconds = Number(text);
+  const ms = Number.isNaN(seconds) ? Date.parse(text) - Date.now() : seconds * 1_000;
+  return ms > 0 ? Math.min(LONGEST_WAIT_MS, Math.max(SHORTEST_WAIT_MS, ms)) : undefined;
 }

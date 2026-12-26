@@ -94,7 +94,7 @@ function listTouchedBalances(
             )) AS has_later_sweep
      FROM transfers t
      JOIN payments p USING (digest, network)
-     WHERE t.id = ANY($1::bigint[]) AND t.match <> 'internal'
+     WHERE t.id = ANY($1::bigint[])
      GROUP BY t.digest, t.asset`,
     [confirmed.map(({ id }) => id)],
   );
@@ -134,7 +134,7 @@ async function recount(manager: EntityManager, balances: readonly TouchedBalance
             LATERAL (SELECT CASE match WHEN 'swept' THEN -amount - fee_amount
                                        WHEN 'deferred' THEN 0
                                        ELSE amount END AS change)
-       WHERE status = 'confirmed' AND match <> 'internal'
+       WHERE status = 'confirmed'
      ),
      balance AS (
        SELECT digest, asset,

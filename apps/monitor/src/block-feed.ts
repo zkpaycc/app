@@ -1,4 +1,5 @@
 import type { StructuredLogger } from '@app/domain';
+import type { BlockCursor } from './block-cursor.js';
 import type { BlockQueue } from './block-queue.js';
 import type { BlockScanner, ScannedBlock } from './families/adapter.js';
 
@@ -10,6 +11,7 @@ const STALLED_AFTER_MS = 60_000;
 export interface BlockFeedOptions {
   readonly scanner: BlockScanner;
   readonly queue: BlockQueue;
+  readonly cursor: BlockCursor;
   readonly logger: StructuredLogger;
   /** How many blocks a reorg can replace. */
   readonly reorgWindow: bigint;
@@ -27,11 +29,12 @@ export class BlockFeed {
   constructor(private readonly options: BlockFeedOptions) {}
 
   async poll(): Promise<void> {
-    const { scanner, queue, firstBlock, reorgWindow } = this.options;
-    const cursor = await queue.readCursor();
+    const { scanner, firstBlock, reorgWindow } = this.options;
+    const cursor = await this.options.cursor.read();
     const isStalled = Date.now() - this.advancedAt > STALLED_AFTER_MS;
     const tip = await scanner.tip((cursor ?? 0n) + (isStalled ? 1n : 0n));
-    const start = cursor === undefined ? (firstBlock ?? tip) - 1n : await this.startNear(tip, cursor);
+    const start =
+      cursor === undefined ? (firstBlock ?? tip) - 1n : await this.startNear(tip, cursor);
     const isRestart = !this.hasStarted && cursor !== undefined;
     // After a restart, a reorg may have replaced the last blocks unseen.
     const after = isRestart ? lower(start, reorgWindow) : start;
@@ -41,7 +44,7 @@ export class BlockFeed {
 
   /** Moves past a block that a stream delivered, and queues those it left out before it. */
   async passStreamed({ header: { number, parentNumber } }: ScannedBlock): Promise<void> {
-    const cursor = (await this.options.queue.readCursor()) ?? parentNumber;
+    const cursor = (await this.options.cursor.read()) ?? parentNumber;
     const start = await this.startNear(parentNumber, cursor);
     if (start < parentNumber) {
       this.gap = { after: this.gap?.after ?? start, through: parentNumber };
@@ -64,7 +67,7 @@ export class BlockFeed {
     const through = tip - after > room ? after + room : tip;
     if (through <= after) return after;
     const heights = await this.listHeights(after + 1n, through);
-    await queue.add(heights);
+    await queue.add(heights.map((height) => ({ number: height })));
     return heights.at(-1) ?? after;
   }
 
@@ -90,11 +93,11 @@ export class BlockFeed {
   }
 
   private async moveTo(height: bigint): Promise<void> {
-    const { queue } = this.options;
-    const cursor = await queue.readCursor();
-    if (height === cursor) return;
-    await queue.saveCursor(height);
-    if (cursor === undefined || height > cursor) this.advancedAt = Date.now();
+    const { cursor } = this.options;
+    const previous = await cursor.read();
+    if (height === previous) return;
+    await cursor.save(height);
+    if (previous === undefined || height > previous) this.advancedAt = Date.now();
   }
 }
 

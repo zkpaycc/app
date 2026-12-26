@@ -13,7 +13,7 @@ export async function isSignedByWallet(
     address,
     text,
     signature,
-    provider: runtime.getPool(chainOfAccount(account))?.providers[0],
+    pool: runtime.getPool(chainOfAccount(account)),
   });
   return isGenuine === true;
 }

@@ -24,26 +24,24 @@ export class SuiNodes {
   constructor(private readonly pool: RpcProviderPool) {}
 
   async read<T>(label: string, question: Question<T>): Promise<T> {
-    const { value } = await this.pool.read(
+    return this.pool.read(
       label,
       { methodClass: 'transaction', requireTransport: TRANSPORT },
       (provider, signal) => this.ask(provider, question, signal),
     );
-    return value;
   }
 
   /** Also asks the other nodes when one says no, as it may be behind them. */
   async consult<T extends object>(label: string, question: Question<T>): Promise<T | Refusal> {
-    const { value } = await this.pool.read<T | Refusal>(
+    return this.pool.read<T | Refusal>(
       label,
       {
         methodClass: 'transaction',
         requireTransport: TRANSPORT,
-        isInconclusive: (answer) => 'refusal' in (answer as T | Refusal),
+        isInconclusive: (answer) => 'refusal' in answer,
       },
       (provider, signal) => this.ask(provider, question, signal).catch(refusalOf),
     );
-    return value;
   }
 
   broadcast<T>(question: Question<T>): Promise<BroadcastResult<T>> {

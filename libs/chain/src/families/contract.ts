@@ -1,5 +1,6 @@
-import type { RegistryClient } from '@zkpay/registry';
-import type { ProviderEntry, ProviderTransport, RpcProviderPool } from '../provider-pool.js';
+import type { Network, RegistryClient } from '@zkpay/registry';
+import type { RpcProviderPool } from '../provider-pool.js';
+import type { ProviderEntry, ProviderTransport } from '../rpc-config.js';
 
 export interface SolanaSignInInput {
   readonly domain: string;
@@ -48,15 +49,17 @@ export interface VerifySignInContext {
   readonly nodeEnv: string;
   readonly enabledNetworks: readonly string[];
   readonly registry: RegistryClient;
-  readonly getProvider: (caip2: string) => ProviderEntry | undefined;
-  readonly now?: Date;
+  readonly getPool: (caip2: string) => RpcProviderPool | undefined;
 }
 
 export interface VerifiedSignInResult {
-  readonly account: string; // CAIP-10 with stored canonical address form
+  /** CAIP-10. */
+  readonly account: string;
   readonly family: string;
-  readonly address: string; // stored canonical address form
-  readonly chain: string; // CAIP-2
+  /** As the database holds it. */
+  readonly address: string;
+  /** CAIP-2. */
+  readonly chain: string;
   readonly wallet: 'eoa' | 'contract';
   readonly expirationTime?: Date;
 }
@@ -65,22 +68,18 @@ export interface VerifyTextSignatureContext {
   readonly address: string;
   readonly text: string;
   readonly signature: string;
-  readonly provider?: ProviderEntry | undefined;
+  /** Of the network where a contract wallet lives. Without it only the signature of a key counts. */
+  readonly pool?: RpcProviderPool | undefined;
 }
 
+/** Throws a 503 when a check needs the chain and no provider answers. */
 export interface FamilyAuthDriver {
-  /** Builds the nonce challenge stored in Redis + any family-specific fields returned to the client. */
   issueSignInChallenge(ctx: SignInChallengeContext): IssuedSignInChallenge;
-  /** Extracts the single-use nonce from `POST /v2/auth/sessions` body before atomic `GETDEL`. */
+  /** Reads the nonce of a request that is not checked yet, to look up what was issued for it. */
   extractSignInNonce(body: Record<string, unknown>): string;
-  /** Verifies a wallet sign-in payload and returns the canonical CAIP-10 identity. */
   verifySignIn(ctx: VerifySignInContext): Promise<VerifiedSignInResult>;
-  /** Verifies a wallet-signed text statement (owner action signatures & wallet-join invites). */
   verifyTextSignature(ctx: VerifyTextSignatureContext): Promise<boolean>;
-  /**
-   * Optional check allowing a contract-wallet signature to match an EOA wallet row
-   * (e.g. EIP-7702 `0xef0100` delegation designator on EVM, `D-173`).
-   */
+  /** Whether a wallet that signs as a contract is still controlled by the key of its address. */
   canContractWalletMatchEoa?(ctx: {
     readonly chain: string;
     readonly address: string;
@@ -88,40 +87,28 @@ export interface FamilyAuthDriver {
   }): Promise<boolean>;
 }
 
-/**
- * Read-only chain, wallet auth, and API helper driver for one blockchain family (`@app/chain`).
- * Holds ZERO signing keys and NEVER imports `@app/signing` (`D-167`).
- */
+/** What one blockchain family needs to read its chains and check its wallets. Never holds a key. */
 export interface ChainFamilyDriver {
   readonly family: string;
-  createReader(pool: RpcProviderPool): unknown;
-  inferPublicRpcTransport?(url: string): ProviderTransport;
   readonly auth: FamilyAuthDriver;
+  createReader(pool: RpcProviderPool): unknown;
+  /** Whether a provider says that it serves another chain. False when it cannot be asked. */
+  servesOtherNetwork(
+    provider: ProviderEntry,
+    network: Network,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  inferPublicRpcTransport?(url: string): ProviderTransport;
 }
 
-/**
- * Resolves the primary CAIP-2 network for `family` matching `isTestnet` from the loaded registry
- * snapshot (preferring enabled networks when configured). Never hardcodes chain IDs.
- */
 export function resolvePrimaryFamilyNetwork(
   registry: RegistryClient,
   family: string,
   isTestnet: boolean,
   enabledNetworks: readonly string[] = [],
 ): string | undefined {
-  const familyNets = registry.listNetworks({ family });
-  if (familyNets.length === 0) return undefined;
-
-  if (enabledNetworks.length > 0) {
-    const enabledSet = new Set(enabledNetworks);
-    const enabledMatch = familyNets.find(
-      (n) => enabledSet.has(n.caip2) && n.testnet === isTestnet,
-    );
-    if (enabledMatch !== undefined) return enabledMatch.caip2;
-  }
-
-  const modeMatch = familyNets.find((n) => n.testnet === isTestnet);
-  if (modeMatch !== undefined) return modeMatch.caip2;
-
-  return familyNets[0]?.caip2;
+  const networks = registry.listNetworks({ family });
+  const ofRightKind = networks.filter(({ testnet }) => testnet === isTestnet);
+  const enabled = ofRightKind.find(({ caip2 }) => enabledNetworks.includes(caip2));
+  return (enabled ?? ofRightKind[0] ?? networks[0])?.caip2;
 }

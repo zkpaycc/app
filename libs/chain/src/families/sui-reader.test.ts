@@ -1,10 +1,11 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
 import { TransactionDataBuilder } from '@mysten/sui/transactions';
-import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
+import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RpcProviderPool, type ProviderEntry } from '../provider-pool.js';
-import { createPoolSuiReader } from './sui.js';
+import { RpcProviderPool } from '../provider-pool.js';
+import type { ProviderEntry } from '../rpc-config.js';
+import { createPoolSuiReader } from './sui-reader.js';
 
 const NETWORK = 'sui:testnet';
 const PACKAGE_ID = `0x${'aa'.repeat(32)}`;
@@ -12,16 +13,17 @@ const PUBLISHER = `0x${'22'.repeat(32)}`;
 const PUBLIC_GRAPHQL_URL = getPublicRpcs(NETWORK).find((url) => url.endsWith('/graphql'));
 const GRPC_HEADER_BYTES = 5;
 
-function provider(entry: Pick<ProviderEntry, 'url' | 'transport' | 'headers'>): ProviderEntry {
-  return {
-    name: entry.url,
-    capabilities: { trace: false, archive: false, maxLogRange: 2_000, maxOrList: 200 },
-    ...entry,
-  };
+function provider(entry: Omit<ProviderEntry, 'name' | 'capabilities'>): ProviderEntry {
+  return { name: entry.url, capabilities: { trace: false }, ...entry };
 }
 
 const FULLNODE = provider({ url: 'https://fullnode.example.test', transport: 'grpc' });
 const GRAPHQL = provider({ url: 'https://sui.example.test/query', transport: 'graphql' });
+const PAID_FULLNODE = provider({
+  url: 'https://paid-fullnode.example.test',
+  transport: 'grpc',
+  headers: { 'x-token': 'key' },
+});
 const PAID_GRAPHQL = provider({
   url: 'https://paid.example.test/graphql',
   transport: 'graphql',
@@ -106,11 +108,20 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
       url: PUBLIC_GRAPHQL_URL,
     },
   ])('proves the package immutable from $source', async ({ providers, url }) => {
-    const pool = new RpcProviderPool({ network: NETWORK, providers, jitterMs: 0 });
+    const pool = new RpcProviderPool({ network: NETWORK, providers });
 
     const suiPackage = await createPoolSuiReader(pool).getPackage(PACKAGE_ID);
 
     expect(suiPackage).toMatchObject({ packageId: PACKAGE_ID, immutable: true });
     expect(historyUrls).toEqual([url]);
+  });
+
+  it('asks no provider that needs a key, as the reader sends none', async () => {
+    const pool = new RpcProviderPool({ network: NETWORK, providers: [PAID_FULLNODE] });
+
+    await expect(createPoolSuiReader(pool).getPackage(PACKAGE_ID)).rejects.toThrow(
+      'none is available',
+    );
+    expect(historyUrls).toEqual([]);
   });
 });

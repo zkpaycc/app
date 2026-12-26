@@ -18,14 +18,12 @@ export function watchedPayment(
 
 /** Knows the given payments, all of them registered long ago. */
 export function lookupOf(...payments: readonly WatchedPayment[]): PaymentLookup {
-  const find = (keys: Iterable<string>, keyOf: (payment: WatchedPayment) => string) => {
-    const wanted = new Set(keys);
-    const found = payments.filter((payment) => wanted.has(keyOf(payment)));
-    return Promise.resolve(new Map(found.map((payment) => [keyOf(payment), payment])));
-  };
   return {
-    byAddress: (addresses) => find(addresses, ({ address }) => address),
-    byDigest: (digests) => find(digests, ({ digest }) => digest.toString('hex')),
+    byAddress(addresses) {
+      const wanted = new Set(addresses);
+      const found = payments.filter(({ address }) => wanted.has(address));
+      return Promise.resolve(new Map(found.map((payment) => [payment.address, payment])));
+    },
     addressPages: async function* (createdSince) {
       const isFirstLoad = createdSince.getTime() === 0;
       yield await Promise.resolve(isFirstLoad ? payments.map(({ address }) => address) : []);

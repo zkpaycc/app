@@ -13,16 +13,21 @@ import {
   type RpcSolanaTransaction,
 } from './solana-transaction.js';
 
-/** A transaction of a block read without instructions. Its keys include the loaded addresses. */
-interface RpcAccountsTransaction {
-  readonly transaction: {
-    readonly signatures: readonly string[];
-    readonly accountKeys: readonly { readonly pubkey: string }[];
-  };
+interface RpcTransaction {
+  readonly transaction: { readonly signatures: readonly string[] };
   readonly meta: RpcSolanaBalances | null;
 }
 
-const NO_SWEEPS: ReadonlyMap<string, readonly SolanaSweep[]> = new Map();
+/** Comes without instructions. Its keys include the loaded addresses. */
+interface RpcAccountsTransaction extends RpcTransaction {
+  readonly transaction: RpcTransaction['transaction'] & {
+    readonly accountKeys: readonly { readonly pubkey: string }[];
+  };
+}
+
+type SweepsByTransaction = ReadonlyMap<string, readonly SolanaSweep[]>;
+
+const NO_SWEEPS: SweepsByTransaction = new Map();
 
 /** Reads whole blocks, and those with a sweep a second time for their instructions. */
 export class SolanaScanner implements BlockScanner {
@@ -41,55 +46,37 @@ export class SolanaScanner implements BlockScanner {
   }
 
   async readBlock(slot: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
-    const block = await this.rpc.getBlock<RpcAccountsTransaction>(slot, 'accounts');
-    if (block.transactions === undefined) {
-      throw new Error(`Solana block ${String(slot)} came without transactions`);
-    }
-    const transactions = block.transactions.map(({ transaction, meta }) => {
-      const keys = transaction.accountKeys.map(({ pubkey }) => pubkey);
-      const [txHash] = transaction.signatures;
-      if (meta === null || txHash === undefined || keys.length === 0) {
-        throw new Error(`Solana block ${String(slot)} has an incomplete transaction`);
-      }
-      return { txHash, hasFailed: meta.err !== null, changes: toBalanceChanges(keys, meta) };
-    });
-    const successful = transactions.filter(({ hasFailed }) => !hasFailed);
-
-    const mayHoldSweeps = successful.some(({ changes }) =>
+    const { header, transactions } = await this.rpc.readBlock(
+      slot,
+      'accounts',
+      (block: RpcBlock<RpcAccountsTransaction>) => ({
+        header: toHeader(slot, block),
+        transactions: block.transactions
+          .filter(isSuccessful)
+          .map((tx) => ({ txHash: txHashOf(tx), changes: toBalanceChanges(tx) })),
+      }),
+    );
+    const mayHoldSweeps = transactions.some(({ changes }) =>
       changes.accountKeys.some((key) => this.programIds.has(key)),
     );
-    const sweeps = mayHoldSweeps ? await this.readSweeps(slot, block.blockhash) : NO_SWEEPS;
+    const sweeps = mayHoldSweeps ? await this.readSweeps(header) : NO_SWEEPS;
     return this.records.read(
-      toHeader(slot, block),
-      successful.map(({ txHash, changes }) => ({
-        txHash,
-        changes,
-        sweeps: sweeps.get(txHash) ?? [],
-      })),
+      header,
+      transactions.map((tx) => ({ ...tx, sweeps: sweeps.get(tx.txHash) ?? [] })),
       payments,
     );
   }
 
   /** Sweeps show only in the instructions, so the block is read once more with all its details. */
-  private async readSweeps(
-    slot: bigint,
-    blockhash: string,
-  ): Promise<ReadonlyMap<string, readonly SolanaSweep[]>> {
-    const block = await this.rpc.getBlock<RpcSolanaTransaction>(slot, 'full', {
-      commitment: 'confirmed',
-      methodClass: 'fullBlock',
+  private readSweeps({ number, hash }: BlockHeader): Promise<SweepsByTransaction> {
+    return this.rpc.readBlock(number, 'full', (block: RpcBlock<RpcSolanaTransaction>) => {
+      if (block.blockhash !== hash) throw new Error(`The node has another block ${String(number)}`);
+      return new Map(
+        block.transactions
+          .filter((tx) => isSuccessful(tx) && this.mentionsProgram(tx))
+          .map((tx) => [txHashOf(tx), readSolanaSweeps(toSolanaTransaction(tx), this.programIds)]),
+      );
     });
-    if (block.blockhash !== blockhash || block.transactions === undefined) {
-      throw new Error(`Solana block ${String(slot)} could not be read with its instructions`);
-    }
-    return new Map(
-      block.transactions
-        .filter((tx) => this.mentionsProgram(tx))
-        .map((tx) => [
-          tx.transaction.signatures[0] ?? '',
-          readSolanaSweeps(toSolanaTransaction(tx), this.programIds),
-        ]),
-    );
   }
 
   private mentionsProgram({ transaction, meta }: RpcSolanaTransaction): boolean {
@@ -102,22 +89,36 @@ export class SolanaScanner implements BlockScanner {
   }
 }
 
-function toHeader(slot: bigint, block: RpcBlock): BlockHeader {
+function toHeader(slot: bigint, block: RpcBlock<unknown>): BlockHeader {
   return {
     number: slot,
     hash: block.blockhash,
     parentHash: block.previousBlockhash,
     parentNumber: BigInt(block.parentSlot),
-    time: block.blockTime ? new Date(block.blockTime * 1000) : new Date(),
+    time: new Date(block.blockTime * 1000),
   };
 }
 
-function toBalanceChanges(
-  accountKeys: readonly string[],
-  meta: RpcSolanaBalances,
-): SolanaBalanceChanges {
+/** Nodes leave out what a transaction called when it failed before it ran. */
+function isSuccessful(tx: RpcTransaction): boolean {
+  return metaOf(tx).err === null;
+}
+
+function metaOf<Meta>({ meta }: { readonly meta: Meta | null }): Meta {
+  if (meta === null) throw new Error('Solana transaction has no metadata');
+  return meta;
+}
+
+function txHashOf({ transaction: { signatures } }: RpcTransaction): string {
+  const [txHash] = signatures;
+  if (txHash === undefined) throw new Error('Solana transaction has no signature');
+  return txHash;
+}
+
+function toBalanceChanges(tx: RpcAccountsTransaction): SolanaBalanceChanges {
+  const meta = metaOf(tx);
   return {
-    accountKeys,
+    accountKeys: tx.transaction.accountKeys.map(({ pubkey }) => pubkey),
     preBalances: meta.preBalances.map(BigInt),
     postBalances: meta.postBalances.map(BigInt),
     preTokenBalances: (meta.preTokenBalances ?? []).map(toOwnedTokenBalance),

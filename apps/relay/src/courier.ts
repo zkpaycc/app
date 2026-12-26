@@ -73,9 +73,8 @@ export class Courier {
 
   private async sign({ event, url }: TakenDelivery, body: Uint8Array): Promise<SignedWebhook> {
     const timestamp = BigInt(Math.floor(Date.now() / 1_000));
-    const signatures = await withTimeLimit(
+    const signatures = await withTimeLimit(SIGNATURE_TIMEOUT_MS, () =>
       this.options.signing.signWebhook({ id: event.id, timestamp, bodyHash: keccak256(body) }),
-      SIGNATURE_TIMEOUT_MS,
     );
     return {
       url,

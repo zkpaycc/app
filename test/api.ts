@@ -5,28 +5,27 @@ import { ApiRuntimeService, createApiNestApp } from '@app/api';
 import { RegistryProvider } from '@app/chain';
 import { parseApiConfig } from '@app/domain';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { Eip155Reader } from '@zkpay/core';
 import { getSnapshot, type Snapshot } from '@zkpay/registry';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { anchorFromRegistry } from '@zkpay/sdk/mint';
 import { Redis } from 'ioredis';
 import request from 'supertest';
 import type { DataSource } from 'typeorm';
-import { numberToHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
-import { startJsonRpcServer, type JsonRpcTestServer } from './json-rpc-server.js';
+import {
+  EVM_NETWORKS,
+  SOLANA_DEVNET,
+  SUI_TESTNET,
+  startApiNodes,
+  type ApiNodes,
+} from './api-nodes.js';
 import { openEmptyDatabase } from './payments.js';
 
+export { REFUSING_WALLET, SEPOLIA, SOLANA_DEVNET, SUI_TESTNET, UNREADABLE_WALLET } from './api-nodes.js';
 export const DASHBOARD_ORIGIN = 'https://app.zkpay.cc';
-export const SEPOLIA = 'eip155:84532';
-export const SOLANA_DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
-export const SUI_TESTNET = 'sui:testnet';
 export const WALLET = `0x${'11'.repeat(20)}`;
-export const REFUSING_WALLET = `0x${'be'.repeat(20)}`;
-export const UNREADABLE_WALLET = `0x${'dd'.repeat(20)}`;
 
-const EVM_NETWORKS = ['eip155:1', 'eip155:56', 'eip155:8453', SEPOLIA];
 const NETWORKS = [...EVM_NETWORKS, SOLANA_DEVNET, SUI_TESTNET];
 
 export type Body = Readonly<Record<string, unknown>>;
@@ -67,6 +66,7 @@ export interface TestApi {
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly runtime: ApiRuntimeService;
+  readonly nodes: ApiNodes;
   readonly anonymous: Caller;
   withHeaders(headers: Readonly<Record<string, string>>): Caller;
   signIn(account?: TestWallet, from?: SignInPlace): Promise<TestSession>;
@@ -94,7 +94,7 @@ export async function startApi(
   const redisUrl = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
   const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
   await redis.flushdb();
-  const nodes = await startEvmNodes();
+  const nodes = await startApiNodes();
 
   const config = parseApiConfig({
     NODE_ENV: 'test',
@@ -106,9 +106,7 @@ export async function startApi(
     ENABLED_NETWORKS: NETWORKS.join(','),
     CORS_ORIGINS: DASHBOARD_ORIGIN,
     REGISTRY_OVERRIDE_PATH: registryPath,
-    RPC_CONFIG_JSON: JSON.stringify({
-      networks: Object.fromEntries(nodes.map(([network, { url }]) => [network, [{ name: 'local', url }]])),
-    }),
+    RPC_CONFIG_JSON: nodes.rpcConfig,
     ...env,
   });
   const registry = new RegistryProvider({
@@ -121,12 +119,6 @@ export async function startApi(
     dataSource,
     redis,
     registry,
-    readerOverrides: Object.fromEntries(
-      NETWORKS.map((network) => [
-        network,
-        EVM_NETWORKS.includes(network) ? evmReader() : EMPTY_CHAIN_READER,
-      ]),
-    ),
     allowHttpWebhookLocalhost: true,
   });
   trustAnchor(runtime, 'solana', SOLANA_DEVNET);
@@ -246,6 +238,7 @@ export async function startApi(
     dataSource,
     redis,
     runtime,
+    nodes,
     anonymous: withHeaders({}),
     withHeaders,
     signIn,
@@ -254,7 +247,7 @@ export async function startApi(
     close: async () => {
       await app.close();
       await Promise.allSettled([redis.quit(), dataSource.destroy()]);
-      for (const [, node] of nodes) node.close();
+      nodes.close();
       rmSync(folder, { recursive: true, force: true });
     },
   };
@@ -283,45 +276,6 @@ export async function refusalOf(
 ): Promise<Refusal> {
   const { error } = await bodyOf<{ error: Refusal }>(sent, status);
   return error;
-}
-
-/** The api asks them about a signature that is not from the wallet's key. No contract takes one here. */
-async function startEvmNodes(): Promise<(readonly [network: string, node: JsonRpcTestServer])[]> {
-  return Promise.all(
-    EVM_NETWORKS.map(async (network) => {
-      const node = await startJsonRpcServer();
-      node.answers = {
-        eth_chainId: { result: numberToHex(Number(network.split(':')[1])) },
-        eth_call: { result: '0x00' },
-      };
-      return [network, node] as const;
-    }),
-  );
-}
-
-const EMPTY_CHAIN_READER = {
-  getGenesisHash: () => Promise.resolve('EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'),
-  getAccountInfo: (address: string) =>
-    Promise.resolve(
-      address === 'SysvarRent111111111111111111111111111111111'
-        ? { lamports: 1n, data: Buffer.from('0f0a000000000000000000000000f03f32', 'hex') }
-        : null,
-    ),
-  getObject: () => Promise.resolve(null),
-};
-
-/** Every wallet takes the native coin, except `REFUSING_WALLET`. `UNREADABLE_WALLET` fails to load. */
-function evmReader(): Eip155Reader {
-  return {
-    getBalance: () => Promise.resolve(0n),
-    getCode: () => Promise.resolve(new Uint8Array(0)),
-    call: ({ stateOverride }) => {
-      const probe = Object.values(stateOverride ?? {})[0]?.code ?? new Uint8Array(0);
-      const code = Buffer.from(probe).toString('hex');
-      if (code.includes(UNREADABLE_WALLET.slice(2))) return Promise.reject(new Error('RPC down'));
-      return Promise.resolve(Uint8Array.of(code.includes(REFUSING_WALLET.slice(2)) ? 0 : 1));
-    },
-  };
 }
 
 export function openRegistry(): Snapshot {

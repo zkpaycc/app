@@ -190,11 +190,14 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     const { blockNumber } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
     let missing = 2;
-    ethereum.proxy.answer('eth_getBlockByNumber', ([height], ask) => {
-      if (height !== blockNumber || missing === 0) return ask();
+    const hideTheBlock: Answer = async (_, ask) => {
+      const reply = (await ask()) as { readonly result: { readonly number: Hex } | null };
+      if (reply.result?.number !== blockNumber || missing === 0) return reply;
       missing -= 1;
       return { result: null };
-    });
+    };
+    ethereum.proxy.answer('eth_getBlockByNumber', hideTheBlock);
+    ethereum.proxy.answer('eth_getBlockByHash', hideTheBlock);
 
     await confirmNewBlocks();
     expect(await harness.listTransfers('in')).toEqual([]);

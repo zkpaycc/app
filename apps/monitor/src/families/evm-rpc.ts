@@ -1,3 +1,4 @@
+import { isHex } from 'viem';
 import type { BlockHeader } from './adapter.js';
 
 export interface RpcTransaction {
@@ -30,8 +31,7 @@ export function toHex(height: bigint): string {
   return `0x${height.toString(16)}`;
 }
 
-/** Also `true` without a height, as from a node that has no such block yet. */
-export function isBelow(height: unknown, atLeast: bigint): boolean {
-  if (height === undefined || height === null) return true;
-  return typeof height === 'string' && height.startsWith('0x') && BigInt(height) < atLeast;
+export function toQuantity(answer: unknown): bigint {
+  if (!isHex(answer)) throw new Error('The node did not answer with a number');
+  return BigInt(answer);
 }

@@ -32,7 +32,6 @@ export function blockThatPays(payments: readonly PaymentEntity[]): ScannedBlock 
       payment: watched(payment),
       asset: payment.asset,
       amount: AMOUNT,
-      internal: false,
       method: 'log',
     })),
   };

@@ -12,6 +12,7 @@ import {
   type TestMerchant,
   type TestWallet,
 } from '../api.js';
+import { providerAt, rpcConfigOf } from '../provider-at.js';
 
 const BASE = 'eip155:8453';
 const BASE_CHAIN_ID = 8453;
@@ -41,7 +42,8 @@ describe('a contract wallet', () => {
   beforeAll(async () => {
     anvil = await startAnvil(resources, '--chain-id', String(BASE_CHAIN_ID));
     api = await startApi({
-      RPC_CONFIG_JSON: JSON.stringify({ networks: { [BASE]: [{ name: 'anvil', url: anvil.url }] } }),
+      ENABLED_NETWORKS: BASE,
+      RPC_CONFIG_JSON: rpcConfigOf({ [BASE]: [providerAt(anvil.url)] }),
     });
     resources.defer(() => api.close());
   });

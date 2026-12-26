@@ -78,7 +78,7 @@ export class SolanaChain {
         getBase64EncodedWireTransaction(transaction),
         { ...CONFIRMED, encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true },
       ],
-      (answer) => answer.err !== null || isComplete(answer),
+      assertComplete,
     );
     if (run.err !== null) return run;
     const { logs, unitsConsumed, fee, preBalances, postBalances } = run;
@@ -103,7 +103,7 @@ export class SolanaChain {
     readonly height: bigint;
     readonly statuses: ReadonlyMap<string, SignatureStatus>;
   }> {
-    const { value } = await this.pool.read(
+    const { height, found } = await this.pool.read(
       'getSignatureStatuses',
       { methodClass: 'transaction', requireTransport: 'json-rpc', rateLimitCost: 2 },
       async (provider, signal) => {
@@ -122,7 +122,7 @@ export class SolanaChain {
         return { height: BigInt(height), found: answer.value };
       },
     );
-    return { height: value.height, statuses: byKey(signatures, value.found) };
+    return { height, statuses: byKey(signatures, found) };
   }
 
   send(rawTx: Buffer): Promise<BroadcastResult> {
@@ -135,18 +135,17 @@ export class SolanaChain {
     );
   }
 
-  private async call<T>(
+  private call<T>(
     method: string,
     params: readonly unknown[],
-    validate?: (value: T) => boolean,
+    check: (value: T) => T = (value) => value,
   ): Promise<T> {
-    const { value: answer } = await this.pool.jsonRpc<WithContext<T>>(
+    return this.pool.jsonRpc(
       method,
       params,
       { methodClass: 'transaction' },
-      validate && (({ value }) => validate(value)),
+      ({ value }: WithContext<T>) => check(value),
     );
-    return answer.value;
   }
 }
 
@@ -160,6 +159,13 @@ function byKey<Key, Answer>(
       return answer === null ? [] : [[key, answer]];
     }),
   );
+}
+
+function assertComplete(run: FailedRun | CompletedRun): FailedRun | CompletedRun {
+  if (run.err === null && !isComplete(run)) {
+    throw new Error('The simulation does not tell what the transaction costs');
+  }
+  return run;
 }
 
 function isComplete(run: Partial<CompletedRun>): boolean {

@@ -1,18 +1,18 @@
-# Self-Hosting the zkpay v2 Monitor (`MON-11`)
+# Running the monitor yourself
 
-The zkpay v2 monitor is the protocol-mode chain watcher (`D-08`, Apache-2.0). It watches your locally-minted `zkpay1...` payment IDs directly against your own RPC endpoints and writes canonical `transfers`, payment state transitions, and `events` into your own PostgreSQL 18.6 database.
+The monitor watches the chains for payments. It is licensed under Apache-2.0 and needs nothing from zkpay: no account, no key and no zkpay server. It looks for the `zkpay1...` payment ids you minted, asks your own RPC endpoints, and writes the transfers, the state of each payment and its events to your own PostgreSQL database.
 
-**Zero zkpay secrets, API keys, or hosted endpoints are required.** The `monitor-selfhost` container target excludes `@app/signing`, `@app/api`, `@app/sweeper`, `@app/relay`, and Cloud KMS entirely.
+The `monitor-selfhost` container target leaves out the api, the sweeper, the relay and everything that signs.
 
-## Prerequisites
+## What you need
 
 - Docker Engine with Compose v2 (`docker compose`)
-- Your own RPC URL(s) for each CAIP-2 network you choose to enable (Ethereum, Base, BNB Smart Chain, Solana, Sui, or their testnets)
-- Locally-minted `zkpay1...` payment IDs (from `@zkpay/sdk/mint` or `@zkpay/core`)
+- At least one RPC endpoint for every network you enable: Ethereum, Base, BNB Smart Chain, Solana, Sui or their testnets
+- `zkpay1...` payment ids, minted with `@zkpay/sdk`
 
-## Quickstart
+## Start it
 
-1. Copy the self-host templates in `apps/monitor/`:
+1. Copy the example files in `apps/monitor/`:
 
 ```bash
 cd apps/monitor
@@ -21,41 +21,39 @@ cp rpc.selfhost.example.json rpc.selfhost.json
 ```
 
 2. Edit `.env.selfhost`:
-   - Set strong local passwords (`POSTGRES_PASSWORD`) matching `DATABASE_URL`.
-   - Set `ENABLED_NETWORKS` to a comma-separated list of CAIP-2 IDs from the bundled registry (for example `eip155:8453,eip155:1` or `eip155:11155111`).
-   - Optionally point `WATCH_IDS_PATH` at a newline-separated file of `zkpay1...` IDs to seed on boot (blank lines and `#` comments are ignored).
+   - Set `POSTGRES_PASSWORD`, and the same password in `DATABASE_URL`.
+   - Set `ENABLED_NETWORKS` to a comma-separated list of CAIP-2 ids, for example `eip155:8453,eip155:1` or `eip155:11155111`.
+   - Leave `NETWORK_ENV=testnet` out as soon as a mainnet is enabled.
 
-3. Edit `rpc.selfhost.json` with your own RPC endpoints for every network listed in `ENABLED_NETWORKS`. EVM endpoints must serve `eth_getBlockReceipts`. For EVM internal native transfers below EIP-7708 activation, provide at least one trace-capable RPC (`"trace": true`). If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor stops at boot if a named variable is empty.
+3. Edit `rpc.selfhost.json`. Every network in `ENABLED_NETWORKS` needs at least one provider:
+   - Name two or more where you can. They are asked in the order you list them, and one that is slow, limited or failing comes after the others. A provider that serves another chain than the one it is listed under is left out, with `rpc_provider_on_other_network` in the log.
+   - EVM providers have to serve `eth_getBlockReceipts`.
+   - An EVM chain that does not log transfers of its own coin yet (EIP-7708) shows the coin that a contract sends only in traces. To see such payments, mark a provider that serves `debug_traceBlockByHash` with `"capabilities": { "trace": true }`.
+   - If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor does not start while a named variable is empty.
 
-4. Create `watch-ids.txt` (or leave empty if your own application inserts rows directly into `payments`):
+4. Create `watch-ids.txt` with one payment id on a line. Leave it empty if your own service adds payments to the database.
 
-```text
-# One canonical zkpay1... payment ID per line
-```
-
-5. Start Postgres 18.6, Valkey 9.1.5, run expand-only migrations, and start the monitor:
+5. Start Postgres and Valkey, create the tables and start the monitor:
 
 ```bash
 docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d --build
 ```
 
-## Health Probes
+## Health probes
 
-The monitor exposes local HTTP probes on `PROBE_PORT` (default `9101`):
+The monitor answers on `PROBE_PORT` (`9101` by default):
 
-- `GET http://127.0.0.1:9101/livez` — process liveness
-- `GET http://127.0.0.1:9101/readyz` — checks PostgreSQL 18.6 and Valkey 9.1.5 connectivity
+- `GET http://127.0.0.1:9101/livez`: the process runs.
+- `GET http://127.0.0.1:9101/readyz`: Postgres and Valkey answer, and every enabled network makes progress. It turns red when a network has stored no block, or could not tell which blocks are final, for five minutes. That is nearly always a provider problem, and the monitor goes on by itself once one answers again.
 
-## Adding Payment IDs to Watch
+## Adding payments to watch
 
-You have two options:
+- **From a file**: add the ids to `watch-ids.txt` and restart the monitor. It stores the ones it does not know yet, with `registered_via = 'selfhost'`. If a line is no payment id, or names a network that is not in `ENABLED_NETWORKS` or a token that the registry does not list, the monitor does not start and names every such line.
+- **From your own service**: insert into `payments`. The monitor looks the addresses of every block up in that table, so a new row counts from the next block on. On Solana it can take a block or two longer, and a payment inserted by a transaction that stays open for more than a minute is only seen after a restart, so keep those transactions short.
 
-1. **Static or boot-seeded IDs (`WATCH_IDS_PATH`)**: add one canonical `zkpay1...` ID per line in `watch-ids.txt` and restart the monitor. Each ID is decoded, anchor-checked, derived locally, and inserted idempotently (`ON CONFLICT (digest) DO NOTHING`, `registered_via = 'selfhost'`).
-2. **Dynamic registration from your own service**: insert into `payments`. The monitor looks the addresses of every block up in that table, so a new row counts from the next block on. On Solana it can take a block or two longer, and a payment inserted by a transaction that stays open for more than a minute is only seen after a restart, so keep those transactions short.
+## Reading transfers, payments and events
 
-## Reading Transfers, Payment State, and Events
-
-All outputs live in your PostgreSQL database:
+Everything the monitor finds is in your PostgreSQL database:
 
 - `transfers` (`direction = 'in'`): every confirmed and pending credit keyed uniquely by `(network, tx_hash, direction, source)`.
 - `transfers` (`direction = 'sweep'`): every on-chain `Swept` or `PayoutDeferred` event, whoever triggered it (your own wallet, `zkpay-recover` or any third party).
@@ -74,9 +72,11 @@ LIMIT 20;
 
 ## Upgrading
 
-All schema changes are strictly expand-only. Pull the new version-tagged image, run the `migrate` service first, then restart `monitor`:
+Pull the new version, run its migrations, then restart the monitor:
 
 ```bash
-docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost run --rm migrate
-docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d monitor
+docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost run --rm --build migrate
+docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d --build monitor
 ```
+
+Until the first release for mainnets, a new version can need an empty database. From then on a migration only adds to the tables.

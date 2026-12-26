@@ -1,12 +1,11 @@
 import {
-  RegistryProvider,
-  RpcProviderPool,
   createPoolReaderForFamily,
-  resolveRpcConfigForNetworks,
-  validateRpcConfigForEnabledNetworks,
-  type RpcConfigFile,
+  createProviderPool,
+  resolveProviders,
+  type RegistryProvider,
+  type RpcProviderPool,
 } from '@app/chain';
-import { API_ERROR_CODES, ApiDomainError, type ApiConfig } from '@app/domain';
+import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@app/domain';
 import type { VerifiedAnchor } from '@zkpay/core';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -17,9 +16,6 @@ export interface ApiRuntimeOptions {
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryProvider;
-  readonly rpcConfig?: RpcConfigFile;
-  readonly readerOverrides?: Readonly<Record<string, unknown>>;
-  readonly suiGrpcUrls?: readonly string[];
   readonly allowHttpWebhookLocalhost?: boolean;
 }
 
@@ -31,6 +27,9 @@ export interface RateLimit {
 }
 
 export const API_RUNTIME_TOKEN = Symbol('API_RUNTIME');
+
+/** Leaves time to ask other nodes before the SDK gives up on us, which is after 10 seconds. */
+const NODE_ANSWERS_WITHIN_MS = 3_000;
 
 /** In one step, so that no counter stays without an end. */
 const COUNT_CALL = `
@@ -44,10 +43,10 @@ export class ApiRuntimeService {
   readonly redis: Redis;
   readonly registry: RegistryProvider;
   readonly allowHttpWebhookLocalhost: boolean;
-  readonly pools = new Map<string, RpcProviderPool>();
-  readonly readers = new Map<string, unknown>();
   readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
   shuttingDown = false;
+  private readonly pools = new Map<string, RpcProviderPool>();
+  private readonly readers = new Map<string, unknown>();
 
   constructor(options: ApiRuntimeOptions) {
     this.config = options.config;
@@ -57,29 +56,18 @@ export class ApiRuntimeService {
     this.allowHttpWebhookLocalhost =
       options.allowHttpWebhookLocalhost === true && options.config.NODE_ENV !== 'production';
 
-    const rpcConfig = options.rpcConfig ?? resolveRpcConfigForNetworks(options.config);
-
-    if (rpcConfig !== undefined) {
-      if (options.config.enabledNetworks.length > 0 && options.readerOverrides === undefined) {
-        validateRpcConfigForEnabledNetworks(rpcConfig, options.config.enabledNetworks);
-      }
-      for (const [caip2, providers] of Object.entries(rpcConfig.networks)) {
-        const pool = new RpcProviderPool({ network: caip2, providers });
-        this.pools.set(caip2, pool);
-        const net = this.registry.client.getNetwork(caip2);
-        if (net !== undefined) {
-          const reader = createPoolReaderForFamily(net.family, pool);
-          if (reader !== undefined) {
-            this.readers.set(caip2, reader);
-          }
-        }
-      }
-    }
-
-    if (options.readerOverrides !== undefined) {
-      for (const [caip2, reader] of Object.entries(options.readerOverrides)) {
-        this.readers.set(caip2, reader);
-      }
+    const logger = createLogger('api');
+    for (const [caip2, providers] of resolveProviders(this.config)) {
+      const network = this.registry.client.getNetwork(caip2);
+      if (network === undefined) throw new Error(`The registry does not list ${caip2}`);
+      const pool = createProviderPool({
+        network,
+        providers,
+        answerWithinMs: NODE_ANSWERS_WITHIN_MS,
+        logger,
+      });
+      this.pools.set(caip2, pool);
+      this.readers.set(caip2, createPoolReaderForFamily(network.family, pool));
     }
   }
 

@@ -16,8 +16,8 @@ export type PerFamily<T extends Readonly<Record<BackendFamily, unknown>>> = T;
 
 export interface FamilyCapabilities {
   /**
-   * When `true`, every network of this family is searched for the payments of all of them, so funds sent to
-   * a deposit address on the wrong chain within the same family are automatically detected (`MON-05`).
+   * A deposit address is the same on every network of the family, so a mainnet is also searched for
+   * the payments of the other mainnets, and a testnet for those of the other testnets.
    */
   readonly sharedWatchSetAcrossNetworks: boolean;
 }
@@ -61,7 +61,11 @@ export interface BackendFamilySpec {
   /** Optional family-specific check verifying a decoded ID's asset term bytes match a registry asset (e.g. Solana SPL vs Token-2022 byte 0). */
   matchesRegistryAsset?(
     assetTerm: Uint8Array,
-    regAsset: { readonly standard: string; readonly contract: string | null; readonly tokenProgram?: string },
+    regAsset: {
+      readonly standard: string;
+      readonly contract: string | null;
+      readonly tokenProgram?: string;
+    },
   ): boolean;
   /** Maps a family `checkDestination` refusal code to a user-facing validation issue. */
   formatDestinationRefusal?(code: string): DestinationValidationIssue;

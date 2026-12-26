@@ -1,65 +1,14 @@
 import type { BackendFamily, PerFamily } from '@app/domain';
 import type { RpcProviderPool } from '../provider-pool.js';
-import {
-  resolvePrimaryFamilyNetwork,
-  type ChainFamilyDriver,
-  type FamilyAuthDriver,
-  type IssuedSignInChallenge,
-  type SignInChallengeContext,
-  type SolanaSignInInput,
-  type StoredSignInNonce,
-  type VerifiedSignInResult,
-  type VerifySignInContext,
-  type VerifyTextSignatureContext,
-} from './contract.js';
-import {
-  createPoolEip155Reader,
-  eip155ChainFamily,
-  verifyEip155SignIn,
-} from './eip155.js';
-import {
-  buildSolanaSignInText,
-  createPoolSolanaReader,
-  solanaChainFamily,
-  verifyEd25519Signature,
-  verifySolanaSignIn,
-} from './solana.js';
-import {
-  buildSuiSignInText,
-  createPoolSuiReader,
-  suiChainFamily,
-  verifySuiSignIn,
-} from './sui.js';
+import type { ChainFamilyDriver } from './contract.js';
+import { eip155ChainFamily } from './eip155.js';
+import { solanaChainFamily } from './solana.js';
+import { suiChainFamily } from './sui.js';
 
-export {
-  buildSolanaSignInText,
-  buildSuiSignInText,
-  createPoolEip155Reader,
-  createPoolSolanaReader,
-  createPoolSuiReader,
-  eip155ChainFamily,
-  resolvePrimaryFamilyNetwork,
-  solanaChainFamily,
-  suiChainFamily,
-  verifyEd25519Signature,
-  verifyEip155SignIn,
-  verifySolanaSignIn,
-  verifySuiSignIn,
-  type ChainFamilyDriver,
-  type FamilyAuthDriver,
-  type IssuedSignInChallenge,
-  type SignInChallengeContext,
-  type SolanaSignInInput,
-  type StoredSignInNonce,
-  type VerifiedSignInResult,
-  type VerifySignInContext,
-  type VerifyTextSignatureContext,
-};
+export * from './contract.js';
+export { buildSolanaSignInText } from './solana-sign-in.js';
 
-/**
- * Exhaustive compile-time table of read-only chain/auth drivers.
- * Adding a new entry to `BACKEND_FAMILIES` causes `tsc` to require its driver here.
- */
+/** `tsc` asks for the driver here when a family is added to `BACKEND_FAMILIES`. */
 export const BUILTIN_CHAIN_FAMILIES: PerFamily<Readonly<Record<BackendFamily, ChainFamilyDriver>>> =
   Object.freeze({
     eip155: eip155ChainFamily,
@@ -69,10 +18,7 @@ export const BUILTIN_CHAIN_FAMILIES: PerFamily<Readonly<Record<BackendFamily, Ch
 
 const dynamicChainFamilies = new Map<string, ChainFamilyDriver>();
 
-/**
- * Registers an extension `ChainFamilyDriver` at runtime (for plugin families and tests).
- * Returns a cleanup callback that restores prior state.
- */
+/** Adds a family at runtime. Returns a function that takes it out again. */
 export function registerChainFamily(driver: ChainFamilyDriver): () => void {
   if (driver.family in BUILTIN_CHAIN_FAMILIES) {
     throw new RangeError(`Cannot override built-in chain family "${driver.family}"`);
@@ -99,13 +45,6 @@ export function hasChainFamily(family: string): boolean {
   return getChainFamily(family) !== undefined;
 }
 
-export function listChainFamilies(): readonly ChainFamilyDriver[] {
-  return [...Object.values(BUILTIN_CHAIN_FAMILIES), ...dynamicChainFamilies.values()];
-}
-
-export function createPoolReaderForFamily(
-  family: string,
-  pool: RpcProviderPool,
-): unknown {
+export function createPoolReaderForFamily(family: string, pool: RpcProviderPool): unknown {
   return getChainFamily(family)?.createReader(pool);
 }

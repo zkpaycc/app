@@ -1,92 +1,180 @@
-import {
-  RegistryProvider,
-  RpcProviderPool,
-  normalizeSuiCheckpointProto,
-  type SuiCheckpointClient,
-  type SuiNormalizedCheckpoint,
-  type SuiNormalizedTransaction,
-} from '@app/chain';
-import { GrpcTypes } from '@mysten/sui/grpc';
-import { createRegistryClient, getSnapshot } from '@zkpay/registry';
-import { afterEach, describe, expect, it } from 'vitest';
-import {
-  finishResponse,
-  grpcFrame,
-  startGrpcServer,
-  startResponse,
-  type GrpcTestServer,
-} from '../../../../test/grpc-server.js';
+import { RegistryProvider, RpcProviderPool } from '@app/chain';
+import { bcs } from '@mysten/sui/bcs';
+import type { GrpcTypes } from '@mysten/sui/grpc';
+import { createRegistryClient } from '@zkpay/registry';
+import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/sdk/sui';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
-import type { ScannedBlock } from './adapter.js';
-import { encodeSuiCoinCaip19 } from './sui-records.js';
+import { withPlannedDeployments } from '../../../../test/registry.js';
+import { SuiNode } from '../../../../test/sui/sui-node.js';
+import type { FamilyAdapter, ScannedBlock } from './adapter.js';
+import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
+import { SweptEvent } from './sui-sweeps.js';
 import { createSuiAdapter } from './sui.js';
 
-const NETWORK = 'sui:mainnet';
-const PACKAGE = `0x${'aa'.repeat(32)}`;
-const DEPOSIT = `0x${'55'.repeat(32)}`;
-const SENDER = `0x${'12'.repeat(32)}`;
-const USDC = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-const SUI = '0x2::sui::SUI';
+type Transaction = Omit<Partial<GrpcTypes.ExecutedTransaction>, 'events' | 'balanceChanges'>;
+type Input = Partial<GrpcTypes.Input>;
 
-const snapshot = getSnapshot();
+const NETWORK = 'sui:testnet';
+const SUI = `0x${'2'.padStart(64, '0')}::sui::SUI`;
+const USDC = `0x${'0c'.repeat(32)}::usdc::USDC`;
+const CLOCK = `0x${'6'.padStart(64, '0')}`;
+
+const addressOf = (byte: number): string => formatSuiAddress(bytesOf(byte));
+const bytesOf = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
+
+const SENDER = addressOf(0x12);
+const REGISTRY = bytesOf(0xbb);
+const PACKAGE = addressOf(0xaa);
+const TREASURY = addressOf(0x99);
+const MERCHANT = bytesOf(0x33);
+const DIGEST = bytesOf(0x44);
+const DEPOSIT = formatSuiAddress(deriveSuiDepositRaw(REGISTRY, MERCHANT, DIGEST));
+const OTHER_DEPOSIT = addressOf(0x55);
+
+const { client } = new RegistryProvider({ nodeEnv: 'test' });
 const registry = createRegistryClient({
-  ...snapshot,
-  schemeDeployments: [
-    ...snapshot.schemeDeployments.filter(({ caip2 }) => caip2 !== NETWORK),
-    {
-      caip2: NETWORK,
-      scheme: 'sui/1',
-      status: 'active',
-      anchor: `0x${'bb'.repeat(32)}`,
-      packageId: PACKAGE,
-      deployTx: '11111111111111111111111111111111',
-      deployBlock: 1,
-      treasury: `0x${'99'.repeat(32)}`,
-    },
-  ],
+  ...client.getSnapshot(),
+  schemeDeployments: client
+    .getSnapshot()
+    .schemeDeployments.filter(({ caip2 }) => caip2 === NETWORK)
+    .map((deployment) => ({ ...deployment, packageId: PACKAGE, treasury: TREASURY })),
 });
 
-function poolOf(url: string): RpcProviderPool {
-  const capabilities = { trace: false, archive: false, maxLogRange: 1, maxOrList: 1 };
-  return new RpcProviderPool({
-    network: NETWORK,
-    providers: [{ name: 'local', url, transport: 'grpc', capabilities }],
-  });
+function sweptEvent(
+  deposit: string,
+  [merchantAmount, feeAmount]: readonly [number, number],
+  packageId = PACKAGE,
+): object {
+  const value = SweptEvent.serialize({
+    registry: formatSuiAddress(REGISTRY),
+    deposit,
+    destination: formatSuiAddress(MERCHANT),
+    digest: DIGEST,
+    coinType: USDC.slice(2),
+    merchantAmount,
+    feeAmount,
+  }).toBytes();
+  return { eventType: `${packageId}::deposit::Swept`, contents: { value } };
 }
 
-describe('Sui readBlock', () => {
-  const payment = watchedPayment(NETWORK, DEPOSIT);
+const gain = (address: string, coinType: string, amount: number): object => ({
+  address,
+  coinType,
+  amount: String(amount),
+});
 
-  function read(checkpoint: SuiNormalizedCheckpoint | null): Promise<ScannedBlock> {
-    const grpcClient: SuiCheckpointClient = {
-      getLatestCheckpointHeight: () => Promise.resolve(8n),
-      getCheckpoint: () => Promise.resolve(checkpoint),
-    };
-    const pool = poolOf('http://127.0.0.1:1');
-    const adapter = createSuiAdapter({ network: NETWORK, pool, registry, grpcClient });
+const pure = (bytes: Uint8Array): Input => ({ pure: bytes });
+const PARTIES: readonly Input[] = [
+  { objectId: formatSuiAddress(REGISTRY) },
+  { objectId: addressOf(0xcf) },
+];
+const PAYMENT: readonly Input[] = [
+  pure(MERCHANT),
+  pure(bcs.byteVector().serialize(DIGEST).toBytes()),
+];
+const SWEEP_COINS = { name: 'sweep_coins', inputs: [...PARTIES, ...PAYMENT] };
+const SWEEP_BALANCE = {
+  name: 'sweep_balance',
+  inputs: [...PARTIES, { objectId: CLOCK }, ...PAYMENT],
+};
+
+interface Call {
+  readonly name: string;
+  readonly inputs: readonly Input[];
+  readonly module?: string;
+  readonly coinType?: string;
+}
+
+function calling(...calls: readonly Call[]): Transaction {
+  const inputs = calls.flatMap((call) => call.inputs);
+  let next = 0;
+  const commands = calls.map(
+    ({ name, module = `${PACKAGE}::deposit`, coinType = USDC, ...call }) => ({
+      command: {
+        oneofKind: 'moveCall',
+        moveCall: {
+          package: module.split('::')[0],
+          module: module.split('::')[1],
+          function: name,
+          typeArguments: [coinType],
+          arguments: call.inputs.map(() => ({ input: next++ })),
+        },
+      },
+    }),
+  );
+  const programmableTransaction = { inputs, commands };
+  return {
+    transaction: {
+      sender: SENDER,
+      kind: { data: { oneofKind: 'programmableTransaction', programmableTransaction } },
+    },
+  } as unknown as Transaction;
+}
+
+const denied = (address: string | undefined, coinType = USDC): object => ({
+  oneofKind: 'coinDenyListError',
+  coinDenyListError: { address, coinType: coinType.slice(2) },
+});
+
+const failedWith = (errorDetails: object): Transaction =>
+  ({ effects: { status: { success: false, error: { errorDetails } } } }) as unknown as Transaction;
+
+describe('Sui adapter', () => {
+  const payment = watchedPayment(NETWORK, DEPOSIT);
+  let node: SuiNode;
+  let pool: RpcProviderPool;
+  let adapter: FamilyAdapter;
+
+  beforeEach(async () => {
+    node = await SuiNode.start();
+    pool = new RpcProviderPool({
+      network: NETWORK,
+      providers: [
+        { name: 'local', url: node.url, transport: 'grpc', capabilities: { trace: false } },
+      ],
+    });
+    adapter = createSuiAdapter({ network: NETWORK, pool, registry });
+  });
+
+  afterEach(async () => {
+    adapter.close?.();
+    await node.close();
+  });
+
+  function read(
+    transaction: Transaction,
+    { events = [], gains = [] }: { events?: readonly object[]; gains?: readonly object[] } = {},
+  ): Promise<ScannedBlock> {
+    node.addCheckpoint(8n, {
+      transactions: [
+        {
+          digest: 'tx',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [...gains],
+          events: { events: [...events] },
+          ...transaction,
+        },
+      ],
+    });
     return adapter.scanner.readBlock(8n, lookupOf(payment));
   }
 
-  const readTransaction = (tx: Partial<SuiNormalizedTransaction>): Promise<ScannedBlock> =>
-    read({
-      sequenceNumber: 8n,
-      digest: 'digest-8',
-      previousDigest: 'digest-7',
-      time: new Date(0),
-      transactions: [
-        { digest: 'tx', sender: SENDER, succeeded: true, balanceChanges: [], events: [], ...tx },
-      ],
-    });
-
   it('credits what a deposit gained, and nobody else', async () => {
-    const { header, candidates } = await readTransaction({
-      balanceChanges: [
-        { address: DEPOSIT, coinType: SUI, amount: '2500000000' },
-        { address: DEPOSIT, coinType: USDC, amount: '-5' },
-        { address: SENDER, coinType: USDC, amount: '5' },
-      ],
+    const { header, candidates } = await read(
+      {},
+      {
+        gains: [gain(DEPOSIT, SUI, 2_500_000_000), gain(DEPOSIT, USDC, -5), gain(SENDER, USDC, 5)],
+      },
+    );
+    expect(header).toEqual({
+      number: 8n,
+      hash: 'digest-8',
+      parentHash: 'digest-7',
+      parentNumber: 7n,
+      time: new Date(1_798_000_008_696),
     });
-    expect(header).toMatchObject({ number: 8n, hash: 'digest-8', parentHash: 'digest-7' });
     expect(candidates).toEqual([
       {
         txHash: 'tx',
@@ -95,155 +183,145 @@ describe('Sui readBlock', () => {
         from: `${NETWORK}:${SENDER}`,
         asset: `${NETWORK}/slip44:784`,
         amount: 2_500_000_000n,
-        internal: false,
         method: 'bal',
       },
     ]);
   });
 
-  it('reads a sweep, and tells what it moved from a payment', async () => {
-    const { candidates, sweepFacts } = await readTransaction({
-      balanceChanges: [{ address: DEPOSIT, coinType: USDC, amount: '1' }],
-      events: [
-        { eventType: '0x1::other::Event' },
-        {
-          eventType: `${PACKAGE}::deposit::Swept`,
-          parsedJson: {
-            deposit: DEPOSIT,
-            coin_type: USDC,
-            merchant_amount: '995',
-            fee_amount: '5',
-          },
-        },
-      ],
-    });
-    expect(candidates).toMatchObject([{ internal: true }]);
-    expect(sweepFacts).toMatchObject([
-      {
-        source: 'event:1',
-        payment,
-        asset: encodeSuiCoinCaip19(NETWORK, USDC),
-        kind: 'swept',
-        merchantAmount: 995n,
-        feeAmount: 5n,
-        feeTo: 'treasury',
-      },
-    ]);
-  });
-
-  it('ignores a sweep event of another package', async () => {
-    const { sweepFacts } = await readTransaction({
-      events: [{ eventType: `${SENDER}::deposit::Swept`, parsedJson: { deposit: DEPOSIT } }],
-    });
-    expect(sweepFacts).toEqual([]);
-  });
-
   it('credits nothing from a failed transaction', async () => {
-    const { candidates } = await readTransaction({
-      succeeded: false,
-      balanceChanges: [{ address: DEPOSIT, coinType: SUI, amount: '5' }],
-    });
+    const failed = failedWith({ oneofKind: undefined });
+    const { candidates } = await read(failed, { gains: [gain(DEPOSIT, SUI, 5)] });
     expect(candidates).toEqual([]);
   });
 
-  it.each([
-    ['holds a payout the chain refused', 'deny_list', 1n, 1],
-    ['ignores a sweep that found the funds gone', 'funds_accumulator', 5n, 0],
-  ])('%s', async (_, module, abortCode, count) => {
-    const moveCall = {
-      package: PACKAGE,
-      module: 'deposit',
-      function: 'sweep_coins',
-      typeArguments: [USDC],
-      arguments: [{ input: 0 }],
-    };
-    const command = { command: { oneofKind: 'moveCall' as const, moveCall } };
-    const programmableTransaction = {
-      inputs: [{ pure: Uint8Array.from([32, ...payment.digest]) }],
-      commands: [command, command],
-    };
-    const errorDetails = {
-      oneofKind: 'abort' as const,
-      abort: { abortCode, location: { module } },
-    };
-    const checkpoint = GrpcTypes.Checkpoint.create({
-      sequenceNumber: 8n,
-      digest: 'digest-8',
-      summary: { previousDigest: 'digest-7' },
-      transactions: [
+  describe('sweeps', () => {
+    it('records what each party got, and no payment', async () => {
+      const { candidates, sweepFacts } = await read(
+        {},
         {
-          digest: 'failed',
-          transaction: {
-            sender: SENDER,
-            kind: { data: { oneofKind: 'programmableTransaction', programmableTransaction } },
-          },
-          effects: { status: { success: false, error: { errorDetails } } },
+          gains: [gain(DEPOSIT, USDC, -1_000), gain(formatSuiAddress(MERCHANT), USDC, 995)],
+          events: [sweptEvent(OTHER_DEPOSIT, [1, 1]), sweptEvent(DEPOSIT, [995, 5])],
         },
-      ],
+      );
+      expect(candidates).toEqual([]);
+      expect(sweepFacts).toEqual([
+        {
+          txHash: 'tx',
+          source: 'event:1',
+          payment,
+          asset: encodeSuiCoinCaip19(NETWORK, USDC),
+          kind: 'swept',
+          merchantAmount: 995n,
+          feeAmount: 5n,
+          feeTo: 'treasury',
+          sweptBy: SENDER,
+        },
+      ]);
     });
 
-    const { sweepFacts } = await read(normalizeSuiCheckpointProto(checkpoint));
+    it('says when the treasury got no fee', async () => {
+      const { sweepFacts } = await read({}, { events: [sweptEvent(DEPOSIT, [1_000, 0])] });
+      expect(sweepFacts).toMatchObject([{ merchantAmount: 1_000n, feeTo: 'destination' }]);
+    });
 
-    expect(sweepFacts).toHaveLength(count);
-    if (count > 0) {
-      expect(sweepFacts).toMatchObject([
-        { kind: 'deferred', source: `failed:${DEPOSIT}:${USDC}`, payment, merchantAmount: 0n },
+    it.each([
+      ['of another deposit', [gain(DEPOSIT, USDC, 7)], sweptEvent(OTHER_DEPOSIT, [995, 5]), 7n],
+      ['of the same deposit', [gain(DEPOSIT, USDC, -993)], sweptEvent(DEPOSIT, [995, 5]), 7n],
+      ['of the same size', [], sweptEvent(DEPOSIT, [995, 5]), 1_000n],
+    ])('credits in full a payment made next to a sweep %s', async (_, gains, event, amount) => {
+      const { candidates } = await read({}, { gains, events: [event] });
+      expect(candidates).toMatchObject([{ payment, amount }]);
+    });
+
+    it('are not looked for while our package is only planned on the chain', async () => {
+      adapter = createSuiAdapter({
+        network: NETWORK,
+        pool,
+        registry: withPlannedDeployments(registry),
+      });
+      const { sweepFacts } = await read({}, { events: [sweptEvent(DEPOSIT, [995, 5])] });
+      expect(sweepFacts).toEqual([]);
+    });
+
+    it('ignores an event of another package', async () => {
+      const event = sweptEvent(DEPOSIT, [995, 5], SENDER);
+      const { candidates, sweepFacts } = await read({}, { events: [event] });
+      expect(candidates).toEqual([]);
+      expect(sweepFacts).toEqual([]);
+    });
+  });
+
+  describe('refused payouts', () => {
+    it.each([
+      ['the merchant', formatSuiAddress(MERCHANT)],
+      ['the deposit', DEPOSIT],
+      ['the treasury', TREASURY],
+      ['everybody', undefined],
+    ])('are recorded once when the issuer blocks %s', async (_, address) => {
+      const { sweepFacts } = await read({
+        ...calling(SWEEP_COINS, SWEEP_BALANCE),
+        ...failedWith(denied(address)),
+      });
+      expect(sweepFacts).toEqual([
+        {
+          txHash: 'tx',
+          source: `failed:${DEPOSIT}:${USDC}`,
+          payment,
+          asset: encodeSuiCoinCaip19(NETWORK, USDC),
+          kind: 'deferred',
+          merchantAmount: 0n,
+          feeAmount: 0n,
+          sweptBy: SENDER,
+        },
       ]);
-    }
+    });
+
+    it('are read from a sweep of the address balance alone', async () => {
+      const { sweepFacts } = await read({
+        ...calling(SWEEP_BALANCE),
+        ...failedWith(denied(DEPOSIT)),
+      });
+      expect(sweepFacts).toHaveLength(1);
+    });
+
+    const replacing = (position: number, input: Input): Call => ({
+      ...SWEEP_COINS,
+      inputs: SWEEP_COINS.inputs.with(position, input),
+    });
+
+    it.each([
+      ['somebody else is blocked', SWEEP_COINS, denied(SENDER)],
+      ['the issuer of another coin blocks', SWEEP_COINS, denied(undefined, SUI)],
+      ['the sweep ran out of gas', SWEEP_COINS, { oneofKind: undefined }],
+      [
+        'somebody else took the money first',
+        SWEEP_COINS,
+        { oneofKind: 'abort', abort: { abortCode: 3n, location: { module: 'transfer' } } },
+      ],
+      ['another module was called', { ...SWEEP_COINS, module: `${PACKAGE}::other` }],
+      ['another package was called', { ...SWEEP_COINS, module: `${SENDER}::deposit` }],
+      ['another function was called', { ...SWEEP_COINS, name: 'create_registry' }],
+      ['another coin was swept', { ...SWEEP_COINS, coinType: SUI }],
+      ['another registry was named', replacing(0, { objectId: SENDER })],
+      ['another merchant was named', replacing(2, pure(bytesOf(0x34)))],
+      ['another digest was named', replacing(3, pure(Uint8Array.of(32, ...bytesOf(0x45))))],
+      ['the merchant came from another call', replacing(2, {})],
+    ])('are not assumed when %s', async (_, call, error = denied(undefined)) => {
+      const { sweepFacts } = await read({ ...calling(call), ...failedWith(error) });
+      expect(sweepFacts).toEqual([]);
+    });
   });
 
-  it('refuses a checkpoint no node has', async () => {
-    await expect(read(null)).rejects.toThrow('No node has Sui checkpoint 8');
-  });
-});
-
-describe('encodeSuiCoinCaip19', () => {
-  const full = (address: string): string => `0x${address.padStart(64, '0')}`;
-  const coin = (type: string): string => `${NETWORK}/coin:${encodeURIComponent(type)}`;
-
-  it.each([
-    [SUI, `${NETWORK}/slip44:784`],
-    [`${full('2')}::sui::SUI`, `${NETWORK}/slip44:784`],
-    [`${full('2').slice(2)}::sui::SUI`, `${NETWORK}/slip44:784`],
-    ['0xdead::sui::SUI', coin(`${full('dead')}::sui::SUI`)],
-    [
-      `0xabc::pool::LP<0x2::sui::SUI, ${USDC}>`,
-      coin(`${full('abc')}::pool::LP<${full('2')}::sui::SUI,${USDC}>`),
-    ],
-  ])('names %s', (type, asset) => {
-    expect(encodeSuiCoinCaip19(NETWORK, type)).toBe(asset);
-  });
-});
-
-describe('Sui stream', () => {
-  let server: GrpcTestServer | undefined;
-
-  afterEach(async () => {
-    await server?.close();
+  it('proves a checkpoint final by its digest', async () => {
+    node.addCheckpoint(8n);
+    const final = await adapter.finality.readFinalChain(8n, { headerAt: () => undefined });
+    expect(final.height).toBe(8n);
+    expect(await final.hashAt(8n)).toBe('digest-8');
   });
 
   it('delivers the checkpoints of the live stream', async () => {
-    server = await startGrpcServer();
-    server.handle = (stream) => {
-      startResponse(stream);
-      for (const sequenceNumber of [7n, 8n]) {
-        const response = GrpcTypes.SubscribeCheckpointsResponse.create({
-          cursor: sequenceNumber,
-          checkpoint: {
-            sequenceNumber,
-            digest: `digest-${String(sequenceNumber)}`,
-            summary: { previousDigest: `digest-${String(sequenceNumber - 1n)}` },
-          },
-        });
-        stream.write(grpcFrame(GrpcTypes.SubscribeCheckpointsResponse.toBinary(response)));
-      }
-      finishResponse(stream, 0);
-    };
-    const adapter = createSuiAdapter({
-      network: NETWORK,
-      pool: poolOf(server.url),
-      registry: new RegistryProvider({ nodeEnv: 'test' }).client,
-    });
+    node.addCheckpoint(7n);
+    node.addCheckpoint(8n);
     const blocks: ScannedBlock[] = [];
 
     await adapter.streamer?.stream({
@@ -260,6 +338,5 @@ describe('Sui stream', () => {
       { number: 7n, hash: 'digest-7', parentHash: 'digest-6' },
       { number: 8n, hash: 'digest-8', parentHash: 'digest-7' },
     ]);
-    adapter.close?.();
   });
 });

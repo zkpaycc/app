@@ -12,7 +12,7 @@ export function reasonOf(error: unknown): string {
 export async function stopAll(tasks: readonly StopTask[], timeoutMs?: number): Promise<void> {
   const results = await Promise.allSettled(
     tasks.map((task) =>
-      timeoutMs === undefined ? task.stop() : withTimeLimit(task.stop(), timeoutMs),
+      timeoutMs === undefined ? task.stop() : withTimeLimit(timeoutMs, () => task.stop()),
     ),
   );
   const failures = results.flatMap((result, index) =>
