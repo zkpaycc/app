@@ -158,13 +158,17 @@ export function buildEvmTraceSource(pathIndices: readonly number[]): string {
   return `trace:${pathIndices.map(String).join('.')}`;
 }
 
-/** `ordinal` tells apart several sweeps of one deposit in the same transaction. */
-export function buildSolanaDeltaSource(account: string, ordinal = 1): string {
-  return withOrdinal(`delta:${account}`, ordinal);
+export function buildSolanaBalanceSource(account: string): string {
+  return `delta:${account}`;
 }
 
-export function buildSolanaDeferredSource(account: string, ordinal = 1): string {
-  return withOrdinal(`deferred:${account}`, ordinal);
+/** `ordinal` tells apart several sweeps of one deposit in the same transaction. */
+export function buildSolanaSweepSource(deposit: string, ordinal: number): string {
+  return withOrdinal(`delta:${deposit}`, ordinal);
+}
+
+export function buildSolanaDeferredSource(deposit: string, ordinal: number): string {
+  return withOrdinal(`deferred:${deposit}`, ordinal);
 }
 
 function withOrdinal(source: string, ordinal: number): string {

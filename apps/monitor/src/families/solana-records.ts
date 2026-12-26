@@ -1,7 +1,8 @@
 import type { StructuredLogger } from '@app/domain';
 import {
+  buildSolanaBalanceSource,
   buildSolanaDeferredSource,
-  buildSolanaDeltaSource,
+  buildSolanaSweepSource,
   type BlockHeader,
   type CandidateTransfer,
   type PaymentLookup,
@@ -71,7 +72,7 @@ export class SolanaRecordReader {
       return [
         {
           txHash,
-          source: buildSolanaDeltaSource(account),
+          source: buildSolanaBalanceSource(account),
           payment,
           from: `${this.network}:${feePayerOf(accountKeys)}`,
           asset: this.assetId(token),
@@ -106,7 +107,7 @@ export class SolanaRecordReader {
           ? {
               ...common,
               kind,
-              source: buildSolanaDeltaSource(deposit, ordinal),
+              source: buildSolanaSweepSource(deposit, ordinal),
               merchantAmount: sweep.merchantAmount,
               feeAmount: sweep.feeAmount,
               feeTo: sweep.feeAmount > 0n ? 'treasury' : 'destination',
