@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { RpcProviderPool } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 
@@ -172,7 +173,7 @@ function withOrdinal(source: string, ordinal: number): string {
 }
 
 export function buildSuiBalanceSource(address: string, coinType: string): string {
-  return `bal:${address.toLowerCase()}:${coinType}`;
+  return `bal:${address.toLowerCase()}:${hashOf(coinType)}`;
 }
 
 export function buildSuiEventSource(eventIndex: number): string {
@@ -180,5 +181,10 @@ export function buildSuiEventSource(eventIndex: number): string {
 }
 
 export function buildSuiFailedSweepSource(address: string, coinType: string): string {
-  return `failed:${address.toLowerCase()}:${coinType}`;
+  return `failed:${address.toLowerCase()}:${hashOf(coinType)}`;
+}
+
+/** The type of a coin can be longer than the index of the keys takes. */
+function hashOf(coinType: string): string {
+  return createHash('sha256').update(coinType).digest('hex');
 }
