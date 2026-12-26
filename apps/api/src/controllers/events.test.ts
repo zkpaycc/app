@@ -285,6 +285,29 @@ describe('events', () => {
     });
   });
 
+  it('are shown one by one with the last answer of each delivery, and those before it', async () => {
+    const event = await addEvent();
+    await addDelivery(event, await addEndpoint(), {
+      status: 'delivered',
+      attempts: 2,
+      attemptLog: [attemptOf({ error: 'timeout' }), attemptOf({ attempt: 2, statusCode: 204 })],
+      nextAttemptAt: null,
+    });
+
+    expect(await bodyOf(merchant.owner.get(`/v2/events/${event.id}`), 200)).toMatchObject({
+      deliveries: [
+        {
+          last_status_code: 204,
+          last_error: null,
+          attempts: [
+            { attempt: 1, error: 'timeout' },
+            { attempt: 2, status_code: 204 },
+          ],
+        },
+      ],
+    });
+  });
+
   it('do not tell how many events there are in all accounts', async () => {
     await api.dataSource.query('ALTER TABLE events ALTER COLUMN seq RESTART WITH 123456789000');
     const endpoint = await addEndpoint();

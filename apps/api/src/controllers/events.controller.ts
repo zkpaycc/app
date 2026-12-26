@@ -2,10 +2,8 @@ import {
   findOwnerEvent,
   getOwnerEvent,
   getOwnerPaymentByDigest,
-  listOwnerAttempts,
   listOwnerEvents,
   type EventEntity,
-  type OwnerEvent,
   type OwnerScope,
 } from '@app/db';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
@@ -67,9 +65,9 @@ export class EventsController {
     @CurrentScope() scope: OwnerScope,
     @Param('id') id: string,
   ): Promise<EventDetailDto> {
-    const found = await this.findEvent(id, scope);
-    const { manager } = this.runtime.dataSource;
-    return showEventDetail(found, await listOwnerAttempts(manager, scope, found.event.seq));
+    const found = await getOwnerEvent(this.runtime.dataSource.manager, scope, id);
+    if (found === null) throw notFound('Event');
+    return showEventDetail(found);
   }
 
   @Owner('owner')
@@ -84,7 +82,8 @@ export class EventsController {
     { endpoint_id: endpointId }: z.output<typeof resendEventBody>,
   ): Promise<ResentEventDto> {
     const { dataSource } = this.runtime;
-    const { event } = await this.findEvent(id, scope);
+    const event = await findOwnerEvent(dataSource.manager, scope, id);
+    if (event === null) throw notFound('Event');
     const resend = { eventSeq: event.seq, endpointId };
     await chooseEndpoints(dataSource.manager, scope, resend);
     await this.runtime.enforceRateLimit({
@@ -95,12 +94,6 @@ export class EventsController {
     });
     const began = await sendAgain(dataSource, scope, resend);
     return { deliveries: began.map((delivery) => deliveryId(event, delivery.endpointId)) };
-  }
-
-  private async findEvent(id: string, scope: OwnerScope): Promise<OwnerEvent> {
-    const found = await getOwnerEvent(this.runtime.dataSource.manager, scope, id);
-    if (found === null) throw notFound('Event');
-    return found;
   }
 
   private async findEndOfLastPage(eventId: string, scope: OwnerScope): Promise<EventEntity> {

@@ -249,6 +249,7 @@ describe('RelayModule', () => {
     it('sends what waited while Valkey was down', async () => {
       const { network, url } = await UnreliableNetwork.before(REDIS_URL);
       const unreliable = createRedisClient(url).on('error', () => {});
+      await unreliable.ping();
       const endpoint = await addEndpoint();
       await startReady({ RELAY_POLL_MS: '100' }, { redis: unreliable });
 
