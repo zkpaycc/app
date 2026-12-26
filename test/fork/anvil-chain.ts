@@ -20,6 +20,8 @@ import { TEST_CONTRACTS_ABI } from './test-contracts.js';
 const { payerAddress } = FORK_TEST_ACCOUNTS;
 const ENOUGH_GAS = numberToHex(10_000_000);
 const PAYER_USDC = 10_000_000_000n;
+/** Anvil calls a block safe once one more epoch follows it. */
+const ONE_BLOCK_PER_EPOCH = ['--slots-in-an-epoch', '1'];
 
 interface Transaction {
   readonly to?: Address;
@@ -133,9 +135,12 @@ export class AnvilChain {
   }
 
   private listArguments(port: string): string[] {
-    const chainId = String(this.chainId);
-    const hardfork = this.hardfork === undefined ? [] : ['--hardfork', this.hardfork];
-    return ['--host', '127.0.0.1', '--port', port, '--chain-id', chainId, '--silent', ...hardfork];
+    return [
+      ...['--host', '127.0.0.1', '--port', port, '--silent'],
+      ...['--chain-id', String(this.chainId)],
+      ...(this.hardfork === undefined ? [] : ['--hardfork', this.hardfork]),
+      ...ONE_BLOCK_PER_EPOCH,
+    ];
   }
 
   private async deployZkpay(): Promise<void> {

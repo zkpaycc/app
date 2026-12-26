@@ -23,6 +23,20 @@ describe('EvmChain', () => {
     other.close();
   });
 
+  it('needs a network that has a name for its final block', () => {
+    const snapshot = getSnapshot();
+    const finality = { kind: 'depth', value: 15, reorgWindow: 15 };
+    const networks = snapshot.networks.map((network) =>
+      network.caip2 === NETWORK ? { ...network, finality } : network,
+    );
+    const registry = createRegistryClient({ ...snapshot, networks });
+    const pool = new RpcProviderPool({ network: NETWORK, providers: [providerAt(node.url)] });
+
+    expect(() => new EvmChain(NETWORK, registry, pool)).toThrow(
+      'eip155:84532 has no tag for its final block',
+    );
+  });
+
   function connectTo(...nodes: readonly JsonRpcTestServer[]): EvmChain {
     const providers = nodes.map(({ url }, index) =>
       providerAt(url, {

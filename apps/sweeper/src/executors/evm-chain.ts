@@ -3,14 +3,13 @@ import {
   callJsonRpc,
   finalityOf,
   type BatchAnswers,
-  type Finality,
   type JsonRpcBatchCall,
   type JsonRpcBatchItemResult,
   type ProviderEntry,
   type RpcProviderPool,
 } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
-import { numberToHex, type Address, type Hex, type RpcLog } from 'viem';
+import type { Address, Hex, RpcLog } from 'viem';
 import { broadcast, type BroadcastResult } from '../broadcast.js';
 import type { GasMarket } from './evm-fees.js';
 
@@ -21,14 +20,16 @@ export interface EvmReceipt {
 }
 
 export class EvmChain {
-  private readonly finality: Finality;
+  private readonly finalBlock: string;
 
   constructor(
     network: string,
     registry: RegistryClient,
     private readonly pool: RpcProviderPool,
   ) {
-    this.finality = finalityOf(registry, network);
+    const { tag, depth } = finalityOf(registry, network);
+    if (depth > 0n) throw new Error(`${network} has no tag for its final block`);
+    this.finalBlock = tag;
   }
 
   async callEach(calls: readonly JsonRpcBatchCall[]): Promise<JsonRpcBatchItemResult<Hex>[]> {
@@ -53,13 +54,7 @@ export class EvmChain {
   }
 
   async readFinalNonce(wallet: Address): Promise<bigint> {
-    const { tag, depth } = this.finality;
-    let block = tag;
-    if (depth > 0n) {
-      const height = BigInt(await this.call<Hex>('eth_blockNumber', []));
-      block = numberToHex(height > depth ? height - depth : 0n);
-    }
-    return BigInt(await this.call<Hex>('eth_getTransactionCount', [wallet, block]));
+    return BigInt(await this.call<Hex>('eth_getTransactionCount', [wallet, this.finalBlock]));
   }
 
   /** Nodes can lag behind, so the highest answer is right. */
