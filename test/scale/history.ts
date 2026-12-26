@@ -18,6 +18,7 @@ const PAYMENTS_PER_TRANSACTION = 500;
 const WRITERS = 4;
 const SWEEPS_PER_TRANSACTION = 10;
 const PAYMENTS_PER_DONATION = 20;
+const EVENTS_PER_STATEMENT = 50_000;
 const UNLISTED_TOKEN = USDC.replace(/0x.*/, `0x${'77'.repeat(20)}`);
 
 export const BIGGEST_MERCHANT = merchantIdOf(0);
@@ -120,8 +121,10 @@ async function sweep(manager: EntityManager, payments: readonly PaymentEntity[])
     Object.groupBy(payments, (_, index) => Math.floor(index / SWEEPS_PER_TRANSACTION)),
   );
   const swept = batches.flatMap((batch = []) => {
-    const [first] = batch;
-    return first === undefined ? [] : [{ batch, transaction: operatorTxOf(first) }];
+    const last = batch.at(-1);
+    return last === undefined
+      ? []
+      : [{ batch, transaction: operatorTxOf(last), block: minutesAfter(last, 2) }];
   });
   await manager.insert(
     OperatorTxEntity,
@@ -134,14 +137,14 @@ async function sweep(manager: EntityManager, payments: readonly PaymentEntity[])
   );
   await record(
     manager,
-    swept.flatMap(({ batch, transaction: { txHash } }) =>
+    swept.flatMap(({ batch, transaction: { txHash }, block }) =>
       batch.map((payment, index) =>
         sweepOf(payment, {
           txHash,
           source: `log:${String(index)}`,
           amount: (AMOUNT - FEE).toString(10),
           feeAmount: FEE.toString(10),
-          ...minutesAfter(payment, 2),
+          ...block,
         }),
       ),
     ),
@@ -184,18 +187,29 @@ async function record(
 }
 
 async function writeDeliveries(dataSource: DataSource): Promise<void> {
-  await dataSource.query(
-    `INSERT INTO webhook_deliveries
-       (event_seq, endpoint_id, type, livemode, receiver, status, attempts, next_attempt_at,
-        gives_up_at)
-     SELECT e.seq, w.id, e.type, e.livemode, w.id::text, 'delivered', 1, NULL,
-            e.created_at + interval '72 hours'
-     FROM events e JOIN webhook_endpoints w USING (merchant_id)
-     WHERE e.type <> 'payment.state_changed'`,
+  const [{ newest }] = await dataSource.query<[{ readonly newest: string }]>(
+    'SELECT max(seq) AS newest FROM events',
   );
-  await dataSource.query(
-    `INSERT INTO webhook_attempts (event_seq, endpoint_id, attempt, status_code, duration_ms)
-     SELECT event_seq, endpoint_id, 1, 200, 100 FROM webhook_deliveries`,
+  const starts = Array.from(
+    { length: Math.ceil(Number(newest) / EVENTS_PER_STATEMENT) },
+    (_, index) => index * EVENTS_PER_STATEMENT,
+  );
+  await mapConcurrently(starts, WRITERS, (start) =>
+    dataSource.query(
+      `WITH delivery AS (
+         INSERT INTO webhook_deliveries
+           (event_seq, endpoint_id, type, livemode, receiver, status, attempts, next_attempt_at,
+            gives_up_at)
+         SELECT e.seq, w.id, e.type, e.livemode, w.id::text, 'delivered', 1, NULL,
+                e.created_at + interval '72 hours'
+         FROM events e JOIN webhook_endpoints w USING (merchant_id)
+         WHERE e.type <> 'payment.state_changed' AND e.seq > $1 AND e.seq <= $2
+         RETURNING event_seq, endpoint_id
+       )
+       INSERT INTO webhook_attempts (event_seq, endpoint_id, attempt, status_code, duration_ms)
+       SELECT event_seq, endpoint_id, 1, 200, 100 FROM delivery`,
+      [start, start + EVENTS_PER_STATEMENT],
+    ),
   );
 }
 

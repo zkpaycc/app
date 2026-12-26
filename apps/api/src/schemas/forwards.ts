@@ -1,9 +1,18 @@
 import { z } from 'zod';
-import { pageCursor, placeInTime } from '../common/page-cursor.js';
+import { pageCursor, placeTime } from '../common/page-cursor.js';
 import { DEFAULT_LIMIT, cursorMeta, livemode, pageLimit, time } from './lists.js';
 import { assetFilter, networkFilter } from './payments.js';
+import { storableText } from './text.js';
 
-export const forwardCursor = pageCursor('forwards', placeInTime(z.uuid()));
+export const forwardCursor = pageCursor(
+  'forwards',
+  z.strictObject({
+    time: placeTime,
+    txHash: storableText,
+    asset: storableText,
+    destination: storableText,
+  }),
+);
 
 const JSON_ONLY = 'goes only with JSON, because a CSV file does not come in pages';
 

@@ -43,10 +43,10 @@ export function fileName(subject: string, { from, to }: FileRange, extension: st
 }
 
 /** Between two pages, other requests get their turn and no database connection is taken. */
-export async function* readPages<Row>(
-  read: (page: PageRequest) => Promise<Page<Row>>,
+export async function* readPages<Row, Next = Place>(
+  read: (page: PageRequest<Next>) => Promise<Page<Row, Next>>,
 ): AsyncGenerator<readonly Row[]> {
-  let after: Place | undefined;
+  let after: Next | undefined;
   do {
     const { rows, next } = await read({ limit: ROWS_PER_PAGE, after });
     yield rows;
