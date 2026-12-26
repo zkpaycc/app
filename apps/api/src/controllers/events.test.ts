@@ -239,7 +239,7 @@ describe('events', () => {
     });
   });
 
-  it('are shown one by one with the bytes that were sent and every attempt', async () => {
+  it('are shown one by one with the bytes that were sent and their attempts', async () => {
     const receiver = await startWebhookReceiver();
     const relay = await startRelay(api);
     const endpoint = await addEndpoint({ url: receiver.url });
