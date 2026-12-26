@@ -28,6 +28,7 @@ const BLOCK_COLUMNS = [
   'digest',
   'status',
 ];
+const PAYMENT_COLUMNS = ['merchant_id', 'livemode'];
 
 const PAGE_SIZE = 100;
 
@@ -193,13 +194,17 @@ function upsert(
   transfers: readonly TransferValues[],
 ): Promise<WrittenTransfer[]> {
   const key = KEY_COLUMNS.join(', ');
-  const values = BLOCK_COLUMNS.join(', ');
+  const values = [...BLOCK_COLUMNS, ...PAYMENT_COLUMNS];
+  const read = (from: string, columns: readonly string[]) =>
+    columns.map((column) => `${from}.${column}`).join(', ');
   return manager.query<WrittenTransfer[]>(
-    `INSERT INTO transfers (${key}, ${values})
-     SELECT ${key}, ${values} FROM jsonb_populate_recordset(NULL::transfers, $1::jsonb)
-     ORDER BY ${key}
+    `INSERT INTO transfers (${key}, ${values.join(', ')})
+     SELECT ${read('t', [...KEY_COLUMNS, ...BLOCK_COLUMNS])}, ${read('p', PAYMENT_COLUMNS)}
+     FROM jsonb_populate_recordset(NULL::transfers, $1::jsonb) AS t
+     LEFT JOIN payments AS p USING (digest)
+     ORDER BY ${read('t', KEY_COLUMNS)}
      ON CONFLICT (${key}) DO UPDATE
-     SET (${values}) = (${BLOCK_COLUMNS.map((column) => `EXCLUDED.${column}`).join(', ')})
+     SET (${values.join(', ')}) = (${read('EXCLUDED', values)})
      WHERE transfers.status = 'dropped'
         OR (transfers.status = 'detected' AND transfers.block_hash <> EXCLUDED.block_hash)
      RETURNING id, old.digest AS previous_digest`,

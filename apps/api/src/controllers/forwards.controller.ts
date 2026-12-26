@@ -1,6 +1,7 @@
 import {
   listOwnerForwards,
   type ForwardFilter,
+  type ForwardPlace,
   type OwnerScope,
   type Page,
   type PageRequest,
@@ -45,7 +46,7 @@ export class ForwardsController {
       return csvFile(
         fileName('forwards', range, 'csv'),
         FORWARD_COLUMNS,
-        readPages((page) => this.readForwards(scope, inRange, page)),
+        readPages((page: PageRequest<ForwardPlace>) => this.readForwards(scope, inRange, page)),
       );
     }
     const { rows, next } = await this.readForwards(
@@ -59,8 +60,8 @@ export class ForwardsController {
   private async readForwards(
     scope: OwnerScope,
     filter: ForwardFilter,
-    page: PageRequest,
-  ): Promise<Page<ForwardLedgerItemDto>> {
+    page: PageRequest<ForwardPlace>,
+  ): Promise<Page<ForwardLedgerItemDto, ForwardPlace>> {
     const { manager } = this.runtime.dataSource;
     const { rows, next } = await listOwnerForwards(manager, scope, filter, page);
     return { rows: rows.map(showForward), next };

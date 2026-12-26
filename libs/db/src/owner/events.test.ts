@@ -3,8 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertPayment } from '../../../../test/payments.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
 import {
+  attemptOf,
   countWakeUps,
-  insertAttempt,
   insertDelivery,
   insertEndpoint,
   insertEvent,
@@ -62,13 +62,13 @@ describe('events of a merchant', () => {
     const [endpoint, other] = [await addEndpoint(), await addEndpoint()];
     const older = await insertEvent(dataSource, { merchantId });
     const newer = await insertEvent(dataSource, { merchantId });
-    const delivery = await insertDelivery(dataSource, older, endpoint, {
+    const answered = attemptOf({ attempt: 2, statusCode: 204 });
+    await insertDelivery(dataSource, older, endpoint, {
       status: 'delivered',
       attempts: 2,
+      attemptLog: [attemptOf({ error: 'timeout' }), answered],
       nextAttemptAt: null,
     });
-    await insertAttempt(dataSource, delivery, { attempt: 1, error: 'timeout' });
-    await insertAttempt(dataSource, delivery, { attempt: 2, statusCode: 204 });
     await insertDelivery(dataSource, older, other);
 
     const listed = await list();
@@ -80,15 +80,13 @@ describe('events of a merchant', () => {
         endpointId: endpoint.id,
         status: 'delivered',
         attempts: 2,
-        lastStatusCode: 204,
-        lastError: null,
+        lastAttempt: answered,
       }),
       expect.objectContaining({
         endpointId: other.id,
         status: 'pending',
         attempts: 0,
-        lastStatusCode: null,
-        lastError: null,
+        lastAttempt: null,
       }),
     ]);
   });
@@ -96,15 +94,16 @@ describe('events of a merchant', () => {
   it('show the last answer while the next attempt is under way', async () => {
     const endpoint = await addEndpoint();
     const event = await insertEvent(dataSource, { merchantId });
-    const delivery = await insertDelivery(dataSource, event, endpoint, {
+    const lastAttempt = attemptOf({ statusCode: 500, error: 'http_500' });
+    await insertDelivery(dataSource, event, endpoint, {
       status: 'retrying',
       attempts: 2,
+      attemptLog: [lastAttempt],
     });
-    await insertAttempt(dataSource, delivery, { statusCode: 500, error: 'http_500' });
 
     const [listed] = await list();
 
-    expect(listed?.deliveries).toMatchObject([{ attempts: 2, lastStatusCode: 500 }]);
+    expect(listed?.deliveries).toMatchObject([{ attempts: 2, lastAttempt }]);
   });
 
   it('name their payment', async () => {
@@ -205,13 +204,12 @@ describe('events of a merchant', () => {
     const { digest } = await insertPayment(dataSource, { merchantId });
     const event = await insertEvent(dataSource, { merchantId, digest });
     const inline = await insertEndpoint(dataSource, { merchantId: null, paymentDigest: digest });
-    const delivery = await insertDelivery(dataSource, event, inline, { attempts: 1 });
-    await insertAttempt(dataSource, delivery, { statusCode: 200 });
+    await insertDelivery(dataSource, event, inline, { attempts: 1, attemptLog: [attemptOf()] });
 
     const found = await getOwnerEvent(dataSource.manager, scope, event.id);
 
     expect(found?.deliveries).toEqual([]);
-    expect(await listOwnerAttempts(dataSource.manager, scope, event.seq)).toEqual([]);
+    expect(await listOwnerAttempts(dataSource.manager, scope, event.seq)).toEqual(new Map());
   });
 
   it('stay with their merchant', async () => {
@@ -221,16 +219,19 @@ describe('events of a merchant', () => {
     expect(await getOwnerEvent(dataSource.manager, scope, event.id)).toBeNull();
   });
 
-  it('list their attempts in order', async () => {
-    const endpoint = await addEndpoint();
+  it('list the attempts of each delivery', async () => {
+    const [endpoint, other] = [await addEndpoint(), await addEndpoint()];
     const event = await insertEvent(dataSource, { merchantId });
-    const delivery = await insertDelivery(dataSource, event, endpoint, { attempts: 2 });
-    await insertAttempt(dataSource, delivery, { attempt: 2, statusCode: 204 });
-    await insertAttempt(dataSource, delivery, { attempt: 1, error: 'timeout' });
+    const attemptLog = [attemptOf({ error: 'timeout' }), attemptOf({ attempt: 2 })];
+    await insertDelivery(dataSource, event, endpoint, { attempts: 2, attemptLog });
+    await insertDelivery(dataSource, event, other);
 
-    const attempts = await listOwnerAttempts(dataSource.manager, scope, event.seq);
-
-    expect(attempts.map(({ attempt }) => attempt)).toEqual([1, 2]);
+    expect(await listOwnerAttempts(dataSource.manager, scope, event.seq)).toEqual(
+      new Map([
+        [endpoint.id, attemptLog],
+        [other.id, []],
+      ]),
+    );
   });
 
   describe('that are sent again', () => {

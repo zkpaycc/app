@@ -3,9 +3,9 @@ import { In, type EntityManager } from 'typeorm';
 import {
   EventEntity,
   PaymentEntity,
-  WebhookAttemptEntity,
+  WebhookDeliveryEntity,
   WebhookEndpointEntity,
-  type WebhookDeliveryEntity,
+  type DeliveryAttempt,
 } from '../entities/index.js';
 import { openDeliveries, wakeRelay, type DeliveryKey } from '../webhook-deliveries.js';
 import { readableModes, toPage, type Page, type PageRequest } from './pages.js';
@@ -16,8 +16,7 @@ const HIGHEST_SEQ = '9223372036854775807';
 export interface OwnerDelivery extends DeliveryKey {
   readonly status: WebhookDeliveryEntity['status'];
   readonly attempts: number;
-  readonly lastStatusCode: number | null;
-  readonly lastError: string | null;
+  readonly lastAttempt: DeliveryAttempt | null;
 }
 
 export interface OwnerEvent {
@@ -91,17 +90,18 @@ export async function getOwnerEvent(
   return found ?? null;
 }
 
+/** Of each endpoint that the event went to, by its id. */
 export async function listOwnerAttempts(
   manager: EntityManager,
   { merchantId }: OwnerScope,
   eventSeq: string,
-): Promise<WebhookAttemptEntity[]> {
-  return manager
-    .createQueryBuilder(WebhookAttemptEntity, 'a')
-    .innerJoin(WebhookEndpointEntity, 'e', 'e.id = a.endpoint_id')
-    .where('a.event_seq = :eventSeq AND e.merchant_id = :merchantId', { eventSeq, merchantId })
-    .orderBy('a.attempt')
+): Promise<ReadonlyMap<string, readonly DeliveryAttempt[]>> {
+  const deliveries = await manager
+    .createQueryBuilder(WebhookDeliveryEntity, 'd')
+    .innerJoin(WebhookEndpointEntity, 'e', 'e.id = d.endpoint_id')
+    .where('d.event_seq = :eventSeq AND e.merchant_id = :merchantId', { eventSeq, merchantId })
     .getMany();
+  return new Map(deliveries.map(({ endpointId, attemptLog }) => [endpointId, attemptLog]));
 }
 
 /** Locks them, so that none can be deleted or disabled before the transaction ends. */
@@ -164,14 +164,9 @@ async function addDeliveries(
   if (events.length === 0) return [];
   const deliveries = await manager.query<OwnerDelivery[]>(
     `SELECT d.event_seq AS "eventSeq", d.endpoint_id AS "endpointId", d.status, d.attempts,
-            last.status_code AS "lastStatusCode", last.error AS "lastError"
+            d.attempt_log -> -1 AS "lastAttempt"
      FROM webhook_deliveries d
      JOIN webhook_endpoints e ON e.id = d.endpoint_id AND e.merchant_id = $1
-     LEFT JOIN LATERAL (
-       SELECT a.status_code, a.error FROM webhook_attempts a
-       WHERE a.event_seq = d.event_seq AND a.endpoint_id = d.endpoint_id
-       ORDER BY a.attempt DESC LIMIT 1
-     ) last ON true
      WHERE d.event_seq = ANY($2)
      ORDER BY e.created_at, e.id`,
     [merchantId, events.map(({ seq }) => seq)],
