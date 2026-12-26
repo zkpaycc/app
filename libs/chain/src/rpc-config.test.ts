@@ -72,6 +72,7 @@ describe('resolveProviders', () => {
     ['with a URL that is none', jsonWith({ ...NODE, url: 'node' })],
     ['with an unknown transport', jsonWith({ ...NODE, transport: 'websocket' })],
     ['with a limit of no calls', jsonWith({ ...NODE, capabilities: { rateLimitRps: 0 } })],
+    ['with one name for two nodes', jsonWith(NODE, { ...NODE, url: 'https://rpc-2.example.test' })],
     ['that is no JSON', '{'],
   ])('refuses a config %s', (_, json) => {
     expect(() => resolve({ RPC_CONFIG_JSON: json })).toThrow();

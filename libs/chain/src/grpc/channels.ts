@@ -48,7 +48,7 @@ export interface GrpcStream {
  * about the messages, so every family that speaks gRPC uses it with its own protobuf types.
  */
 export class GrpcChannels {
-  private readonly sessions = new Map<string, ClientHttp2Session>();
+  private readonly sessions = new Map<ProviderEntry, ClientHttp2Session>();
 
   async unary(
     provider: ProviderEntry,
@@ -87,7 +87,7 @@ export class GrpcChannels {
   }
 
   private connect(provider: ProviderEntry): ClientHttp2Session {
-    const existing = this.sessions.get(provider.name);
+    const existing = this.sessions.get(provider);
     if (existing !== undefined && !existing.destroyed && !existing.closed) return existing;
 
     const session = http2.connect(provider.url, {
@@ -103,13 +103,13 @@ export class GrpcChannels {
     session.on('error', retire);
     session.on('close', retire);
     session.on('goaway', retire);
-    this.sessions.set(provider.name, session);
+    this.sessions.set(provider, session);
     return session;
   }
 
   /** Lets the calls on this connection finish, and gives the next call a new one. */
   private retire(provider: ProviderEntry, session: ClientHttp2Session): void {
-    if (this.sessions.get(provider.name) === session) this.sessions.delete(provider.name);
+    if (this.sessions.get(provider) === session) this.sessions.delete(provider);
     session.close();
   }
 }

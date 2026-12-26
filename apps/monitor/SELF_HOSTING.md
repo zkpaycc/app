@@ -25,7 +25,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
    - Set `ENABLED_NETWORKS` to a comma-separated list of CAIP-2 ids, for example `eip155:8453,eip155:1` or `eip155:11155111`.
 
 3. Edit `rpc.selfhost.json`. Every network in `ENABLED_NETWORKS` needs at least one provider:
-   - Name two or more where you can. They are asked in the order you list them, and one that is slow, limited or failing comes after the others. A provider that serves another chain than the one it is listed under is left out, with `rpc_provider_on_other_network` in the log.
+   - Name two or more where you can, each with a name of its own. They are asked in the order you list them, and one that is slow, limited or failing comes after the others. A provider that serves another chain than the one it is listed under is left out, with `rpc_provider_on_other_network` in the log.
    - EVM providers have to serve `eth_getBlockReceipts`.
    - An EVM chain that does not log transfers of its own coin yet (EIP-7708) shows the coin that a contract sends only in traces. To see such payments, mark a provider that serves `debug_traceBlockByHash` with `"capabilities": { "trace": true }`.
    - Sui is followed over gRPC (`"transport": "grpc"`). The objects of a payment are read without a key or any other header, so name at least one provider that needs none. Full nodes drop old transactions after about two weeks, so on mainnet also name a GraphQL endpoint that needs none (`"transport": "graphql"`).

@@ -28,8 +28,15 @@ const ProviderEntrySchema = z.object({
   capabilities: ProviderCapabilitiesSchema.prefault({}),
 });
 
+const NetworkProvidersSchema = z
+  .array(ProviderEntrySchema)
+  .min(1)
+  .refine((providers) => new Set(providers.map(({ name }) => name)).size === providers.length, {
+    error: 'Two providers have the same name',
+  });
+
 const RpcConfigFileSchema = z.object({
-  networks: z.record(z.string(), z.array(ProviderEntrySchema).min(1)),
+  networks: z.record(z.string(), NetworkProvidersSchema),
 });
 
 export type ProviderTransport = z.infer<typeof ProviderTransportSchema>;

@@ -66,6 +66,35 @@ describe('GrpcChannels', () => {
       expect(token).toBe('secret-token');
     });
 
+    it('gives each provider a connection of its own, also when both have one name', async () => {
+      await using resources = new AsyncDisposableStack();
+      const other = resources.adopt(await startGrpcServer(), (server) => server.close());
+      const tokens: unknown[] = [];
+      other.handle = (stream, headers) => {
+        tokens.push(headers['x-token']);
+        startResponse(stream);
+        stream.write(grpcFrame('other pong'));
+        finishResponse(stream, 0);
+      };
+      server.handle = (stream) => {
+        startResponse(stream);
+        stream.write(grpcFrame('pong'));
+        finishResponse(stream, 0);
+      };
+      await call();
+
+      const namesake = { ...provider, url: other.url, headers: { 'x-token': 'other-token' } };
+      const answer = await channels.unary(
+        namesake,
+        PATH,
+        bytes('ping'),
+        new AbortController().signal,
+      );
+
+      expect(text(answer)).toBe('other pong');
+      expect(tokens).toEqual(['other-token']);
+    });
+
     it('opens a new connection after one that did not answer in time', async () => {
       const connections = new Set<unknown>();
       server.handle = (stream) => {
