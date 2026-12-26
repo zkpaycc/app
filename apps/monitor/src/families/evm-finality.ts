@@ -1,7 +1,7 @@
 import { finalityOf, type RpcProviderPool } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 import { BoundedMap } from '../bounded-map.js';
-import type { BlockId, FinalChain, FinalityProver, HeaderLookup } from './adapter.js';
+import type { BlockHeader, BlockId, FinalChain, FinalityProver, HeaderLookup } from './adapter.js';
 import { toHeader, type RpcBlock } from './evm-rpc.js';
 import { ParentWalk } from './evm-parent-walk.js';
 
@@ -24,6 +24,7 @@ export class EvmFinality implements FinalityProver {
       {
         methodClass: 'finality',
         isInconclusive: (header) => header === null || header.number < atLeast + depth,
+        best: (headers) => headers.reduce(higherOf),
       },
       (block: RpcBlock | null) => block && toHeader(block),
     );
@@ -32,4 +33,9 @@ export class EvmFinality implements FinalityProver {
     const walk = new ParentWalk(head, { pool, known, earlierWalks });
     return { height: head.number - depth, hashAt: (height) => walk.hashAt(height) };
   }
+}
+
+function higherOf(one: BlockHeader | null, other: BlockHeader | null): BlockHeader | null {
+  if (one === null || other === null) return one ?? other;
+  return one.number >= other.number ? one : other;
 }
