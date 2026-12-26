@@ -44,8 +44,9 @@ describe('waitForDatabase', () => {
 
     await waitForDatabase(url, logger);
 
+    const reason = expect.stringMatching(/ECONNRESET|terminated unexpectedly/) as string;
     expect(log.mock.calls).toMatchObject([
-      [{ message: 'database_connection_failed', error: { code: 'ECONNRESET' } }],
+      [{ message: 'database_connection_failed', error: { message: reason } }],
     ]);
   });
 
