@@ -48,7 +48,7 @@ The monitor answers on port 9101 of this machine:
 
 ## Adding payments to watch
 
-- **From a file**: add the ids to `watch-ids.txt` and restart the monitor. It stores the ones it does not know yet, with `registered_via = 'selfhost'`. If a line is no payment id, or names a network that is not in `ENABLED_NETWORKS` or a token that the registry does not list, the monitor does not start and names every such line.
+- **From a file**: add the ids to `watch-ids.txt` and restart the monitor. It stores the ones it does not know yet, with `registered_via = 'selfhost'`. If a line is no payment id, or names a network that is not in `ENABLED_NETWORKS`, a token that the registry does not list or a contract that the chain does not confirm, the monitor does not start and names every such line.
 - **From your own service**: insert into `payments`. The monitor looks the addresses of every block up in that table, so a new row counts from the next block on. On Solana it can take a block or two longer, and a payment inserted by a transaction that stays open for more than a minute is only seen after a restart, so keep those transactions short.
 
 ## Reading transfers, payments and events

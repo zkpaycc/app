@@ -66,7 +66,6 @@ export function findContract(
   return { network, deployment };
 }
 
-/** What the chain confirmed once stays true, so it is asked only once. */
 export async function verifyAnchor(
   decoded: DecodedId,
   adapter: AnyFamilyAdapter,
@@ -75,8 +74,7 @@ export async function verifyAnchor(
   runtime: ApiRuntimeService,
 ): Promise<VerifiedAnchor> {
   const { caip2: network, scheme, anchor: expected } = deployment;
-  const { anchor } = decoded.fields;
-  if (!Buffer.from(adapter.parseAddress(expected)).equals(anchor)) {
+  if (!Buffer.from(adapter.parseAddress(expected)).equals(decoded.fields.anchor)) {
     throw unprocessable(
       API_ERROR_CODES.unsupportedAnchor,
       `Payment ID anchor does not match the active contract for "${scheme}" on "${network}". ${SDK_ADVICE}`,
@@ -85,12 +83,7 @@ export async function verifyAnchor(
     );
   }
 
-  const cacheKey = `${network}\0${scheme}\0${Buffer.from(anchor).toString('hex')}`;
-  const proven = runtime.verifiedAnchorCache.get(cacheKey);
-  if (proven !== undefined) return proven;
-
-  const reader = runtime.getReader(network);
-  const check = await adapter.checkAnchor(decoded, reader === undefined ? undefined : { reader });
+  const check = await runtime.contracts.check(decoded, adapter, network);
   if (check.status === 'unchecked') {
     throw unavailable(new Error(`Could not read ${network}`, { cause: check.cause }));
   }
@@ -102,7 +95,6 @@ export async function verifyAnchor(
       { reason: check.reason },
     );
   }
-  runtime.verifiedAnchorCache.set(cacheKey, check.anchor);
   return check.anchor;
 }
 

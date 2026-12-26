@@ -1,3 +1,4 @@
+import { findNativeCoin } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
 
 export class EvmNetwork {
@@ -8,9 +9,7 @@ export class EvmNetwork {
     readonly id: string,
     registry: RegistryClient,
   ) {
-    const native = registry
-      .getSnapshot()
-      .assets.find(({ network, standard }) => network === id && standard === 'native');
+    const native = findNativeCoin(id, registry);
     if (native === undefined) throw new Error(`The registry has no native asset for ${id}`);
     this.nativeAsset = native.id;
     const capabilities: Readonly<Record<string, unknown>> =

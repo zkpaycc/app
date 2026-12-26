@@ -1,12 +1,12 @@
 import {
   CHAIN_FAMILIES,
+  ContractChecks,
   createProviderPool,
   resolveProviders,
   type RegistryProvider,
   type RpcProviderPool,
 } from '@app/chain';
 import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@app/domain';
-import type { VerifiedAnchor } from '@zkpay/core';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { unavailable } from '../common/refusals.js';
@@ -41,10 +41,10 @@ export class ApiRuntimeService {
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryProvider;
-  readonly verifiedAnchorCache = new Map<string, VerifiedAnchor>();
   shuttingDown = false;
   private readonly pools = new Map<string, RpcProviderPool>();
   private readonly readers = new Map<string, unknown>();
+  readonly contracts = new ContractChecks(this.readers);
 
   constructor(options: ApiRuntimeOptions) {
     this.config = options.config;

@@ -10,7 +10,7 @@ interface JsonRpcCall {
   readonly params: readonly never[];
 }
 
-type Answer = { readonly result: unknown } | { readonly error: unknown };
+export type JsonRpcAnswer = { readonly result: unknown } | { readonly error: unknown };
 
 export interface JsonRpcTestServer {
   readonly url: string;
@@ -22,7 +22,7 @@ export interface JsonRpcTestServer {
   /** How many calls came with each HTTP request. */
   readonly batchSizes: number[];
   /** It fails a call to any other method. */
-  answers: Readonly<Partial<Record<string, Answer | ((...params: never[]) => Answer)>>>;
+  answers: Readonly<Partial<Record<string, JsonRpcAnswer | ((...params: never[]) => JsonRpcAnswer)>>>;
   /** Takes the place of the answers to a whole HTTP request while it returns something. */
   refuse: ((batchSize: number) => HttpRefusal | undefined) | undefined;
   delayMs: number;
@@ -55,7 +55,7 @@ export async function startJsonRpcServer(): Promise<JsonRpcTestServer> {
       response.end(JSON.stringify(Array.isArray(body) ? replies : replies[0]));
     });
   });
-  const answerTo = ({ method, params }: JsonRpcCall): Answer | undefined => {
+  const answerTo = ({ method, params }: JsonRpcCall): JsonRpcAnswer | undefined => {
     const answer = started.answers[method];
     return typeof answer === 'function' ? answer(...params) : answer;
   };

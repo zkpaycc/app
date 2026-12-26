@@ -8,26 +8,18 @@ import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
 import type { Blame } from '../blame.js';
 import type { PaymentWarning } from '../warnings.js';
 
-interface CheckedDestination {
-  readonly caip10: string;
-  readonly warnings: readonly PaymentWarning[];
-}
-
 export async function checkDestination(
   { fields }: DecodedId,
   adapter: AnyFamilyAdapter,
   network: Network,
   blame: Blame,
   runtime: ApiRuntimeService,
-): Promise<CheckedDestination> {
-  const { destination, networkRef } = fields;
+): Promise<readonly PaymentWarning[]> {
+  const { destination } = fields;
   const reader = runtime.getReader(network.caip2);
   const result = await validateDestination({ destination, network, adapter, reader });
   assertDestinationAccepted(result, blame('destination'));
-  return {
-    caip10: `${network.caip2}:${adapter.formatAddress(destination, networkRef)}`,
-    warnings: result.warnings.map(({ code, message }) => ({ code, message })),
-  };
+  return result.warnings.map(({ code, message }) => ({ code, message }));
 }
 
 /** An account is paid only where its owner signed for, so a leaked API key cannot redirect money. */

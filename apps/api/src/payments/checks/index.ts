@@ -1,11 +1,11 @@
 import {
   getOwnerMerchant,
-  idColumnsOf,
+  paymentColumnsOf,
   readSweepThreshold,
   type NewPayment,
   type OwnerScope,
 } from '@app/db';
-import { canonicalWatchAddressForFamily, createLogger } from '@app/domain';
+import { createLogger } from '@app/domain';
 import type { AnyFamilyAdapter, DecodedId } from '@zkpay/core';
 import { assertOwnMode } from '../../common/refusals.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
@@ -17,7 +17,12 @@ import type { PaymentWarning } from '../warnings.js';
 import { findContract, verifyAnchor } from './contract.js';
 import { assertSameDeposit } from './deposit.js';
 import { assertOwnerSignedFor, checkDestination } from './destination.js';
-import { assertTermsKnown, chooseKind, findListedAsset, readQuoteExpiry } from './terms.js';
+import {
+  assertKindFits,
+  assertQuoteOpen,
+  assertTermsKnown,
+  requireListedAsset,
+} from './terms.js';
 
 const logger = createLogger('api');
 
@@ -43,16 +48,15 @@ export async function checkNewPayment(
 
   const contract = findContract(decoded, adapter, blame, runtime);
   const { network } = contract;
-  const livemode = !network.testnet;
-  if (scope !== null) assertOwnMode(scope, livemode);
+  if (scope !== null) assertOwnMode(scope, !network.testnet);
   const anchor = await verifyAnchor(decoded, adapter, contract, blame, runtime);
 
   assertTermsKnown(decoded);
-  const asset = findListedAsset(decoded, adapter, network, blame, runtime);
-  const quoteExpiry = readQuoteExpiry(decoded, blame);
-  const kind = chooseKind(request.kind, decoded.terms.amount !== undefined);
+  const asset = requireListedAsset(decoded, network, blame, runtime);
+  assertQuoteOpen(decoded, blame);
+  assertKindFits(request.kind, decoded);
 
-  const { caip10, warnings } = await checkDestination(decoded, adapter, network, blame, runtime);
+  const warnings = await checkDestination(decoded, adapter, network, blame, runtime);
   if (scope !== null) await assertOwnerSignedFor(decoded, adapter, scope, blame, runtime);
 
   const deposit = await adapter.deriveDeposit(decoded, anchor);
@@ -63,18 +67,10 @@ export async function checkNewPayment(
     readSweepThreshold(runtime.redis, asset, logger),
     readTolerance(scope, runtime),
   ]);
+  const columns = paymentColumnsOf({ id: decoded, network, asset, adapter, deposit });
   const payment: NewPayment = {
-    ...idColumnsOf(decoded),
-    family: adapter.family,
-    network: network.caip2,
-    destinationCaip10: caip10,
-    asset: asset.id,
-    quoteExpiry,
-    depositBytes: Buffer.from(deposit.raw),
-    depositAddress: deposit.address,
-    watchAddress: canonicalWatchAddressForFamily(adapter.family, deposit.address),
-    kind,
-    livemode,
+    ...columns,
+    kind: request.kind ?? columns.kind,
     merchantId: scope?.merchantId ?? null,
     registeredVia: via,
     registrantIpHash: ipHash,

@@ -1,11 +1,14 @@
-import { decodePayload, encodePayload } from '@zkpay/core';
+import { getFamilySdkAdapters } from '@app/domain';
+import { createAdapterSet, decodePayload, encodePayload, type DecodedId } from '@zkpay/core';
+import { NETWORKS, createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { describe, expect, it } from 'vitest';
 import { GOLDEN_PAYMENT_ROW } from '../../../test/golden-payment.js';
-import { idColumnsOf } from './id-columns.js';
+import { idColumnsOf, paymentColumnsOf } from './id-columns.js';
+
+const golden = decodePayload(GOLDEN_PAYMENT_ROW.idBytes);
+const open = decodePayload(encodePayload({ ...golden.fields, terms: [] }));
 
 describe('idColumnsOf', () => {
-  const golden = decodePayload(GOLDEN_PAYMENT_ROW.idBytes);
-
   it('reads the id of the documented example', () => {
     expect(idColumnsOf(golden)).toEqual({
       digest: GOLDEN_PAYMENT_ROW.digest,
@@ -25,8 +28,46 @@ describe('idColumnsOf', () => {
   });
 
   it('has no amount when the payer decides it', () => {
-    const open = decodePayload(encodePayload({ ...golden.fields, terms: [] }));
-
     expect(idColumnsOf(open).amount).toBeNull();
+  });
+});
+
+describe('paymentColumnsOf', () => {
+  const registry = createRegistryClient(getSnapshot());
+  const deposit = {
+    family: 'eip155',
+    scheme: 1,
+    address: `0x${'Cc'.repeat(20)}`,
+    raw: Buffer.alloc(20, 0xcc),
+    extras: {},
+  };
+
+  function columnsOf(id: DecodedId, networkId: string = NETWORKS.BASE) {
+    const network = registry.getNetwork(networkId);
+    const asset = registry.getAsset(GOLDEN_PAYMENT_ROW.asset);
+    const adapter = createAdapterSet(getFamilySdkAdapters()).getByFamily('eip155');
+    if (!network || !asset || !adapter) throw new Error('The registry changed');
+    return paymentColumnsOf({ id, network, asset, adapter, deposit });
+  }
+
+  it('holds what the registry and the chain say about the documented example', () => {
+    const { family, network, destinationCaip10, asset, quoteExpiry, kind, livemode } =
+      GOLDEN_PAYMENT_ROW;
+
+    expect(columnsOf(golden)).toEqual({
+      ...idColumnsOf(golden),
+      ...{ family, network, destinationCaip10, asset, quoteExpiry, kind, livemode },
+      depositBytes: deposit.raw,
+      depositAddress: deposit.address,
+      watchAddress: deposit.address.toLowerCase(),
+    });
+  });
+
+  it('can be paid again and again when the payer decides the amount', () => {
+    expect(columnsOf(open)).toMatchObject({ kind: 'reusable', amount: null, quoteExpiry: null });
+  });
+
+  it('is a test on a testnet', () => {
+    expect(columnsOf(golden, NETWORKS.BASE_SEPOLIA).livemode).toBe(false);
   });
 });
