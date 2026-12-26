@@ -27,7 +27,7 @@ export function readRedisOptions(redisUrl: string, caCertPem = ''): RedisClientO
   const { protocol, hostname, port, username, password, pathname } = new URL(redisUrl);
   const db = Number(pathname.slice(1));
   return {
-    host: hostname,
+    host: hostname.replace(/^\[|\]$/g, ''),
     port: port === '' ? DEFAULT_PORT : Number(port),
     ...(username !== '' && { username: decodeURIComponent(username) }),
     ...(password !== '' && { password: decodeURIComponent(password) }),
