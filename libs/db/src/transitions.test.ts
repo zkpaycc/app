@@ -10,7 +10,7 @@ import {
   sweepOf,
 } from '../../../test/payments.js';
 import { openEmptyDatabase } from '../../../test/stores.js';
-import { countWakeUps } from '../../../test/webhooks.js';
+import { countWakeUps } from '../../../test/wake-ups.js';
 import {
   EventEntity,
   OperatorTxEntity,
