@@ -20,9 +20,9 @@ catalog:
   '@types/pg': 8.23.1
   '@types/supertest': 7.2.1
   '@typescript/native': npm:typescript@7.1.2
-  '@zkpay/core': 2.1.0
-  '@zkpay/registry': 2.0.1
-  '@zkpay/sdk': 2.2.0
+  '@zkpay/core': 2.2.0
+  '@zkpay/registry': 2.1.0
+  '@zkpay/sdk': 2.3.0
   bullmq: 6.9.0
   eslint: 10.17.0
   express: 5.3.0

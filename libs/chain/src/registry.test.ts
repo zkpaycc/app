@@ -58,7 +58,7 @@ describe('listing networks', () => {
       expect(idsOf(listServedNetworks(registryWith(statuses)))).toEqual([BASE]);
     });
 
-    it.each([[[]], [['planned']], [['recovery-only']]])(
+    it.each([[[]], [['planned']], [['recovery-only']], [['a-later-status']]])(
       'leaves a network out when its contracts are %j',
       (statuses) => {
         expect(listServedNetworks(registryWith(statuses))).toEqual([]);
@@ -67,12 +67,15 @@ describe('listing networks', () => {
   });
 
   describe('that have a contract', () => {
-    it.each([[['active']], [['issuance-closed']], [['recovery-only']], [['recovery-only', 'active']]])(
-      'has a network once when its contracts are %j',
-      (statuses) => {
-        expect(idsOf(listDeployedNetworks(registryWith(statuses)))).toEqual([BASE]);
-      },
-    );
+    it.each([
+      [['active']],
+      [['issuance-closed']],
+      [['recovery-only']],
+      [['a-later-status']],
+      [['recovery-only', 'active']],
+    ])('has a network once when its contracts are %j', (statuses) => {
+      expect(idsOf(listDeployedNetworks(registryWith(statuses)))).toEqual([BASE]);
+    });
 
     it.each([[[]], [['planned']]])(
       'leaves a network out when its contracts are %j',

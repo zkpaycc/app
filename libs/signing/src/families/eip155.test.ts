@@ -55,8 +55,12 @@ const sweep = ({ destination, digest, assets }: ReturnType<typeof sweepCallOf>):
     args: [destination, digest, assets],
   });
 
-const sweepMany = (...items: ReturnType<typeof sweepCallOf>[]): Hex =>
-  encodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, functionName: 'sweepMany', args: [items] });
+const sweepMany = (...calls: ReturnType<typeof sweepCallOf>[]): Hex =>
+  encodeFunctionData({
+    abi: ZKPAY_DEPOSIT_FACTORY_ABI,
+    functionName: 'sweepMany',
+    args: [calls.map((each) => ({ ...each, gasLimit: GAS }))],
+  });
 
 const id = mintId();
 const call = sweepCallOf(id);

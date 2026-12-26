@@ -1,9 +1,8 @@
+import { EIP7708_SYSTEM_ADDRESS } from '@zkpay/sdk/evm';
 import { decodeEventLog, parseAbi, toEventSelector, type Hex } from 'viem';
 
 export const ERC20_TRANSFER_TOPIC =
   '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-/** Emits a Transfer log for every native transfer, contract calls included, where EIP-7708 is active. */
-export const EIP7708_SYSTEM_ADDRESS = '0xfffffffffffffffffffffffffffffffffffffffe';
 
 const SWEEP_ABI = parseAbi([
   'event Swept(address indexed asset, address indexed destination, uint256 amount, uint256 fee, bool feeToTreasury)',

@@ -6,7 +6,7 @@ import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/sdk/sui';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
 import { providerAt } from '../../../../test/provider-at.js';
-import { withOpenNetworks } from '../../../../test/registry.js';
+import { withStatus } from '../../../../test/registry.js';
 import { SuiNode } from '../../../../test/sui/sui-node.js';
 import type { FamilyAdapter, ScannedBlock } from './adapter.js';
 import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
@@ -234,14 +234,24 @@ describe('Sui adapter', () => {
       expect(candidates).toMatchObject([{ payment, amount }]);
     });
 
-    it('are not looked for while our package is only planned on the chain', async () => {
-      adapter = createSuiAdapter({
-        network: NETWORK,
-        pool,
-        registry: createRegistryClient(withOpenNetworks(registry.getSnapshot(), [])),
+    describe('when the registry says that our package', () => {
+      const readSweepsWith = async (status: string): Promise<ScannedBlock['sweepFacts']> => {
+        adapter = createSuiAdapter({
+          network: NETWORK,
+          pool,
+          registry: createRegistryClient(withStatus(registry.getSnapshot(), NETWORK, status)),
+        });
+        const { sweepFacts } = await read({}, { events: [sweptEvent(DEPOSIT, [995, 5])] });
+        return sweepFacts;
+      };
+
+      it('is only planned, are not looked for', async () => {
+        expect(await readSweepsWith('planned')).toEqual([]);
       });
-      const { sweepFacts } = await read({}, { events: [sweptEvent(DEPOSIT, [995, 5])] });
-      expect(sweepFacts).toEqual([]);
+
+      it.each(['issuance-closed', 'recovery-only'])('is %s, are still read', async (status) => {
+        expect(await readSweepsWith(status)).toMatchObject([{ kind: 'swept', payment }]);
+      });
     });
 
     it('ignores an event of another package', async () => {

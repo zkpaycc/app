@@ -2,103 +2,103 @@
   "fileVersion": 1,
   "scheme": "eip155/1",
   "network": "eip155:11155111",
-  "anchor": "0x7226662bff074f0e23b1af96d2c9f101921d3ca6",
-  "generatedFrom": "e82667edfee1aa5341a32ba64d528249a69fb837+22bcdc8e9cfb",
+  "anchor": "0xbcf93629b2617d5cc2c624fe33faf71ad27a4676",
+  "generatedFrom": "de0e68812a5faea5cc4226938636b52185121b4b+5747eaf28264",
   "cases": [
     {
       "name": "native-no-terms",
-      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuatt7xy5a38el0pu4vpccxa7fdzfge8wagt6",
+      "id": "zkpay1qgqszqa2x6n3f08exc5myctatnpvvf87x0a0wxkj0fr8v9xsqudleq3evawuq63xr3x2gatk8ynvd5kxy5a38el0pu4vpccxa7fdzfgezszgfg",
       "network": "eip155:11155111",
-      "digest": "0x4007226bd0c86e13fbbba2de104697925a23a19b316a687505a12ac49ba81836",
-      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "digest": "0x2ff43908d1ba9e9c30bcef26eadbeec60a95a02f3f4041a4016a7ed6e49bbfba",
+      "destination": "0xd0071bfc8239675dc06a261c4ca475763926c6d2",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0x2110c5570d9948415361225618185505ce12f311",
+      "deposit": "0x1bc339D5203E0dC13E8Ca1a0C599977636B7D7fc",
       "extras": {},
       "provedBy": [
         {
           "kind": "payment",
-          "tx": "0x9e91aa517e16d8be36b6342d94af69360cb9f292d8a84f8418d3adbf58cc1a22"
+          "tx": "0x14dee77735ae4fa1a2a3a668c538171055e6280b0399552c2c164f5d3952d328"
         },
         {
           "kind": "sweep",
-          "tx": "0x0fbed53c3742ce7b0ef090aebcd9a09857be6c528b65362ef0e076d47ee9b712"
+          "tx": "0x0012b54476df534515f898486a653f7ac2de108627f5c4977e4f4c57aae4470a"
         }
       ]
     },
     {
       "name": "erc20-amount",
-      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuattmzle5yn0pdcqffhu00scf2emcvqy20l7vhv7pdgmxq2ccdraht4vvtyvjddv2qyq38zylz7zlx",
+      "id": "zkpay1qgqszqa2x6n3f08exc5myctatnpvvf87x0a0wxkj0fr8v9xsqudleq3evawuq63xr3x2gatk8ynvd5nzle5yn0pdcqffhu00scf2emcvqy20l7vhv7pdgmxq2ccdraht4vvtyvjddv2qyq38zy6gfryz",
       "network": "eip155:11155111",
-      "digest": "0x1d6b0e213346e9b2f52ca3da943dfa3dc5070e8d948cd5b8e840255e3b1ea64e",
-      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "digest": "0x062383b0075fd167c5401c1d087d206b8919fe3f8c4d3c9ce92b86cc8f2b0dea",
+      "destination": "0xd0071bfc8239675dc06a261c4ca475763926c6d2",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0x44E7c546391619B825aEC79a4cCC0Cbff813fCB3",
+      "deposit": "0x3F723C8e401E6e625b71eBC6c28806d19289A291",
       "extras": {},
       "provedBy": [
         {
           "kind": "payment",
-          "tx": "0xcb92e6e3ccb945ce96c4cb12278cca4f83c39f820bdbb83eff68016bb5b66e66"
+          "tx": "0x24160307a283f4e5165d684ef639e294c97840b05d8fde201f2b6d06f0ce3c51"
         },
         {
           "kind": "sweep",
-          "tx": "0xc0c2832e40bd1ca0ba1be3bf4e988634d3fc7f704c2c50417e745b295c27a581"
+          "tx": "0x25185f5e3035ad1cc7d1db27138db152b55cedb9212e058e7b4cb09a4a618b41"
         }
       ]
     },
     {
       "name": "every-term",
-      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9zz62fgvltjsk0cx0ptqh35eqs5stuattlyeqffjkp7v0u0gx89gudatsjsqy20l7vhv7pdgmxq2ccdraht4vvtyvjddv2qyq38zypsguxmmzqqng3nx4",
+      "id": "zkpay1qgqszqa2x6n3f08exc5myctatnpvvf87x0a0wxkj0fr8v9xsqudleq3evawuq63xr3x2gatk8ynvd5hyeqffjkp7v0u0gx89gudatsjsqy20l7vhv7pdgmxq2ccdraht4vvtyvjddv2qyq38zypsguxmmzqqsvn026",
       "network": "eip155:11155111",
-      "digest": "0xcc14bff59aa6fc66f12aca7c685d5ea75d3a85a0e5011b6f63a623e1dd03cca1",
-      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "digest": "0xfb12752a3a1888c4adfb37aefdd72b4cd86a67be301588b20e93077b7b1884e6",
+      "destination": "0xd0071bfc8239675dc06a261c4ca475763926c6d2",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0xCb4E0378aE53d6BA8E586D70D525FBa50D30F53E",
+      "deposit": "0xe35FD5745Dd9F69E21C0eD2Bf1886Fd7cCb72211",
       "extras": {},
       "provedBy": [
         {
           "kind": "payment",
-          "tx": "0x475a64697905185c924786fc477488c46eb78c56adacd6caf1b6fbf3c6a684ac"
+          "tx": "0xaebe4c715e122d9cb0d0c3d33d1b26c7c7b2c31ffd6ff174c011054b9960a6e8"
         },
         {
           "kind": "sweep",
-          "tx": "0x94ea991e140441e8f023a7f77c32347e8c94159ba140e419d4a75e01b9d0107b"
+          "tx": "0x4fb95b4541f36c620bb2528ea666e24b51e952aae7839d5450406b5b8b88be8d"
         }
       ]
     },
     {
       "name": "leading-zero-destination",
-      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572v9qqqqqqqqqqqqqqqqqqqqqqqqqqqqqdattw4tm2e99zn7xu3dldvr6h2c6dwpcpsc",
+      "id": "zkpay1qgqszqa2x6n3f08exc5myctatnpvvf87x0a0wxkj0fr8v9qqqqqqqqqqqqqqqqqqqqqqqqqqqqqdattw4tm2e99zn7xu3dldvr6h2c6dw2xaph",
       "network": "eip155:11155111",
-      "digest": "0xe42d5f2f528fe872e38540c037a520f013d189e591b24bad6190e4da6e39ecab",
+      "digest": "0x69ef2d6eaf7c255a53dd9b3c7ef76bdff834f1cd5454870dab00f7cdc26e421b",
       "destination": "0x000000000000000000000000000000000000dead",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0xeDba5B7b3286bE98F3cf870d6469c9F69016301b",
+      "deposit": "0x43937fFbCbaef31628b11ca7E4CD32B5C920eA81",
       "extras": {},
       "provedBy": [
         {
           "kind": "payment",
-          "tx": "0xe367eae2eed1fd59521c9b4911e8163d8315e95bfdf04d51aedd8247b4d1eda7"
+          "tx": "0x43df91a408644a160ae55de561cddbd8dee9c7cbe408bc8899cc6690863290c9"
         },
         {
           "kind": "sweep",
-          "tx": "0x8dff569bab7c4fc3608d8f61206b88663f4623489e789fbcf2647d42918ae5e2"
+          "tx": "0x9d23f403d12decb80aa5f496d3647be62b287dfeadbd63e7503287f67b07cb7e"
         }
       ]
     },
     {
       "name": "wrong-anchor-refused",
-      "id": "zkpay1qgqszqa2x6n3gu3xvc4l7p60pc3mrtuk6tylzqvjr572w9zz62fgvltjsk0cx0ptqh35eqs5stuattmd75lyctylmy8npwwex5tlqewpsevxka",
+      "id": "zkpay1qgqszqa2x6n3f08exc5myctatnpvvf87x0a0wxkj0fr8w9xsqudleq3evawuq63xr3x2gatk8ynvd5nd75lyctylmy8npwwex5tlqewp48nx50",
       "network": "eip155:11155111",
-      "digest": "0xbb63311c2a65db47a5a17f095f4ce1ebae3b39db5aa4cec446a9aa4a602a88ec",
-      "destination": "0x42d292867d72859f833c2b05e34c821482f9d5af",
+      "digest": "0x990c1ccae2fb69c6fd3548f0134da4789c6cd7d111490e72b7141d26d5c8783f",
+      "destination": "0xd0071bfc8239675dc06a261c4ca475763926c6d2",
       "anchorCheck": {
         "status": "unsupported",
         "reason": "anchor-mismatch"

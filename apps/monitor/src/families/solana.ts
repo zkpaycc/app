@@ -1,6 +1,6 @@
 import { YellowstoneClient, type RpcProviderPool } from '@app/chain';
 import { createLogger, type StructuredLogger } from '@app/domain';
-import type { RegistryClient } from '@zkpay/registry';
+import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import type { FamilyAdapter } from './adapter.js';
 import { SolanaFinality } from './solana-finality.js';
 import { SolanaRecordReader } from './solana-records.js';
@@ -47,8 +47,10 @@ function listProgramIds(network: string, registry: RegistryClient): ReadonlySet<
     registry
       .getSnapshot()
       .schemeDeployments.filter(
-        ({ caip2, scheme, status }) =>
-          caip2 === network && scheme.startsWith('solana/') && status !== 'planned',
+        (deployment) =>
+          deployment.caip2 === network &&
+          deployment.scheme.startsWith('solana/') &&
+          isDeployed(deployment),
       )
       .map(({ anchor }) => anchor),
   );

@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import type { RpcProviderPool } from '@app/chain';
+import { EIP7708_SYSTEM_ADDRESS, schemeConstants } from '@zkpay/sdk/evm';
 import { isHex } from 'viem';
 import type { ChainFact, MonitorFamilyInput } from './adapter.js';
-import { EIP7708_SYSTEM_ADDRESS, ERC20_TRANSFER_TOPIC } from './evm-logs.js';
+import { ERC20_TRANSFER_TOPIC } from './evm-logs.js';
 import { toHex, toQuantity } from './evm-rpc.js';
 
-const NICKS_PROXY_ADDRESS = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 const NICKS_PROXY_RUNTIME =
   '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3';
 /** Has coin on every chain, which a node wants to see before it estimates a payment. */
@@ -38,7 +38,7 @@ export function listEvmFacts({ network, pool, registry }: MonitorFamilyInput): C
 async function readNicksProxy(pool: RpcProviderPool): Promise<string> {
   const code = await pool.jsonRpc(
     'eth_getCode',
-    [NICKS_PROXY_ADDRESS, 'latest'],
+    [schemeConstants().nickProxy, 'latest'],
     { methodClass: 'block' },
     (answer: unknown) => {
       if (!isHex(answer)) throw new Error('The node did not answer with code');

@@ -1,5 +1,5 @@
 import type { SuiCheckpoint, SuiTransaction } from '@app/chain';
-import type { RegistryClient } from '@zkpay/registry';
+import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import { normalizeSuiAddress } from '@zkpay/sdk/sui';
 import {
   buildSuiBalanceSource,
@@ -33,7 +33,7 @@ export class SuiRecordReader {
     registry: RegistryClient,
   ) {
     const deployment = registry.getSchemeDeployment(network, 'sui/1');
-    if (deployment !== undefined && deployment.status !== 'planned') {
+    if (deployment !== undefined && isDeployed(deployment)) {
       this.sweepReader = new SuiSweepReader(deployment);
     }
   }

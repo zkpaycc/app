@@ -122,7 +122,7 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
     const pool = new RpcProviderPool({ network: 'sui:mainnet', providers: [FULLNODE] });
 
     await expect(createPoolSuiReader(pool).getPackage(PACKAGE_ID)).rejects.toThrow(
-      'which published the package, could not be read: Transaction not found',
+      'could not be read: Incomplete answer from https://fullnode.example.test: Transaction not found',
     );
     expect(historyUrls).toEqual([]);
   });

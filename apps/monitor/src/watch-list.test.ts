@@ -113,7 +113,7 @@ describe('storeWatchList', () => {
     await expect(stored).rejects.toThrow(
       [
         'WATCH_IDS_PATH lists ids that cannot be watched',
-        'line 2: Payment ID bech32m checksum verification failed',
+        'line 2: The checksum is wrong: a character was changed',
         `line 4: no provider is configured for ${BASE_SEPOLIA}`,
         'line 5: the registry does not list its network',
         'line 6: the registry does not list the asset it asks for',
