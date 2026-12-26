@@ -1,7 +1,13 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { CHAIN_FAMILIES, type ChainFamilyDriver } from '@app/chain';
 import { createAppDataSource } from '@app/db';
-import { parseWorkerConfig } from '@app/domain';
-import { startWorkerProcess, type RunningWorkerProcess } from '@app/process-host';
+import { createLogger, parseWorkerConfig } from '@app/domain';
+import {
+  startWorkerProcess,
+  type ProcessModule,
+  type RunningWorkerProcess,
+} from '@app/process-host';
 import { getSnapshot, type Snapshot } from '@zkpay/registry';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../../../test/eventually.js';
@@ -10,6 +16,7 @@ import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-r
 import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
 import { withNetworks, withOpenNetworks, writeRegistry } from '../../../test/registry.js';
 import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
+import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { ChainMonitor } from './chain-monitor.js';
 import { MonitorModule } from './monitor-module.js';
 
@@ -18,9 +25,20 @@ const BASE_SEPOLIA = 'eip155:84532';
 const registryOpenOn = (...networks: readonly string[]): Snapshot =>
   withOpenNetworks(getSnapshot(), networks);
 
+/** In tests the host itself logs only errors. */
+function withLog(module: ProcessModule, sink: (line: string) => void): ProcessModule {
+  return {
+    role: module.role,
+    start: (context) => module.start({ ...context, logger: createLogger(module.role, { sink }) }),
+    isReady: () => module.isReady(),
+    stop: () => module.stop(),
+  };
+}
+
 describe('MonitorModule', () => {
   let resources: AsyncDisposableStack;
   let node: JsonRpcTestServer;
+  let logs: string[];
   let host: RunningWorkerProcess | undefined;
 
   beforeAll(async () => {
@@ -33,6 +51,7 @@ describe('MonitorModule', () => {
   beforeEach(async () => {
     resources = new AsyncDisposableStack();
     node = await startJsonRpcServer();
+    logs = [];
   });
 
   afterEach(async () => {
@@ -47,6 +66,7 @@ describe('MonitorModule', () => {
   async function start(
     registry: Snapshot,
     nodes: Readonly<Record<string, JsonRpcTestServer>>,
+    env: Readonly<Record<string, string>> = {},
   ): Promise<void> {
     const providers = Object.entries(nodes).map(
       ([network, { url }]) => [network, [providerAt(url)]] as const,
@@ -58,8 +78,16 @@ describe('MonitorModule', () => {
       REDIS_URL,
       REGISTRY_OVERRIDE_PATH: await writeRegistry(resources, registry),
       RPC_CONFIG_JSON: rpcConfigOf(Object.fromEntries(providers)),
+      ...env,
     };
-    host = await startWorkerProcess(parseWorkerConfig(settings), [new MonitorModule(settings)]);
+    host = await startWorkerProcess(parseWorkerConfig(settings), [
+      withLog(new MonitorModule(settings), (line) => logs.push(line)),
+    ]);
+  }
+
+  function listWatched(): readonly string[] {
+    const entries = logs.map((line) => JSON.parse(line) as { message: string; networks: string[] });
+    return entries.find(({ message }) => message === 'monitor_started')?.networks ?? [];
   }
 
   async function readiness(): Promise<number> {
@@ -67,17 +95,30 @@ describe('MonitorModule', () => {
   }
 
   it('watches the networks that the registry has open, and no other', async () => {
-    const planned = await startJsonRpcServer();
-    resources.defer(() => {
-      planned.close();
-    });
+    await start(registryOpenOn(SEPOLIA), { [SEPOLIA]: node, [BASE_SEPOLIA]: node });
 
-    await start(registryOpenOn(SEPOLIA), { [SEPOLIA]: node, [BASE_SEPOLIA]: planned });
-
+    expect(listWatched()).toEqual([SEPOLIA]);
     await eventually(() => {
       expect(node.requests).not.toEqual([]);
     });
-    expect(planned.requests).toEqual([]);
+  });
+
+  it('watches a network that we retired for somebody with a list of their own payments', async () => {
+    const { schemeDeployments, ...registry } = registryOpenOn(SEPOLIA, BASE_SEPOLIA);
+    const retired = schemeDeployments.map((deployment) => ({
+      ...deployment,
+      status: deployment.caip2 === SEPOLIA ? 'recovery-only' : deployment.status,
+    }));
+    const WATCH_IDS_PATH = join(await openTemporaryFolder(resources), 'watch-ids.txt');
+    await writeFile(WATCH_IDS_PATH, '');
+
+    await start(
+      { ...registry, schemeDeployments: retired },
+      { [SEPOLIA]: node },
+      { WATCH_IDS_PATH },
+    );
+
+    expect(listWatched()).toEqual([SEPOLIA]);
   });
 
   it('does not start while an open network has no node', async () => {

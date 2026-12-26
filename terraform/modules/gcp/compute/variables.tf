@@ -69,10 +69,10 @@ variable "rpc_config_json" {
   type        = string
 
   validation {
-    condition = alltrue([
+    condition = length(jsondecode(var.rpc_config_json).networks) > 0 && alltrue([
       for providers in values(jsondecode(var.rpc_config_json).networks) : length(providers) > 0
     ])
-    error_message = "Every network in rpc_config_json needs at least one provider."
+    error_message = "rpc_config_json needs at least one network, and every network in it at least one provider."
   }
 }
 

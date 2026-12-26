@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { PROVIDER_AUTH_VARIABLE, type AuthHeaders, type WorkerConfig } from '@app/domain';
-import type { Network } from '@zkpay/registry';
+import type { Network, RegistryClient } from '@zkpay/registry';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
 import { CHAIN_FAMILIES } from './families/index.js';
+import { listDeployedNetworks, listServedNetworks } from './registry.js';
 
 const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest']);
 
@@ -36,7 +37,9 @@ const NetworkProvidersSchema = z
   });
 
 const RpcConfigFileSchema = z.object({
-  networks: z.record(z.string(), NetworkProvidersSchema),
+  networks: z
+    .record(z.string(), NetworkProvidersSchema)
+    .refine((networks) => Object.keys(networks).length > 0, { error: 'Name at least one network' }),
 });
 
 export type ProviderTransport = z.infer<typeof ProviderTransportSchema>;
@@ -50,13 +53,14 @@ export interface NetworkProviders {
 
 type RpcConfigSource = Pick<WorkerConfig, 'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH'>;
 
-/** Without a config, testnets get the public nodes of the registry. */
+/** Without a config, the testnets get the public nodes of the registry and the mainnets are left out. */
 export function resolveProviders(
   { providerAuth, ...source }: RpcConfigSource & Pick<WorkerConfig, 'providerAuth'>,
   networks: readonly Network[],
 ): readonly NetworkProviders[] {
   const config = readRpcConfig(source);
-  return networks.map((network) => {
+  const reachable = config === undefined ? networks.filter(({ testnet }) => testnet) : networks;
+  return reachable.map((network) => {
     const { caip2, family } = network;
     const listed = config === undefined ? listPublicProviders(network) : config.networks[caip2];
     if (!listed?.length) throw new Error(`Config error: no provider for ${caip2}`);
@@ -67,17 +71,20 @@ export function resolveProviders(
   });
 }
 
-/** For somebody who serves only the networks that they configured nodes for. */
+/** For somebody who chooses their networks by the nodes that they configure. */
 export function listConfiguredNetworks(
   source: RpcConfigSource,
-  served: readonly Network[],
+  registry: RegistryClient,
 ): readonly Network[] {
   const config = readRpcConfig(source);
-  if (config === undefined) return served;
+  if (config === undefined) return listServedNetworks(registry);
+  const deployed = listDeployedNetworks(registry);
   return Object.keys(config.networks).map((caip2) => {
-    const network = served.find((candidate) => candidate.caip2 === caip2);
+    const network = deployed.find((candidate) => candidate.caip2 === caip2);
     if (network !== undefined) return network;
-    throw new Error(`Config error: the RPC config names ${caip2}, which is not open in the registry`);
+    throw new Error(
+      `Config error: the RPC config names ${caip2}, where the registry has no contract`,
+    );
   });
 }
 
@@ -94,12 +101,7 @@ function readRpcConfig({
   return undefined;
 }
 
-function listPublicProviders({ caip2, family, testnet }: Network): readonly ProviderEntry[] {
-  if (!testnet) {
-    throw new Error(
-      `Config error: ${caip2} is a mainnet, so RPC_CONFIG_JSON or RPC_CONFIG_PATH must name its providers`,
-    );
-  }
+function listPublicProviders({ caip2, family }: Network): readonly ProviderEntry[] {
   return getPublicRpcs(caip2).map((url, index) =>
     ProviderEntrySchema.parse({
       name: `public-${String(index + 1)}`,

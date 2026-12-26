@@ -16,6 +16,7 @@ const BUNDLED_SNAPSHOT_PATH = createRequire(import.meta.url).resolve(
 );
 
 const SERVED_STATUSES = ['active', 'issuance-closed'];
+const DEPLOYED_STATUSES = [...SERVED_STATUSES, 'recovery-only'];
 
 export interface RegistryProviderOptions {
   /** A snapshot to read in place of the one that `@zkpay/registry` brings. */
@@ -38,8 +39,19 @@ export class RegistryProvider {
 
 /** Those where payments are watched and forwarded. Only an `active` contract takes new ones. */
 export function listServedNetworks(registry: RegistryClient): readonly Network[] {
-  const served = SERVED_STATUSES.flatMap((status) => registry.listNetworks({ status }));
-  return [...new Set(served)];
+  return listNetworksWith(SERVED_STATUSES, registry);
+}
+
+/** Those with a contract, also where we no longer serve it ourselves. */
+export function listDeployedNetworks(registry: RegistryClient): readonly Network[] {
+  return listNetworksWith(DEPLOYED_STATUSES, registry);
+}
+
+function listNetworksWith(
+  statuses: readonly string[],
+  registry: RegistryClient,
+): readonly Network[] {
+  return [...new Set(statuses.flatMap((status) => registry.listNetworks({ status })))];
 }
 
 function assertBundledHash(sha256: string): void {

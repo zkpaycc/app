@@ -47,15 +47,16 @@ else
   run_migrations
 fi
 
-echo "Updating ${API_SERVICE} service..."
-gcloud run services update "$API_SERVICE" --project="$PROJECT_ID" --region="$REGION" --image="$IMAGE_REF"
-
 if ! roll_out_pools; then
   echo "ERROR: Worker rollout failed; rolling back worker pools..." >&2
   roll_back_pool "$MONITOR_POOL" "$PREVIOUS_MONITOR_IMAGE"
   roll_back_pool "$WORKER_POOL" "$PREVIOUS_WORKER_IMAGE"
   exit 1
 fi
+
+# Last, because a payment on a network that the monitor does not watch yet would be missed.
+echo "Updating ${API_SERVICE} service..."
+gcloud run services update "$API_SERVICE" --project="$PROJECT_ID" --region="$REGION" --image="$IMAGE_REF"
 
 echo "Verifying live https://${API_HOST}/readyz reports version ${TAG}..."
 TAG_ESCAPED="${TAG//./\\.}"

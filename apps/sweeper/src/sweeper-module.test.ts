@@ -104,8 +104,12 @@ describe('SweeperModule', () => {
     });
   });
 
+  it('is not ready before it has started', () => {
+    expect(new SweeperModule({ DATABASE_URL, REDIS_URL }).isReady()).toBe(false);
+  });
+
   it('is ready when there is no network to sweep', async () => {
-    expect((await start([])).isReady()).toBe(true);
+    expect((await start([], { RPC_CONFIG_JSON: '' })).isReady()).toBe(true);
   });
 
   it.each([

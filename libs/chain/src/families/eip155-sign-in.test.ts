@@ -116,11 +116,11 @@ describe('signing in with an EVM wallet', () => {
     await expect(signInWithKey(late)).resolves.toMatchObject({ wallet: 'eoa' });
   });
 
-  it('refuses a chain on which nobody could ask a contract', async () => {
+  it('names the open networks when it refuses a chain', async () => {
     await expect(signInWithKey(newMessage({ chainId: 1 }))).rejects.toMatchObject({
       status: 401,
       code: 'siwe_chain_unsupported',
-      message: 'Chain 1 is not enabled for sign-in.',
+      message: 'Chain 1 is not open for sign-in. Open networks: Base.',
     });
   });
 

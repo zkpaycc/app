@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { listNetworks } from '@zkpay/registry';
+import { RegistryProvider, listServedNetworks } from '@app/chain';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { eventually } from '../test/eventually.js';
 import { findFreePort } from '../test/free-port.js';
@@ -19,10 +19,10 @@ const SIGNING_KEYS = {
   LOCAL_WEBHOOK_PRIVATE_KEYS: `0x${'22'.repeat(32)}`,
 };
 
-/** Takes the node for one of every network that the registry has open. */
+/** Takes the node for one of every network that is served. */
 function rpcConfigWith(url: string): string {
-  const open = listNetworks({ status: 'active' }).map(({ caip2 }) => caip2);
-  return rpcConfigOf(Object.fromEntries(open.map((network) => [network, [providerAt(url)]])));
+  const served = listServedNetworks(new RegistryProvider().client);
+  return rpcConfigOf(Object.fromEntries(served.map(({ caip2 }) => [caip2, [providerAt(url)]])));
 }
 
 describe('node dist/main.js', () => {

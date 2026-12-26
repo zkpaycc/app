@@ -38,8 +38,9 @@ export function findContract(
   { fields }: DecodedId,
   adapter: AnyFamilyAdapter,
   blame: Blame,
-  { registry, config }: ApiRuntimeService,
+  runtime: ApiRuntimeService,
 ): PaymentContract {
+  const { registry, config } = runtime;
   const network = registry.client.getNetworkByRef(adapter.family, fields.networkRef);
   const closed = (message: string, details?: Readonly<Record<string, unknown>>) =>
     unprocessable(API_ERROR_CODES.networkNotActive, message, blame('network'), details);
@@ -59,6 +60,9 @@ export function findContract(
   }
   if (deployment?.status !== 'active') {
     throw closed(`Scheme "${scheme}" is not active on "${network.caip2}".`);
+  }
+  if (runtime.getPool(network.caip2) === undefined) {
+    throw closed(`This server has no nodes for "${network.caip2}".`);
   }
   return { network, deployment };
 }

@@ -3,12 +3,7 @@ import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import {
-  RegistryProvider,
-  listConfiguredNetworks,
-  listServedNetworks,
-  resolveProviders,
-} from '@app/chain';
+import { RegistryProvider, listConfiguredNetworks, resolveProviders } from '@app/chain';
 import { PaymentEntity } from '@app/db';
 import { PAYMENT_STATUSES, parseMonitorConfig, parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess } from '@app/process-host';
@@ -201,8 +196,8 @@ describe('the example that comes with it', () => {
       };
 
       const config = parseMonitorConfig(env);
-      const served = listServedNetworks(new RegistryProvider().client);
-      const watched = resolveProviders(config, listConfiguredNetworks(config, served));
+      const { client } = new RegistryProvider();
+      const watched = resolveProviders(config, listConfiguredNetworks(config, client));
       expect(watched.map(({ network }) => network.caip2)).toEqual([SEPOLIA]);
       expect(config.WATCH_IDS_PATH).toMatch(/watch-ids\.txt$/);
     });

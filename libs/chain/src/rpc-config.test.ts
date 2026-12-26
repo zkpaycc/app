@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Network } from '@zkpay/registry';
+import { createRegistryClient, getSnapshot, type Network, type RegistryClient } from '@zkpay/registry';
 import { describe, expect, it } from 'vitest';
+import { withOpenNetworks } from '../../../test/registry.js';
 import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { RegistryProvider, listServedNetworks } from './registry.js';
 import {
@@ -63,10 +64,10 @@ describe('resolveProviders', () => {
     expect(new Set(transports)).toEqual(new Set(['graphql', 'grpc']));
   });
 
-  it('refuses to fall back to the public nodes for a mainnet', () => {
-    expect(() => resolve({}, [BASE_SEPOLIA, BASE])).toThrow(
-      `${BASE} is a mainnet, so RPC_CONFIG_JSON or RPC_CONFIG_PATH must name its providers`,
-    );
+  it('has only testnets without a config', () => {
+    const resolved = resolve({}, [BASE, BASE_SEPOLIA]);
+
+    expect(resolved.map(({ network }) => network)).toEqual([networkOf(BASE_SEPOLIA)]);
   });
 
   it('refuses a config that leaves a network out', () => {
@@ -152,27 +153,48 @@ describe('resolveProviders', () => {
 });
 
 describe('listConfiguredNetworks', () => {
-  const served = [networkOf(BASE_SEPOLIA), networkOf(DEVNET)];
+  const snapshot = withOpenNetworks(getSnapshot(), [BASE_SEPOLIA, DEVNET]);
+  const open = createRegistryClient(snapshot);
+
+  function listNamed(
+    networks: readonly string[],
+    client: RegistryClient = open,
+  ): readonly Network[] {
+    const named = Object.fromEntries(networks.map((network) => [network, [NODE]]));
+    const settings = { ...NO_SETTINGS, RPC_CONFIG_JSON: JSON.stringify({ networks: named }) };
+    return listConfiguredNetworks(settings, client);
+  }
 
   it('has only the networks that the config names', () => {
-    const settings = { ...NO_SETTINGS, RPC_CONFIG_JSON: jsonWith(NODE) };
+    expect(listNamed([DEVNET])).toEqual([networkOf(DEVNET)]);
+  });
 
-    expect(listConfiguredNetworks(settings, served)).toEqual([networkOf(DEVNET)]);
+  it('has a network that we retired, where somebody may still expect payments', () => {
+    const retired = snapshot.schemeDeployments.map((deployment) => ({
+      ...deployment,
+      status: 'recovery-only',
+    }));
+
+    expect(
+      listNamed([DEVNET], createRegistryClient({ ...snapshot, schemeDeployments: retired })),
+    ).toEqual([networkOf(DEVNET)]);
   });
 
   it('has every network that is served without a config', () => {
-    expect(listConfiguredNetworks(NO_SETTINGS, served)).toEqual(served);
+    expect(listConfiguredNetworks(NO_SETTINGS, open)).toEqual(listServedNetworks(open));
   });
 
-  it('refuses a config that names a network that is not served', () => {
-    const settings = {
-      ...NO_SETTINGS,
-      RPC_CONFIG_JSON: JSON.stringify({ networks: { [DEVNET]: [NODE], [BASE]: [NODE] } }),
-    };
-
-    expect(() => listConfiguredNetworks(settings, served)).toThrow(
-      `Config error: the RPC config names ${BASE}, which is not open in the registry`,
+  it.each([
+    ['has no contract yet', BASE],
+    ['is not in the registry', 'eip155:777'],
+  ])('refuses a config with a network that %s', (_, network) => {
+    expect(() => listNamed([DEVNET, network])).toThrow(
+      `Config error: the RPC config names ${network}, where the registry has no contract`,
     );
+  });
+
+  it('refuses a config that names no network', () => {
+    expect(() => listNamed([])).toThrow(/Name at least one network/);
   });
 });
 

@@ -37,13 +37,7 @@ export const eip155Auth: FamilyAuthDriver = {
     }
     const chain = `${FAMILY}:${String(chainId)}`;
     const pool = context.getPool(chain);
-    if (pool === undefined) {
-      throw new ApiDomainError(
-        401,
-        API_ERROR_CODES.siweChainUnsupported,
-        `Chain ${String(chainId)} is not enabled for sign-in.`,
-      );
-    }
+    if (pool === undefined) throw chainNotOpen(chainId, context);
     const address = canonicalAccountAddress(FAMILY, fields.address) as Address;
     const wallet = await findSigner({ address, message, signature }, pool);
     if (wallet === undefined) throw signInFailed();
@@ -70,6 +64,21 @@ export const eip155Auth: FamilyAuthDriver = {
     return reader !== undefined && actsThroughContract(reader as Eip155Reader, address);
   },
 };
+
+function chainNotOpen(
+  chainId: number,
+  { registry, getPool }: VerifySignInContext,
+): ApiDomainError {
+  const open = registry
+    .listNetworks({ family: FAMILY })
+    .filter(({ caip2 }) => getPool(caip2) !== undefined)
+    .map(({ name }) => name);
+  return new ApiDomainError(
+    401,
+    API_ERROR_CODES.siweChainUnsupported,
+    `Chain ${String(chainId)} is not open for sign-in. Open networks: ${open.join(', ') || 'none'}.`,
+  );
+}
 
 function isValid(
   message: ReturnType<typeof parseSiweMessage>,

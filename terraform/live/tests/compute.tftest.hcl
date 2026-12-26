@@ -180,6 +180,18 @@ run "a_network_without_providers_fails_the_plan" {
   expect_failures = [var.rpc_config_json]
 }
 
+run "a_list_without_a_network_fails_the_plan" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+  variables {
+    rpc_config_json = "{\"networks\":{}}"
+  }
+
+  expect_failures = [var.rpc_config_json]
+}
+
 run "a_network_without_a_daily_gas_cap_fails_the_plan" {
   command = plan
   module {

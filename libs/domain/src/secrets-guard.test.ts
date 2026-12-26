@@ -94,6 +94,7 @@ describe.each([
     JWT_SECRET: 'k'.repeat(48),
     IP_HASH_PEPPER: 'c'.repeat(64),
     SIGNER_BACKEND: 'kms',
+    RPC_CONFIG_PATH: '/config/rpc.json',
   };
   const withPublicPassword = {
     ...production,

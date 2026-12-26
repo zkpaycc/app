@@ -165,6 +165,19 @@ function assertKmsSignerInProduction(parsed: {
   }
 }
 
+function assertListOfNodesInProduction(parsed: {
+  readonly NODE_ENV: string;
+  readonly RPC_CONFIG_JSON?: string | undefined;
+  readonly RPC_CONFIG_PATH?: string | undefined;
+}): void {
+  const list = parsed.RPC_CONFIG_JSON ?? parsed.RPC_CONFIG_PATH;
+  if (parsed.NODE_ENV === 'production' && list === undefined) {
+    throw new Error(
+      'Config error: RPC_CONFIG_JSON or RPC_CONFIG_PATH must list the nodes in production',
+    );
+  }
+}
+
 function assertPublicWebhooksInProduction(parsed: {
   readonly NODE_ENV: string;
   readonly ALLOW_LOCAL_WEBHOOKS: boolean;
@@ -187,6 +200,7 @@ export function parseApiConfig(env: Environment): ApiConfig {
   if (parsed.NODE_ENV === 'production' && parsed.PORT === 0) {
     throw new Error('Config error: PORT must be >= 1 in production');
   }
+  assertListOfNodesInProduction(parsed);
   assertPublicWebhooksInProduction(parsed);
   return {
     ...parsed,
@@ -204,12 +218,14 @@ export function parseWorkerConfig(env: Environment): WorkerConfig {
 
 export function parseMonitorConfig(env: Environment): MonitorConfig {
   const parsed = parseEnv(MonitorEnvSchema, env);
+  assertListOfNodesInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
   return { ...parsed, providerAuth: parseProviderAuth(env) };
 }
 
 export function parseSweeperConfig(env: Environment): SweeperConfig {
   const parsed = parseEnv(SweeperEnvSchema, env);
+  assertListOfNodesInProduction(parsed);
   assertKmsSignerInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
   return {

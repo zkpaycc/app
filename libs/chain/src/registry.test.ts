@@ -1,7 +1,13 @@
-import { SNAPSHOT_SHA256, createRegistryClient, getSnapshot } from '@zkpay/registry';
+import {
+  SNAPSHOT_SHA256,
+  createRegistryClient,
+  getSnapshot,
+  type Network,
+  type RegistryClient,
+} from '@zkpay/registry';
 import { describe, expect, it } from 'vitest';
 import { writeRegistry } from '../../../test/registry.js';
-import { RegistryProvider, listServedNetworks } from './registry.js';
+import { RegistryProvider, listDeployedNetworks, listServedNetworks } from './registry.js';
 
 const BASE = 'eip155:8453';
 
@@ -26,9 +32,9 @@ describe('RegistryProvider', () => {
   });
 });
 
-describe('listServedNetworks', () => {
-  /** Which networks are served when the contracts on Base, oldest first, have these statuses. */
-  function listServed(...statuses: readonly string[]): readonly string[] {
+describe('listing networks', () => {
+  /** Has contracts only on Base. The first status is that of the oldest one. */
+  function registryWith(statuses: readonly string[]): RegistryClient {
     const snapshot = getSnapshot();
     const onBase = snapshot.schemeDeployments.find(({ caip2 }) => caip2 === BASE);
     const schemeDeployments = statuses.map((status, index) => ({
@@ -36,23 +42,43 @@ describe('listServedNetworks', () => {
       scheme: `eip155/${String(index + 1)}`,
       status,
     }));
-    const registry = createRegistryClient({ ...snapshot, schemeDeployments });
-    return listServedNetworks(registry).map(({ caip2 }) => caip2);
+    return createRegistryClient({ ...snapshot, schemeDeployments });
   }
 
-  it.each([
-    [['active']],
-    [['issuance-closed']],
-    [['issuance-closed', 'active']],
-    [['recovery-only', 'active']],
-  ])('has a network once when its contracts are %j', (statuses) => {
-    expect(listServed(...statuses)).toEqual([BASE]);
+  const idsOf = (networks: readonly Network[]): readonly string[] =>
+    networks.map(({ caip2 }) => caip2);
+
+  describe('that are served', () => {
+    it.each([
+      [['active']],
+      [['issuance-closed']],
+      [['issuance-closed', 'active']],
+      [['recovery-only', 'active']],
+    ])('has a network once when its contracts are %j', (statuses) => {
+      expect(idsOf(listServedNetworks(registryWith(statuses)))).toEqual([BASE]);
+    });
+
+    it.each([[[]], [['planned']], [['recovery-only']]])(
+      'leaves a network out when its contracts are %j',
+      (statuses) => {
+        expect(listServedNetworks(registryWith(statuses))).toEqual([]);
+      },
+    );
   });
 
-  it.each([[[]], [['planned']], [['recovery-only']]])(
-    'leaves a network out when its contracts are %j',
-    (statuses) => {
-      expect(listServed(...statuses)).toEqual([]);
-    },
-  );
+  describe('that have a contract', () => {
+    it.each([[['active']], [['issuance-closed']], [['recovery-only']], [['recovery-only', 'active']]])(
+      'has a network once when its contracts are %j',
+      (statuses) => {
+        expect(idsOf(listDeployedNetworks(registryWith(statuses)))).toEqual([BASE]);
+      },
+    );
+
+    it.each([[[]], [['planned']]])(
+      'leaves a network out when its contracts are %j',
+      (statuses) => {
+        expect(listDeployedNetworks(registryWith(statuses))).toEqual([]);
+      },
+    );
+  });
 });

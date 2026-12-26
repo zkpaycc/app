@@ -7,8 +7,8 @@ The `monitor-selfhost` container target leaves out the api, the sweeper, the rel
 ## What you need
 
 - Docker Engine with Compose v2 (`docker compose`)
-- At least one RPC endpoint for every network you want to watch: Ethereum, Base, BNB Smart Chain, Solana, Sui or their testnets
 - `zkpay1...` payment ids, minted with `@zkpay/sdk`
+- At least one RPC endpoint for every network that these ids are on
 
 ## Start it
 
@@ -23,7 +23,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
 2. Set `POSTGRES_PASSWORD` in `.env.selfhost`. `openssl rand -hex 32` makes one without characters that break a database URL.
 
 3. Edit `rpc.selfhost.json`. The monitor watches the networks that it names:
-   - A network is named by its CAIP-2 id, for example `eip155:11155111`, and has to be open in the registry of `@zkpay/registry`. The monitor does not start with one that is not.
+   - A network is named by its CAIP-2 id, for example `eip155:11155111`, and needs a contract in the registry of `@zkpay/registry`. The monitor does not start with one that has none. A network that is retired there can still be watched.
    - A network needs at least one provider. Name two or more where you can, each with a name of its own. They are asked in the order you list them, and one that is slow, limited or failing comes after the others. A provider that serves another chain than the one it is listed under is left out, with `rpc_provider_on_other_network` in the log.
    - EVM providers have to serve `eth_getBlockReceipts`.
    - An EVM chain that does not log transfers of its own coin yet (EIP-7708) shows the coin that a contract sends only in traces. To see such payments, mark a provider that serves `debug_traceBlockByHash` with `"capabilities": { "trace": true }`.

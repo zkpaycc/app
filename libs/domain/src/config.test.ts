@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseApiConfig,
   parseDailyGasFeeCapsJson,
+  parseMonitorConfig,
   parseRelayConfig,
   parseSweeperConfig,
   parseWorkerConfig,
@@ -11,8 +12,10 @@ const STORES = {
   DATABASE_URL: 'postgres://zkpay:pass@db.internal:5432/zkpay',
   REDIS_URL: 'redis://redis.internal:6379',
 };
+const NODES = { RPC_CONFIG_PATH: '/config/rpc.json' };
 const API_ENV = {
   ...STORES,
+  ...NODES,
   NODE_ENV: 'production',
   JWT_SECRET: 'b'.repeat(48),
   IP_HASH_PEPPER: 'c'.repeat(64),
@@ -31,13 +34,26 @@ describe('the configuration of a process', () => {
     ['REGISTRY_OVERRIDE_PATH', () => parseApiConfig({ ...API_ENV, REGISTRY_OVERRIDE_PATH: '/tmp/a.json' })],
     [
       'SIGNER_BACKEND',
-      () => parseSweeperConfig({ ...STORES, NODE_ENV: 'production', SIGNER_BACKEND: 'local-dev' }),
+      () => parseSweeperConfig({ ...API_ENV, SIGNER_BACKEND: 'local-dev' }),
     ],
     ['SIGNER_BACKEND', () => parseRelayConfig({ ...RELAY_ENV, SIGNER_BACKEND: 'local-dev' })],
     ['ALLOW_LOCAL_WEBHOOKS', () => parseApiConfig({ ...API_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
     ['ALLOW_LOCAL_WEBHOOKS', () => parseRelayConfig({ ...RELAY_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
   ])('refuses the development setting %s in production', (name, parse) => {
     expect(parse).toThrow(new RegExp(name));
+  });
+
+  it.each([
+    ['api', parseApiConfig],
+    ['monitor', parseMonitorConfig],
+    ['sweeper', parseSweeperConfig],
+  ])('refuses to run the %s in production without a list of nodes', (_, parse) => {
+    const env = { ...API_ENV, SIGNER_BACKEND: 'kms' };
+
+    expect(() => parse(env)).not.toThrow();
+    expect(() => parse({ ...env, RPC_CONFIG_PATH: undefined })).toThrow(
+      'Config error: RPC_CONFIG_JSON or RPC_CONFIG_PATH must list the nodes in production',
+    );
   });
 
   it.each([

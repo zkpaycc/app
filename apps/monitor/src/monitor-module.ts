@@ -61,10 +61,9 @@ export class MonitorModule implements ProcessModule {
 
   /** Somebody who watches a list of their own ids runs nodes only for the networks of those. */
   private chooseNetworks(registry: RegistryClient): readonly Network[] {
-    const served = listServedNetworks(registry);
     return this.config.WATCH_IDS_PATH === undefined
-      ? served
-      : listConfiguredNetworks(this.config, served);
+      ? listServedNetworks(registry)
+      : listConfiguredNetworks(this.config, registry);
   }
 
   private openNetwork(
