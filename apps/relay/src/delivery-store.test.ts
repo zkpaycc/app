@@ -193,6 +193,18 @@ describe('the deliveries that are due', () => {
       });
     });
 
+    it('does not touch a delivery that was sent again since', async () => {
+      const key = await insert();
+      const taken = await take();
+      if (taken === null) throw new Error('nothing was due');
+      await closeDeliveries(dataSource.manager, [endpoint.id]);
+      await openDeliveries(dataSource.manager, [{ ...key, receiver: endpoint.id }]);
+
+      await giveBackDelivery(dataSource.manager, taken);
+
+      expect(await take()).toMatchObject({ ...key, attempt: 2 });
+    });
+
     it('does not touch an attempt that came after it', async () => {
       const key = await insert();
       const taken = await take();
