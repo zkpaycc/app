@@ -72,6 +72,14 @@ describe('JSON-RPC', () => {
       );
     });
 
+    it('takes over a text of any length as one line of 500 characters', async () => {
+      const message = `execution reverted: no\0thanks\n${'x'.repeat(100_000)}`;
+
+      await expect(call(200, { error: { code: 3, message } })).rejects.toEqual(
+        new ContractCallError(`execution reverted: no thanks ${'x'.repeat(470)}`),
+      );
+    });
+
     it.each([
       [429, {}],
       [200, { error: { code: 429, message: 'slow down' } }],
@@ -106,12 +114,12 @@ describe('JSON-RPC', () => {
     };
 
     it('puts the answers in the order of the calls, refusals too', async () => {
-      const error = { code: 3, message: 'execution reverted', data: '0x08c379a0' };
+      const error = { code: 3, message: 'execution reverted' };
 
       expect(
         await ask(200, [
           { id: 1, result: '0x1' },
-          { id: 0, error },
+          { id: 0, error: { ...error, data: '0x08c379a0' } },
         ]),
       ).toEqual([
         { ok: false, error },

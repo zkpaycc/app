@@ -4,6 +4,7 @@ import {
   type ProviderEntry,
   type RpcProviderPool,
 } from '@app/chain';
+import { cleanForeignText } from '@app/domain';
 import { RpcError, SuiGrpcClient } from '@mysten/sui/grpc';
 import { broadcast, type BroadcastResult } from '../broadcast.js';
 
@@ -58,11 +59,7 @@ export class SuiNodes {
     try {
       return await question(this.clientOf(provider), signal);
     } catch (error) {
-      if (!(error instanceof RpcError)) throw error;
-      const { code, message } = error;
-      if (REFUSALS.includes(code)) throw new NodeRefusedError(message, { cause: error });
-      if (code === 'RESOURCE_EXHAUSTED') throw new RateLimitedError(provider.name, message);
-      throw error;
+      throw error instanceof RpcError ? toOwnError(error, provider) : error;
     }
   }
 
@@ -78,6 +75,12 @@ export class SuiNodes {
     this.clients.set(provider, client);
     return client;
   }
+}
+
+function toOwnError({ code, message }: RpcError, { name }: ProviderEntry): Error {
+  const text = cleanForeignText(message);
+  if (REFUSALS.includes(code)) return new NodeRefusedError(text);
+  return code === 'RESOURCE_EXHAUSTED' ? new RateLimitedError(name, text) : new Error(text);
 }
 
 /** The client would take the HTTP error of a gateway for a node that says no. */

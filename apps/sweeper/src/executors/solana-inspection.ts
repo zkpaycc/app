@@ -73,9 +73,9 @@ async function tryOut(
   const simulation = await chain.simulate(
     compileSweep(call, { wallet, lifetime, budget: TRIAL_BUDGET }),
   );
-  if (simulation.err !== null) {
-    return isProgramFailure(simulation.err)
-      ? { ...balance, reason: `The sweep would fail: ${JSON.stringify(simulation.err)}` }
+  if (simulation.error !== null) {
+    return simulation.isOfProgram
+      ? { ...balance, reason: `The sweep would fail: ${simulation.error}` }
       : 'later';
   }
   const { logs, units, feeLamports, lamportChanges } = simulation;
@@ -92,9 +92,4 @@ async function tryOut(
   if (amount < threshold || !(await economics.coversCost(asset, amount, feeCap))) return 'later';
   if (record.feeTo === 'destination') logger.warn('treasury_gets_no_fee', { network, asset });
   return { balance, feeCap, transaction: compileSweep(call, { wallet, lifetime, budget }) };
-}
-
-/** Any other error is about our wallet or the node. */
-function isProgramFailure(err: string | object): boolean {
-  return typeof err === 'object' && 'InstructionError' in err;
 }

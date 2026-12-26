@@ -496,13 +496,14 @@ describe('RpcProviderPool', () => {
     ];
 
     it('are answered in their order', async () => {
-      first.answers = { eth_blockNumber: { result: '0x1' }, eth_call: { error: { code: 3 } } };
+      const error = { code: 3, message: 'execution reverted' };
+      first.answers = { eth_blockNumber: { result: '0x1' }, eth_call: { error } };
 
       const answers = await askAtOnce(newPool());
 
       expect(answers).toEqual([
         { ok: true, result: '0x1' },
-        { ok: false, error: { code: 3 } },
+        { ok: false, error },
       ]);
       expect(first.batchSizes).toEqual([2]);
     });

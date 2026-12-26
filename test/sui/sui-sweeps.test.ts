@@ -36,6 +36,7 @@ import {
   interrupting,
   losingAnswers,
   refusing,
+  rewriting,
 } from './sui-proxy.js';
 import { TestCoin } from './test-coin.js';
 
@@ -392,16 +393,20 @@ describe('SuiSweepExecutor', () => {
         expect(await listStatuses()).toEqual(['included']);
       });
 
-      it('whose coin the issuer paused', async () => {
+      it.each([
+        ['as it is', 'CoinTypeGlobalPause', 'CoinTypeGlobalPause'],
+        ['without a control character', 'CoinType\0lobalPause', 'CoinType lobalPause'],
+      ])('whose coin the issuer paused, and keeps the error %s', async (_, sent, kept) => {
         const paused = await issueCoin();
         const [payment] = await pay({ coin: paused, coins: [2_000_000n] });
         await paused.pause();
+        proxy.handle = rewriting('SimulateTransaction', 'CoinTypeGlobalPause', sent);
 
         await runPass();
 
         expect(await readBalance(payment)).toMatchObject({
           attempts: 1,
-          lastError: expect.stringContaining('CoinTypeGlobalPause') as string,
+          lastError: expect.stringContaining(kept) as string,
         });
       });
 
@@ -469,6 +474,19 @@ describe('SuiSweepExecutor', () => {
             reason: 'unknown object',
           }),
         );
+      });
+
+      it('when the nodes refuse the transaction, and says why', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = refusing('ExecuteTransaction');
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['expired']);
+        expect(await readBalance(payment)).toMatchObject({
+          attempts: 0,
+          lastError: 'node: unknown object',
+        });
       });
 
       it('when the nodes refuse the transaction, and goes on with the others', async () => {

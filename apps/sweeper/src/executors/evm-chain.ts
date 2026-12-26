@@ -46,7 +46,7 @@ export class EvmChain {
       { method: 'eth_getBalance', params: [wallet, 'latest'] },
     ]);
     const [gasPrice = 0n, tip = 0n, funds = 0n] = answers.map((answer) => {
-      if (!answer.ok) throw new Error(`The price of gas is unknown: ${answer.error.message ?? ''}`);
+      if (!answer.ok) throw new Error(`The price of gas is unknown: ${answer.error.message}`);
       return BigInt(answer.result);
     });
     return { gasPrice, tip, funds };
@@ -86,7 +86,7 @@ export class EvmChain {
       const receipt = receiptIn(answers);
       if (receipt !== undefined) return receipt;
       const failed = answers.find((answer) => !answer.ok);
-      if (failed) throw new Error(`No node could look up a receipt: ${failed.error.message ?? ''}`);
+      if (failed) throw new Error(`No node could look up a receipt: ${failed.error.message}`);
     }
     return null;
   }

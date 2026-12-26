@@ -1,4 +1,5 @@
 import type { RpcProviderPool } from '@app/chain';
+import { cleanForeignText } from '@app/domain';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import { schemeConstants } from '@zkpay/sdk/sui';
 import type { BroadcastResult } from '../broadcast.js';
@@ -110,7 +111,7 @@ export class SuiChain {
     const { status, effects, events } = result.Transaction ?? result.FailedTransaction;
     const { computationCost, storageCost, storageRebate } = effects.gasUsed;
     return {
-      error: status.error?.message ?? null,
+      error: status.error && cleanForeignText(status.error.message),
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),
       ...sumSwept(events, this.ids.packageId),

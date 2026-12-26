@@ -1,3 +1,4 @@
+import { cleanForeignText } from '@app/domain';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import {
   decodeErrorResult,
@@ -101,7 +102,7 @@ function keyOf(deposit: string, asset: Address | undefined): string {
 function explain(reason: Hex): string {
   try {
     const error: DecodedError = decodeErrorResult({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data: reason });
-    return [error.errorName, ...(error.args ?? [])].join(': ');
+    return cleanForeignText([error.errorName, ...(error.args ?? [])].join(': '));
   } catch {
     return 'The sweep failed without a reason';
   }

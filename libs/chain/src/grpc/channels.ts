@@ -3,6 +3,7 @@ import http2, {
   type ClientHttp2Stream,
   type IncomingHttpHeaders,
 } from 'node:http2';
+import { cleanForeignText } from '@app/domain';
 import type { ProviderEntry } from '../rpc-config.js';
 import { RateLimitedError, parseRetryAfterMs } from '../rpc-errors.js';
 import { FrameReader, encodeFrame } from './frames.js';
@@ -234,7 +235,7 @@ function assertSucceeded(
   if (status === undefined) throw new Error(`gRPC call on ${path} ended without a gRPC status`);
   if (Number(status) === STATUS_OK) return;
 
-  const detail = decodeDetail(source['grpc-message']?.toString());
+  const detail = cleanForeignText(decodeDetail(source['grpc-message']?.toString()));
   if (Number(status) === STATUS_RESOURCE_EXHAUSTED) throw new RateLimitedError(providerName, detail);
   throw new GrpcStatusError(Number(status), detail);
 }

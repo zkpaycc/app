@@ -60,10 +60,10 @@ async function inspectOne(
   if (!amount?.ok || !estimate || BigInt(amount.result) < threshold) return 'later';
   const refusal = contractFailureIn(payout);
   if (refusal !== null) {
-    return { ...balance, reason: `The payout would be refused: ${refusal.message ?? ''}` };
+    return { ...balance, reason: `The payout would be refused: ${refusal.message}` };
   }
   const failure = contractFailureIn(estimate);
-  if (failure !== null) return { ...balance, reason: failure.message ?? 'The sweep would fail' };
+  if (failure !== null) return { ...balance, reason: failure.message };
   if (!estimate.ok) return 'later';
 
   const gasAlone = BigInt(estimate.result);

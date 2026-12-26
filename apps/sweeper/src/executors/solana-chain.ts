@@ -1,4 +1,5 @@
 import { callJsonRpc, type RpcProviderPool } from '@app/chain';
+import { cleanForeignText } from '@app/domain';
 import {
   getBase64EncodedWireTransaction,
   type Address,
@@ -15,8 +16,10 @@ interface WithContext<T> {
   readonly value: T;
 }
 
+type TransactionError = string | object;
+
 interface FailedRun {
-  readonly err: string | object;
+  readonly err: TransactionError;
 }
 
 interface CompletedRun {
@@ -29,18 +32,22 @@ interface CompletedRun {
 }
 
 type Simulation =
-  | FailedRun
+  | { readonly error: string; readonly isOfProgram: boolean }
   | {
-      readonly err: null;
+      readonly error: null;
       readonly logs: readonly string[];
       readonly units: number;
       readonly feeLamports: bigint;
       readonly lamportChanges: ReadonlyMap<Address, bigint>;
     };
 
-export interface SignatureStatus {
-  readonly err: unknown;
+interface AnsweredStatus {
+  readonly err: TransactionError | null;
   readonly confirmationStatus: 'processed' | 'confirmed' | 'finalized';
+}
+
+export interface SignatureStatus extends Pick<AnsweredStatus, 'confirmationStatus'> {
+  readonly error: string | null;
 }
 
 export class SolanaChain {
@@ -80,14 +87,16 @@ export class SolanaChain {
       ],
       assertComplete,
     );
-    if (run.err !== null) return run;
+    if (run.err !== null) {
+      return { error: describeError(run.err), isOfProgram: isOfProgram(run.err) };
+    }
     const { logs, unitsConsumed, fee, preBalances, postBalances } = run;
     const lamportChanges = accountsOf(transaction).map((account, index): [Address, bigint] => [
       account,
       BigInt(postBalances[index] ?? 0) - BigInt(preBalances[index] ?? 0),
     ]);
     return {
-      err: null,
+      error: null,
       logs: logs ?? [],
       units: unitsConsumed,
       feeLamports: BigInt(fee),
@@ -113,13 +122,13 @@ export class SolanaChain {
           [{ commitment: 'finalized' }],
           signal,
         );
-        const answer = await callJsonRpc<WithContext<(SignatureStatus | null)[]>>(
+        const { value } = await callJsonRpc<WithContext<(AnsweredStatus | null)[]>>(
           provider,
           'getSignatureStatuses',
           [signatures, { searchTransactionHistory: true }],
           signal,
         );
-        return { height: BigInt(height), found: answer.value };
+        return { height: BigInt(height), found: value.map((status) => status && toStatus(status)) };
       },
     );
     return { height, statuses: byKey(signatures, found) };
@@ -159,6 +168,19 @@ function byKey<Key, Answer>(
       return answer === null ? [] : [[key, answer]];
     }),
   );
+}
+
+function toStatus({ err, confirmationStatus }: AnsweredStatus): SignatureStatus {
+  return { error: err === null ? null : describeError(err), confirmationStatus };
+}
+
+function describeError(err: TransactionError): string {
+  return cleanForeignText(JSON.stringify(err));
+}
+
+/** Any other error is about our wallet or the node. */
+function isOfProgram(err: TransactionError): boolean {
+  return typeof err === 'object' && 'InstructionError' in err;
 }
 
 function assertComplete(run: FailedRun | CompletedRun): FailedRun | CompletedRun {

@@ -104,6 +104,15 @@ describe('GrpcChannels', () => {
       expect(error).toMatchObject({ status: 5, message: 'gRPC status 5: no such block' });
     });
 
+    it('takes over the text of a status as one line', async () => {
+      server.handle = (stream) => {
+        startResponse(stream);
+        finishResponse(stream, 5, 'no such\0block\r\n');
+      };
+
+      await expect(call()).rejects.toThrow(new GrpcStatusError(5, 'no such block '));
+    });
+
     it('rejects a status sent in the headers without a body', async () => {
       server.handle = (stream) => {
         stream.respond({ ':status': 200, 'grpc-status': '16' }, { endStream: true });
