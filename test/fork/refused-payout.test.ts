@@ -127,7 +127,7 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
   });
 
   it('is only believed when a node says so clearly', async () => {
-    const { readPaidOut } = await payContractWallet();
+    const { payment } = await payContractWallet();
     await harness.dataSource.query(
       `UPDATE unswept_balances SET attempts = 1, last_error = 'frozen'`,
     );
@@ -135,6 +135,7 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
 
     await sweeper.runPassOnce();
 
-    expect(await readPaidOut()).toBe((ETH_AMOUNT * 995n) / 1000n);
+    expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 1, lastError: 'frozen' });
+    expect(await harness.listForwards()).toEqual([]);
   });
 });

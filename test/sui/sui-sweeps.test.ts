@@ -33,6 +33,7 @@ import {
   SuiProxy,
   answeringHttp,
   failing,
+  failingFirst,
   interrupting,
   losingAnswers,
   refusing,
@@ -467,13 +468,29 @@ describe('SuiSweepExecutor', () => {
 
         await expectPostponed(payment);
         expect(await listTransactions()).toEqual([]);
-        expect(logs).toContainEqual(
-          expect.objectContaining({
+        expect(logs).toMatchObject([
+          {
             level: 'warn',
-            message: 'sweep_simulation_refused',
-            reason: 'unknown object',
-          }),
-        );
+            message: 'sweep_not_simulated',
+            digest: payment.digest.toString('hex'),
+            error: { message: expect.stringContaining('unknown object') as string },
+          },
+        ]);
+      });
+
+      it.each([
+        ['ListOwnedObjects', 1],
+        ['SimulateTransaction', 20],
+      ])('when no node answers %s for %i of them, and goes on', async (method, count) => {
+        const paid = Array.from({ length: count + 1 }, () => ({ coins: [ONE_SUI] }));
+        const payments = await pay(...paid);
+        proxy.handle = failingFirst(count, method);
+
+        await runPass();
+
+        const received = await Promise.all(payments.map((payment) => readReceived(payment)));
+        expect(received.filter((amount) => amount > 0n)).toEqual([995_000_000n]);
+        await Promise.all(payments.filter((_, index) => received[index] === 0n).map(expectPostponed));
       });
 
       it('when the nodes refuse the transaction, and says why', async () => {
@@ -541,22 +558,18 @@ describe('SuiSweepExecutor', () => {
     });
 
     describe('blames no payment', () => {
-      it.each([
-        'GetBalance',
-        'GetEpoch',
-        'GetServiceInfo',
-        'BatchGetObjects',
-        'ListOwnedObjects',
-        'SimulateTransaction',
-      ])('for nodes that cannot answer %s', async (method) => {
-        const [payment] = await pay({ coins: [ONE_SUI] });
-        proxy.handle = failing(method);
+      it.each(['GetBalance', 'GetEpoch', 'GetServiceInfo', 'BatchGetObjects'])(
+        'for nodes that cannot answer %s',
+        async (method) => {
+          const [payment] = await pay({ coins: [ONE_SUI] });
+          proxy.handle = failing(method);
 
-        await expect(runPass()).rejects.toThrow('All RPC providers failed');
+          await expect(runPass()).rejects.toThrow('All RPC providers failed');
 
-        expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
-        expect(await listTransactions()).toEqual([]);
-      });
+          expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
+          expect(await listTransactions()).toEqual([]);
+        },
+      );
 
       it.each([400, 404, 429, 502])('for a gateway that answers HTTP %i', async (status) => {
         await pay({ coins: [ONE_SUI] });

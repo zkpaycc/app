@@ -1,11 +1,15 @@
 import {
   NodeRefusedError,
   callJsonRpc,
+  describeError,
   finalityOf,
+  isContractFailure,
+  resultOf,
   type BatchAnswers,
   type JsonRpcBatchCall,
   type JsonRpcBatchItemResult,
   type ProviderEntry,
+  type RpcMethodClass,
   type RpcProviderPool,
 } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
@@ -18,6 +22,13 @@ export interface EvmReceipt {
   readonly status: Hex;
   readonly logs: readonly RpcLog[];
 }
+
+export interface Question extends JsonRpcBatchCall {
+  /** Without it, `0x` is no answer. */
+  readonly mayBeEmpty?: true;
+}
+
+type Answer<T = Hex> = JsonRpcBatchItemResult<T>;
 
 export class EvmChain {
   private readonly finalBlock: string;
@@ -32,29 +43,39 @@ export class EvmChain {
     this.finalBlock = tag;
   }
 
-  async callEach(calls: readonly JsonRpcBatchCall[]): Promise<JsonRpcBatchItemResult<Hex>[]> {
-    const answers: JsonRpcBatchItemResult<Hex>[] = [];
-    for (const chunk of this.inChunks(calls)) {
-      answers.push(...(await this.askAtOnce<Hex>(chunk)));
-    }
-    return answers;
+  /** One node has to answer all of it. That a contract fails is an answer too. */
+  async ask<Questions extends Readonly<Record<string, Question>>>(
+    methodClass: RpcMethodClass,
+    questions: Questions,
+  ): Promise<{ readonly [Name in keyof Questions]: Answer }> {
+    const asked = Object.values(questions);
+    const hasGaps = (answers: readonly Answer[]): boolean => listGaps(asked, answers).length > 0;
+    const answers = await this.askAtOnce<Hex>(methodClass, asked, hasGaps);
+    assertNoGaps(asked, answers);
+    const named = Object.keys(questions).map((name, index) => [name, answers[index]]);
+    return Object.fromEntries(named) as { [Name in keyof Questions]: Answer };
   }
 
   async readMarket(wallet: Address): Promise<GasMarket & { readonly funds: bigint }> {
-    const answers = await this.callEach([
-      { method: 'eth_gasPrice', params: [] },
-      { method: 'eth_maxPriorityFeePerGas', params: [] },
-      { method: 'eth_getBalance', params: [wallet, 'latest'] },
-    ]);
-    const [gasPrice = 0n, tip = 0n, funds = 0n] = answers.map((answer) => {
-      if (!answer.ok) throw new Error(`The price of gas is unknown: ${answer.error.message}`);
-      return BigInt(answer.result);
+    const { gasPrice, tip, funds } = await this.ask('block', {
+      gasPrice: { method: 'eth_gasPrice', params: [] },
+      tip: { method: 'eth_maxPriorityFeePerGas', params: [] },
+      funds: { method: 'eth_getBalance', params: [wallet, 'latest'] },
     });
-    return { gasPrice, tip, funds };
+    return {
+      gasPrice: BigInt(resultOf(gasPrice)),
+      tip: BigInt(resultOf(tip)),
+      funds: BigInt(resultOf(funds)),
+    };
   }
 
   async readFinalNonce(wallet: Address): Promise<bigint> {
-    return BigInt(await this.call<Hex>('eth_getTransactionCount', [wallet, this.finalBlock]));
+    const nonce = await this.pool.jsonRpc<Hex>(
+      'eth_getTransactionCount',
+      [wallet, this.finalBlock],
+      { methodClass: 'block' },
+    );
+    return BigInt(nonce);
   }
 
   /** Nodes can lag behind, so the highest answer is right. */
@@ -72,16 +93,21 @@ export class EvmChain {
 
   /** The transactions compete for one nonce, so only one of them can have a receipt. */
   async findReceipt(txHashes: readonly string[]): Promise<EvmReceipt | null> {
-    const calls = txHashes.map((hash) => ({ method: 'eth_getTransactionReceipt', params: [hash] }));
-    for (const chunk of this.inChunks(calls)) {
+    const questions = txHashes.map((hash) => ({
+      method: 'eth_getTransactionReceipt',
+      params: [hash],
+    }));
+    const size = this.pool.getMaxBatchSize();
+    for (let start = 0; start < questions.length; start += size) {
+      const chunk = questions.slice(start, start + size);
       const answers = await this.askAtOnce<EvmReceipt | null>(
+        'block',
         chunk,
         (receipts) => receiptIn(receipts) === undefined,
       );
       const receipt = receiptIn(answers);
       if (receipt !== undefined) return receipt;
-      const failed = answers.find((answer) => !answer.ok);
-      if (failed) throw new Error(`No node could look up a receipt: ${failed.error.message}`);
+      assertNoGaps(chunk, answers);
     }
     return null;
   }
@@ -98,24 +124,36 @@ export class EvmChain {
     });
   }
 
-  private async call<T>(method: string, params: readonly unknown[]): Promise<T> {
-    return this.pool.jsonRpc<T>(method, params, { methodClass: 'block' });
-  }
-
   private askAtOnce<T>(
-    calls: readonly JsonRpcBatchCall[],
-    isInconclusive: (answers: readonly JsonRpcBatchItemResult<T>[]) => boolean = () => false,
-  ): Promise<readonly JsonRpcBatchItemResult<T>[]> {
-    const options = { methodClass: 'block', isInconclusive } as const;
-    return this.pool.jsonRpcBatch(calls, options, (answers: BatchAnswers<readonly T[]>) => answers);
-  }
-
-  private inChunks(calls: readonly JsonRpcBatchCall[]): JsonRpcBatchCall[][] {
-    const size = this.pool.getMaxBatchSize();
-    return Array.from({ length: Math.ceil(calls.length / size) }, (_, index) =>
-      calls.slice(index * size, (index + 1) * size),
+    methodClass: RpcMethodClass,
+    questions: readonly Question[],
+    isInconclusive: (answers: readonly Answer<T>[]) => boolean,
+  ): Promise<readonly Answer<T>[]> {
+    const countGaps = (answers: readonly Answer<T>[]): number => listGaps(questions, answers).length;
+    return this.pool.jsonRpcBatch<readonly T[], readonly Answer<T>[]>(
+      questions,
+      {
+        methodClass,
+        isInconclusive,
+        best: (tries) => tries.reduce((a, b) => (countGaps(b) < countGaps(a) ? b : a)),
+      },
+      (answers: BatchAnswers<readonly T[]>) => answers,
     );
   }
+}
+
+function assertNoGaps(questions: readonly Question[], answers: readonly Answer<unknown>[]): void {
+  const gaps = listGaps(questions, answers);
+  if (gaps.length > 0) throw new Error(`No node answers ${gaps.join(', ')}`);
+}
+
+function listGaps(questions: readonly Question[], answers: readonly Answer<unknown>[]): string[] {
+  return questions.flatMap(({ method, mayBeEmpty = false }, index) => {
+    const answer = answers[index];
+    if (answer?.ok) return answer.result === '0x' && !mayBeEmpty ? [`${method}: 0x`] : [];
+    if (answer === undefined || isContractFailure(answer.error)) return [];
+    return [`${method}: ${describeError(answer.error)}`];
+  });
 }
 
 async function hasTransaction(
@@ -130,8 +168,6 @@ async function hasTransaction(
   }
 }
 
-function receiptIn(
-  answers: readonly JsonRpcBatchItemResult<EvmReceipt | null>[],
-): EvmReceipt | undefined {
+function receiptIn(answers: readonly Answer<EvmReceipt | null>[]): EvmReceipt | undefined {
   return answers.flatMap((answer) => (answer.ok && answer.result ? [answer.result] : []))[0];
 }

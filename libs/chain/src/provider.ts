@@ -5,7 +5,14 @@ import { Cooldown, Pace } from './rate-limits.js';
 import type { ProviderEntry } from './rpc-config.js';
 import { ContractCallError, RateLimitedError } from './rpc-errors.js';
 
-export type RpcMethodClass = 'head' | 'block' | 'fullBlock' | 'finality' | 'transaction' | 'trace';
+export type RpcMethodClass =
+  | 'head'
+  | 'block'
+  | 'fullBlock'
+  | 'finality'
+  | 'transaction'
+  | 'trace'
+  | 'simulation';
 
 const TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   head: 2_000,
@@ -14,6 +21,7 @@ const TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   finality: 5_000,
   transaction: 10_000,
   trace: 10_000,
+  simulation: 5_000,
 };
 
 export type ProviderCall<T> = (provider: ProviderEntry, signal: AbortSignal) => Promise<T>;
@@ -85,8 +93,12 @@ export class Provider {
         const cooldown = error.methodOnly ? this.cooldownOf(method) : this.cooldown;
         cooldown.start(error.retryAfterMs);
       }
-      const isAnswer = error instanceof ContractCallError || error instanceof RateLimitedError;
-      this.recordHealth(methodClass, isAnswer);
+      // How a simulation ends is up to the code that it runs, not to the provider.
+      const isHealthy =
+        methodClass === 'simulation' ||
+        error instanceof ContractCallError ||
+        error instanceof RateLimitedError;
+      this.recordHealth(methodClass, isHealthy);
       throw error;
     } finally {
       answerTimes.record(performance.now() - startedAt);

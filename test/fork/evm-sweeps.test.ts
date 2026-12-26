@@ -1,4 +1,5 @@
 import { PaymentEntity } from '@app/db';
+import { createLogger } from '@app/domain';
 import { DualSourcePriceReader, type NetworkSweeper } from '@app/sweeper';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
@@ -30,11 +31,15 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
   const harness = useForkHarness(profile);
   const { ethereum } = harness;
   let sweeper: NetworkSweeper;
+  let logs: unknown[];
   let createdWallets = 0;
 
   beforeEach(async () => {
     await setGasMoney(PLENTY);
-    sweeper = harness.createSweeper();
+    logs = [];
+    sweeper = harness.createSweeper({
+      logger: createLogger('fork-test', { sink: (line) => logs.push(JSON.parse(line)) }),
+    });
   });
 
   const setGasMoney = (amount: bigint): Promise<unknown> =>
@@ -204,13 +209,71 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
       await expectPostponed(payment);
     });
 
-    it('that a node cannot simulate', async () => {
+    it.each(['eth_estimateGas', 'eth_getCode'])('that no node answers %s for', async (method) => {
       const [payment] = await receive(newWallet());
-      ethereum.proxy.answer('eth_estimateGas', UNKNOWN_METHOD);
+      ethereum.proxy.answer(method, UNKNOWN_METHOD);
 
       await sweeper.runPassOnce();
 
       await expectPostponed(payment);
+      expect(logs).toMatchObject([
+        {
+          level: 'warn',
+          message: 'sweep_not_simulated',
+          digest: payment.digest.toString('hex'),
+          error: { message: expect.stringContaining(`No node answers ${method}`) as string },
+        },
+      ]);
+    });
+  });
+
+  describe('sweeps the others when no node', () => {
+    const isAbout = (
+      { digest, depositAddress, destination }: RegisteredPayment,
+      params: readonly unknown[],
+    ): boolean => {
+      const asked = JSON.stringify(params).toLowerCase();
+      return [digest.toString('hex'), depositAddress, destination].some((part) =>
+        asked.includes(part.toLowerCase()),
+      );
+    };
+
+    function answerFor(
+      payments: readonly RegisteredPayment[],
+      method: string,
+      answer: () => { readonly result: unknown },
+    ): void {
+      ethereum.proxy.answer(method, (params, ask) =>
+        payments.some((payment) => isAbout(payment, params)) ? answer() : ask(),
+      );
+    }
+
+    const breakDown = (): never => {
+      throw new Error('internal error');
+    };
+
+    it.each([
+      ['can simulate one', 'eth_estimateGas', breakDown],
+      ['knows what one deposit holds', 'eth_getBalance', () => ({ result: '0x' })],
+    ])('%s', async (_, method, answer) => {
+      const [unclear, first, last] = await receive(newWallet(), newWallet(), newWallet());
+      answerFor([unclear], method, answer);
+
+      await sweeper.runPassOnce();
+
+      expect(await ethereum.readBalance(first.destination)).toBeGreaterThan(0n);
+      expect(await ethereum.readBalance(last.destination)).toBeGreaterThan(0n);
+      await expectPostponed(unclear);
+    });
+
+    it('can simulate the 24 before them', async () => {
+      const unclear = await receive(...Array.from({ length: 24 }, newWallet));
+      const [payment] = await receive(newWallet());
+      answerFor(unclear, 'eth_estimateGas', breakDown);
+
+      await sweeper.runPassOnce();
+
+      expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
     });
   });
 
@@ -255,15 +318,6 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     });
   });
 
-  it('takes a destination for a contract when no node can tell', async () => {
-    await receive(newWallet(), newWallet());
-    ethereum.proxy.answer('eth_getCode', UNKNOWN_METHOD);
-
-    await sweeper.runPassOnce();
-
-    expect((await harness.listForwards()).map(({ digests }) => digests.length)).toEqual([1]);
-  });
-
   it('signs nothing more once it is told to stop', async () => {
     const [payment] = await receive(newWallet());
     ethereum.proxy.beforeAnswering('eth_estimateGas', () => sweeper.stop());
@@ -274,21 +328,18 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0, operatorTxId: null });
   });
 
-  it.each([
-    'eth_getTransactionCount',
-    'eth_gasPrice',
-    'eth_getBalance',
-    'eth_estimateGas',
-    'eth_getCode',
-  ])('blames no payment when no node answers %s', async (method) => {
-    const [payment] = await receive(newWallet());
-    ethereum.proxy.fail(method);
+  it.each(['eth_getTransactionCount', 'eth_gasPrice', 'eth_getBalance'])(
+    'blames no payment when no node answers %s',
+    async (method) => {
+      const [payment] = await receive(newWallet());
+      ethereum.proxy.fail(method);
 
-    await expect(sweeper.runPassOnce()).rejects.toThrow('All RPC providers failed');
+      await expect(sweeper.runPassOnce()).rejects.toThrow('All RPC providers failed');
 
-    expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0, lastError: null });
-    expect(await harness.listForwards()).toEqual([]);
-  });
+      expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0, lastError: null });
+      expect(await harness.listForwards()).toEqual([]);
+    },
+  );
 
   it('blames no payment when its own wallet is empty', async () => {
     const [payment] = await receive(newWallet());

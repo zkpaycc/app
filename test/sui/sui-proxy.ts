@@ -58,6 +58,15 @@ export class SuiProxy {
 
 export const failing = (method: string): Handler => answering(method, () => null);
 
+export function failingFirst(count: number, failed: string): Handler {
+  let left = count;
+  return (method, pass) => {
+    if (method !== failed || left === 0) return pass();
+    left -= 1;
+    return Promise.resolve(null);
+  };
+}
+
 export const answeringHttp = (method: string, status: number): Handler =>
   answering(method, () => new Response(null, { status }));
 

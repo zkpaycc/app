@@ -1,9 +1,13 @@
-import type { StructuredLogger } from '@app/domain';
 import { address, type Address, type BlockhashLifetimeConstraint } from '@solana/kit';
 import { parseSolanaLogLines } from '@zkpay/sdk/solana';
 import type { SweepEconomics } from '../economics.js';
 import type { DueBalance } from '../sweep-store.js';
-import { inspectEach, type Finding, type Inspection } from './inspection.js';
+import {
+  inspectEach,
+  type Finding,
+  type Inspection,
+  type InspectionContext,
+} from './inspection.js';
 import type { SolanaChain } from './solana-chain.js';
 import {
   MOST_COMPUTE_UNITS,
@@ -31,11 +35,9 @@ export interface SolanaSweep {
   readonly feeCap: bigint;
 }
 
-interface Context {
-  readonly network: string;
+interface Context extends InspectionContext {
   readonly chain: SolanaChain;
   readonly economics: SweepEconomics;
-  readonly logger: StructuredLogger;
   readonly parties: SweepParties;
   readonly lifetime: BlockhashLifetimeConstraint;
 }
@@ -46,7 +48,7 @@ export async function inspect(
 ): Promise<Inspection<SolanaSweep>> {
   const mints = balances.map(mintOf).filter((mint) => mint !== null);
   const accounts = await context.chain.readAccounts([...new Set(mints)]);
-  return inspectEach(balances, (balance) => inspectOne(balance, accounts, context));
+  return inspectEach(balances, context, (balance) => inspectOne(balance, accounts, context));
 }
 
 async function inspectOne(
@@ -74,9 +76,7 @@ async function tryOut(
     compileSweep(call, { wallet, lifetime, budget: TRIAL_BUDGET }),
   );
   if (simulation.error !== null) {
-    return simulation.isOfProgram
-      ? { ...balance, reason: `The sweep would fail: ${simulation.error}` }
-      : 'later';
+    return { ...balance, reason: `The sweep would fail: ${simulation.error}` };
   }
   const { logs, units, feeLamports, lamportChanges } = simulation;
   const [record] = parseSolanaLogLines(logs);

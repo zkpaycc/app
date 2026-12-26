@@ -24,7 +24,7 @@ interface FailedRun {
 
 interface CompletedRun {
   readonly err: null;
-  readonly logs: readonly string[] | null;
+  readonly logs: readonly string[];
   readonly unitsConsumed: number;
   readonly fee: number;
   readonly preBalances: readonly number[];
@@ -32,7 +32,7 @@ interface CompletedRun {
 }
 
 type Simulation =
-  | { readonly error: string; readonly isOfProgram: boolean }
+  | { readonly error: string }
   | {
       readonly error: null;
       readonly logs: readonly string[];
@@ -79,17 +79,19 @@ export class SolanaChain {
   }
 
   async simulate(transaction: SweepTransaction): Promise<Simulation> {
-    const run = await this.call<FailedRun | CompletedRun>(
+    const run = await this.pool.jsonRpc(
       'simulateTransaction',
       [
         getBase64EncodedWireTransaction(transaction),
         { ...CONFIRMED, encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true },
       ],
-      assertComplete,
+      { methodClass: 'simulation' },
+      ({ value }: WithContext<FailedRun | CompletedRun>) => {
+        assertConclusive(value);
+        return value;
+      },
     );
-    if (run.err !== null) {
-      return { error: describeError(run.err), isOfProgram: isOfProgram(run.err) };
-    }
+    if (run.err !== null) return { error: describeError(run.err) };
     const { logs, unitsConsumed, fee, preBalances, postBalances } = run;
     const lamportChanges = accountsOf(transaction).map((account, index): [Address, bigint] => [
       account,
@@ -97,7 +99,7 @@ export class SolanaChain {
     ]);
     return {
       error: null,
-      logs: logs ?? [],
+      logs,
       units: unitsConsumed,
       feeLamports: BigInt(fee),
       lamportChanges: new Map(lamportChanges),
@@ -144,16 +146,12 @@ export class SolanaChain {
     );
   }
 
-  private call<T>(
-    method: string,
-    params: readonly unknown[],
-    check: (value: T) => T = (value) => value,
-  ): Promise<T> {
+  private call<T>(method: string, params: readonly unknown[]): Promise<T> {
     return this.pool.jsonRpc(
       method,
       params,
       { methodClass: 'transaction' },
-      ({ value }: WithContext<T>) => check(value),
+      ({ value }: WithContext<T>) => value,
     );
   }
 }
@@ -178,19 +176,16 @@ function describeError(err: TransactionError): string {
   return cleanForeignText(JSON.stringify(err));
 }
 
-/** Any other error is about our wallet or the node. */
-function isOfProgram(err: TransactionError): boolean {
-  return typeof err === 'object' && 'InstructionError' in err;
-}
-
-function assertComplete(run: FailedRun | CompletedRun): FailedRun | CompletedRun {
-  if (run.err === null && !isComplete(run)) {
-    throw new Error('The simulation does not tell what the transaction costs');
+/** Only the error of a program is about the sweep. Any other is about our wallet or the node. */
+function assertConclusive(run: FailedRun | CompletedRun): void {
+  if (run.err === null) {
+    if (!isComplete(run)) throw new Error('The simulation leaves out what the transaction does');
+  } else if (typeof run.err === 'string' || !('InstructionError' in run.err)) {
+    throw new Error(`The simulation ends with ${describeError(run.err)}`);
   }
-  return run;
 }
 
 function isComplete(run: Partial<CompletedRun>): boolean {
-  const { unitsConsumed, fee, preBalances, postBalances } = run;
-  return [unitsConsumed, fee, preBalances, postBalances].every((part) => part != null);
+  const { logs, unitsConsumed, fee, preBalances, postBalances } = run;
+  return [logs, unitsConsumed, fee, preBalances, postBalances].every((part) => part != null);
 }

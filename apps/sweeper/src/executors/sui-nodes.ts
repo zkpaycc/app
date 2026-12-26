@@ -2,6 +2,7 @@ import {
   NodeRefusedError,
   RateLimitedError,
   type ProviderEntry,
+  type RpcMethodClass,
   type RpcProviderPool,
 } from '@app/chain';
 import { cleanForeignText } from '@app/domain';
@@ -13,10 +14,6 @@ const TOO_MANY_REQUESTS = 429;
 /** How a node says no to what it was asked. Any other code is about the node itself. */
 const REFUSALS: readonly string[] = ['INVALID_ARGUMENT', 'NOT_FOUND'];
 
-export interface Refusal {
-  readonly refusal: string;
-}
-
 type Question<T> = (client: SuiGrpcClient, signal: AbortSignal) => Promise<T>;
 
 export class SuiNodes {
@@ -24,24 +21,13 @@ export class SuiNodes {
 
   constructor(private readonly pool: RpcProviderPool) {}
 
-  async read<T>(label: string, question: Question<T>): Promise<T> {
-    return this.pool.read(
-      label,
-      { methodClass: 'transaction', requireTransport: TRANSPORT },
-      (provider, signal) => this.ask(provider, question, signal),
-    );
-  }
-
-  /** Also asks the other nodes when one says no, as it may be behind them. */
-  async consult<T extends object>(label: string, question: Question<T>): Promise<T | Refusal> {
-    return this.pool.read<T | Refusal>(
-      label,
-      {
-        methodClass: 'transaction',
-        requireTransport: TRANSPORT,
-        isInconclusive: (answer) => 'refusal' in answer,
-      },
-      (provider, signal) => this.ask(provider, question, signal).catch(refusalOf),
+  read<T>(
+    label: string,
+    question: Question<T>,
+    methodClass: RpcMethodClass = 'transaction',
+  ): Promise<T> {
+    return this.pool.read(label, { methodClass, requireTransport: TRANSPORT }, (provider, signal) =>
+      this.ask(provider, question, signal),
     );
   }
 
@@ -90,9 +76,4 @@ async function fetchAnswer(...request: Parameters<typeof fetch>): Promise<Respon
     throw new Error(`HTTP ${String(response.status)}`);
   }
   return response;
-}
-
-function refusalOf(error: unknown): Refusal {
-  if (error instanceof NodeRefusedError) return { refusal: error.message };
-  throw error;
 }

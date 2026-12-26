@@ -9,6 +9,7 @@ import { EvmChain } from './evm-chain.js';
 const NETWORK = 'eip155:84532';
 const WALLET = '0x0000000000000000000000000000000000000001';
 const TX_HASH = '0xabc';
+const NOT_KNOWN = { error: { code: -32601, message: 'the method does not exist' } };
 
 describe('EvmChain', () => {
   let node: JsonRpcTestServer;
@@ -63,6 +64,58 @@ describe('EvmChain', () => {
     });
   });
 
+  describe('several questions at once', () => {
+    const questions = {
+      amount: { method: 'eth_call', params: [] },
+      code: { method: 'eth_getCode', params: [], mayBeEmpty: true },
+    } as const;
+
+    it.each([
+      ['fails to answer', NOT_KNOWN],
+      ['has nothing to say to', { result: '0x' }],
+    ])('go to the next node when one %s one of them', async (_, gap) => {
+      node.answers = { eth_call: gap, eth_getCode: { result: '0x60' } };
+      other.answers = { eth_call: { result: '0x5' }, eth_getCode: { result: '0x' } };
+
+      expect(await connectTo(node, other).ask('block', questions)).toEqual({
+        amount: { ok: true, result: '0x5' },
+        code: { ok: true, result: '0x' },
+      });
+    });
+
+    it('are answered as well when a contract fails', async () => {
+      const error = { code: 3, message: 'execution reverted' };
+      node.answers = { eth_call: { error }, eth_getCode: { result: '0x' } };
+
+      expect(await connectTo(node, other).ask('block', questions)).toEqual({
+        amount: { ok: false, error },
+        code: { ok: true, result: '0x' },
+      });
+      expect(other.requests).toEqual([]);
+    });
+
+    it('fail when no node answers all of them, with what the best node leaves out', async () => {
+      node.answers = { eth_call: NOT_KNOWN, eth_getCode: NOT_KNOWN };
+      other.answers = { eth_call: { result: '0x' }, eth_getCode: { result: '0x' } };
+
+      await expect(connectTo(node, other).ask('block', questions)).rejects.toThrow(
+        /^No node answers eth_call: 0x$/,
+      );
+    });
+  });
+
+  it('knows no market without a tip', async () => {
+    node.answers = {
+      eth_gasPrice: { result: '0x64' },
+      eth_maxPriorityFeePerGas: NOT_KNOWN,
+      eth_getBalance: { result: '0x3e8' },
+    };
+
+    await expect(connectTo(node).readMarket(WALLET)).rejects.toThrow(
+      'No node answers eth_maxPriorityFeePerGas: RPC error -32601: the method does not exist',
+    );
+  });
+
   describe('looking for the receipt of a transaction', () => {
     const receipt = { transactionHash: TX_HASH, status: '0x1', logs: [] };
     const refusal = { error: { code: -32603, message: 'internal error' } };
@@ -81,12 +134,19 @@ describe('EvmChain', () => {
       expect(await connectTo(node, other).findReceipt([TX_HASH])).toBeNull();
     });
 
+    it('believes the node that can look it up', async () => {
+      node.answers = { eth_getTransactionReceipt: refusal };
+      other.answers = { eth_getTransactionReceipt: { result: null } };
+
+      expect(await connectTo(node, other).findReceipt([TX_HASH])).toBeNull();
+    });
+
     it('fails when the nodes cannot tell', async () => {
       node.answers = { eth_getTransactionReceipt: refusal };
       other.answers = { eth_getTransactionReceipt: refusal };
 
       await expect(connectTo(node, other).findReceipt([TX_HASH])).rejects.toThrow(
-        'No node could look up a receipt: internal error',
+        'No node answers eth_getTransactionReceipt: RPC error -32603: internal error',
       );
     });
   });

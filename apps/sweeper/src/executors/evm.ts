@@ -67,10 +67,17 @@ export class EvmSweepExecutor implements SweepExecutor {
     wallet: Address,
     gasPrice: bigint,
   ): Promise<readonly SweepItem[][]> {
-    const { store, economics } = this.options;
+    const { network, logger, store, economics } = this.options;
     const { chain, factory } = this;
-    const context = { chain, economics, factory, wallet, gasPrice };
-    const { sweeps, failures, postponed } = await inspect(balances, context);
+    const { sweeps, failures, postponed } = await inspect(balances, {
+      network,
+      logger,
+      chain,
+      economics,
+      factory,
+      wallet,
+      gasPrice,
+    });
     await store.fail(failures);
     await store.postpone(postponed);
 

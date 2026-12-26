@@ -381,6 +381,16 @@ describe('RpcProviderPool', () => {
       expect(await readHeight(pool, BLOCK)).toBe('0x1');
     });
 
+    it('is still asked for simulations, as the code that they run can make them fail', async () => {
+      const pool = newPool([{}]);
+      const simulate = (): Promise<string> => readHeight(pool, { methodClass: 'simulation' });
+      first.refuse = () => ({ status: 503 });
+      await failTimes(10, simulate);
+      first.refuse = undefined;
+
+      expect(await simulate()).toBe('0x1');
+    });
+
     it('gets one call to show that it works again, and the others go elsewhere', async () => {
       const pool = newPool();
       first.refuse = () => ({ status: 503 });

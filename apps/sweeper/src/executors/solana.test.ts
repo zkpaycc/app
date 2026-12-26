@@ -8,7 +8,7 @@ import {
 } from '@app/db';
 import { createLogger } from '@app/domain';
 import { LocalDevKeyBackend, SigningService, solanaSigningDriver } from '@app/signing';
-import { address, type Address } from '@solana/kit';
+import { address, getAddressEncoder, type Address } from '@solana/kit';
 import { createRegistryClient, getSnapshot, type Asset } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/sdk/solana';
 import type { Redis } from 'ioredis';
@@ -161,6 +161,10 @@ describe('SolanaSweepExecutor', () => {
 
   const readBalance = ({ digest }: PaymentEntity): Promise<UnsweptBalanceEntity> =>
     dataSource.getRepository(UnsweptBalanceEntity).findOneByOrFail({ digest });
+
+  const breakMethod = (broken: string): void => {
+    node.isBrokenFor = ({ method }) => method === broken;
+  };
 
   describe('sends the merchant what was paid', () => {
     it('in a transaction for each payment', async () => {
@@ -384,10 +388,13 @@ describe('SolanaSweepExecutor', () => {
 
   describe('looks again later', () => {
     const expectPostponed = async (payment: PaymentEntity): Promise<void> => {
-      const { attempts, lastError, nextAttemptAt } = await readBalance(payment);
-      expect({ attempts, lastError }).toEqual({ attempts: 0, lastError: null });
+      const { attempts, lastError, operatorTxId, nextAttemptAt } = await readBalance(payment);
+      expect({ attempts, lastError, operatorTxId }).toEqual({
+        attempts: 0,
+        lastError: null,
+        operatorTxId: null,
+      });
       expect(nextAttemptAt?.getTime()).toBeGreaterThan(Date.now());
-      expect(await listTransactions()).toEqual([]);
     };
 
     it.each([
@@ -403,13 +410,40 @@ describe('SolanaSweepExecutor', () => {
       await expectPostponed(payment);
     });
 
-    it('when the simulation fails for a reason that is not about the sweep', async () => {
+    it.each([
+      ['is not about the sweep', { err: 'ClusterMaintenance' }, 'ClusterMaintenance'],
+      ['is about the rent of an account', { err: { InsufficientFundsForRent: { account_index: 1 } } }, 'Rent'],
+      ['leaves out what the program says', { logs: null }, 'leaves out'],
+    ])('when the simulation %s, and says so', async (_, change, reason) => {
       const payment = await pay(SOL, 10_000_000n);
-      node.simulationChange = { err: 'ClusterMaintenance' };
+      node.simulationChange = change;
 
       await sweeper.runPassOnce();
 
       await expectPostponed(payment);
+      expect(logs).toMatchObject([
+        {
+          level: 'warn',
+          message: 'sweep_not_simulated',
+          digest: payment.digest.toString('hex'),
+          error: { message: expect.stringContaining(reason) as string },
+        },
+      ]);
+    });
+
+    it('when no node can simulate 20 sweeps, and goes on with the one after them', async () => {
+      const unclear: PaymentEntity[] = [];
+      while (unclear.length < 20) unclear.push(await pay(SOL, 10_000_000n));
+      const last = await pay(SOL, 10_000_000n);
+      const deposit = Buffer.from(getAddressEncoder().encode(address(last.depositAddress)));
+      node.isBrokenFor = ({ method, params: [transaction] }) =>
+        method === 'simulateTransaction' &&
+        !Buffer.from(transaction as string, 'base64').includes(deposit);
+
+      await sweeper.runPassOnce();
+
+      await Promise.all(unclear.map(expectPostponed));
+      expect(vm.lamportBalance(destinationOf(last))).toBe(9_950_000n);
     });
 
     it('when the fee does not cover a new account for the merchant', async () => {
@@ -460,10 +494,10 @@ describe('SolanaSweepExecutor', () => {
 
     it('that a crash kept from being sent', async () => {
       const payment = await pay(SOL, 10_000_000n);
-      node.brokenMethod = 'sendTransaction';
+      breakMethod('sendTransaction');
       await sweeper.runPassOnce();
       expect(await listStatuses()).toEqual(['signed']);
-      node.brokenMethod = null;
+      breakMethod('none');
 
       await createSweeper().runPassOnce();
 
@@ -489,11 +523,11 @@ describe('SolanaSweepExecutor', () => {
   });
 
   describe('blames no payment', () => {
-    it.each(['simulateTransaction', 'getBalance', 'getLatestBlockhash', 'getMultipleAccounts'])(
+    it.each(['getBalance', 'getLatestBlockhash', 'getMultipleAccounts'])(
       'for nodes that cannot answer %s',
       async (method) => {
         const payment = await pay(USDC, 2_000_000n);
-        node.brokenMethod = method;
+        breakMethod(method);
 
         await expect(sweeper.runPassOnce()).rejects.toThrow('All RPC providers failed');
 

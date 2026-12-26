@@ -1,18 +1,18 @@
-import {
-  isContractFailure,
-  type JsonRpcBatchCall,
-  type JsonRpcBatchItemResult,
-  type RpcErrorObject,
-} from '@app/chain';
-import { encodeFunctionData, erc20Abi, numberToHex, zeroAddress, type Address, type Hex } from 'viem';
+import { resultOf } from '@app/chain';
+import { encodeFunctionData, erc20Abi, numberToHex, zeroAddress, type Address } from 'viem';
 import type { SweepEconomics } from '../economics.js';
 import type { DueBalance } from '../sweep-store.js';
 import { MOST_GAS, usedGasOf, type SweepItem } from './evm-batch.js';
-import type { EvmChain } from './evm-chain.js';
-import { encodeSweep, toSweepCall } from './evm-factory.js';
-import { inspectEach, type Finding, type Inspection } from './inspection.js';
+import type { EvmChain, Question } from './evm-chain.js';
+import { encodeSweep, toSweepCall, type SweepCall } from './evm-factory.js';
+import {
+  inspectEach,
+  type Finding,
+  type Inspection,
+  type InspectionContext,
+} from './inspection.js';
 
-interface Context {
+interface Context extends InspectionContext {
   readonly chain: EvmChain;
   readonly economics: SweepEconomics;
   readonly factory: Address;
@@ -20,130 +20,82 @@ interface Context {
   readonly gasPrice: bigint;
 }
 
-type Answer = JsonRpcBatchItemResult<Hex>;
-
-interface Answers {
-  readonly amount: Answer | undefined;
-  readonly estimate: Answer | undefined;
-  readonly payout: Answer | undefined;
-}
-
-export async function inspect(
+export function inspect(
   balances: readonly DueBalance[],
   context: Context,
 ): Promise<Inspection<SweepItem>> {
-  const { chain } = context;
-  const failedBefore = balances.filter(({ attempts }) => attempts > 0);
-  const [amounts, estimates, payouts, contracts] = await Promise.all([
-    askAbout(balances, chain, readAmount),
-    askAbout(balances, chain, (balance) => estimateSweep(balance, context)),
-    askAbout(failedBefore, chain, tryPayout),
-    listCalledContracts(balances, chain),
-  ]);
-  return inspectEach(balances, (balance) => {
-    const answers = {
-      amount: amounts.get(balance),
-      estimate: estimates.get(balance),
-      payout: payouts.get(balance),
-    };
-    return inspectOne(balance, answers, contracts, context);
-  });
+  return inspectEach(balances, context, (balance) => inspectOne(balance, context));
 }
 
-async function inspectOne(
-  balance: DueBalance,
-  { amount, estimate, payout }: Answers,
-  contracts: ReadonlySet<Address>,
-  { economics, gasPrice }: Context,
-): Promise<Finding<SweepItem>> {
-  const { asset, threshold } = balance;
-  if (!amount?.ok || !estimate || BigInt(amount.result) < threshold) return 'later';
-  const refusal = contractFailureIn(payout);
-  if (refusal !== null) {
-    return { ...balance, reason: `The payout would be refused: ${refusal.message}` };
-  }
-  const failure = contractFailureIn(estimate);
-  if (failure !== null) return { ...balance, reason: failure.message };
-  if (!estimate.ok) return 'later';
+async function inspectOne(balance: DueBalance, context: Context): Promise<Finding<SweepItem>> {
+  const { chain, economics, gasPrice } = context;
+  const { asset, threshold, attempts } = balance;
+  const call = toSweepCall(balance);
+  const answers = await chain.ask('simulation', {
+    amount: readAmount(balance, call),
+    estimate: estimateSweep(call, context),
+    ...(attempts > 0 && { payout: tryPayout(balance, call) }),
+    ...(paysInCoin(call) && { code: readCode(call.destination) }),
+  });
+  const amount = BigInt(resultOf(answers.amount));
+  if (amount < threshold) return 'later';
 
+  const { payout, estimate, code } = answers;
+  if (payout?.ok === false) {
+    return { ...balance, reason: `The payout would be refused: ${payout.error.message}` };
+  }
+  if (!estimate.ok) return { ...balance, reason: estimate.error.message };
   const gasAlone = BigInt(estimate.result);
   if (gasAlone > MOST_GAS) {
     return { ...balance, reason: 'The sweep needs more gas than a transaction may use' };
   }
-  const cost = usedGasOf(gasAlone) * gasPrice;
-  if (!(await economics.coversCost(asset, BigInt(amount.result), cost))) return 'later';
-  const call = toSweepCall(balance);
-  return { balance, call, gasAlone, runsCode: contracts.has(call.destination) };
+  if (!(await economics.coversCost(asset, amount, usedGasOf(gasAlone) * gasPrice))) return 'later';
+  return { balance, call, gasAlone, runsCode: code !== undefined && resultOf(code) !== '0x' };
 }
 
-function contractFailureIn(answer: Answer | undefined): RpcErrorObject | null {
-  return answer?.ok === false && isContractFailure(answer.error) ? answer.error : null;
+/** Only a payout in the coin of the chain runs code of its destination. */
+function paysInCoin({ assets: [asset] }: SweepCall): boolean {
+  return asset === zeroAddress;
 }
 
-async function askAbout(
-  balances: readonly DueBalance[],
-  chain: EvmChain,
-  toCall: (balance: DueBalance) => JsonRpcBatchCall,
-): Promise<ReadonlyMap<DueBalance, Answer | undefined>> {
-  const answers = await chain.callEach(balances.map(toCall));
-  return new Map(balances.map((balance, index) => [balance, answers[index]]));
+function readCode(contract: Address): Question {
+  return { method: 'eth_getCode', params: [contract, 'latest'], mayBeEmpty: true };
 }
 
-function estimateSweep(balance: DueBalance, { wallet, factory }: Context): JsonRpcBatchCall {
-  const data = encodeSweep([toSweepCall(balance)]);
-  return { method: 'eth_estimateGas', params: [{ from: wallet, to: factory, data }] };
-}
-
-function readAmount(balance: DueBalance): JsonRpcBatchCall {
-  const { depositAddress } = balance;
-  const [asset] = toSweepCall(balance).assets;
-  if (asset === zeroAddress) {
-    return { method: 'eth_getBalance', params: [depositAddress, 'latest'] };
-  }
+function readAmount({ depositAddress }: DueBalance, call: SweepCall): Question {
+  if (paysInCoin(call)) return { method: 'eth_getBalance', params: [depositAddress, 'latest'] };
   const data = encodeFunctionData({
     abi: erc20Abi,
     functionName: 'balanceOf',
     args: [depositAddress as Address],
   });
-  return { method: 'eth_call', params: [{ to: asset, data }, 'latest'] };
+  return { method: 'eth_call', params: [{ to: call.assets[0], data }, 'latest'] };
+}
+
+function estimateSweep(call: SweepCall, { wallet, factory }: Context): Question {
+  const data = encodeSweep([call]);
+  return { method: 'eth_estimateGas', params: [{ from: wallet, to: factory, data }] };
 }
 
 /** A sweep costs gas even when its payout is refused. The payout alone shows that for free. */
-function tryPayout(balance: DueBalance): JsonRpcBatchCall {
-  const { depositAddress: from, threshold: amount } = balance;
+function tryPayout(
+  { depositAddress: from, threshold: amount }: DueBalance,
+  call: SweepCall,
+): Question {
   const {
     destination,
     assets: [asset],
-  } = toSweepCall(balance);
-  const payout =
-    asset === zeroAddress
-      ? { from, to: destination, value: numberToHex(amount) }
-      : {
-          from,
-          to: asset,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: 'transfer',
-            args: [destination, amount],
-          }),
-        };
-  return { method: 'eth_call', params: [payout, 'latest'] };
-}
-
-/** Only a payout in the coin of the chain runs code of its destination. */
-async function listCalledContracts(
-  balances: readonly DueBalance[],
-  chain: EvmChain,
-): Promise<ReadonlySet<Address>> {
-  const paidInCoin = balances.map(toSweepCall).filter(({ assets }) => assets[0] === zeroAddress);
-  const destinations = [...new Set(paidInCoin.map(({ destination }) => destination))];
-  const codes = await chain.callEach(
-    destinations.map((destination) => ({ method: 'eth_getCode', params: [destination, 'latest'] })),
-  );
-  return new Set(
-    destinations.filter((_, index) => {
-      const code = codes[index];
-      return !code?.ok || code.result !== '0x';
-    }),
-  );
+  } = call;
+  const payout = paysInCoin(call)
+    ? { from, to: destination, value: numberToHex(amount) }
+    : {
+        from,
+        to: asset,
+        data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: 'transfer',
+          args: [destination, amount],
+        }),
+      };
+  return { method: 'eth_call', params: [payout, 'latest'], mayBeEmpty: true };
 }

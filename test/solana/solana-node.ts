@@ -43,7 +43,7 @@ export class SolanaNode {
   confirmationStatus: 'processed' | 'confirmed' = 'confirmed';
   /** Takes transactions but never runs them, as a crowded chain does. */
   isCrowded = false;
-  brokenMethod: string | null = null;
+  isBrokenFor: (call: RpcCall) => boolean = () => false;
   refusal: string | null = null;
   answerAfterMs = 0;
   /** Laid over what the simulation really gives. */
@@ -57,7 +57,7 @@ export class SolanaNode {
       void json(request).then(async (body) => {
         const { method, params } = body as RpcCall;
         this.calls.push({ method, params, headers: request.headers });
-        if (method === this.brokenMethod) {
+        if (this.isBrokenFor({ method, params })) {
           response.writeHead(502).end('Bad gateway');
           return;
         }
