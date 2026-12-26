@@ -113,6 +113,25 @@ describe('BlockStore.save', () => {
       expect(await readRow()).toMatchObject({ hash: 'new', pending: '60' });
     });
 
+    it('takes every unlisted transfer with it, and new ones only up to the limit', async () => {
+      const unlisted = Array.from({ length: 120 }, (_, index) => ({
+        txHash: `0x${String(index)}`,
+        source: 'log:0',
+        payment,
+        asset: `${NETWORK}/erc20:0x${'ee'.repeat(20)}`,
+        amount: 1n,
+        method: 'log',
+      }));
+
+      await store.save({ ...paidIn(100n, 'old', 1n), candidates: unlisted.slice(60) }, at(1));
+      await store.save({ ...paidIn(101n, 'new', 1n), candidates: unlisted }, at(2));
+
+      const blocks = await dataSource.query<object[]>(
+        'SELECT block_hash AS hash, count(*)::int AS transfers FROM transfers GROUP BY block_hash',
+      );
+      expect(blocks).toEqual([{ hash: 'new', transfers: 100 }]);
+    });
+
     it('leaves a block that is not final for any other one', async () => {
       await store.save(paidIn(100n, 'old', 100n), at(2));
       await store.drop({ number: 100n, hash: 'old' });

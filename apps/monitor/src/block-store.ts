@@ -40,6 +40,8 @@ export interface BlockStoreOptions {
 
 interface TransferValues {
   readonly match: string;
+  readonly tx_hash: string;
+  readonly source: string;
   readonly deposit_bytes: string;
   readonly [column: string]: string | null;
 }
