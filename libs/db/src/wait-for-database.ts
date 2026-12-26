@@ -4,7 +4,7 @@ import { Client } from 'pg';
 import { DatabaseUnreachableError, isDriverOutage } from './database-outage.js';
 
 /** A new instance on Cloud Run can take a minute or more to reach the VPC. */
-const LONGEST_WAIT_MS = 180_000;
+export const LONGEST_WAIT_MS = 180_000;
 const CONNECT_TIMEOUT_MS = 10_000;
 const RETRY_AFTER_MS = 1_000;
 

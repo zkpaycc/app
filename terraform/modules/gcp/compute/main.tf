@@ -177,7 +177,7 @@ resource "google_cloud_run_v2_service" "api" {
         initial_delay_seconds = 5
         period_seconds        = 5
         timeout_seconds       = 3
-        failure_threshold     = 12
+        failure_threshold     = 36
       }
 
       liveness_probe {
@@ -273,7 +273,7 @@ resource "google_cloud_run_v2_worker_pool" "monitor" {
         initial_delay_seconds = 5
         period_seconds        = 5
         timeout_seconds       = 3
-        failure_threshold     = 12
+        failure_threshold     = 36
       }
 
       liveness_probe {
@@ -361,7 +361,7 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
         initial_delay_seconds = 5
         period_seconds        = 5
         timeout_seconds       = 3
-        failure_threshold     = 12
+        failure_threshold     = 36
       }
 
       liveness_probe {
