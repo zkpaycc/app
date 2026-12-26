@@ -23,6 +23,7 @@ export interface Eip155ReplacementContext {
   readonly signerAddress: Address;
   readonly status: string;
   readonly nonce: bigint;
+  readonly gas: bigint;
   readonly maxFeePerGas: bigint;
   readonly maxPriorityFeePerGas: bigint;
 }
@@ -67,18 +68,23 @@ export const eip155SigningDriver: SigningFamilyDriver<
     return ctx.backend.getSecp256k1Address(ctx.keyId);
   },
 
-  /** Of a transaction and its replacement only one is mined, so the second adds only the difference. */
   async signSweep(ctx, request): Promise<SignedEip155Tx> {
-    const { network, gas, maxFeePerGas, replaces } = request;
+    const { network, maxFeePerGas, replaces } = request;
     const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
     assertSweepsOnly(request, ctx.registry);
     assertFee(maxFeePerGas);
     if (replaces !== undefined) assertReplaces(replaces, request, signerAddress);
-    const cost = gas * (maxFeePerGas - (replaces?.maxFeePerGas ?? 0n));
-    await ctx.takeFromDailyCap(network, signerAddress, cost);
+    await ctx.takeFromDailyCap(network, signerAddress, addedCostOf(request));
     return signTransaction(ctx, request, signerAddress);
   },
 };
+
+/** Of a transaction and its replacement only one is mined, so the second adds only the difference. */
+function addedCostOf({ gas, maxFeePerGas, replaces }: Eip155SweepRequest): bigint {
+  const cost = gas * maxFeePerGas;
+  const counted = replaces === undefined ? 0n : replaces.gas * replaces.maxFeePerGas;
+  return cost > counted ? cost - counted : 0n;
+}
 
 function assertSweepsOnly(
   { network, to, value, data, paymentIds }: Eip155SweepRequest,

@@ -199,7 +199,7 @@ export class EvmSweepExecutor implements SweepExecutor {
       gas,
       data,
       paymentIds: paymentIds.map(encodeId),
-      replaces: { ...offer, network, signerAddress, nonce, status },
+      replaces: { ...offer, network, signerAddress, nonce, gas, status },
     });
     return store.reserveReplacement(signed, transaction);
   }

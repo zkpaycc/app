@@ -167,6 +167,7 @@ describe('signing a replacement', () => {
     signerAddress: OPERATOR,
     status: 'broadcast',
     nonce: 7n,
+    gas: GAS,
     maxFeePerGas: 20n * GWEI,
     maxPriorityFeePerGas: GWEI,
   };
@@ -206,13 +207,27 @@ describe('signing a replacement', () => {
     ).rejects.toMatchObject({ code });
   });
 
-  it('counts only what it adds against the daily cap, as just one of the two is mined', async () => {
-    const added = GAS * (replacement.maxFeePerGas - replaces.maxFeePerGas);
+  it.each([
+    ['the same gas', GAS],
+    ['more gas', 2n * GAS],
+  ])('counts only what it adds against the daily cap when it may use %s, as just one of the two is mined', async (_, gas) => {
+    const raised = { ...replacement, gas };
+    const added = gas * raised.maxFeePerGas - GAS * replaces.maxFeePerGas;
 
-    await expect(createService(added).signSweep(eip155SigningDriver, replacement)).resolves.toBeDefined();
-    await expect(createService(added - 1n).signSweep(eip155SigningDriver, replacement)).rejects.toMatchObject({
+    await expect(createService(added).signSweep(eip155SigningDriver, raised)).resolves.toBeDefined();
+    await expect(createService(added - 1n).signSweep(eip155SigningDriver, raised)).rejects.toMatchObject({
       code: 'daily_gas_cap_exceeded',
     });
+  });
+
+  it('gives nothing back to the daily cap when it can cost less', async () => {
+    const service = createService(GAS * request.maxFeePerGas);
+    await service.signSweep(eip155SigningDriver, { ...replacement, gas: GAS / 2n });
+
+    await service.signSweep(eip155SigningDriver, request);
+    await expect(
+      service.signSweep(eip155SigningDriver, { ...request, gas: 1n }),
+    ).rejects.toMatchObject({ code: 'daily_gas_cap_exceeded' });
   });
 });
 
