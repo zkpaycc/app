@@ -64,7 +64,6 @@ export class SignInService {
       nonce,
       body,
       nodeEnv: config.NODE_ENV,
-      enabledNetworks: config.enabledNetworks,
       registry: registry.client,
       getPool: (network) => this.runtime.getPool(network),
     });

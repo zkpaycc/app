@@ -2,11 +2,13 @@ import {
   CHAIN_FAMILIES,
   ContractChecks,
   createProviderPool,
+  listServedNetworks,
   resolveProviders,
   type RegistryProvider,
   type RpcProviderPool,
 } from '@app/chain';
 import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@app/domain';
+import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { unavailable } from '../common/refusals.js';
@@ -52,18 +54,18 @@ export class ApiRuntimeService {
     this.redis = options.redis;
     this.registry = options.registry;
 
+    assertListed(this.config.issuanceClosedNetworks, this.registry.client);
     const logger = createLogger('api');
-    for (const [caip2, providers] of resolveProviders(this.config)) {
-      const network = this.registry.client.getNetwork(caip2);
-      if (network === undefined) throw new Error(`The registry does not list ${caip2}`);
+    const served = listServedNetworks(this.registry.client);
+    for (const { network, providers } of resolveProviders(this.config, served)) {
       const pool = createProviderPool({
         network,
         providers,
         answerWithinMs: NODE_ANSWERS_WITHIN_MS,
         logger,
       });
-      this.pools.set(caip2, pool);
-      this.readers.set(caip2, CHAIN_FAMILIES.get(network.family)?.createReader(pool));
+      this.pools.set(network.caip2, pool);
+      this.readers.set(network.caip2, CHAIN_FAMILIES.get(network.family)?.createReader(pool));
     }
   }
 
@@ -92,4 +94,13 @@ export class ApiRuntimeService {
       { retryAfterSeconds: secondsLeft },
     );
   }
+}
+
+/** A typo would leave the network open that somebody wants to close in an emergency. */
+function assertListed(closedNetworks: readonly string[], registry: RegistryClient): void {
+  const unknown = closedNetworks.find((network) => registry.getNetwork(network) === undefined);
+  if (unknown === undefined) return;
+  throw new Error(
+    `Config error: ISSUANCE_CLOSED_NETWORKS names ${unknown}, which the registry does not list`,
+  );
 }

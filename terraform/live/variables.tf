@@ -48,23 +48,6 @@ variable "bootstrap_app_image_tag" {
   type        = string
 }
 
-variable "network_env" {
-  description = "Which networks may be enabled: testnet, mainnet or all."
-  type        = string
-  default     = "testnet"
-
-  validation {
-    condition     = contains(["testnet", "mainnet", "all"], var.network_env)
-    error_message = "network_env must be one of testnet, mainnet, or all."
-  }
-}
-
-variable "enabled_networks" {
-  description = "The CAIP-2 ids of the networks we serve, separated by commas."
-  type        = string
-  default     = "eip155:11155111,eip155:84532,eip155:97,solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1,sui:testnet"
-}
-
 variable "sweeper_daily_gas_caps" {
   description = "The most that the operator wallet may spend on gas per network and UTC day, in the smallest unit."
   type        = map(string)

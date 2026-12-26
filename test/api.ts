@@ -1,5 +1,3 @@
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { ApiRuntimeService, createApiNestApp } from '@app/api';
 import { RegistryProvider } from '@app/chain';
 import { parseApiConfig } from '@app/domain';
@@ -16,8 +14,8 @@ import {
   startApiNodes,
   type ApiNodes,
 } from './api-nodes.js';
+import { withOpenNetworks, writeRegistry } from './registry.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from './stores.js';
-import { openTemporaryFolder } from './temporary-folder.js';
 
 export * from './api-callers.js';
 export { REFUSING_WALLET, SEPOLIA, SOLANA_DEVNET, SUI_TESTNET, UNREADABLE_WALLET } from './api-nodes.js';
@@ -38,8 +36,7 @@ export async function startApi(
   snapshot: Snapshot = openRegistry(),
 ): Promise<TestApi> {
   await using starting = new AsyncDisposableStack();
-  const registryPath = join(await openTemporaryFolder(starting), 'registry.json');
-  await writeFile(registryPath, JSON.stringify(snapshot));
+  const overridePath = await writeRegistry(starting, snapshot);
   const dataSource = starting.adopt(await openEmptyDatabase(env['DATABASE_URL']), (opened) =>
     opened.destroy(),
   );
@@ -58,17 +55,13 @@ export async function startApi(
     REDIS_URL,
     JWT_SECRET: 'a-secret-of-at-least-32-characters-for-tests',
     IP_HASH_PEPPER: 'b'.repeat(64),
-    ENABLED_NETWORKS: NETWORKS.join(','),
     CORS_ORIGINS: DASHBOARD_ORIGIN,
     ALLOW_LOCAL_WEBHOOKS: 'true',
-    REGISTRY_OVERRIDE_PATH: registryPath,
+    REGISTRY_OVERRIDE_PATH: overridePath,
     RPC_CONFIG_JSON: nodes.rpcConfig,
     ...env,
   });
-  const registry = new RegistryProvider({
-    overridePath: registryPath,
-    enabledNetworks: config.enabledNetworks,
-  });
+  const registry = new RegistryProvider({ overridePath });
   const runtime = new ApiRuntimeService({ config, dataSource, redis, registry });
 
   const app = starting.adopt(await createApiNestApp(runtime), (created) => created.close());
@@ -85,16 +78,15 @@ export async function startApi(
   });
 }
 
-export function openRegistry(): Snapshot {
+export function openRegistry(networks: readonly string[] = NETWORKS): Snapshot {
   const { factory } = schemeConstants();
-  const snapshot = getSnapshot();
+  const snapshot = withOpenNetworks(getSnapshot(), networks);
   return {
     ...snapshot,
     schemeDeployments: snapshot.schemeDeployments.map((deployment) =>
       EVM_NETWORKS.includes(deployment.caip2)
         ? {
             ...deployment,
-            status: 'active',
             anchor: factory,
             treasury: '0x000000000000000000000000000000000000dEaD',
             deployBlock: 1,

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startAnvil, type Anvil } from '../anvil.js';
 import {
   bodyOf,
+  openRegistry,
   refusalOf,
   startApi,
   type TestApi,
@@ -41,10 +42,10 @@ describe('a contract wallet', () => {
 
   beforeAll(async () => {
     anvil = await startAnvil(resources, '--chain-id', String(BASE_CHAIN_ID));
-    api = await startApi({
-      ENABLED_NETWORKS: BASE,
-      RPC_CONFIG_JSON: rpcConfigOf({ [BASE]: [providerAt(anvil.url)] }),
-    });
+    api = await startApi(
+      { RPC_CONFIG_JSON: rpcConfigOf({ [BASE]: [providerAt(anvil.url)] }) },
+      openRegistry([BASE]),
+    );
     resources.defer(() => api.close());
   });
 

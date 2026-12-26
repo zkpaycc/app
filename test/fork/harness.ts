@@ -241,7 +241,6 @@ export class EvmForkHarness {
   }
 
   private createApiRuntime(registry: RegistryClient): ApiRuntimeService {
-    const enabledNetworks = this.chains.map(({ network }) => network);
     return new ApiRuntimeService({
       config: parseApiConfig({
         NODE_ENV: 'test',
@@ -250,7 +249,6 @@ export class EvmForkHarness {
         REDIS_URL,
         JWT_SECRET: 'test02-fork-suite-jwt-secret-minimum-32-chars',
         IP_HASH_PEPPER: 'a'.repeat(64),
-        ENABLED_NETWORKS: enabledNetworks.join(','),
         ALLOW_LOCAL_WEBHOOKS: 'true',
         RPC_CONFIG_JSON: rpcConfigOf(
           Object.fromEntries(this.chains.map((chain) => [chain.network, [providerOf(chain)]])),
@@ -258,9 +256,7 @@ export class EvmForkHarness {
       }),
       dataSource: this.dataSource,
       redis: this.redis,
-      registry: Object.assign(new RegistryProvider({ enabledNetworks }), {
-        client: registry,
-      }),
+      registry: Object.assign(new RegistryProvider(), { client: registry }),
     });
   }
 }

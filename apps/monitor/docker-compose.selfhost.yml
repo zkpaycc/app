@@ -39,7 +39,6 @@ services:
     build: *image
     env_file: .env.selfhost
     environment:
-      ENABLED_NETWORKS: ${ENABLED_NETWORKS:?Set it in .env.selfhost}
       DATABASE_URL: *database
       REDIS_URL: redis://valkey:6379
       RPC_CONFIG_PATH: /config/rpc.selfhost.json

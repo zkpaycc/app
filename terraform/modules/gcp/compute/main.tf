@@ -6,8 +6,6 @@ locals {
   plain_env = {
     api = {
       NODE_ENV                 = "production"
-      NETWORK_ENV              = var.network_env
-      ENABLED_NETWORKS         = var.enabled_networks
       ISSUANCE_CLOSED_NETWORKS = var.issuance_closed_networks
       PAY_ORIGIN               = var.pay_origin
       JWT_ISSUER               = var.jwt_issuer
@@ -17,17 +15,13 @@ locals {
     }
     monitor = {
       NODE_ENV          = "production"
-      NETWORK_ENV       = var.network_env
       PROBE_PORT        = "8081"
-      ENABLED_NETWORKS  = var.enabled_networks
       RPC_CONFIG_JSON   = var.rpc_config_json
       REDIS_TLS_CA_CERT = var.valkey_server_ca_pem
     }
     worker = {
       NODE_ENV                        = "production"
-      NETWORK_ENV                     = var.network_env
       PROBE_PORT                      = "8081"
-      ENABLED_NETWORKS                = var.enabled_networks
       SIGNER_BACKEND                  = "kms"
       SWEEPER_DAILY_GAS_FEE_CAPS_JSON = jsonencode(var.sweeper_daily_gas_caps)
       KMS_EVM_KEY_NAME                = var.kms_key_version_names.evm

@@ -41,14 +41,15 @@ describe('signing in', () => {
     return account;
   };
 
-  const signEvmMessage = async (
+  const signEvmMessage = async ({
     account = privateKeyToAccount(generatePrivateKey()),
     askedFor = '',
-  ) => {
+    chainId = 8453,
+  } = {}) => {
     const { nonce } = await askForNonce(askedFor);
     const message = createSiweMessage({
       address: account.address,
-      chainId: 8453,
+      chainId,
       domain: new URL(DASHBOARD_ORIGIN).host,
       nonce,
       uri: DASHBOARD_ORIGIN,
@@ -61,7 +62,7 @@ describe('signing in', () => {
   it('works with an Ethereum wallet', async () => {
     const account = privateKeyToAccount(generatePrivateKey());
 
-    expect(await signInWith(await signEvmMessage(account))).toBe(
+    expect(await signInWith(await signEvmMessage({ account }))).toBe(
       `eip155:8453:${account.address.toLowerCase()}`,
     );
   });
@@ -97,6 +98,14 @@ describe('signing in', () => {
     expect(await signInWith({ family: 'sui', nonce, signature })).toBe(`${SUI_TESTNET}:${address}`);
   });
 
+  it('does not work on a network that the registry has not opened', async () => {
+    const signed = await signEvmMessage({ chainId: 11155111 });
+
+    const refusal = await refusalOf(browser.post('/v2/auth/session', signed), 401);
+
+    expect(refusal.code).toBe('siwe_chain_unsupported');
+  });
+
   it('works once for each nonce, also when it is sent twice at the same time', async () => {
     const signed = await signEvmMessage();
 
@@ -109,7 +118,7 @@ describe('signing in', () => {
   });
 
   it('does not work with a nonce that was asked for another kind of wallet', async () => {
-    const signed = await signEvmMessage(undefined, `?family=sui&address=0x${'11'.repeat(32)}`);
+    const signed = await signEvmMessage({ askedFor: `?family=sui&address=0x${'11'.repeat(32)}` });
 
     const refusal = await refusalOf(browser.post('/v2/auth/session', signed), 401);
 

@@ -1,35 +1,39 @@
 import {
   CHAIN_FAMILIES,
   createProviderPool,
+  listConfiguredNetworks,
+  listServedNetworks,
   resolveProviders,
   type NetworkProviders,
 } from '@app/chain';
 import { parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
+import type { Network, RegistryClient } from '@zkpay/registry';
 import { ChainMonitor } from './chain-monitor.js';
 import { watchChains } from './chain-watch.js';
 import type { MonitorFamilyInput } from './families/adapter.js';
 import { MONITOR_FAMILIES, type MonitorFamilyFactory } from './families/index.js';
 import { storeWatchList } from './watch-list.js';
 
-interface EnabledNetwork extends MonitorFamilyInput {
+interface WatchedNetwork extends MonitorFamilyInput {
   readonly family: MonitorFamilyFactory;
 }
 
 export class MonitorModule implements ProcessModule {
   readonly role = 'monitor';
   private readonly config: MonitorConfig;
-  private readonly providers: NetworkProviders;
   private readonly monitors = new Map<string, ChainMonitor>();
   private readonly stopping = new AbortController();
 
   constructor(env: Readonly<Record<string, string | undefined>>) {
     this.config = parseMonitorConfig(env);
-    this.providers = resolveProviders(this.config);
   }
 
   async start(context: ModuleContext): Promise<void> {
-    const networks = this.config.enabledNetworks.map((id) => this.openNetwork(id, context));
+    const chosen = this.chooseNetworks(context.registry.client);
+    const networks = resolveProviders(this.config, chosen).map((resolved) =>
+      this.openNetwork(resolved, context),
+    );
     await this.storeWatchList(networks, context);
     for (const network of networks) this.startMonitor(network, context);
     const chains = networks.map((input) => ({
@@ -37,7 +41,7 @@ export class MonitorModule implements ProcessModule {
       facts: input.family.listFacts?.(input) ?? [],
     }));
     void watchChains(chains, context.logger, this.stopping.signal);
-    context.logger.info('monitor_started', { networks: this.config.enabledNetworks });
+    context.logger.info('monitor_started', { networks: networks.map(({ network }) => network) });
   }
 
   /** False while a network stands still, as payments on it would wait without anyone noticing. */
@@ -55,19 +59,25 @@ export class MonitorModule implements ProcessModule {
     );
   }
 
-  private openNetwork(id: string, { registry, logger }: ModuleContext): EnabledNetwork {
-    const network = registry.client.getNetwork(id);
-    const family = MONITOR_FAMILIES.get(network?.family ?? '');
-    const providers = this.providers.get(id);
-    if (network === undefined || family === undefined || providers === undefined) {
-      throw new Error(`No monitor can watch ${id}`);
-    }
+  /** Somebody who watches a list of their own ids runs nodes only for the networks of those. */
+  private chooseNetworks(registry: RegistryClient): readonly Network[] {
+    return this.config.WATCH_IDS_PATH === undefined
+      ? listServedNetworks(registry)
+      : listConfiguredNetworks(this.config, registry);
+  }
+
+  private openNetwork(
+    { network, providers }: NetworkProviders,
+    { registry, logger }: ModuleContext,
+  ): WatchedNetwork {
+    const family = MONITOR_FAMILIES.get(network.family);
+    if (family === undefined) throw new Error(`No monitor can watch ${network.caip2}`);
     const pool = createProviderPool({ network, providers, logger });
-    return { network: id, family, pool, registry: registry.client };
+    return { network: network.caip2, family, pool, registry: registry.client };
   }
 
   private async storeWatchList(
-    networks: readonly EnabledNetwork[],
+    networks: readonly WatchedNetwork[],
     { dataSource, registry, logger }: ModuleContext,
   ): Promise<void> {
     const filePath = this.config.WATCH_IDS_PATH;
@@ -85,7 +95,7 @@ export class MonitorModule implements ProcessModule {
     logger.info('monitor_watch_list_stored', { ...stored });
   }
 
-  private startMonitor(input: EnabledNetwork, context: ModuleContext): void {
+  private startMonitor(input: WatchedNetwork, context: ModuleContext): void {
     const monitor = new ChainMonitor({
       adapter: input.family.createAdapter(input),
       dataSource: context.dataSource,

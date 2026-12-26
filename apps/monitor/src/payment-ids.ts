@@ -38,7 +38,7 @@ export class PaymentIds {
       throw new Error('the registry does not list its network');
     }
     if (!this.readers.has(network.caip2)) {
-      throw new Error(`${network.caip2} is not in ENABLED_NETWORKS`);
+      throw new Error(`no provider is configured for ${network.caip2}`);
     }
     if (!payable) throw new Error('it has a term that this version does not know');
     if (terms.quoteExpiry !== undefined && terms.quoteExpiry > MAX_RFC3339_EPOCH_SECONDS) {

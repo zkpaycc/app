@@ -64,7 +64,6 @@ describe('signing in with an EVM wallet', () => {
       nonce: NONCE,
       body: { message, signature },
       nodeEnv: 'production',
-      enabledNetworks: [NETWORK, 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'],
       registry,
       getPool: (network) => (network === NETWORK ? pool : undefined),
     });
@@ -117,11 +116,11 @@ describe('signing in with an EVM wallet', () => {
     await expect(signInWithKey(late)).resolves.toMatchObject({ wallet: 'eoa' });
   });
 
-  it('refuses a chain that is not enabled', async () => {
+  it('names the open networks when it refuses a chain', async () => {
     await expect(signInWithKey(newMessage({ chainId: 1 }))).rejects.toMatchObject({
       status: 401,
       code: 'siwe_chain_unsupported',
-      message: 'Chain 1 is not enabled for sign-in.',
+      message: 'Chain 1 is not open for sign-in. Open networks: Base.',
     });
   });
 

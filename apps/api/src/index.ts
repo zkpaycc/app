@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import { RegistryProvider } from '@app/chain';
+import { RegistryProvider, listServedNetworks } from '@app/chain';
 import { DATABASE_LIMITS, createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
 import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
 import type { INestApplication } from '@nestjs/common';
@@ -29,11 +29,7 @@ export async function startApiProcess(
   const logger = createLogger('api', {
     minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
   });
-  const registry = new RegistryProvider({
-    overridePath: config.REGISTRY_OVERRIDE_PATH,
-    enabledNetworks: config.enabledNetworks,
-    testnetOnly: config.testnetOnly,
-  });
+  const registry = new RegistryProvider({ overridePath: config.REGISTRY_OVERRIDE_PATH });
 
   const dataSource = createAppDataSource(config.DATABASE_URL, DATABASE_LIMITS.api);
   await dataSource.initialize();
@@ -50,7 +46,7 @@ export async function startApiProcess(
   const { port } = app.getHttpServer().address() as AddressInfo;
   logger.info('api_started', {
     port,
-    enabled_networks: config.enabledNetworks,
+    networks: listServedNetworks(registry.client).map(({ caip2 }) => caip2),
     image_tag: config.IMAGE_TAG,
   });
 

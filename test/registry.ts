@@ -1,11 +1,7 @@
-import {
-  createRegistryClient,
-  type Asset,
-  type Network,
-  type RegistryClient,
-  type SchemeDeployment,
-  type Snapshot,
-} from '@zkpay/registry';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Asset, Network, SchemeDeployment, Snapshot } from '@zkpay/registry';
+import { openTemporaryFolder } from './temporary-folder.js';
 
 export interface NetworkRecords {
   readonly network: Network;
@@ -25,11 +21,21 @@ export function withNetworks(registry: Snapshot, records: readonly NetworkRecord
   };
 }
 
-export function withPlannedDeployments(registry: RegistryClient): RegistryClient {
-  const snapshot = registry.getSnapshot();
-  const schemeDeployments = snapshot.schemeDeployments.map((deployment) => ({
+/** The same registry with no other network open. */
+export function withOpenNetworks(registry: Snapshot, networks: readonly string[]): Snapshot {
+  const schemeDeployments = registry.schemeDeployments.map((deployment) => ({
     ...deployment,
-    status: 'planned',
+    status: networks.includes(deployment.caip2) ? 'active' : 'planned',
   }));
-  return createRegistryClient({ ...snapshot, schemeDeployments });
+  return { ...registry, schemeDeployments };
+}
+
+/** Gives the path for `REGISTRY_OVERRIDE_PATH`. */
+export async function writeRegistry(
+  resources: AsyncDisposableStack,
+  registry: Snapshot,
+): Promise<string> {
+  const path = join(await openTemporaryFolder(resources), 'registry.json');
+  await writeFile(path, JSON.stringify(registry));
+  return path;
 }

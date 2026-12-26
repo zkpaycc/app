@@ -72,18 +72,18 @@ describe('scripts/deploy-live.sh', () => {
     return { status, stderr, changes: calls.filter(isChange).map(describeChange) };
   }
 
-  it('migrates, then updates api and both pools, then checks readiness', () => {
+  it('migrates, updates both pools, checks readiness, and only then updates the api', () => {
     const { status, changes } = deploy([TAG]);
 
     expect(status).toBe(0);
     expect(changes).toEqual([
       `update zkpay-migrate ${NEW_IMAGE}`,
       'execute zkpay-migrate',
-      `update zkpay-api ${NEW_IMAGE}`,
       `update zkpay-monitor ${NEW_IMAGE}`,
       `update zkpay-worker ${NEW_IMAGE}`,
       `update zkpay-check-readiness ${NEW_IMAGE}`,
       'execute zkpay-check-readiness',
+      `update zkpay-api ${NEW_IMAGE}`,
     ]);
   });
 
@@ -98,7 +98,7 @@ describe('scripts/deploy-live.sh', () => {
     ['the readiness check fails', 'jobs execute zkpay-check-readiness'],
     ['the readiness job cannot be updated', 'jobs update zkpay-check-readiness'],
     ['the second pool cannot be updated', `update zkpay-worker .*${TAG}`],
-  ])('puts both pools back on their previous image when %s', (_case, failOn) => {
+  ])('puts both pools back and leaves the api alone when %s', (_case, failOn) => {
     const { status, changes } = deploy([TAG], { FAIL_ON: failOn });
 
     expect(status).toBe(1);
@@ -106,6 +106,15 @@ describe('scripts/deploy-live.sh', () => {
       'update zkpay-monitor zkpay-monitor-previous',
       'update zkpay-worker zkpay-worker-previous',
     ]);
+    expect(changes.join()).not.toContain('zkpay-api');
+  });
+
+  it('leaves the pools on the new image when the api cannot be updated', () => {
+    const { status, changes } = deploy([TAG], { FAIL_ON: 'services update zkpay-api' });
+
+    expect(status).toBe(1);
+    expect(changes.at(-1)).toBe(`update zkpay-api ${NEW_IMAGE}`);
+    expect(changes.join()).not.toContain('previous');
   });
 
   it('reports a pool it could not roll back and still rolls back the other', () => {

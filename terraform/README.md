@@ -236,11 +236,11 @@ After mutual TLS is first turned on or its certificate is replaced, requests can
 gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
 ```
 
-To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
+To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. Do not go back past a release that opened a network, because the older monitor does not watch it and payments there would be missed. Close the network with `issuance_closed_networks` instead. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
 
 ## RPC providers and their keys
 
-`live/rpc-config.json` lists the providers per network that `api`, `monitor` and `worker` use. It is committed, so it never holds a key. A provider that needs one names a variable: `"auth": "SOLANA_GRPC_AUTH"`. Terraform then creates the secret `zkpay-solana-grpc-auth`, lets those three accounts read it, and sets the variable on their workloads. Every enabled network needs a provider in the file, or the plan fails.
+`live/rpc-config.json` lists the providers per network that `api`, `monitor` and `worker` use. It is committed, so it never holds a key. A provider that needs one names a variable: `"auth": "SOLANA_GRPC_AUTH"`. Terraform then creates the secret `zkpay-solana-grpc-auth`, lets those three accounts read it, and sets the variable on their workloads. Every network that is open in `@zkpay/registry` has to be in the file, or a test fails and no process starts. Every network in the file needs a provider and a daily gas cap, or the plan fails.
 
 A workload cannot start on a secret without a value, so a new key takes three steps: create the secret, store its value, apply the rest. The value is one header line, `<header>: <key>`. Paste it when `gcloud` waits for input, then press Ctrl-D.
 

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { RegistryProvider, listServedNetworks } from '@app/chain';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { eventually } from '../test/eventually.js';
 import { findFreePort } from '../test/free-port.js';
@@ -11,11 +12,18 @@ import { providerAt, rpcConfigOf } from '../test/provider-at.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../test/stores.js';
 import { UnreliableNetwork } from '../test/unreliable-network.js';
 
-const BASE_SEPOLIA = 'eip155:84532';
 const SIGNING_KEYS = {
   LOCAL_EVM_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
+  LOCAL_SOLANA_KEYPAIR_JSON: JSON.stringify(Array(32).fill(0x11)),
+  LOCAL_SUI_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
   LOCAL_WEBHOOK_PRIVATE_KEYS: `0x${'22'.repeat(32)}`,
 };
+
+/** Takes the node for one of every network that is served. */
+function rpcConfigWith(url: string): string {
+  const served = listServedNetworks(new RegistryProvider().client);
+  return rpcConfigOf(Object.fromEntries(served.map(({ caip2 }) => [caip2, [providerAt(url)]])));
+}
 
 describe('node dist/main.js', () => {
   const entryPoint = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -42,6 +50,7 @@ describe('node dist/main.js', () => {
         DATABASE_URL,
         REDIS_URL,
         IMAGE_TAG: 'main-entry-point-test',
+        RPC_CONFIG_JSON: rpcConfigWith('http://127.0.0.1:9'),
         ...SIGNING_KEYS,
         ...env,
       },
@@ -82,16 +91,13 @@ describe('node dist/main.js', () => {
     onTestFinished(() => {
       node.close();
     });
-    const networks = {
-      ENABLED_NETWORKS: BASE_SEPOLIA,
-      RPC_CONFIG_JSON: rpcConfigOf({ [BASE_SEPOLIA]: [providerAt(node.url)] }),
-    };
+    const nodes = { RPC_CONFIG_JSON: rpcConfigWith(node.url) };
     const ports = [await findFreePort(), await findFreePort(), await findFreePort()].map(String);
     const [apiPort = '', monitorPort = '', workerPort = ''] = ports;
 
-    run(['api'], { ...API_ENV, ...networks, PORT: apiPort });
-    run(['monitor'], { ...networks, PROBE_PORT: monitorPort });
-    run(['sweeper', 'relay'], { ...networks, PROBE_PORT: workerPort });
+    run(['api'], { ...API_ENV, ...nodes, PORT: apiPort });
+    run(['monitor'], { ...nodes, PROBE_PORT: monitorPort });
+    run(['sweeper', 'relay'], { ...nodes, PROBE_PORT: workerPort });
 
     await Promise.all(ports.map(waitUntilReady));
     const check = run(['check-readiness', '--timeout-ms=15000', '--poll-ms=100']);

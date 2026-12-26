@@ -38,15 +38,13 @@ export function findContract(
   { fields }: DecodedId,
   adapter: AnyFamilyAdapter,
   blame: Blame,
-  { registry, config }: ApiRuntimeService,
+  runtime: ApiRuntimeService,
 ): PaymentContract {
+  const { registry, config } = runtime;
   const network = registry.client.getNetworkByRef(adapter.family, fields.networkRef);
   const closed = (message: string, details?: Readonly<Record<string, unknown>>) =>
     unprocessable(API_ERROR_CODES.networkNotActive, message, blame('network'), details);
   if (network === undefined) throw closed('zkpay does not know the network of this id.');
-  if (!registry.isNetworkEnabled(network.caip2)) {
-    throw closed(`Network "${network.caip2}" is not enabled on this server.`);
-  }
   if (config.issuanceClosedNetworks.includes(network.caip2)) {
     throw closed(
       `Network "${network.caip2}" is closed for new payments. Payments you already created keep working.`,
@@ -62,6 +60,9 @@ export function findContract(
   }
   if (deployment?.status !== 'active') {
     throw closed(`Scheme "${scheme}" is not active on "${network.caip2}".`);
+  }
+  if (runtime.getPool(network.caip2) === undefined) {
+    throw closed(`This server has no nodes for "${network.caip2}".`);
   }
   return { network, deployment };
 }

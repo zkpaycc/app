@@ -10,8 +10,6 @@ variables {
   cloudrun_subnet_name    = "zkpay-cloudrun"
   worker_network_tag      = "restricted"
   bootstrap_app_image_tag = "v2.0.0-test"
-  network_env             = "testnet"
-  enabled_networks        = "eip155:97"
   pay_origin              = "https://pay.example.test"
   jwt_issuer              = "https://api.example.test"
   cors_allowed_origins    = "https://pay.example.test"
@@ -103,9 +101,7 @@ run "worker_gets_the_settings_of_both_roles" {
       for env in google_cloud_run_v2_worker_pool.worker.template[0].containers[0].env : env.name => env.value if length(env.value_source) == 0
       } == {
       NODE_ENV                        = "production"
-      NETWORK_ENV                     = "testnet"
       PROBE_PORT                      = "8081"
-      ENABLED_NETWORKS                = "eip155:97"
       RPC_CONFIG_JSON                 = "{\"networks\":{\"eip155:97\":[{\"name\":\"a\",\"url\":\"https://a.example.test\"}]}}"
       SIGNER_BACKEND                  = "kms"
       SWEEPER_DAILY_GAS_FEE_CAPS_JSON = "{\"eip155:97\":\"100\"}"
@@ -172,19 +168,7 @@ run "jobs_get_no_provider_keys" {
   }
 }
 
-run "an_enabled_network_missing_from_the_list_fails_the_plan" {
-  command = plan
-  module {
-    source = "../modules/gcp/compute"
-  }
-  variables {
-    enabled_networks = "eip155:97,sui:testnet"
-  }
-
-  expect_failures = [var.rpc_config_json, var.sweeper_daily_gas_caps]
-}
-
-run "an_enabled_network_without_providers_fails_the_plan" {
+run "a_network_without_providers_fails_the_plan" {
   command = plan
   module {
     source = "../modules/gcp/compute"
@@ -194,6 +178,30 @@ run "an_enabled_network_without_providers_fails_the_plan" {
   }
 
   expect_failures = [var.rpc_config_json]
+}
+
+run "a_list_without_a_network_fails_the_plan" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+  variables {
+    rpc_config_json = "{\"networks\":{}}"
+  }
+
+  expect_failures = [var.rpc_config_json]
+}
+
+run "a_network_without_a_daily_gas_cap_fails_the_plan" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+  variables {
+    sweeper_daily_gas_caps = { "sui:testnet" = "100" }
+  }
+
+  expect_failures = [var.sweeper_daily_gas_caps]
 }
 
 run "a_daily_gas_cap_that_is_no_amount_fails_the_plan" {

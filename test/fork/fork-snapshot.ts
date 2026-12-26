@@ -1,6 +1,7 @@
 import { getSnapshot, type Asset, type Snapshot } from '@zkpay/registry';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import type { Address } from 'viem';
+import { withOpenNetworks } from '../registry.js';
 import type { AnvilChain } from './anvil-chain.js';
 
 const FINAL_ONCE_ANOTHER_BLOCK_FOLLOWS = { kind: 'tag', value: 'safe', reorgWindow: 16 };
@@ -9,9 +10,11 @@ export function buildForkSnapshot(
   chains: readonly AnvilChain[],
   extraAssets: readonly Asset[],
 ): Snapshot {
-  const { networks, schemeDeployments, assets, ...rest } = getSnapshot();
-  const { factory } = schemeConstants();
   const chainOf = new Map(chains.map((chain) => [chain.network, chain]));
+  const { networks, schemeDeployments, assets, ...rest } = withOpenNetworks(getSnapshot(), [
+    ...chainOf.keys(),
+  ]);
+  const { factory } = schemeConstants();
   return {
     ...rest,
     networks: networks.map((network) => {
@@ -25,9 +28,7 @@ export function buildForkSnapshot(
       };
     }),
     schemeDeployments: schemeDeployments.map((deployment) =>
-      chainOf.has(deployment.caip2)
-        ? { ...deployment, status: 'active', anchor: factory }
-        : deployment,
+      chainOf.has(deployment.caip2) ? { ...deployment, anchor: factory } : deployment,
     ),
     assets: [...assets, ...extraAssets],
   };

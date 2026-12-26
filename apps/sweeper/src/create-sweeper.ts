@@ -29,8 +29,6 @@ export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSwee
   const { margin, pollMs, prices } = options;
   const family = SWEEPER_FAMILIES.get(registry.getNetwork(network)?.family ?? '');
   if (family === undefined) throw new Error(`No sweeper is known for ${network}`);
-  const anchors = deployedAnchors(registry, network);
-  if (anchors.length === 0) throw new Error(`No contract is deployed on ${network}`);
   const store = new SweepStore(dataSource, network, logger);
   const economics = new SweepEconomics({ network, registry, redis, margin, prices, logger });
   return new NetworkSweeper({
@@ -39,7 +37,7 @@ export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSwee
     economics,
     lease: new SweepLease(redis, network, leaseHolder),
     executor: family.createExecutor({ network, pool, registry, signing, store, economics, logger }),
-    anchors,
+    anchors: deployedAnchors(registry, network),
     pollMs,
     logger,
   });

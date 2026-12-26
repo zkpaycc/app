@@ -47,8 +47,8 @@ export interface VerifySignInContext {
   readonly nonce: string;
   readonly body: Record<string, unknown>;
   readonly nodeEnv: string;
-  readonly enabledNetworks: readonly string[];
   readonly registry: RegistryClient;
+  /** Only the networks that we serve have one. */
   readonly getPool: (caip2: string) => RpcProviderPool | undefined;
 }
 
@@ -101,16 +101,4 @@ export interface ChainFamilyDriver {
   inferPublicRpcTransport?(url: string): ProviderTransport;
   /** Says what the providers of a network lack to serve payments. */
   findConfigProblem?(providers: readonly ProviderEntry[]): string | undefined;
-}
-
-export function resolvePrimaryFamilyNetwork(
-  registry: RegistryClient,
-  family: string,
-  isTestnet: boolean,
-  enabledNetworks: readonly string[] = [],
-): string | undefined {
-  const networks = registry.listNetworks({ family });
-  const ofRightKind = networks.filter(({ testnet }) => testnet === isTestnet);
-  const enabled = ofRightKind.find(({ caip2 }) => enabledNetworks.includes(caip2));
-  return (enabled ?? ofRightKind[0] ?? networks[0])?.caip2;
 }

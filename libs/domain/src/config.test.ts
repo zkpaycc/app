@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseApiConfig,
   parseDailyGasFeeCapsJson,
+  parseMonitorConfig,
   parseRelayConfig,
   parseSweeperConfig,
   parseWorkerConfig,
@@ -11,8 +12,10 @@ const STORES = {
   DATABASE_URL: 'postgres://zkpay:pass@db.internal:5432/zkpay',
   REDIS_URL: 'redis://redis.internal:6379',
 };
+const NODES = { RPC_CONFIG_PATH: '/config/rpc.json' };
 const API_ENV = {
   ...STORES,
+  ...NODES,
   NODE_ENV: 'production',
   JWT_SECRET: 'b'.repeat(48),
   IP_HASH_PEPPER: 'c'.repeat(64),
@@ -31,13 +34,26 @@ describe('the configuration of a process', () => {
     ['REGISTRY_OVERRIDE_PATH', () => parseApiConfig({ ...API_ENV, REGISTRY_OVERRIDE_PATH: '/tmp/a.json' })],
     [
       'SIGNER_BACKEND',
-      () => parseSweeperConfig({ ...STORES, NODE_ENV: 'production', SIGNER_BACKEND: 'local-dev' }),
+      () => parseSweeperConfig({ ...API_ENV, SIGNER_BACKEND: 'local-dev' }),
     ],
     ['SIGNER_BACKEND', () => parseRelayConfig({ ...RELAY_ENV, SIGNER_BACKEND: 'local-dev' })],
     ['ALLOW_LOCAL_WEBHOOKS', () => parseApiConfig({ ...API_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
     ['ALLOW_LOCAL_WEBHOOKS', () => parseRelayConfig({ ...RELAY_ENV, ALLOW_LOCAL_WEBHOOKS: 'true' })],
   ])('refuses the development setting %s in production', (name, parse) => {
     expect(parse).toThrow(new RegExp(name));
+  });
+
+  it.each([
+    ['api', parseApiConfig],
+    ['monitor', parseMonitorConfig],
+    ['sweeper', parseSweeperConfig],
+  ])('refuses to run the %s in production without a list of nodes', (_, parse) => {
+    const env = { ...API_ENV, SIGNER_BACKEND: 'kms' };
+
+    expect(() => parse(env)).not.toThrow();
+    expect(() => parse({ ...env, RPC_CONFIG_PATH: undefined })).toThrow(
+      'Config error: RPC_CONFIG_JSON or RPC_CONFIG_PATH must list the nodes in production',
+    );
   });
 
   it.each([
@@ -61,10 +77,6 @@ describe('the configuration of a process', () => {
 
   it('takes an empty variable as one that is not set', () => {
     expect(parseApiConfig({ ...API_ENV, REDIS_TLS_CA_CERT: '   ' }).REDIS_TLS_CA_CERT).toBeUndefined();
-  });
-
-  it('says when only test networks may be enabled', () => {
-    expect(parseApiConfig({ ...API_ENV, NETWORK_ENV: 'testnet' }).testnetOnly).toBe(true);
   });
 
   it('reads what a day of gas may cost on each network, and where operator money goes', () => {
@@ -115,9 +127,9 @@ describe('the configuration of a process', () => {
   });
 
   it('takes a network once that is named twice', () => {
-    const env = { ...STORES, NODE_ENV: 'test', ENABLED_NETWORKS: 'eip155:1, eip155:8453,eip155:1' };
+    const env = { ...API_ENV, ISSUANCE_CLOSED_NETWORKS: 'eip155:1, eip155:8453,eip155:1' };
 
-    expect(parseWorkerConfig(env).enabledNetworks).toEqual(['eip155:1', 'eip155:8453']);
+    expect(parseApiConfig(env).issuanceClosedNetworks).toEqual(['eip155:1', 'eip155:8453']);
   });
 
   it('gives modules that share a process the same settings for it', () => {
@@ -125,11 +137,14 @@ describe('the configuration of a process', () => {
       ...STORES,
       NODE_ENV: 'test',
       PROBE_PORT: '9102',
-      ENABLED_NETWORKS: 'eip155:1,eip155:8453',
+      SOLANA_RPC_AUTH: 'x-api-key: key',
     };
     const worker = parseWorkerConfig(env);
 
-    expect(worker).toMatchObject({ PROBE_PORT: 9102, enabledNetworks: ['eip155:1', 'eip155:8453'] });
+    expect(worker).toMatchObject({
+      PROBE_PORT: 9102,
+      providerAuth: { SOLANA_RPC_AUTH: { 'x-api-key': 'key' } },
+    });
     expect(parseSweeperConfig(env)).toMatchObject(worker);
     expect(parseRelayConfig(env)).toMatchObject(worker);
   });

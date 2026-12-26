@@ -29,11 +29,9 @@ const ReadinessEnvSchema = AnyEnvSchema.extend({
 
 const BaseEnvSchema = DatabaseEnvSchema.extend({
   ...ReadinessEnvSchema.shape,
-  NETWORK_ENV: z.enum(['mainnet', 'testnet', 'all']).optional(),
   REGISTRY_OVERRIDE_PATH: z.string().min(1).optional(),
   RPC_CONFIG_PATH: z.string().min(1).optional(),
   RPC_CONFIG_JSON: OptionalNonEmptyString,
-  ENABLED_NETWORKS: z.string().default(''),
 });
 
 const LocalWebhooksSchema = z
@@ -89,26 +87,24 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   REALTIME_PUSH_AUDIENCE: z.url().optional(),
 });
 
-interface NetworkScope {
-  readonly enabledNetworks: readonly string[];
+interface ProviderKeys {
   /** Request headers per provider auth variable, for example `SOLANA_RPC_AUTH`. */
   readonly providerAuth: Readonly<Record<string, AuthHeaders>>;
-  readonly testnetOnly: boolean;
 }
 
 export type DatabaseConfig = z.infer<typeof DatabaseEnvSchema>;
 export type ReadinessConfig = z.infer<typeof ReadinessEnvSchema>;
-export type ApiConfig = z.infer<typeof ApiEnvSchema> & NetworkScope & {
+export type ApiConfig = z.infer<typeof ApiEnvSchema> & ProviderKeys & {
   readonly issuanceClosedNetworks: readonly string[];
   readonly corsOrigins: readonly string[];
 };
-export type WorkerConfig = z.infer<typeof WorkerEnvSchema> & NetworkScope;
-export type MonitorConfig = z.infer<typeof MonitorEnvSchema> & NetworkScope;
-export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & NetworkScope & {
+export type WorkerConfig = z.infer<typeof WorkerEnvSchema> & ProviderKeys;
+export type MonitorConfig = z.infer<typeof MonitorEnvSchema> & ProviderKeys;
+export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & ProviderKeys & {
   readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
   readonly signerEvacuateTo: string | undefined;
 };
-export type RelayConfig = z.infer<typeof RelayEnvSchema> & NetworkScope & {
+export type RelayConfig = z.infer<typeof RelayEnvSchema> & ProviderKeys & {
   readonly kmsWebhookKeyNames: readonly string[];
   readonly localWebhookPrivateKeys: readonly string[];
 };
@@ -154,17 +150,6 @@ function parseEnv<Settings extends z.infer<typeof AnyEnvSchema>>(
   return parsed;
 }
 
-function parseNetworkScope(
-  parsed: z.infer<typeof BaseEnvSchema>,
-  env: Environment,
-): NetworkScope {
-  return {
-    providerAuth: parseProviderAuth(env),
-    enabledNetworks: parseUniqueCsv(parsed.ENABLED_NETWORKS),
-    testnetOnly: parsed.NETWORK_ENV === 'testnet',
-  };
-}
-
 function assertFixedProbePortInProduction(parsed: z.infer<typeof WorkerEnvSchema>): void {
   if (parsed.NODE_ENV === 'production' && parsed.PROBE_PORT === 0) {
     throw new Error('Config error: PROBE_PORT must be >= 1 in production');
@@ -177,6 +162,19 @@ function assertKmsSignerInProduction(parsed: {
 }): void {
   if (parsed.NODE_ENV === 'production' && parsed.SIGNER_BACKEND !== 'kms') {
     throw new Error('Config error: SIGNER_BACKEND must be "kms" in production');
+  }
+}
+
+function assertListOfNodesInProduction(parsed: {
+  readonly NODE_ENV: string;
+  readonly RPC_CONFIG_JSON?: string | undefined;
+  readonly RPC_CONFIG_PATH?: string | undefined;
+}): void {
+  const list = parsed.RPC_CONFIG_JSON ?? parsed.RPC_CONFIG_PATH;
+  if (parsed.NODE_ENV === 'production' && list === undefined) {
+    throw new Error(
+      'Config error: RPC_CONFIG_JSON or RPC_CONFIG_PATH must list the nodes in production',
+    );
   }
 }
 
@@ -202,10 +200,11 @@ export function parseApiConfig(env: Environment): ApiConfig {
   if (parsed.NODE_ENV === 'production' && parsed.PORT === 0) {
     throw new Error('Config error: PORT must be >= 1 in production');
   }
+  assertListOfNodesInProduction(parsed);
   assertPublicWebhooksInProduction(parsed);
   return {
     ...parsed,
-    ...parseNetworkScope(parsed, env),
+    providerAuth: parseProviderAuth(env),
     issuanceClosedNetworks: parseUniqueCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
     corsOrigins: parseUniqueCsv(parsed.CORS_ORIGINS),
   };
@@ -214,25 +213,24 @@ export function parseApiConfig(env: Environment): ApiConfig {
 export function parseWorkerConfig(env: Environment): WorkerConfig {
   const parsed = parseEnv(WorkerEnvSchema, env);
   assertFixedProbePortInProduction(parsed);
-  return { ...parsed, ...parseNetworkScope(parsed, env) };
+  return { ...parsed, providerAuth: parseProviderAuth(env) };
 }
 
 export function parseMonitorConfig(env: Environment): MonitorConfig {
   const parsed = parseEnv(MonitorEnvSchema, env);
+  assertListOfNodesInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
-  return {
-    ...parsed,
-    ...parseNetworkScope(parsed, env),
-  };
+  return { ...parsed, providerAuth: parseProviderAuth(env) };
 }
 
 export function parseSweeperConfig(env: Environment): SweeperConfig {
   const parsed = parseEnv(SweeperEnvSchema, env);
+  assertListOfNodesInProduction(parsed);
   assertKmsSignerInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
   return {
     ...parsed,
-    ...parseNetworkScope(parsed, env),
+    providerAuth: parseProviderAuth(env),
     dailyGasFeeCaps: parseDailyGasFeeCapsJson(parsed.SWEEPER_DAILY_GAS_FEE_CAPS_JSON),
     signerEvacuateTo: parsed.SIGNER_EVACUATE_TO,
   };
@@ -245,7 +243,7 @@ export function parseRelayConfig(env: Environment): RelayConfig {
   assertFixedProbePortInProduction(parsed);
   return {
     ...parsed,
-    ...parseNetworkScope(parsed, env),
+    providerAuth: parseProviderAuth(env),
     kmsWebhookKeyNames: parseUniqueCsv(parsed.KMS_WEBHOOK_KEY_NAMES),
     localWebhookPrivateKeys: parseUniqueCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS),
   };

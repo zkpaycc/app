@@ -6,7 +6,7 @@ import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/sdk/sui';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
 import { providerAt } from '../../../../test/provider-at.js';
-import { withPlannedDeployments } from '../../../../test/registry.js';
+import { withOpenNetworks } from '../../../../test/registry.js';
 import { SuiNode } from '../../../../test/sui/sui-node.js';
 import type { FamilyAdapter, ScannedBlock } from './adapter.js';
 import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
@@ -238,7 +238,7 @@ describe('Sui adapter', () => {
       adapter = createSuiAdapter({
         network: NETWORK,
         pool,
-        registry: withPlannedDeployments(registry),
+        registry: createRegistryClient(withOpenNetworks(registry.getSnapshot(), [])),
       });
       const { sweepFacts } = await read({}, { events: [sweptEvent(DEPOSIT, [995, 5])] });
       expect(sweepFacts).toEqual([]);
