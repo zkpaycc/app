@@ -52,8 +52,11 @@ describe('a busy day with accidents', () => {
   beforeAll(async () => {
     stack = await Stack.start();
     return async () => {
-      printReport();
-      await stack.stop();
+      try {
+        printReport();
+      } finally {
+        await stack.stop();
+      }
     };
   });
 
@@ -67,31 +70,11 @@ describe('a busy day with accidents', () => {
     listening = [closed, ...others];
 
     const openedAt = Date.now();
-    const closing = new AbortController();
-    const served = serveCustomers(stack.chains, shops, {
-      customersPerSecond: CUSTOMERS_PER_SECOND,
-      closingTime: closing.signal,
-    });
     try {
-      await haveAccidents(stack, phases);
+      await liveThroughTheDay(closed, openedAt);
     } finally {
-      closing.abort();
+      events = await readEvents(stack.dataSource, openedAt);
     }
-    turnedAway = await served;
-    closed.serverIs = 'works';
-    const awayForMs = Date.now() - openedAt;
-
-    const sold = shops.reduce((count, { orders }) => count + orders.size, 0);
-    await waitAtMost(forwardedWithinMs(sold), async () => {
-      payments = new Map(
-        await Promise.all(shops.map(async (shop) => [shop, await listAll(shop)] as const)),
-      );
-      return shops.every((shop) => listWronglyShown(shop, shownTo(shop)).length === 0);
-    });
-    await waitAtMost(toldAgainWithinMs(awayForMs), () =>
-      listening.every((shop) => listWronglyReported(shop).length === 0),
-    );
-    events = await readEvents(stack.dataSource, openedAt);
   }, 3_600_000);
 
   it('serves every customer', () => {
@@ -200,6 +183,33 @@ describe('a busy day with accidents', () => {
       expect(await chain.balanceOf(destination, 'native'), chain.network).toBe(amount - fee);
     }
   });
+
+  async function liveThroughTheDay(closed: Shop, openedAt: number): Promise<void> {
+    const closing = new AbortController();
+    const served = serveCustomers(stack.chains, shops, {
+      customersPerSecond: CUSTOMERS_PER_SECOND,
+      closingTime: closing.signal,
+    });
+    try {
+      await haveAccidents(stack, phases);
+    } finally {
+      closing.abort();
+    }
+    turnedAway = await served;
+    closed.serverIs = 'works';
+    const awayForMs = Date.now() - openedAt;
+
+    const sold = shops.reduce((count, { orders }) => count + orders.size, 0);
+    await waitAtMost(forwardedWithinMs(sold), async () => {
+      payments = new Map(
+        await Promise.all(shops.map(async (shop) => [shop, await listAll(shop)] as const)),
+      );
+      return shops.every((shop) => listWronglyShown(shop, shownTo(shop)).length === 0);
+    });
+    await waitAtMost(toldAgainWithinMs(awayForMs), () =>
+      listening.every((shop) => listWronglyReported(shop).length === 0),
+    );
+  }
 
   function printReport(): void {
     console.table(reportCalls(stack.answers, phases));
