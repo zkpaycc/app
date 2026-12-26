@@ -313,41 +313,6 @@ export class PaymentEntity {
   updatedAt!: Date;
 }
 
-/** What one transaction brought one wallet of a merchant, in one asset. */
-@Entity({ name: 'forwards' })
-export class ForwardEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ name: 'merchant_id', type: 'uuid' })
-  merchantId!: string;
-
-  @Column({ type: 'boolean' })
-  livemode!: boolean;
-
-  @Column({ name: 'tx_hash', type: 'text' })
-  txHash!: string;
-
-  @Column({ type: 'text' })
-  asset!: string;
-
-  /** The wallet, as a CAIP-10 account on the network of the transaction. */
-  @Column({ type: 'text' })
-  destination!: string;
-
-  @Column({ name: 'swept_by', type: 'text', nullable: true })
-  sweptBy!: string | null;
-
-  @Column({ name: 'block_time', type: 'timestamptz' })
-  blockTime!: Date;
-
-  @Column({ name: 'net_amount', type: 'numeric' })
-  netAmount!: string;
-
-  @Column({ name: 'fee_amount', type: 'numeric' })
-  feeAmount!: string;
-}
-
 /** Money that reached a deposit (`in`) or left it (`sweep`). It counts once `status` is `confirmed`. */
 @Entity({ name: 'transfers' })
 export class TransferEntity {
@@ -411,6 +376,13 @@ export class TransferEntity {
 
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
+
+  /** Copied with `livemode` from the payment, so that one index lists the forwards of a merchant. */
+  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
+  merchantId!: string | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  livemode!: boolean | null;
 
   @Column({ name: 'detected_at', type: 'timestamptz', default: () => 'now()' })
   detectedAt!: Date;
@@ -622,7 +594,6 @@ export const ALL_V2_ENTITIES = [
   MerchantActionEntity,
   PaymentEntity,
   TransferEntity,
-  ForwardEntity,
   OperatorTxEntity,
   UnsweptBalanceEntity,
   EventEntity,
