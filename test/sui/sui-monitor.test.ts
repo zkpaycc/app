@@ -74,7 +74,6 @@ describe('the Sui monitor on a real network', () => {
         sender: stranger.toSuiAddress(),
         coinsByAsset: { [caip19]: coins },
         includeEmptyBalanceCall: true,
-        packageId: sui.deployment.packageId ?? '',
       },
     );
     return (payload as SuiUnsignedSweepPayload).transaction;

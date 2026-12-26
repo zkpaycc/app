@@ -528,6 +528,7 @@ describe('an id for a contract that takes no new payments', () => {
     const statuses = new Map([
       [BASE, 'issuance-closed'],
       [BNB, 'recovery-only'],
+      [SOLANA_DEVNET, 'a-later-status'],
       [ETHEREUM, 'planned'],
     ]);
     const rotated = snapshot.schemeDeployments.map((deployment) => ({
@@ -540,11 +541,8 @@ describe('an id for a contract that takes no new payments', () => {
     return { ...snapshot, schemeDeployments: [...rotated, ...successors] };
   };
 
-  const mintBeforeOn = async (network: string): Promise<string> => {
-    const { id } = await mintId(
-      { network, asset: network === BNB ? 'BNB' : 'ETH' },
-      { destination: WALLET, snapshot: openRegistry() },
-    );
+  const mintBeforeOn = async (network: string, coin = 'ETH', destination = WALLET) => {
+    const { id } = await mintId({ network, asset: coin }, { destination, snapshot: openRegistry() });
     return id;
   };
 
@@ -566,13 +564,24 @@ describe('an id for a contract that takes no new payments', () => {
   });
 
   it('is refused when nothing replaced it, too', async () => {
-    const refusal = await refuse(await mintBeforeOn(BNB));
+    const refusal = await refuse(await mintBeforeOn(BNB, 'BNB'));
 
     expect(refusal.code).toBe('scheme_issuance_closed');
     expect(refusal.details).toEqual({
       scheme: 'eip155/1',
       network: BNB,
       status: 'recovery-only',
+    });
+  });
+
+  it('is refused when its status is newer than this version', async () => {
+    const refusal = await refuse(await mintBeforeOn(SOLANA_DEVNET, 'SOL', SOLANA_WALLET));
+
+    expect(refusal.code).toBe('scheme_issuance_closed');
+    expect(refusal.details).toEqual({
+      scheme: 'solana/1',
+      network: SOLANA_DEVNET,
+      status: 'a-later-status',
     });
   });
 

@@ -275,8 +275,9 @@ export class SweepStore {
     await this.reschedule(balances, LOOK_AGAIN);
   }
 
+  /** The first of them is the first at the back. */
   async moveToBack(balances: readonly BalanceKey[]): Promise<void> {
-    await this.reschedule(balances, 'now()');
+    await this.reschedule(balances, `now() + balance.position * interval '1 microsecond'`);
   }
 
   /** What a payment shows does not depend on when its balances are looked at next. */
@@ -285,7 +286,7 @@ export class SweepStore {
     await this.withPaymentsLocked(digestsOf(balances), (manager) =>
       manager.query(
         `UPDATE unswept_balances AS b SET next_attempt_at = ${nextAttemptAt}
-         FROM unnest($1::bytea[], $2::text[]) AS balance (digest, asset)
+         FROM unnest($1::bytea[], $2::text[]) WITH ORDINALITY AS balance (digest, asset, position)
          WHERE b.digest = balance.digest AND b.asset = balance.asset AND b.operator_tx_id IS NULL`,
         keysOf(balances),
       ),

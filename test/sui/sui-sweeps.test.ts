@@ -170,7 +170,6 @@ describe('SuiSweepExecutor', () => {
       {
         sender: sui.bank.toSuiAddress(),
         reader: createSuiGrpcReader(sui.url),
-        packageId: sui.deployment.packageId ?? '',
       },
     );
     await sui.run((payload as SuiUnsignedSweepPayload).transaction);

@@ -1,7 +1,7 @@
 import type { RpcProviderPool } from '@app/chain';
 import { getFamilySpecForNetwork, type StructuredLogger } from '@app/domain';
 import type { SigningService } from '@app/signing';
-import type { RegistryClient } from '@zkpay/registry';
+import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { SweepEconomics, type DualSourcePriceReader } from './economics.js';
@@ -48,6 +48,8 @@ export function deployedAnchors(registry: RegistryClient, network: string): Buff
   if (adapter === undefined) return [];
   return registry
     .getSnapshot()
-    .schemeDeployments.filter(({ caip2, status }) => caip2 === network && status !== 'planned')
+    .schemeDeployments.filter(
+      (deployment) => deployment.caip2 === network && isDeployed(deployment),
+    )
     .map(({ anchor }) => Buffer.from(adapter.parseAddress(anchor)));
 }

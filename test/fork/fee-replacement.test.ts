@@ -9,6 +9,7 @@ import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000n;
 const TIP = parseGwei('1');
+const PLENTY = 10n ** 20n;
 
 describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (%s)', (profile) => {
   const harness = useForkHarness(profile);
@@ -16,7 +17,7 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
   let sweeper: NetworkSweeper;
 
   beforeEach(async () => {
-    await setGasMoney(10n ** 20n);
+    await setGasMoney(PLENTY);
     ethereum.proxy.answer('eth_maxPriorityFeePerGas', { result: numberToHex(TIP) });
     sweeper = harness.createSweeper();
   });
@@ -35,15 +36,6 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     const { blockNumber } = await ethereum.pay(payment.depositAddress, AMOUNT, ethereum.usdc);
     await harness.recordBlocksFrom(BigInt(blockNumber));
     return payment;
-  }
-
-  /** Gets a transaction of its own. */
-  async function payThatFailedBefore(): Promise<void> {
-    const { digest } = await receivePayment();
-    await harness.dataSource.query(
-      `UPDATE unswept_balances SET attempts = 1, last_error = 'frozen' WHERE digest = $1`,
-      [digest],
-    );
   }
 
   async function sendForwardThatWaits(): Promise<OperatorTxEntity> {
@@ -208,33 +200,52 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
       ]);
     });
 
-    it('that the one before it was in, lets that one go first', async () => {
-      await setNextTry(next, 'now()');
-      await sweeper.runPassOnce();
-      expect(await listStatuses()).toEqual(['included', 'broadcast']);
+    describe('that the one before it was in', () => {
+      beforeEach(async () => {
+        await setNextTry(next, 'now()');
+        await sweeper.runPassOnce();
+        expect(await listStatuses()).toEqual(['included', 'broadcast']);
 
-      await ethereum.rpc('anvil_rollback', [1]);
-      await sweeper.runPassOnce();
-      expect(await listStatuses()).toEqual(['signed', 'broadcast']);
-      await sweeper.runPassOnce();
-      expect(await listStatuses()).toEqual(['broadcast', 'broadcast']);
+        await ethereum.rpc('anvil_rollback', [1]);
+        await sweeper.runPassOnce();
+        expect(await listStatuses()).toEqual(['signed', 'broadcast']);
+      });
+
+      it('lets that one go first', async () => {
+        await sweeper.runPassOnce();
+
+        expect(await listStatuses()).toEqual(['broadcast', 'broadcast']);
+      });
+
+      it('lets that one have a higher fee only if the wallet can pay for both', async () => {
+        await sweeper.runPassOnce();
+        const [earlier, later] = await harness.listForwards();
+        const { gas = 0n } = parseTransaction(
+          toHex(earlier?.rawTx ?? Buffer.of()) as `0x02${string}`,
+        );
+        const cost = gas * (2n * parseGwei('100') + TIP) + BigInt(later?.feeCap ?? 0);
+
+        await setGasMoney(cost - 1n);
+        await expect(raiseFee()).rejects.toThrow('cannot pay for the next sweep');
+        expect(await harness.listForwards()).toHaveLength(2);
+
+        await setGasMoney(cost);
+        await raiseFee();
+        expect(await harness.listForwards()).toHaveLength(3);
+      });
+
+      it('starts over with the nonce of that one when the nodes refuse it', async () => {
+        await setGasMoney(1n);
+        await expect(sweeper.runPassOnce()).rejects.toThrow('The nodes refused');
+        await setGasMoney(PLENTY);
+
+        await sweeper.runPassOnce();
+
+        expect(await listStatuses()).toEqual(['expired', 'expired', 'broadcast']);
+        const [refused, , last] = await harness.listForwards();
+        expect(last?.nonce).toBe(refused?.nonce);
+      });
     });
-  });
-
-  it('gets a higher fee only if its wallet can pay for all that wait', async () => {
-    await payThatFailedBefore();
-    const first = await sendForwardThatWaits();
-    const [, second] = await harness.listForwards();
-    const { gas = 0n } = parseTransaction(toHex(first.rawTx) as `0x02${string}`);
-    const cost = gas * (2n * parseGwei('100') + TIP) + BigInt(second?.feeCap ?? 0);
-
-    await setGasMoney(cost - 1n);
-    await expect(raiseFee()).rejects.toThrow('cannot pay for the next sweep');
-    expect(await harness.listForwards()).toHaveLength(2);
-
-    await setGasMoney(cost);
-    await raiseFee();
-    expect(await harness.listForwards()).toHaveLength(3);
   });
 
   describe('is sent again as it is', () => {

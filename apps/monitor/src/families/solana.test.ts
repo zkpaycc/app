@@ -19,7 +19,7 @@ import {
   type YellowstoneNode,
 } from '../../../../test/solana/yellowstone-node.js';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
-import { withOpenNetworks } from '../../../../test/registry.js';
+import { withStatus } from '../../../../test/registry.js';
 import type {
   BlockScanner,
   CandidateTransfer,
@@ -173,19 +173,31 @@ describe('Solana adapter', () => {
       ]);
     });
 
-    it('reads none while our program is only planned on the chain', async () => {
-      await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
-      chain.addBlock(100, [await vm.run([vm.sweepNative(deposit)])]);
-      const { scanner } = createSolanaAdapter({
-        network: NETWORK,
-        pool: chain.pool(),
-        registry: createRegistryClient(withOpenNetworks(registry.client.getSnapshot(), [])),
+    describe('when the registry says that our program', () => {
+      const readSweepsWith = async (status: string): Promise<ScannedBlock['sweepFacts']> => {
+        await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
+        chain.addBlock(100, [await vm.run([vm.sweepNative(deposit)])]);
+        const { scanner } = createSolanaAdapter({
+          network: NETWORK,
+          pool: chain.pool(),
+          registry: createRegistryClient(
+            withStatus(registry.client.getSnapshot(), NETWORK, status),
+          ),
+        });
+        const { sweepFacts } = await scanner.readBlock(100n, watching(deposit));
+        return sweepFacts;
+      };
+
+      it('is only planned, are not looked for', async () => {
+        expect(await readSweepsWith('planned')).toEqual([]);
+        expect(chain.countRequests('getBlock')).toBe(1);
       });
 
-      const { sweepFacts } = await scanner.readBlock(100n, watching(deposit));
-
-      expect(sweepFacts).toEqual([]);
-      expect(chain.countRequests('getBlock')).toBe(1);
+      it.each(['issuance-closed', 'recovery-only'])('is %s, are still read', async (status) => {
+        expect(await readSweepsWith(status)).toMatchObject([
+          { kind: 'swept', payment: { address: deposit.address } },
+        ]);
+      });
     });
 
     it('ignores a sweep of a deposit nobody watches', async () => {

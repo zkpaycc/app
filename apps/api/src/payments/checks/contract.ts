@@ -1,6 +1,6 @@
 import { API_ERROR_CODES } from '@app/domain';
 import type { AnyFamilyAdapter, DecodedId, VerifiedAnchor } from '@zkpay/core';
-import type { Network, SchemeDeployment } from '@zkpay/registry';
+import { isDeployed, isOpen, type Network, type SchemeDeployment } from '@zkpay/registry';
 import { unavailable, unprocessable } from '../../common/refusals.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
 import type { Blame } from '../blame.js';
@@ -10,7 +10,6 @@ export interface PaymentContract {
   readonly deployment: SchemeDeployment;
 }
 
-const CLOSED_STATUSES: readonly string[] = ['issuance-closed', 'recovery-only'];
 const SDK_ADVICE = 'Update @zkpay/sdk to the latest version.';
 const SDK_UPDATE = { action: 'upgrade_sdk', package: '@zkpay/sdk' } as const;
 
@@ -54,12 +53,12 @@ export function findContract(
 
   const scheme = `${adapter.family}/${String(fields.scheme)}`;
   const deployment = registry.client.getSchemeDeployment(network.caip2, scheme);
-  if (deployment !== undefined && CLOSED_STATUSES.includes(deployment.status)) {
+  if (deployment === undefined || !isDeployed(deployment)) {
+    throw closed(`Scheme "${scheme}" is not active on "${network.caip2}".`);
+  }
+  if (!isOpen(deployment)) {
     const successor = findSuccessor(deployment, registry.client.getSnapshot().schemeDeployments);
     throw schemeClosed(deployment, successor, blame);
-  }
-  if (deployment?.status !== 'active') {
-    throw closed(`Scheme "${scheme}" is not active on "${network.caip2}".`);
   }
   if (runtime.getPool(network.caip2) === undefined) {
     throw closed(`This server has no nodes for "${network.caip2}".`);
@@ -129,7 +128,7 @@ function findSuccessor(
   const [family = ''] = scheme.split('/');
   const versionOf = (name: string): number => Number(name.slice(family.length + 1));
   return deployments
-    .filter((other) => other.caip2 === caip2 && other.status === 'active')
+    .filter((other) => other.caip2 === caip2 && isOpen(other))
     .map((other) => other.scheme)
     .filter((name) => name.startsWith(`${family}/`))
     .toSorted((a, b) => versionOf(b) - versionOf(a))[0];

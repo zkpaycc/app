@@ -78,6 +78,9 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
     return payment;
   }
 
+  const isPayoutOf = ({ depositAddress }: RegisteredPayment, transaction: unknown): boolean =>
+    (transaction as { readonly from: string }).from === depositAddress;
+
   async function runPassWhenDue(): Promise<void> {
     await harness.dataSource.query('UPDATE unswept_balances SET next_attempt_at = now()');
     await sweeper.runPassOnce();
@@ -131,7 +134,11 @@ describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (p
     await harness.dataSource.query(
       `UPDATE unswept_balances SET attempts = 1, last_error = 'frozen'`,
     );
-    ethereum.proxy.answer('eth_call', { error: { code: -32_601, message: 'unknown method' } });
+    ethereum.proxy.answer('eth_estimateGas', ([transaction], ask) =>
+      isPayoutOf(payment, transaction)
+        ? { error: { code: -32_601, message: 'unknown method' } }
+        : ask(),
+    );
 
     await sweeper.runPassOnce();
 

@@ -6,7 +6,7 @@ import {
   type DecodedId,
 } from '@zkpay/core';
 import { NETWORKS, createRegistryClient, getSnapshot, type Asset, type Network } from '@zkpay/registry';
-import { resolveAssetInput } from '@zkpay/sdk/mint';
+import { resolveAsset } from '@zkpay/sdk/mint';
 import { describe, expect, it } from 'vitest';
 import { INVENTED_RECORDS, mintInventedId } from '../../../test/invented-family.js';
 import { withNetworks } from '../../../test/registry.js';
@@ -58,7 +58,7 @@ describe('findListedAsset', () => {
 
   function tokenOf({ id, network: caip2 }: Asset): Uint8Array | undefined {
     const { network, adapter } = lookUp(caip2);
-    return resolveAssetInput(network, id, registry, adapter).raw;
+    return resolveAsset(id, network, registry, adapter).raw ?? undefined;
   }
 
   function lookUp(caip2: string): { readonly network: Network; readonly adapter: AnyFamilyAdapter } {

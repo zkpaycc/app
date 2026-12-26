@@ -9,6 +9,7 @@ import { MONITOR_FAMILIES, type BlockHeader, type MonitorFamilyFactory } from '@
 import { SIGNING_FAMILIES, type SigningFamilyDriver } from '@app/signing';
 import { SWEEPER_FAMILIES, type SweeperFamilyFactory } from '@app/sweeper';
 import {
+  AddressError,
   CORE_TERM_TAGS,
   digest,
   encodeId,
@@ -144,8 +145,13 @@ const sdkAdapter: AnyFamilyAdapter = {
   family: FAMILY,
   code: FAMILY_CODE,
   schemes: [1],
+  tokenStandards: {},
   parseAddress,
   formatAddress,
+  encodeToken: () => {
+    throw new AddressError('ADDRESS_SHAPE', 'The invented chain has no tokens');
+  },
+  deploymentConstants: () => ({}),
   checkAnchor({ fields: { scheme, anchor, networkRef } }) {
     return Promise.resolve({
       status: 'verified',

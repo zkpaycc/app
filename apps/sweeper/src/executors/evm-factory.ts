@@ -29,6 +29,10 @@ export interface SweepCall {
   readonly assets: readonly [Address];
 }
 
+export interface BatchedSweepCall extends SweepCall {
+  readonly gasLimit: bigint;
+}
+
 export function toSweepCall({
   digest,
   asset,
@@ -41,20 +45,27 @@ export function toSweepCall({
   };
 }
 
-export function encodeSweep(calls: readonly SweepCall[]): Hex {
+export function encodeSweep({ destination, digest, assets }: SweepCall): Hex {
+  return encodeFunctionData({
+    abi: ZKPAY_DEPOSIT_FACTORY_ABI,
+    functionName: 'sweep',
+    args: [destination, digest, assets],
+  });
+}
+
+export function encodeBatch(calls: readonly BatchedSweepCall[]): Hex {
   const [only] = calls;
-  if (only !== undefined && calls.length === 1) {
-    return encodeFunctionData({
-      abi: ZKPAY_DEPOSIT_FACTORY_ABI,
-      functionName: 'sweep',
-      args: [only.destination, only.digest, only.assets],
-    });
-  }
+  if (only !== undefined && calls.length === 1) return encodeSweep(only);
   return encodeFunctionData({
     abi: ZKPAY_DEPOSIT_FACTORY_ABI,
     functionName: 'sweepMany',
     args: [calls],
   });
+}
+
+/** The factory refuses each of these sweeps at once. So it costs what the factory itself uses. */
+export function encodeRefusedBatch(calls: readonly BatchedSweepCall[]): Hex {
+  return encodeBatch(calls.map((call) => ({ ...call, destination: zeroAddress })));
 }
 
 /** A contract of a merchant can write the same logs as ours, so it counts who wrote them. */
@@ -89,10 +100,15 @@ function assetAddressOf(asset: string): Address {
   return start === -1 ? zeroAddress : getAddress(asset.slice(start + ERC20.length));
 }
 
+/** None for a transaction that was made for an older contract, which had other functions. */
 function decodeAssets(data: Hex): readonly (Address | undefined)[] {
-  const { functionName, args } = decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data });
-  if (functionName === 'sweepMany') return args[0].map(({ assets }) => assets[0]);
-  return functionName === 'sweep' ? [args[2][0]] : [];
+  try {
+    const { functionName, args } = decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data });
+    if (functionName === 'sweepMany') return args[0].map(({ assets }) => assets[0]);
+    return functionName === 'sweep' ? [args[2][0]] : [];
+  } catch {
+    return [];
+  }
 }
 
 function keyOf(deposit: string, asset: Address | undefined): string {

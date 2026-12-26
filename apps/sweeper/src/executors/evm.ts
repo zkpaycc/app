@@ -5,11 +5,11 @@ import { encodeId } from '@zkpay/core';
 import { getAddress, hexToBytes, parseTransaction, toHex, type Address } from 'viem';
 import type { DueBalance, SignedTransaction } from '../sweep-store.js';
 import type { CanSign, SweepExecutor, SweepExecutorOptions } from './contract.js';
-import { gasLimitOf, planBatches, type SweepItem } from './evm-batch.js';
+import { gasLimitOf, planBatch, type SweepItem } from './evm-batch.js';
 import { EvmChain, type EvmReceipt } from './evm-chain.js';
-import { encodeSweep, listFailures } from './evm-factory.js';
+import { encodeBatch, listFailures } from './evm-factory.js';
 import { offerFor, raiseOffer } from './evm-fees.js';
-import { inspect } from './evm-inspection.js';
+import { estimateOverhead, inspect } from './evm-inspection.js';
 import { CONCURRENCY } from './inspection.js';
 import { cannotPay, spendableOf } from './wallet.js';
 
@@ -17,7 +17,6 @@ const MOST_BALANCES = 50;
 const RAISE_FEE_AFTER_MS = 30_000;
 
 type SweepRequest = Omit<Eip155SweepRequest, 'network' | 'to' | 'value'>;
-type SweepTerms = Omit<SweepRequest, 'data' | 'paymentIds' | 'replaces'>;
 
 export class EvmSweepExecutor implements SweepExecutor {
   private readonly chain: EvmChain;
@@ -46,28 +45,34 @@ export class EvmSweepExecutor implements SweepExecutor {
 
   async sweep(balances: readonly DueBalance[], canSign: CanSign): Promise<void> {
     const { signing, store } = this.options;
+    const { chain, factory } = this;
     const wallet = await signing.getAddress(eip155SigningDriver);
-    const nonce = await this.chain.readNextNonce(wallet);
+    const nonce = await chain.readNextNonce(wallet);
     if (await store.reopen(wallet, nonce)) return;
 
-    const { funds, ...market } = await this.chain.readMarket(wallet);
+    const { funds, ...market } = await chain.readMarket(wallet);
     const offer = offerFor(market);
-    const batches = await this.chooseBatches(balances, wallet, market.gasPrice);
-    let spendable = funds;
-    for (const [index, batch] of batches.entries()) {
-      const gas = gasLimitOf(batch);
-      spendable -= gas * offer.maxFeePerGas;
-      if (spendable < 0n) throw cannotPay(wallet);
-      if (!canSign()) return;
-      if (!(await this.sweepBatch(batch, { ...offer, gas, nonce: nonce + BigInt(index) }))) return;
-    }
+    const batch = await this.chooseBatch(balances, wallet, market.gasPrice);
+    if (batch.length === 0) return;
+    const gas = gasLimitOf(batch, await estimateOverhead(batch, { chain, factory, wallet }));
+    if (gas * offer.maxFeePerGas > funds) throw cannotPay(wallet);
+    if (!canSign()) return;
+    const swept = batch.map(({ balance }) => balance);
+    const signed = await this.sign({
+      ...offer,
+      nonce,
+      gas,
+      data: encodeBatch(batch.map(({ call }) => call)),
+      paymentIds: swept.map(({ idBytes }) => encodeId(idBytes)),
+    });
+    await this.send(await store.reserve(signed, swept));
   }
 
-  private async chooseBatches(
+  private async chooseBatch(
     balances: readonly DueBalance[],
     wallet: Address,
     gasPrice: bigint,
-  ): Promise<readonly SweepItem[][]> {
+  ): Promise<readonly SweepItem[]> {
     const { network, logger, store, economics } = this.options;
     const { chain, factory } = this;
     const { sweeps, failures, postponed } = await inspect(balances, {
@@ -82,19 +87,9 @@ export class EvmSweepExecutor implements SweepExecutor {
     await store.fail(failures);
     await store.postpone(postponed);
 
-    const { batches, left } = planBatches(sweeps);
+    const { batch, left } = planBatch(sweeps);
     await store.moveToBack(left.map(({ balance }) => balance));
-    return batches;
-  }
-
-  private async sweepBatch(batch: readonly SweepItem[], terms: SweepTerms): Promise<boolean> {
-    const balances = batch.map(({ balance }) => balance);
-    const signed = await this.sign({
-      ...terms,
-      data: encodeSweep(batch.map(({ call }) => call)),
-      paymentIds: balances.map(({ idBytes }) => encodeId(idBytes)),
-    });
-    return this.send(await this.options.store.reserve(signed, balances));
+    return batch;
   }
 
   /** Reads the nonce first. A transaction before it that has no receipt afterwards never gets one. */
@@ -223,13 +218,12 @@ export class EvmSweepExecutor implements SweepExecutor {
   }
 
   /** Throws when the nodes refuse it, so that the time to the next try grows. */
-  private async send(transaction: OperatorTxEntity): Promise<boolean> {
+  private async send(transaction: OperatorTxEntity): Promise<void> {
     const result = await this.chain.send(toHex(transaction.rawTx), transaction.txHash);
     await this.options.store.recordReception(transaction, result);
     if (result.reception === 'refused') {
       throw new Error(`The nodes refused ${transaction.txHash}: ${result.reason}`);
     }
-    return result.reception === 'accepted';
   }
 }
 
