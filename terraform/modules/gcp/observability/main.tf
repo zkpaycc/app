@@ -195,7 +195,7 @@ resource "google_monitoring_alert_policy" "valkey_high_memory" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nValkey runs with `maxmemory-policy noeviction`. Memory > 70% requires checking edge IP rate limits and BullMQ backlog immediately."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-valkey-loss\n\nValkey runs with `maxmemory-policy noeviction`. Memory > 70% requires checking edge IP rate limits and BullMQ backlog immediately."
   }
 }
 
@@ -300,7 +300,7 @@ resource "google_monitoring_alert_policy" "valkey_evictions" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nManaged Valkey evicted keys despite `maxmemory-policy noeviction`; BullMQ 6 jobs can be dropped silently."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-valkey-loss\n\nManaged Valkey evicted keys despite `maxmemory-policy noeviction`; BullMQ 6 jobs can be dropped silently."
   }
 }
 
@@ -328,6 +328,6 @@ resource "google_monitoring_alert_policy" "valkey_replication_lag" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-managed-redis-loss\n\nManaged Valkey replica offset lag exceeded 64 MiB for 5 minutes, risking full resyncs and failover data loss."
+    content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-valkey-loss\n\nManaged Valkey replica offset lag exceeded 64 MiB for 5 minutes, risking full resyncs and failover data loss."
   }
 }

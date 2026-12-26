@@ -74,6 +74,7 @@
     "typescript": "catalog:",
     "typescript-eslint": "catalog:",
     "viem": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "catalog:"
   }
 }
