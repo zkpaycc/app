@@ -1,8 +1,4 @@
-/**
- * Protocol-level display & byte-length fallbacks for non-launched protocol families defined in
- * `spec/id/families.csv` (`tron`, `tvm`, `near`). Keeps format-vector seeding (`API-02`) and
- * open-protocol decoding working without scattering family checks in generic code.
- */
+/** The protocol already defines ids of these families, so they have to be readable before we serve them. */
 interface ProtocolFallbackRules {
   readonly depositByteLength: number;
   canonicalAccountAddress?(trimmed: string): string;

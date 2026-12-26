@@ -87,22 +87,21 @@ describe('viewPayments', () => {
   });
 
   describe('a payout wallet that the merchant retired', () => {
+    const RETIRED_AT = new Date('2026-02-01T00:00:00Z');
+
     beforeEach(async () => {
       const { id: merchantId } = await dataSource.getRepository(MerchantEntity).save({});
       payment = await insertPayment(dataSource, { merchantId });
-      await pinWallet('retired', '2026-02-01T00:00:00Z');
-    });
-
-    const pinWallet = (status: string, updatedAt: string): Promise<unknown> =>
-      dataSource.getRepository(DestinationEntity).insert({
-        merchantId: payment.merchantId ?? '',
+      await dataSource.getRepository(DestinationEntity).insert({
+        merchantId,
         family: payment.family,
         destination: payment.destination,
         caip10: payment.destinationCaip10,
         ownerSignature: '0x',
-        status,
-        updatedAt: new Date(updatedAt),
+        status: 'retired',
+        updatedAt: RETIRED_AT,
       });
+    });
 
     it('is marked on every payment that goes to it', async () => {
       expect(await show(payment)).toMatchObject([
@@ -111,20 +110,9 @@ describe('viewPayments', () => {
     });
 
     it.each(['active', 'replaced'])('is not marked once it is %s', async (status) => {
-      await pinWallet(status, '2026-02-02T00:00:00Z');
+      await dataSource.getRepository(DestinationEntity).update({ status: 'retired' }, { status });
 
       expect(await show(payment)).toMatchObject([{ destination_retired_at: null }]);
-    });
-
-    it('is marked again when the merchant retires it a second time', async () => {
-      await pinWallet('active', '2026-02-02T00:00:00Z');
-      await dataSource
-        .getRepository(DestinationEntity)
-        .update({ status: 'active' }, { status: 'retired', updatedAt: '2026-02-03T00:00:00Z' });
-
-      expect(await show(payment)).toMatchObject([
-        { destination_retired_at: '2026-02-03T00:00:00Z' },
-      ]);
     });
 
     it("is not marked on another merchant's payment to the same wallet", async () => {

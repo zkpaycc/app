@@ -1,219 +1,118 @@
-import { randomBytes } from 'node:crypto';
 import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Inject,
-  Param,
-  Patch,
-  Post,
-  Query,
-  Req,
-} from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
-import { hasChainFamily } from '@app/chain';
-import {
-  ApiKeyEntity,
-  DestinationEntity,
-  MerchantEntity,
-  MerchantWalletEntity,
-  getOwnerApiKey,
-  getOwnerDestination,
-  getOwnerWallet,
-  listOwnerApiKeys,
-  listOwnerDestinationChanges,
-  listOwnerDestinations,
-  listOwnerWallets,
+  createMerchant,
+  getOwnerMerchant,
+  getOwnerWalletOf,
+  linkWallet,
+  updateOwnerMerchant,
+  type MerchantEntity,
+  type OwnerScope,
 } from '@app/db';
-import {
-  API_ERROR_CODES,
-  ApiDomainError,
-  canonicalAccountAddress,
-  formatAccountDisplay,
-  formatUtcSeconds,
-  generateEventId,
-} from '@app/domain';
-import { generateSiweNonce } from 'viem/siwe';
-import { AuthService, generateApiKeyToken } from '../auth/auth.service.js';
-import { ActionSignatureHeaders, Owner, Session, requireOwnerScope } from '../auth/decorators.js';
-import { verifyFamilyTextSignature } from '../auth/verifiers.js';
-import { parseDestinationInput } from '../common/destination-input.js';
-import type { ApiKeyScope, ZkpayRequest } from '../common/http.types.js';
-import { CreateApiKeyRequestDto, CreateMerchantRequestDto } from '../openapi/dto.js';
+import { formatAccountDisplay, formatUtcSeconds } from '@app/domain';
+import { Body, Controller, Get, HttpCode, Inject, Patch, Post, Req } from '@nestjs/common';
+import type { z } from 'zod';
+import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
+import { CurrentScope, CurrentSession, Owner, Session } from '../auth/decorators.js';
+import { OwnerActionsService } from '../auth/owner-actions.service.js';
+import { verifiedChainOf } from '../auth/wallet-member.js';
+import type { SessionAuth, ZkpayRequest } from '../common/http.types.js';
+import { onboardingParams, planFirstDestinations } from '../destinations/plan.js';
+import { applyOnboarding } from '../merchants/onboarding.js';
+import { MerchantDto, MerchantSettingsDto, OnboardingDto } from '../openapi/account.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
-
-const VALID_SCOPES = new Set<ApiKeyScope>(['payments:read', 'payments:write']);
-const WALLET_INVITE_TTL_SECONDS = 86_400; // 24h (`AUTH-04`)
-
-interface StoredWalletInvite {
-  readonly id: string;
-  readonly merchantId: string;
-  readonly merchantDisplayName: string;
-  readonly family: string;
-  readonly address: string;
-  readonly role: 'staff';
-  readonly addedActionId: string;
-  readonly text: string;
-  readonly origin: string;
-  readonly expiresAt: string;
-}
+import {
+  createMerchantBody,
+  onboardingBody,
+  renameMerchantBody,
+  settingsBody,
+} from '../schemas/merchants.js';
+import { alreadyLinked } from '../team/plan.js';
 
 @ApiTags('Account')
 @Controller('v2')
 export class MerchantsController {
   constructor(
     @Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService,
-    private readonly authService: AuthService,
+    private readonly ownerActions: OwnerActionsService,
   ) {}
 
   @Session()
   @Post('merchants')
   @HttpCode(201)
   @ApiOperation({ summary: 'Create an account for the wallet you signed in with' })
-  @ApiBody({ type: CreateMerchantRequestDto })
-  @ApiResponse({ status: 201 })
+  @ApiResponse({ status: 201, type: MerchantDto })
   async createMerchant(
-    @Req() req: ZkpayRequest,
-    @Body() body: Record<string, unknown>,
-  ) {
-    if (req.auth.kind !== 'session') {
-      throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Session required.');
-    }
-    const auth = req.auth;
-    const displayName = typeof body['display_name'] === 'string' ? body['display_name'].trim() : '';
-    if (displayName.length === 0 || displayName.length > 120) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'display_name is required and must be 1 to 120 characters.',
-        { param: 'display_name' },
-      );
-    }
-
-    const parts = auth.account.split(':');
-    const verifiedChain =
-      auth.wallet === 'contract' && parts.length >= 2 ? `${parts[0] ?? ''}:${parts[1] ?? ''}` : null;
-
-    try {
-      const created = await this.runtime.dataSource.transaction(async (mgr) => {
-        const merchant = await mgr.getRepository(MerchantEntity).save({
-          displayName,
-          status: 'active',
-          toleranceBps: 0,
-        });
-        await mgr.getRepository(MerchantWalletEntity).save({
-          merchantId: merchant.id,
-          family: auth.family,
-          address: auth.address,
-          verifiedChain,
-          role: 'owner',
-          linkSignature: null,
-        });
-        return merchant;
+    @CurrentSession() owner: SessionAuth,
+    @Body({ schema: createMerchantBody })
+    { display_name: displayName }: z.output<typeof createMerchantBody>,
+  ): Promise<MerchantDto> {
+    const merchant = await this.runtime.dataSource.transaction(async (manager) => {
+      const created = await createMerchant(manager, displayName);
+      const linked = await linkWallet(manager, {
+        merchantId: created.id,
+        family: owner.family,
+        address: owner.address,
+        verifiedChain: verifiedChainOf(owner),
+        role: 'owner',
+        linkSignature: null,
+        addedActionId: null,
+        joinedActionId: null,
       });
-
-      return {
-        id: created.id,
-        display_name: created.displayName,
-        role: 'owner' as const,
-        account: auth.account,
-        owner_wallet: auth.account,
-        created_at: formatUtcSeconds(created.createdAt),
-      };
-    } catch (err: unknown) {
-      if (
-        typeof err === 'object' &&
-        err !== null &&
-        'code' in err &&
-        (err as { code?: unknown }).code === '23505'
-      ) {
-        throw new ApiDomainError(
-          409,
-          API_ERROR_CODES.walletAlreadyLinked,
-          'This wallet is already linked to a merchant account.',
-        );
-      }
-      throw err;
-    }
+      if (linked === null) throw alreadyLinked();
+      return created;
+    });
+    return toMerchantDto(merchant, { ...owner, role: 'owner' }, owner);
   }
 
   @Owner('owner', 'staff')
   @Get('merchants/me')
   @ApiOperation({ summary: 'Read your account, and whether you signed in as the owner or as staff' })
-  async getMe(@Req() req: ZkpayRequest) {
-    if (req.auth.kind !== 'session' || req.auth.merchantId === null || req.auth.role === null) {
-      throw new ApiDomainError(403, API_ERROR_CODES.noMerchant, 'Merchant session required.');
-    }
-    const merchant = await this.runtime.dataSource
-      .getRepository(MerchantEntity)
-      .findOneBy({ id: req.auth.merchantId });
-    if (merchant === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Merchant not found.');
-    }
-    const ownerWalletRow = await this.runtime.dataSource
-      .getRepository(MerchantWalletEntity)
-      .createQueryBuilder('w')
-      .where('w.merchant_id = :mid', { mid: merchant.id })
-      .andWhere('w.role = :role', { role: 'owner' })
-      .andWhere('w.removed_at IS NULL')
-      .getOne();
-    const ownerWallet =
-      ownerWalletRow !== null
-        ? `${ownerWalletRow.family}:${formatAccountDisplay(ownerWalletRow.family, ownerWalletRow.address)}`
-        : req.auth.account;
-    return {
-      id: merchant.id,
-      display_name: merchant.displayName,
-      role: req.auth.role,
-      account: req.auth.account,
-      owner_wallet: ownerWallet,
-      created_at: formatUtcSeconds(merchant.createdAt),
-    };
+  @ApiResponse({ status: 200, type: MerchantDto })
+  async getMe(
+    @CurrentScope() scope: OwnerScope,
+    @CurrentSession() session: SessionAuth,
+  ): Promise<MerchantDto> {
+    const { manager } = this.runtime.dataSource;
+    const [merchant, owner] = await Promise.all([
+      getOwnerMerchant(manager, scope),
+      getOwnerWalletOf(manager, scope),
+    ]);
+    return toMerchantDto(merchant, session, owner);
+  }
+
+  @Owner('owner')
+  @Patch('merchants/me')
+  @ApiOperation({ summary: 'Change the name of your account' })
+  @ApiResponse({ status: 200, type: MerchantDto })
+  async renameMerchant(
+    @CurrentScope() scope: OwnerScope,
+    @CurrentSession() session: SessionAuth,
+    @Body({ schema: renameMerchantBody })
+    { display_name: displayName }: z.output<typeof renameMerchantBody>,
+  ): Promise<MerchantDto> {
+    await updateOwnerMerchant(this.runtime.dataSource.manager, scope, { displayName });
+    return this.getMe(scope, session);
   }
 
   @Owner('owner', 'staff')
   @Get('merchant/settings')
   @ApiOperation({ summary: 'Read how far below the asked amount still counts as paid' })
-  async getSettings(@Req() req: ZkpayRequest) {
-    const scope = requireOwnerScope(req);
-    const row = await this.runtime.dataSource
-      .getRepository(MerchantEntity)
-      .findOneBy({ id: scope.merchantId });
-    return {
-      tolerance_bps: row?.toleranceBps ?? 0,
-    };
+  @ApiResponse({ status: 200, type: MerchantSettingsDto })
+  async getSettings(@CurrentScope() scope: OwnerScope): Promise<MerchantSettingsDto> {
+    const { toleranceBps } = await getOwnerMerchant(this.runtime.dataSource.manager, scope);
+    return { tolerance_bps: toleranceBps };
   }
 
   @Owner('owner')
   @Patch('merchant/settings')
   @ApiOperation({ summary: 'Change how far below the asked amount still counts as paid' })
-  async patchSettings(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
-    const scope = requireOwnerScope(req);
-    const repo = this.runtime.dataSource.getRepository(MerchantEntity);
-    const existing = await repo.findOneBy({ id: scope.merchantId });
-    if (existing === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Merchant not found.');
-    }
-
-    if (body['tolerance_bps'] !== undefined) {
-      const val = Number(body['tolerance_bps']);
-      if (!Number.isInteger(val) || val < 0 || val > 1000) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'tolerance_bps must be an integer between 0 and 1000.',
-          { param: 'tolerance_bps' },
-        );
-      }
-      existing.toleranceBps = val;
-    }
-    existing.updatedAt = new Date();
-    const saved = await repo.save(existing);
-    return {
-      tolerance_bps: saved.toleranceBps,
-    };
+  @ApiResponse({ status: 200, type: MerchantSettingsDto })
+  async patchSettings(
+    @CurrentScope() scope: OwnerScope,
+    @Body({ schema: settingsBody })
+    { tolerance_bps: toleranceBps }: z.output<typeof settingsBody>,
+  ): Promise<MerchantSettingsDto> {
+    await updateOwnerMerchant(this.runtime.dataSource.manager, scope, { toleranceBps });
+    return { tolerance_bps: toleranceBps };
   }
 
   @Owner('owner')
@@ -222,815 +121,36 @@ export class MerchantsController {
   @ApiOperation({
     summary: 'Set your destinations, and create starter API keys if you want them, with one signature',
   })
-  async completeOnboarding(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
-    const scope = requireOwnerScope(req);
-    if (!Array.isArray(body['destinations']) || body['destinations'].length === 0) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'destinations must be a non-empty array of { family, destination }.',
-        { param: 'destinations' },
-      );
-    }
-
-    const createStarterKeys = Boolean(body['create_starter_keys']);
-    const rawDests = body['destinations'] as Array<{ family?: unknown; destination?: unknown }>;
-    const parsedDests = rawDests.map((d) => {
-      const family = typeof d.family === 'string' ? d.family.trim() : '';
-      const destStr = typeof d.destination === 'string' ? d.destination.trim() : '';
-      const parsed = parseDestinationInput(family, destStr, this.runtime);
-      return { family, destinationInput: destStr, ...parsed };
-    });
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(req, 'onboarding.setup', {
-      destinations: parsedDests.map((d) => ({ family: d.family, destination: d.destinationInput })),
-      create_starter_keys: createStarterKeys,
-    });
-
-    const result = await this.runtime.dataSource.transaction(async (mgr) => {
-      const sigRow = await this.authService.recordActionSignature(mgr, actionPayload);
-      const savedDestinations: Array<{
-        readonly id: string;
-        readonly family: string;
-        readonly caip10: string;
-        readonly status: string;
-      }> = [];
-
-      for (const d of parsedDests) {
-        const destRow = await mgr.getRepository(DestinationEntity).save({
-          merchantId: scope.merchantId,
-          family: d.family,
-          destination: d.rawBytes,
-          caip10: d.caip10,
-          status: 'active',
-          ownerSignature: actionPayload.signature,
-        });
-        const changeRow = await this.authService.recordActionSignature(mgr, actionPayload, {
-          actionOverride: 'destination.add',
-          family: d.family,
-          paramsOverride: {
-            change_action: 'add',
-            family: d.family,
-            old: null,
-            new: d.caip10,
-          },
-        });
-        const eventId = generateEventId();
-        await mgr.query(
-          `
-          INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-          VALUES ($1, 'destination.changed', NULL, $2, $3::jsonb, $4)
-          ON CONFLICT (dedupe_key) DO NOTHING
-          `,
-          [
-            eventId,
-            scope.merchantId,
-            JSON.stringify({
-              merchant_id: scope.merchantId,
-              change: {
-                id: changeRow.id,
-                action: 'add',
-                family: d.family,
-                old: null,
-                new: d.caip10,
-                signed_by: actionPayload.account,
-                applied_at: formatUtcSeconds(changeRow.createdAt),
-              },
-            }),
-            `destination.changed:${changeRow.id}`,
-          ],
-        );
-        savedDestinations.push({
-          id: destRow.id,
-          family: destRow.family,
-          caip10: destRow.caip10,
-          status: destRow.status,
-        });
-      }
-
-      const starterKeys: Array<{
-        readonly id: string;
-        readonly name: string;
-        readonly key: string;
-        readonly prefix: string;
-        readonly scopes: readonly string[];
-        readonly test_mode: boolean;
-      }> = [];
-
-      if (createStarterKeys) {
-        for (const testMode of [true, false]) {
-          const tok = generateApiKeyToken(testMode);
-          const keyRow = await mgr.getRepository(ApiKeyEntity).save({
-            merchantId: scope.merchantId,
-            name: testMode ? 'Starter test key' : 'Starter live key',
-            prefix: tok.prefix,
-            secretHash: tok.secretHash,
-            scopes: ['payments:read', 'payments:write'],
-            testMode,
-            createdActionId: sigRow.id,
-          });
-          starterKeys.push({
-            id: keyRow.id,
-            name: keyRow.name,
-            key: tok.fullKey,
-            prefix: keyRow.prefix,
-            scopes: keyRow.scopes,
-            test_mode: keyRow.testMode,
-          });
-        }
-      }
-
-      await mgr.query(`NOTIFY zkpay_events`);
-      return { destinations: savedDestinations, api_keys: starterKeys };
-    });
-
-    return result;
-  }
-
-  // ------------------------------------------------------------------
-  // Operational wallets & invites (`AUTH-04`)
-  // ------------------------------------------------------------------
-
-  @Owner('owner', 'staff')
-  @Get('merchants/me/wallets')
-  @ApiOperation({ summary: 'List the wallets that can sign in to your account' })
-  async listWallets(@Req() req: ZkpayRequest) {
-    const scope = requireOwnerScope(req);
-    const rows = await listOwnerWallets(this.runtime.dataSource.manager, scope);
-    return {
-      data: rows.map((w) => ({
-        id: w.id,
-        family: w.family,
-        address: formatAccountDisplay(w.family, w.address),
-        verified_chain: w.verifiedChain,
-        role: w.role,
-        added_at: formatUtcSeconds(w.addedAt),
-      })),
-      next_cursor: null,
-    };
-  }
-
-  @Owner('owner')
-  @Post('merchants/me/wallets')
-  @HttpCode(201)
-  @ApiOperation({ summary: 'Invite a staff wallet. The invite works once, within 24 hours' })
-  async inviteWallet(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
-    const scope = requireOwnerScope(req);
-    if (req.auth.kind !== 'session') {
-      throw new ApiDomainError(403, API_ERROR_CODES.forbidden, 'Owner session required.');
-    }
-    const family = typeof body['family'] === 'string' ? body['family'] : '';
-    if (!hasChainFamily(family)) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.unsupportedFamily,
-        `Family "${family}" is not supported for wallet linking.`,
-        { param: 'family' },
-      );
-    }
-    const role = typeof body['role'] === 'string' ? body['role'] : 'staff';
-    if (role !== 'staff') {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.roleNotAllowed,
-        'Only the "staff" role may be linked; owner wallet is immutable (D-127).',
-        { param: 'role' },
-      );
-    }
-    const rawAddress = typeof body['address'] === 'string' ? body['address'] : '';
-    let canonicalAddr: string;
-    try {
-      canonicalAddr = canonicalAccountAddress(family, rawAddress);
-    } catch {
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, 'Invalid wallet address.', {
-        param: 'address',
-      });
-    }
-
-    const existing = await this.runtime.dataSource
-      .getRepository(MerchantWalletEntity)
-      .createQueryBuilder('w')
-      .where('w.family = :family', { family })
-      .andWhere('w.address = :address', { address: canonicalAddr })
-      .andWhere('w.removed_at IS NULL')
-      .getOne();
-    if (existing !== null) {
-      throw new ApiDomainError(
-        409,
-        API_ERROR_CODES.walletAlreadyLinked,
-        'This wallet is already linked to a merchant account.',
-      );
-    }
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(req, 'wallet.link', {
-      family,
-      address: canonicalAddr,
-      role: 'staff',
-    });
-
-    const sigRow = await this.authService.recordActionSignature(
-      this.runtime.dataSource.manager,
-      actionPayload,
-    );
-
-    const merchant = await this.runtime.dataSource
-      .getRepository(MerchantEntity)
-      .findOneByOrFail({ id: scope.merchantId });
-
-    const inviteId = randomBytes(16).toString('base64url');
-    const linkNonce = generateSiweNonce();
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + WALLET_INVITE_TTL_SECONDS * 1000);
-    const displayAddr = formatAccountDisplay(family, canonicalAddr);
-    const ownerDisplay = formatAccountDisplay(req.auth.family, req.auth.address);
-
-    const text = [
-      'zkpay: join merchant',
-      '',
-      `Merchant: ${merchant.displayName ?? 'Merchant'} (${merchant.id})`,
-      `Origin: ${req.auth.origin}`,
-      `Wallet: ${displayAddr} (${family})`,
-      'Role: staff',
-      `Invited by: ${ownerDisplay}`,
-      `Nonce: ${linkNonce}`,
-      `Issued At: ${formatUtcSeconds(now)}`,
-    ].join('\n');
-
-    const invite: StoredWalletInvite = {
-      id: inviteId,
-      merchantId: merchant.id,
-      merchantDisplayName: merchant.displayName ?? 'Merchant',
-      family,
-      address: canonicalAddr,
-      role: 'staff',
-      addedActionId: sigRow.id,
-      text,
-      origin: req.auth.origin,
-      expiresAt: formatUtcSeconds(expiresAt),
-    };
-
-    try {
-      await this.runtime.redis.set(
-        `wallet_invite:${inviteId}`,
-        JSON.stringify(invite),
-        'EX',
-        WALLET_INVITE_TTL_SECONDS,
-        'NX',
-      );
-    } catch {
-      throw new ApiDomainError(
-        503,
-        API_ERROR_CODES.serviceUnavailable,
-        'Invite store unavailable.',
-        { retryAfterSeconds: 5 },
-      );
-    }
-
-    return {
-      invite: {
-        id: inviteId,
-        family,
-        address: displayAddr,
-        role: 'staff' as const,
-        accept_url: `${req.auth.origin}/settings/team/accept?invite=${inviteId}`,
-        expires_at: invite.expiresAt,
-      },
-    };
-  }
-
-  @Owner('owner')
-  @Delete('merchants/me/wallets/:id')
-  @HttpCode(204)
-  @ApiOperation({ summary: 'Remove a staff wallet' })
-  @ActionSignatureHeaders()
-  async removeWallet(@Req() req: ZkpayRequest, @Param('id') walletId: string): Promise<void> {
-    const scope = requireOwnerScope(req);
-    const wallet = await getOwnerWallet(this.runtime.dataSource.manager, scope, walletId);
-    if (wallet === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Wallet not found.');
-    }
-    if (wallet.role === 'owner') {
-      throw new ApiDomainError(
-        409,
-        API_ERROR_CODES.ownerNotRemovable,
-        'The owner wallet cannot be removed (D-127).',
-      );
-    }
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(req, 'wallet.remove', {
-      wallet_id: walletId,
-    });
-
-    await this.runtime.dataSource.transaction(async (mgr) => {
-      const sigRow = await this.authService.recordActionSignature(mgr, actionPayload);
-      wallet.removedAt = new Date();
-      wallet.removedActionId = sigRow.id;
-      await mgr.getRepository(MerchantWalletEntity).save(wallet);
-    });
-  }
-
-  @Session()
-  @Get('wallet-invites/:id')
-  @ApiOperation({ summary: 'Read an invite for the wallet you signed in with' })
-  async getWalletInvite(@Req() req: ZkpayRequest, @Param('id') inviteId: string) {
-    if (req.auth.kind !== 'session') {
-      throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Session required.');
-    }
-    const raw = await this.runtime.redis.get(`wallet_invite:${inviteId}`);
-    if (raw === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Invite not found.');
-    }
-    const invite = JSON.parse(raw) as StoredWalletInvite;
-    if (invite.family !== req.auth.family || invite.address !== req.auth.address) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Invite not found.');
-    }
-    return {
-      id: invite.id,
-      merchant: { id: invite.merchantId, display_name: invite.merchantDisplayName },
-      role: invite.role,
-      text: invite.text,
-      expires_at: invite.expiresAt,
-    };
-  }
-
-  @Session()
-  @Post('wallet-invites/:id/accept')
-  @HttpCode(201)
-  @ApiOperation({ summary: 'Accept an invite. The invited wallet signs it' })
-  async acceptWalletInvite(
+  @ApiResponse({ status: 201, type: OnboardingDto })
+  async completeOnboarding(
     @Req() req: ZkpayRequest,
-    @Param('id') inviteId: string,
-    @Body() body: Record<string, unknown>,
-  ) {
-    if (req.auth.kind !== 'session') {
-      throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Session required.');
-    }
-    const auth = req.auth;
-    const signature = typeof body['signature'] === 'string' ? body['signature'] : '';
-    if (signature.length === 0) {
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, 'signature is required.', {
-        param: 'signature',
-      });
-    }
-
-    const raw = await this.runtime.redis.getdel(`wallet_invite:${inviteId}`);
-    if (raw === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Invite not found.');
-    }
-    const invite = JSON.parse(raw) as StoredWalletInvite;
-    if (invite.family !== auth.family || invite.address !== auth.address) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Invite not found.');
-    }
-
-    const ok = await verifyFamilyTextSignature({
-      family: invite.family,
-      address: invite.address,
-      text: invite.text,
-      signature,
-    });
-    if (!ok) {
-      throw new ApiDomainError(
-        403,
-        API_ERROR_CODES.actionSignatureInvalid,
-        'Invite join signature verification failed.',
-      );
-    }
-
-    const parts = auth.account.split(':');
-    const verifiedChain =
-      auth.wallet === 'contract' && parts.length >= 2 ? `${parts[0] ?? ''}:${parts[1] ?? ''}` : null;
-
-    try {
-      const saved = await this.runtime.dataSource.transaction(async (mgr) => {
-        const joinSigRow = await this.authService.recordActionSignature(mgr, {
-          merchantId: invite.merchantId,
-          account: auth.account,
-          action: 'wallet.join',
-          params: { invite_id: invite.id, role: invite.role },
-          paramsHash: Buffer.alloc(32, 0),
-          origin: invite.origin,
-          signedText: invite.text,
-          signature,
-        });
-        return mgr.getRepository(MerchantWalletEntity).save({
-          merchantId: invite.merchantId,
-          family: invite.family,
-          address: invite.address,
-          verifiedChain,
-          role: invite.role,
-          linkSignature: signature,
-          addedActionId: invite.addedActionId,
-          joinedActionId: joinSigRow.id,
-        });
-      });
-
-      return {
-        id: saved.id,
-        family: saved.family,
-        address: formatAccountDisplay(saved.family, saved.address),
-        verified_chain: saved.verifiedChain,
-        role: saved.role,
-        added_at: formatUtcSeconds(saved.addedAt),
-      };
-    } catch (err: unknown) {
-      if (
-        typeof err === 'object' &&
-        err !== null &&
-        'code' in err &&
-        (err as { code?: unknown }).code === '23505'
-      ) {
-        throw new ApiDomainError(
-          409,
-          API_ERROR_CODES.walletAlreadyLinked,
-          'This wallet is already linked to a merchant account.',
-        );
-      }
-      throw err;
-    }
-  }
-
-  // ------------------------------------------------------------------
-  // Scoped, hashed live/test API keys (`AUTH-04`, `D-175`)
-  // ------------------------------------------------------------------
-
-  @Owner('owner')
-  @Post('api-keys')
-  @HttpCode(201)
-  @ApiOperation({ summary: 'Create an API key, test or live. The secret is shown only this once' })
-  @ApiBody({ type: CreateApiKeyRequestDto })
-  async createApiKey(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
-    const scope = requireOwnerScope(req);
-    const name = typeof body['name'] === 'string' ? body['name'].trim() : '';
-    if (name.length === 0 || name.length > 64) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'name must be 1 to 64 characters.',
-        { param: 'name' },
-      );
-    }
-    if (!Array.isArray(body['scopes']) || body['scopes'].length === 0) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'scopes must be a non-empty array of valid API key scopes.',
-        { param: 'scopes' },
-      );
-    }
-    const scopes = [...new Set((body['scopes'] as unknown[]).map(String))].sort();
-    for (const s of scopes) {
-      if (!VALID_SCOPES.has(s as ApiKeyScope)) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          `Unknown API key scope "${s}".`,
-          { param: 'scopes' },
-        );
-      }
-    }
-    if (typeof body['test_mode'] !== 'boolean') {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'test_mode must be a boolean.',
-        { param: 'test_mode' },
-      );
-    }
-    const testMode = body['test_mode'];
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(req, 'api_key.create', {
-      name,
-      scopes,
-      test_mode: testMode,
-    });
-
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const tok = generateApiKeyToken(testMode);
-      try {
-        const saved = await this.runtime.dataSource.transaction(async (mgr) => {
-          const sigRow = await this.authService.recordActionSignature(mgr, actionPayload);
-          return mgr.getRepository(ApiKeyEntity).save({
-            merchantId: scope.merchantId,
-            name,
-            prefix: tok.prefix,
-            secretHash: tok.secretHash,
-            scopes,
-            testMode,
-            createdActionId: sigRow.id,
-          });
-        });
-
-        return {
-          id: saved.id,
-          name: saved.name,
-          key: tok.fullKey,
-          prefix: saved.prefix,
-          scopes: saved.scopes,
-          test_mode: saved.testMode,
-          created_at: formatUtcSeconds(saved.createdAt),
-        };
-      } catch (err: unknown) {
-        if (
-          typeof err === 'object' &&
-          err !== null &&
-          'code' in err &&
-          (err as { code?: unknown }).code === '23505'
-        ) {
-          continue;
-        }
-        throw err;
-      }
-    }
-
-    throw new ApiDomainError(500, API_ERROR_CODES.internalError, 'Failed to allocate API key prefix.');
-  }
-
-  @Owner('owner', 'staff')
-  @Get('api-keys')
-  @ApiOperation({ summary: 'List your API keys. The secrets are never returned' })
-  async listApiKeys(@Req() req: ZkpayRequest) {
-    const scope = requireOwnerScope(req);
-    const rows = await listOwnerApiKeys(this.runtime.dataSource.manager, scope);
-    return {
-      data: rows.map((k) => ({
-        id: k.id,
-        name: k.name,
-        prefix: k.prefix,
-        scopes: k.scopes,
-        test_mode: k.testMode,
-        created_at: formatUtcSeconds(k.createdAt),
-        last_used_at: k.lastUsedAt !== null ? formatUtcSeconds(k.lastUsedAt) : null,
-        revoked_at: k.revokedAt !== null ? formatUtcSeconds(k.revokedAt) : null,
-      })),
-      next_cursor: null,
-    };
-  }
-
-  @Owner('owner')
-  @Delete('api-keys/:id')
-  @HttpCode(204)
-  @ApiOperation({ summary: 'Revoke an API key. It stops working immediately' })
-  async revokeApiKey(@Req() req: ZkpayRequest, @Param('id') keyId: string): Promise<void> {
-    const scope = requireOwnerScope(req);
-    const key = await getOwnerApiKey(this.runtime.dataSource.manager, scope, keyId);
-    if (key === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'API key not found.');
-    }
-    if (key.revokedAt === null) {
-      key.revokedAt = new Date();
-      await this.runtime.dataSource.getRepository(ApiKeyEntity).save(key);
-    }
-  }
-
-  // ------------------------------------------------------------------
-  // Destination control (`AUTH-06`, immediate apply per `D-171`)
-  // ------------------------------------------------------------------
-
-  @Owner('owner', 'staff')
-  @Get('destinations')
-  @ApiOperation({ summary: 'List your destinations' })
-  @ApiQuery({ name: 'status', required: false, enum: ['active', 'replaced', 'retired'] })
-  async listDestinations(@Req() req: ZkpayRequest, @Query('status') status?: string) {
-    const scope = requireOwnerScope(req);
-    const mgr = this.runtime.dataSource.manager;
-    const allRows = await listOwnerDestinations(mgr, scope);
-    const rows =
-      status === 'active' || status === 'replaced' || status === 'retired'
-        ? allRows.filter((r) => r.status === status)
-        : allRows;
-
-    const changes = await listOwnerDestinationChanges(mgr, scope);
-
-    return {
-      data: rows.map((d) => {
-        const matchChange = changes.find((c) => {
-          const newVal = typeof c.params['new'] === 'string' ? c.params['new'] : null;
-          return (
-            c.family === d.family &&
-            newVal !== null &&
-            newVal.toLowerCase() === d.caip10.toLowerCase()
-          );
-        });
-        return {
-          id: d.id,
-          family: d.family,
-          destination: d.caip10,
-          status: d.status,
-          owner_signature: d.ownerSignature,
-          signed_text: matchChange?.signedText ?? null,
-          signed_by: matchChange?.account ?? null,
-          created_at: formatUtcSeconds(d.createdAt),
-          updated_at: formatUtcSeconds(d.updatedAt),
-        };
-      }),
-      next_cursor: null,
-    };
-  }
-
-  @Owner('owner', 'staff')
-  @Get('destinations/changes')
-  @ApiOperation({ summary: 'List every change to your destinations' })
-  async listDestinationChanges(@Req() req: ZkpayRequest) {
-    const scope = requireOwnerScope(req);
-    const rows = await listOwnerDestinationChanges(this.runtime.dataSource.manager, scope);
-    return {
-      data: rows.map((c) => {
-        const changeAction =
-          typeof c.params['change_action'] === 'string'
-            ? c.params['change_action']
-            : c.action === 'destination.retire'
-              ? 'retire'
-              : 'add';
-        return {
-          id: c.id,
-          action: changeAction,
-          family: c.family ?? (typeof c.params['family'] === 'string' ? c.params['family'] : ''),
-          old: typeof c.params['old'] === 'string' ? c.params['old'] : null,
-          new: typeof c.params['new'] === 'string' ? c.params['new'] : null,
-          signed_by: c.account,
-          applied_at: formatUtcSeconds(c.createdAt),
-        };
-      }),
-      next_cursor: null,
-    };
-  }
-
-  @Owner('owner')
-  @Post('destinations')
-  @HttpCode(201)
-  @ApiOperation({
-    summary: 'Add or replace a destination. The owner signs it, and it applies immediately',
-  })
-  async setDestination(@Req() req: ZkpayRequest, @Body() body: Record<string, unknown>) {
-    const scope = requireOwnerScope(req);
-    const family = typeof body['family'] === 'string' ? body['family'].trim() : '';
-    const destStr = typeof body['destination'] === 'string' ? body['destination'].trim() : '';
-    const replaces =
-      typeof body['replaces'] === 'string' && body['replaces'].trim().length > 0
-        ? body['replaces'].trim()
-        : null;
-
-    const parsed = parseDestinationInput(family, destStr, this.runtime);
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(req, 'destination.set', {
-      family,
-      destination: destStr,
-      replaces,
-    });
-
-    const saved = await this.runtime.dataSource.transaction(async (mgr) => {
-      let oldCaip10: string | null = null;
-
-      if (replaces !== null) {
-        const activeRows = await listOwnerDestinations(mgr, scope);
-        const match = activeRows.find(
-          (r) =>
-            r.family === family &&
-            r.status === 'active' &&
-            (r.caip10.toLowerCase() === replaces.toLowerCase() || r.id === replaces),
-        );
-        if (match !== undefined) {
-          oldCaip10 = match.caip10;
-          match.status = 'replaced';
-          match.updatedAt = new Date();
-          await mgr.getRepository(DestinationEntity).save(match);
-        } else {
-          oldCaip10 = replaces;
-        }
-      }
-
-      const destRow = await mgr.getRepository(DestinationEntity).save({
-        merchantId: scope.merchantId,
-        family,
-        destination: parsed.rawBytes,
-        caip10: parsed.caip10,
-        status: 'active',
-        ownerSignature: actionPayload.signature,
-      });
-
-      const changeAction = oldCaip10 === null ? 'add' : 'change';
-      const changeRow = await this.authService.recordActionSignature(mgr, actionPayload, {
-        family,
-        paramsOverride: {
-          ...actionPayload.params,
-          change_action: changeAction,
-          old: oldCaip10,
-          new: parsed.caip10,
-        },
-      });
-
-      const eventId = generateEventId();
-      await mgr.query(
-        `
-        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-        VALUES ($1, 'destination.changed', NULL, $2, $3::jsonb, $4)
-        ON CONFLICT (dedupe_key) DO NOTHING
-        `,
-        [
-          eventId,
-          scope.merchantId,
-          JSON.stringify({
-            merchant_id: scope.merchantId,
-            change: {
-              id: changeRow.id,
-              action: changeAction,
-              family,
-              old: oldCaip10,
-              new: parsed.caip10,
-              signed_by: actionPayload.account,
-              applied_at: formatUtcSeconds(changeRow.createdAt),
-            },
-          }),
-          `destination.changed:${changeRow.id}`,
-        ],
-      );
-      await mgr.query(`NOTIFY zkpay_events`);
-      return { destRow, changeRow };
-    });
-
-    return {
-      id: saved.destRow.id,
-      family: saved.destRow.family,
-      destination: saved.destRow.caip10,
-      status: saved.destRow.status,
-      change_id: saved.changeRow.id,
-      created_at: formatUtcSeconds(saved.destRow.createdAt),
-    };
-  }
-
-  @Owner('owner')
-  @Post('destinations/:id/retire')
-  @HttpCode(200)
-  @ApiOperation({
-    summary: 'Retire a destination immediately. Payments to it show destination_retired_at from then on',
-  })
-  async retireDestination(@Req() req: ZkpayRequest, @Param('id') destinationId: string) {
-    const scope = requireOwnerScope(req);
-    const existing = await getOwnerDestination(
-      this.runtime.dataSource.manager,
-      scope,
-      destinationId,
+    @CurrentScope() scope: OwnerScope,
+    @Body({ schema: onboardingBody })
+    { destinations, create_starter_keys: createStarterKeys }: z.output<typeof onboardingBody>,
+  ): Promise<OnboardingDto> {
+    const wallets = await planFirstDestinations(destinations, scope, this.runtime);
+    const signed = await this.ownerActions.verifyAndConsumeAction(
+      req,
+      'onboarding.setup',
+      onboardingParams(wallets, createStarterKeys),
     );
-    if (existing === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Destination not found.');
-    }
-
-    const actionPayload = await this.authService.verifyAndConsumeAction(req, 'destination.retire', {
-      destination_id: destinationId,
-    });
-
-    const retiredAt = new Date();
-    const changeRow = await this.runtime.dataSource.transaction(async (mgr) => {
-      existing.status = 'retired';
-      existing.updatedAt = retiredAt;
-      await mgr.getRepository(DestinationEntity).save(existing);
-
-      const change = await this.authService.recordActionSignature(mgr, actionPayload, {
-        family: existing.family,
-        paramsOverride: {
-          ...actionPayload.params,
-          change_action: 'retire',
-          old: existing.caip10,
-          new: null,
-        },
-      });
-
-      const eventId = generateEventId();
-      await mgr.query(
-        `
-        INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-        VALUES ($1, 'destination.changed', NULL, $2, $3::jsonb, $4)
-        ON CONFLICT (dedupe_key) DO NOTHING
-        `,
-        [
-          eventId,
-          scope.merchantId,
-          JSON.stringify({
-            merchant_id: scope.merchantId,
-            change: {
-              id: change.id,
-              action: 'retire',
-              family: existing.family,
-              old: existing.caip10,
-              new: null,
-              signed_by: actionPayload.account,
-              applied_at: formatUtcSeconds(retiredAt),
-            },
-          }),
-          `destination.changed:${change.id}`,
-        ],
-      );
-      await mgr.query(`NOTIFY zkpay_events`);
-      return change;
-    });
-
-    return {
-      id: existing.id,
-      family: existing.family,
-      destination: existing.caip10,
-      status: 'retired',
-      retired_at: formatUtcSeconds(retiredAt),
-      change_id: changeRow.id,
-    };
+    return this.runtime.dataSource.transaction((manager) =>
+      applyOnboarding(manager, scope, { wallets, createStarterKeys }, signed),
+    );
   }
+}
+
+function toMerchantDto(
+  { id, displayName, createdAt }: MerchantEntity,
+  { account, role }: Pick<SessionAuth, 'account' | 'role'>,
+  owner: { readonly family: string; readonly address: string },
+): MerchantDto {
+  return {
+    id,
+    display_name: displayName,
+    role: role ?? 'staff',
+    account,
+    owner_wallet: `${owner.family}:${formatAccountDisplay(owner.family, owner.address)}`,
+    created_at: formatUtcSeconds(createdAt),
+  };
 }

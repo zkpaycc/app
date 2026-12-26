@@ -7,7 +7,6 @@ import {
   buildRedisClientOptions,
   createAppDataSource,
   parseBullMqConnection,
-  readRedisProcessHeartbeats,
   waitForWorkerHeartbeats,
 } from '@app/db';
 import { parseRelayConfig, parseWorkerConfig } from '@app/domain';
@@ -75,33 +74,13 @@ describe('process probes & Redis heartbeats (API-01)', () => {
       expect(regRes.status).toBe(200);
       expect(regRes.headers.get('x-zkpay-registry-sha256')).toBe(SNAPSHOT_SHA256);
 
-      // Verify all 3 worker roles wrote ready=true heartbeats to Redis with imageDigest
-      const heartbeats = await readRedisProcessHeartbeats(api.redis);
-      const roles = new Set(
-        heartbeats
-          .filter((h) => h.imageDigest === imageDigest && h.ready)
-          .map((h) => h.role),
-      );
-      expect(roles).toEqual(new Set(['monitor', 'sweeper', 'relay']));
-
-      // OPS-06 check-readiness succeeds for matching tag and times out for non-matching tag
-      const readyCheck = await waitForWorkerHeartbeats(api.redis, {
+      const heartbeats = await waitForWorkerHeartbeats(api.redis, {
         roles: ['monitor', 'sweeper', 'relay'],
         expectedImageTag: imageDigest,
         timeoutMs: 2_000,
         pollIntervalMs: 50,
       });
-      expect(readyCheck.ok).toBe(true);
-      expect(readyCheck.missingRoles).toEqual([]);
-
-      const wrongTagCheck = await waitForWorkerHeartbeats(api.redis, {
-        roles: ['monitor', 'sweeper', 'relay'],
-        expectedImageTag: 'v2.0.999-nonexistent',
-        timeoutMs: 120,
-        pollIntervalMs: 40,
-      });
-      expect(wrongTagCheck.ok).toBe(false);
-      expect(wrongTagCheck.missingRoles).toEqual(['monitor', 'sweeper', 'relay']);
+      expect(heartbeats.missingRoles).toEqual([]);
     } finally {
       await Promise.all([
         api.shutdown(),

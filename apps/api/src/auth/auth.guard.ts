@@ -1,126 +1,67 @@
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
-import type { ApiKeyScope, ZkpayRequest } from '../common/http.types.js';
-import { AuthService } from './auth.service.js';
-import {
-  AUTH_ACCESS_META_KEY,
-  AUTH_SCOPES_META_KEY,
-  type RouteAccessMeta,
-} from './decorators.js';
+import type { ApiKeyScope, RequestAuth, ZkpayRequest } from '../common/http.types.js';
+import { forbidden, noMerchant, unauthorized } from '../common/refusals.js';
+import { CredentialsService } from './credentials.service.js';
+import { AUTH_ACCESS_META_KEY, AUTH_SCOPES_META_KEY, type RouteAccessMeta } from './decorators.js';
 
-/**
- * Global v2 authorization guard (`AUTH-02`, `AUTH-03`, `AUTH-04`):
- * - Every route must carry `@Public()`, `@Session()`, or `@Owner(...)` (verified by DiscoveryService test!).
- * - Never downgrades a bad/expired Bearer credential to anonymous (`401 unauthorized`).
- * - Enforces roles and `@Scopes(...)` strictly.
- */
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly authService: AuthService,
+    private readonly credentials: CredentialsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest<ZkpayRequest>();
+    const targets = [context.getHandler(), context.getClass()];
     const access = this.reflector.getAllAndOverride<RouteAccessMeta | undefined>(
       AUTH_ACCESS_META_KEY,
-      [context.getHandler(), context.getClass()],
+      targets,
     );
-    const allowedScopes = this.reflector.getAllAndOverride<readonly ApiKeyScope[] | undefined>(
+    if (access === undefined) throw new Error('This route does not say who may call it');
+    const scopes = this.reflector.getAllAndOverride<readonly ApiKeyScope[] | undefined>(
       AUTH_SCOPES_META_KEY,
-      [context.getHandler(), context.getClass()],
+      targets,
     );
 
-    if (access === undefined) {
-      throw new ApiDomainError(
-        500,
-        API_ERROR_CODES.internalError,
-        'Route is missing an authorization decorator.',
-      );
-    }
-
-    // Always authenticate any provided Bearer header even on `@Public()` routes
-    req.auth = await this.authService.authenticateHeader(
+    const req = context.switchToHttp().getRequest<ZkpayRequest>();
+    req.auth = await this.credentials.authenticate(
       req.header('authorization'),
       req.header('origin'),
     );
-
-    if (access.mode === 'public') {
-      // If an API key was provided on a `@Public()` route that declares `@Scopes` (e.g. POST /v2/payments),
-      // enforce that the key has the required scope rather than ignoring it.
-      if (req.auth.kind === 'api_key' && allowedScopes !== undefined && allowedScopes.length > 0) {
-        const keyScopes = req.auth.scopes;
-        const missing = allowedScopes.filter((s) => !keyScopes.includes(s));
-        if (missing.length > 0) {
-          throw new ApiDomainError(
-            403,
-            API_ERROR_CODES.forbidden,
-            `API key lacks required scope: ${missing.join(', ')}.`,
-            { details: { required: missing } },
-          );
-        }
-      }
-      return true;
-    }
-
-    if (access.mode === 'session') {
-      if (req.auth.kind !== 'session') {
-        if (req.auth.kind === 'api_key') {
-          throw new ApiDomainError(
-            403,
-            API_ERROR_CODES.forbidden,
-            'API keys cannot call this route; use a wallet session.',
-          );
-        }
-        throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Wallet session required.');
-      }
-      return true;
-    }
-
-    // access.mode === 'owner'
-    if (req.auth.kind === 'anonymous') {
-      throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Authentication required.');
-    }
-
-    if (req.auth.kind === 'api_key') {
-      if (allowedScopes === undefined || allowedScopes.length === 0) {
-        throw new ApiDomainError(
-          403,
-          API_ERROR_CODES.forbidden,
-          'API keys cannot access this route.',
-        );
-      }
-      const keyScopes = req.auth.scopes;
-      const missing = allowedScopes.filter((s) => !keyScopes.includes(s));
-      if (missing.length > 0) {
-        throw new ApiDomainError(
-          403,
-          API_ERROR_CODES.forbidden,
-          `API key lacks required scope: ${missing.join(', ')}.`,
-          { details: { required: missing } },
-        );
-      }
-      return true;
-    }
-
-    // Session caller on `@Owner(...roles)`
-    if (req.auth.merchantId === null || req.auth.role === null) {
-      throw new ApiDomainError(
-        403,
-        API_ERROR_CODES.noMerchant,
-        'This wallet has no linked merchant account.',
-      );
-    }
-    if (!access.roles.includes(req.auth.role)) {
-      throw new ApiDomainError(
-        403,
-        API_ERROR_CODES.forbidden,
-        `Role "${req.auth.role}" is not permitted on this route.`,
-        { details: { required: access.roles } },
-      );
-    }
+    assertMayCall(req.auth, access, scopes ?? []);
     return true;
+  }
+}
+
+function assertMayCall(
+  auth: RequestAuth,
+  access: RouteAccessMeta,
+  scopes: readonly ApiKeyScope[],
+): void {
+  if (auth.kind === 'api_key') {
+    assertKeyMayCall(auth.scopes, access, scopes);
+    return;
+  }
+  if (access.mode === 'public') return;
+  if (auth.kind === 'anonymous') throw unauthorized('This route needs a sign-in.');
+  if (access.mode === 'session') return;
+  if (auth.role === null) throw noMerchant();
+  if (!access.roles.includes(auth.role)) {
+    throw forbidden(`Only ${access.roles.join(' or ')} may do this.`, { required: access.roles });
+  }
+}
+
+function assertKeyMayCall(
+  granted: readonly ApiKeyScope[],
+  access: RouteAccessMeta,
+  required: readonly ApiKeyScope[],
+): void {
+  if (access.mode !== 'public' && required.length === 0) {
+    throw forbidden('An API key cannot do this. Sign in with a wallet.');
+  }
+  const missing = required.filter((scope) => !granted.includes(scope));
+  if (missing.length > 0) {
+    throw forbidden(`This API key needs the scope ${missing.join(', ')}.`, { required: missing });
   }
 }

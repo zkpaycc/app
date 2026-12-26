@@ -59,9 +59,13 @@ describe('the database schema', () => {
       return rows.map(({ privilege }) => privilege);
     };
 
-    it('may read and write every table', async () => {
+    it('may only add to the log of what owners signed', async () => {
+      expect(await listPrivileges('merchant_actions')).toEqual(['SELECT', 'INSERT']);
+    });
+
+    it('may read and write every other table', async () => {
       const tables = dataSource.entityMetadatas.map(({ tableName }) => tableName);
-      for (const table of tables) {
+      for (const table of tables.filter((name) => name !== 'merchant_actions')) {
         expect(await listPrivileges(table), table).toEqual([
           'SELECT',
           'INSERT',

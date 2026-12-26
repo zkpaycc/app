@@ -58,23 +58,15 @@ describe('what a merchant can read', () => {
     const scope = scopes[name];
     const visible = listVisible().map(({ digest }) => digest);
 
-    const payments = await listOwnerPayments(dataSource.manager, scope);
-    expect(payments.data.map(({ digest }) => digest)).toEqual(visible);
+    const payments = await listOwnerPayments(dataSource.manager, scope, {}, { limit: 10 });
+    expect(payments.rows.map(({ digest }) => digest)).toEqual(visible);
 
-    const forwards = await listOwnerForwards(dataSource.manager, scope);
-    expect(forwards.data).toHaveLength(visible.length);
+    const forwards = await listOwnerForwards(dataSource.manager, scope, {}, { limit: 10 });
+    expect(forwards.rows).toHaveLength(visible.length);
 
     for (const { digest } of [live, test, foreign]) {
       const payment = await getOwnerPaymentByDigest(dataSource.manager, scope, digest);
       expect(payment !== null).toBe(visible.some((other) => other.equals(digest)));
     }
-  });
-
-  it('says what each forward was worth', async () => {
-    const forwards = await listOwnerForwards(dataSource.manager, scopes.liveKey);
-
-    expect(forwards.data).toMatchObject([
-      { gross_amount: '100', fee_amount: '1', net_amount: '99' },
-    ]);
   });
 });

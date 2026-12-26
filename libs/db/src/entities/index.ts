@@ -1,5 +1,7 @@
-import type { EventData } from '@app/domain';
+import type { DestinationChange, EventData } from '@app/domain';
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn, VirtualColumn } from 'typeorm';
+
+export type { DestinationChange };
 
 @Entity({ name: 'merchants' })
 export class MerchantEntity {
@@ -114,6 +116,7 @@ export class DestinationEntity {
   @Column({ type: 'text' })
   caip10!: string;
 
+  /** `active` takes new payments. Payers of a `retired` one are warned, those of a `replaced` one are not. */
   @Column({ type: 'text' })
   status!: string;
 
@@ -127,10 +130,7 @@ export class DestinationEntity {
   updatedAt!: Date;
 }
 
-/**
- * Unified signed audit log for sensitive owner actions (destination changes/retires, API key
- * creation, wallet linking/removal). Replaces `action_signatures` + `destination_changes`.
- */
+/** Rows are only added and read. */
 @Entity({ name: 'merchant_actions' })
 export class MerchantActionEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -144,9 +144,6 @@ export class MerchantActionEntity {
 
   @Column({ type: 'text' })
   action!: string;
-
-  @Column({ type: 'text', nullable: true })
-  family!: string | null;
 
   @Column({ type: 'jsonb' })
   params!: Record<string, unknown>;
@@ -162,6 +159,10 @@ export class MerchantActionEntity {
 
   @Column({ type: 'text' })
   signature!: string;
+
+  /** Set when the action changed where new payments go. */
+  @Column({ type: 'jsonb', nullable: true })
+  change!: DestinationChange | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -296,10 +297,9 @@ export class PaymentEntity {
   @VirtualColumn({
     type: 'timestamptz',
     query: (payment) => `
-      SELECT CASE d.status WHEN 'retired' THEN d.updated_at END FROM destinations d
+      SELECT d.updated_at FROM destinations d
       WHERE d.merchant_id = ${payment}.merchant_id AND d.family = ${payment}.family
-        AND d.destination = ${payment}.destination
-      ORDER BY d.updated_at DESC LIMIT 1`,
+        AND d.destination = ${payment}.destination AND d.status = 'retired'`,
   })
   readonly destinationRetiredAt!: Date | null;
 
@@ -376,6 +376,13 @@ export class TransferEntity {
 
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
+
+  /** Copied with `livemode` from the payment, so that one index lists the forwards of a merchant. */
+  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
+  merchantId!: string | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  livemode!: boolean | null;
 
   @Column({ name: 'detected_at', type: 'timestamptz', default: () => 'now()' })
   detectedAt!: Date;

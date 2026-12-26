@@ -18,6 +18,7 @@ const PAYMENTS_PER_TRANSACTION = 500;
 const WRITERS = 4;
 const SWEEPS_PER_TRANSACTION = 10;
 const PAYMENTS_PER_DONATION = 20;
+const EVENTS_PER_STATEMENT = 50_000;
 const UNLISTED_TOKEN = USDC.replace(/0x.*/, `0x${'77'.repeat(20)}`);
 
 export const BIGGEST_MERCHANT = merchantIdOf(0);
@@ -31,11 +32,7 @@ type Story = 'forwarded' | 'tooSmall' | 'unlisted' | 'waiting';
 export async function writeHistory(dataSource: DataSource, count: number): Promise<void> {
   await writeMerchants(dataSource);
   await dataSource.query('ALTER TABLE events ALTER fanned_out_at SET DEFAULT now()');
-  const starts = Array.from(
-    { length: Math.ceil(count / PAYMENTS_PER_TRANSACTION) },
-    (_, index) => index * PAYMENTS_PER_TRANSACTION,
-  );
-  await mapConcurrently(starts, WRITERS, (start) =>
+  await mapConcurrently(startsOf(count, PAYMENTS_PER_TRANSACTION), WRITERS, (start) =>
     dataSource.transaction((manager) => writePayments(manager, start, count)),
   );
   await writeDonations(dataSource, Math.ceil(count / PAYMENTS_PER_DONATION));
@@ -120,8 +117,10 @@ async function sweep(manager: EntityManager, payments: readonly PaymentEntity[])
     Object.groupBy(payments, (_, index) => Math.floor(index / SWEEPS_PER_TRANSACTION)),
   );
   const swept = batches.flatMap((batch = []) => {
-    const [first] = batch;
-    return first === undefined ? [] : [{ batch, transaction: operatorTxOf(first) }];
+    const last = batch.at(-1);
+    return last === undefined
+      ? []
+      : [{ batch, transaction: operatorTxOf(last), block: minutesAfter(last, 2) }];
   });
   await manager.insert(
     OperatorTxEntity,
@@ -134,14 +133,14 @@ async function sweep(manager: EntityManager, payments: readonly PaymentEntity[])
   );
   await record(
     manager,
-    swept.flatMap(({ batch, transaction: { txHash } }) =>
+    swept.flatMap(({ batch, transaction: { txHash }, block }) =>
       batch.map((payment, index) =>
         sweepOf(payment, {
           txHash,
           source: `log:${String(index)}`,
           amount: (AMOUNT - FEE).toString(10),
           feeAmount: FEE.toString(10),
-          ...minutesAfter(payment, 2),
+          ...block,
         }),
       ),
     ),
@@ -184,11 +183,23 @@ async function record(
 }
 
 async function writeDeliveries(dataSource: DataSource): Promise<void> {
-  await dataSource.query(
-    `INSERT INTO webhook_deliveries (event_seq, endpoint_id, attempt, status, status_code, duration_ms)
-     SELECT e.seq, w.id, 1, 'succeeded', 200, 100
-     FROM events e JOIN webhook_endpoints w USING (merchant_id)`,
+  const [{ newest }] = await dataSource.query<[{ readonly newest: string }]>(
+    'SELECT max(seq) AS newest FROM events',
   );
+  await mapConcurrently(startsOf(Number(newest), EVENTS_PER_STATEMENT), WRITERS, (start) =>
+    dataSource.query(
+      `INSERT INTO webhook_deliveries
+         (event_seq, endpoint_id, attempt, status, status_code, duration_ms)
+       SELECT e.seq, w.id, 1, 'succeeded', 200, 100
+       FROM events e JOIN webhook_endpoints w USING (merchant_id)
+       WHERE e.seq > $1 AND e.seq <= $2`,
+      [start, start + EVENTS_PER_STATEMENT],
+    ),
+  );
+}
+
+function startsOf(count: number, step: number): number[] {
+  return Array.from({ length: Math.ceil(count / step) }, (_, index) => index * step);
 }
 
 function storyOf(n: number): Story {

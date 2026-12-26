@@ -7,127 +7,96 @@ export interface OpenApiBreakingChange {
   readonly reason: string;
 }
 
-type JsonObj = Record<string, unknown>;
+type JsonObject = Readonly<Record<string, unknown>>;
 
-function asObj(value: unknown): JsonObj {
+export function checkOpenApiCompat(before: JsonObject, after: JsonObject): OpenApiBreakingChange[] {
+  const schemasOf = (document: JsonObject): JsonObject =>
+    objectAt(objectAt(document, 'components'), 'schemas');
+  return [
+    ...compareEntries('paths', objectAt(before, 'paths'), objectAt(after, 'paths'), listRemoved),
+    ...listRemoved('webhooks', objectAt(before, 'webhooks'), objectAt(after, 'webhooks')),
+    ...compareEntries('components.schemas', schemasOf(before), schemasOf(after), compareSchemas),
+  ];
+}
+
+type Compare = (path: string, before: JsonObject, after: JsonObject) => OpenApiBreakingChange[];
+
+function listRemoved(path: string, before: JsonObject, after: JsonObject): OpenApiBreakingChange[] {
+  return Object.keys(before)
+    .filter((name) => !(name in after))
+    .map((name) => ({ path: `${path}.${name}`, reason: 'It was removed' }));
+}
+
+function compareEntries(
+  path: string,
+  before: JsonObject,
+  after: JsonObject,
+  compare: Compare,
+): OpenApiBreakingChange[] {
+  const kept = Object.keys(before).filter((name) => name in after);
+  return [
+    ...listRemoved(path, before, after),
+    ...kept.flatMap((name) =>
+      compare(`${path}.${name}`, objectAt(before, name), objectAt(after, name)),
+    ),
+  ];
+}
+
+const compareSchemas: Compare = (path, before, after) =>
+  compareEntries(
+    `${path}.properties`,
+    objectAt(before, 'properties'),
+    objectAt(after, 'properties'),
+    compareProperties,
+  );
+
+const compareProperties: Compare = (path, before, after) => {
+  const [oldType, newType] = [typesOf(before), typesOf(after)];
+  const knownNow = listAt(after, 'x-known-values');
+  return [
+    ...(oldType === '' || oldType === newType
+      ? []
+      : [{ path, reason: `Its type changed from ${oldType} to ${newType}` }]),
+    ...listAt(before, 'x-known-values')
+      .filter((value) => !knownNow.includes(value))
+      .map((value) => ({
+        path: `${path}.x-known-values`,
+        reason: `The value "${value}" was removed`,
+      })),
+  ];
+};
+
+function typesOf({ type }: JsonObject): string {
+  return (Array.isArray(type) ? type : [type ?? '']).map(String).sort().join(' or ');
+}
+
+function objectAt(parent: JsonObject, name: string): JsonObject {
+  const value = parent[name];
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as JsonObj)
+    ? (value as JsonObject)
     : {};
 }
 
-/**
- * Compares two OpenAPI 3.1.0 documents and flags any breaking change (`API-07`, `ARCH-05`):
- * - removed path or HTTP method operation
- * - removed top-level webhook entry
- * - removed schema or schema property
- * - changed property `type`
- * - removed value from an open enum's `x-known-values` list
- */
-export function checkOpenApiCompat(
-  baseline: JsonObj,
-  candidate: JsonObj,
-): OpenApiBreakingChange[] {
-  const errors: OpenApiBreakingChange[] = [];
-
-  // 1. Paths & operations
-  const basePaths = asObj(baseline['paths']);
-  const candPaths = asObj(candidate['paths']);
-  for (const [p, baseOpsRaw] of Object.entries(basePaths)) {
-    if (!(p in candPaths)) {
-      errors.push({ path: `paths.${p}`, reason: 'Path was removed' });
-      continue;
-    }
-    const baseOps = asObj(baseOpsRaw);
-    const candOps = asObj(candPaths[p]);
-    for (const method of Object.keys(baseOps)) {
-      if (!(method in candOps)) {
-        errors.push({ path: `paths.${p}.${method}`, reason: 'Operation was removed' });
-      }
-    }
-  }
-
-  // 2. Webhooks
-  const baseWebhooks = asObj(baseline['webhooks']);
-  const candWebhooks = asObj(candidate['webhooks']);
-  for (const hook of Object.keys(baseWebhooks)) {
-    if (!(hook in candWebhooks)) {
-      errors.push({ path: `webhooks.${hook}`, reason: 'Webhook event was removed' });
-    }
-  }
-
-  // 3. Component schemas, properties, types, and open-enum x-known-values
-  const baseSchemas = asObj(asObj(baseline['components'])['schemas']);
-  const candSchemas = asObj(asObj(candidate['components'])['schemas']);
-  for (const [schemaName, baseSchemaRaw] of Object.entries(baseSchemas)) {
-    if (!(schemaName in candSchemas)) {
-      errors.push({ path: `components.schemas.${schemaName}`, reason: 'Schema was removed' });
-      continue;
-    }
-    const baseProps = asObj(asObj(baseSchemaRaw)['properties']);
-    const candProps = asObj(asObj(candSchemas[schemaName])['properties']);
-    for (const [propName, basePropRaw] of Object.entries(baseProps)) {
-      if (!(propName in candProps)) {
-        errors.push({
-          path: `components.schemas.${schemaName}.properties.${propName}`,
-          reason: 'Property was removed',
-        });
-        continue;
-      }
-      const baseProp = asObj(basePropRaw);
-      const candProp = asObj(candProps[propName]);
-      const baseType = baseProp['type'];
-      const candType = candProp['type'];
-      const normalizeType = (t: unknown): string =>
-        Array.isArray(t) ? JSON.stringify([...(t as unknown[])].map(String).sort()) : JSON.stringify(t);
-      if (baseType !== undefined && normalizeType(baseType) !== normalizeType(candType)) {
-        errors.push({
-          path: `components.schemas.${schemaName}.properties.${propName}`,
-          reason: `Property type changed from ${JSON.stringify(baseType)} to ${JSON.stringify(candType)}`,
-        });
-      }
-      if (Array.isArray(baseProp['x-known-values'])) {
-        const candKnown = new Set(
-          Array.isArray(candProp['x-known-values'])
-            ? (candProp['x-known-values'] as unknown[]).map(String)
-            : [],
-        );
-        for (const val of baseProp['x-known-values'] as unknown[]) {
-          if (!candKnown.has(String(val))) {
-            errors.push({
-              path: `components.schemas.${schemaName}.properties.${propName}.x-known-values`,
-              reason: `Known enum value "${String(val)}" was removed`,
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return errors;
+function listAt(parent: JsonObject, name: string): string[] {
+  const value = parent[name];
+  return Array.isArray(value) ? value.map(String) : [];
 }
 
 function runCli(): void {
-  const [baselinePath, candidatePath] = process.argv.slice(2);
-  if (baselinePath === undefined || candidatePath === undefined) {
-    process.stderr.write('Usage: node openapi-compat.js <baseline.json> <candidate.json>\n');
+  const [before, after] = process.argv.slice(2);
+  if (before === undefined || after === undefined) {
+    process.stderr.write('Usage: node compat.js <before.json> <after.json>\n');
     process.exit(1);
   }
-  const base = JSON.parse(readFileSync(baselinePath, 'utf8')) as JsonObj;
-  const cand = JSON.parse(readFileSync(candidatePath, 'utf8')) as JsonObj;
-  const violations = checkOpenApiCompat(base, cand);
+  const readDocument = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+  const violations = checkOpenApiCompat(readDocument(before), readDocument(after));
   if (violations.length > 0) {
-    for (const v of violations) {
-      process.stderr.write(`BREAKING [${v.path}]: ${v.reason}\n`);
+    for (const { path, reason } of violations) {
+      process.stderr.write(`BREAKING [${path}]: ${reason}\n`);
     }
     process.exit(1);
   }
   process.stdout.write('OK: OpenAPI compatibility check passed (additive-only)\n');
 }
 
-const isDirectExec =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-
-if (isDirectExec) {
-  runCli();
-}
+if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) runCli();

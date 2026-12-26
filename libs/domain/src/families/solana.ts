@@ -8,6 +8,9 @@ import {
 } from '@zkpay/sdk/solana';
 import type { BackendFamilySpec } from './contract.js';
 
+const RENT_ACCOUNT = 'SysvarRent111111111111111111111111111111111';
+const EMPTY_ACCOUNT_BYTES = 128;
+
 export const solanaFamilySpec: BackendFamilySpec = {
   family: 'solana',
   sdkAdapter: solanaAdapter,
@@ -43,20 +46,30 @@ export const solanaFamilySpec: BackendFamilySpec = {
   },
 
   async checkDestinationWarnings({ address, reader }) {
+    const solana = reader as SolanaReader;
     try {
-      const info = await (reader as SolanaReader).getAccountInfo(address);
-      if (info === null || info.lamports === 0n) {
-        const minLamports = computeFreshDestinationMinimum(2_575n);
-        return [
-          {
-            code: 'solana_unfunded_destination',
-            message: `This wallet holds no SOL yet, so the first payment in SOL has to be at least ${minLamports.toString(10)} lamports. Solana refuses a smaller amount to a new wallet.`,
-          },
-        ];
-      }
+      const wallet = await solana.getAccountInfo(address);
+      if (wallet !== null && wallet.lamports > 0n) return [];
+      const minimum = computeFreshDestinationMinimum(await readRentMinimum(solana));
+      return [
+        {
+          code: 'solana_unfunded_destination',
+          message: `This wallet holds no SOL yet, so the first payment in SOL has to be at least ${String(minimum)} lamports. Solana refuses a smaller amount to a new wallet.`,
+        },
+      ];
     } catch {
-      // Non-blocking warning read
+      // A failed read only loses the warning.
+      return [];
     }
-    return [];
   },
 };
+
+/** The lamports that keep an account without data alive, at the price of the network. */
+async function readRentMinimum(reader: SolanaReader): Promise<bigint> {
+  const account = await reader.getAccountInfo(RENT_ACCOUNT);
+  if (account === null) throw new Error(`Solana has no account ${RENT_ACCOUNT}`);
+  const data = Buffer.from(account.data);
+  const lamportsPerByte = Number(data.readBigUInt64LE(0));
+  const exemptionThreshold = data.readDoubleLE(8);
+  return BigInt(Math.floor(EMPTY_ACCOUNT_BYTES * lamportsPerByte * exemptionThreshold));
+}

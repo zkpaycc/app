@@ -27,9 +27,11 @@ export type RequestAuth =
       readonly testMode: boolean;
     };
 
+export type SessionAuth = Extract<RequestAuth, { readonly kind: 'session' }>;
+export type ApiKeyAuth = Extract<RequestAuth, { readonly kind: 'api_key' }>;
+
 export interface ZkpayRequest extends Request {
   requestId: string;
-  rawBodyBuffer?: Buffer;
   clientIp: string;
   clientIpHash: Buffer;
   auth: RequestAuth;

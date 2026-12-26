@@ -10,1123 +10,170 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
 import {
-  MerchantEntity,
-  PaymentEntity,
-  TransferEntity,
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+  getSchemaPath,
+} from '#openapi-decorators';
+import {
+  decideOwnerPayment,
+  findPayment,
   getOwnerPaymentByDigest,
-  listOwnerForwards,
   listOwnerPayments,
-  readSweepThreshold,
-  viewPayments,
+  type OwnerScope,
 } from '@app/db';
-import {
-  API_ERROR_CODES,
-  ApiDomainError,
-  MAX_RFC3339_EPOCH_SECONDS,
-  canonicalTxHashForNetwork,
-  canonicalWatchAddressForFamily,
-  extractRawTermsBytes,
-  formatPaymentRefWithHyphen,
-  formatUtcSeconds,
-  getFamilySpec,
-  validateDestination,
-  type PayerPaymentProjection,
-} from '@app/domain';
-import { SsrfHttpError, validateAndResolveWebhookUrl } from '@app/http';
-import {
-  AddressError,
-  IdError,
-  UnsupportedAnchorError,
-  UnsupportedFamilyError,
-  UnsupportedSchemeError,
-  decodeId,
-  digest as computeDigest,
-  encodeId,
-  familyNameByCode,
-  paymentRef,
-  toCaip10,
-  toCaip19,
-  type DecodedId,
-  type VerifiedAnchor,
-} from '@zkpay/core';
 import type { Response } from 'express';
-import { OptionalAuth, Owner, Public, Scopes, requireOwnerScope, tryGetOwnerScope } from '../auth/decorators.js';
-import { parseCreatePaymentBody, type TermField } from '../common/create-payment-body.js';
-import { createPaymentId } from '../common/create-payment-id.js';
-import { assertDestinationAccepted } from '../common/destination-input.js';
-import type { ZkpayRequest } from '../common/http.types.js';
+import { z } from 'zod';
 import {
-  ForwardListResponseDto,
-  PaymentListResponseDto,
-  type PaymentOwnerBlockDto,
-  PaymentResponseDto,
-  type PaymentWarningDto,
-  RegisterPaymentRequestDto,
-  ResolutionRequestDto,
-} from '../openapi/dto.js';
+  ApiNeedsAccount,
+  CurrentScope,
+  OptionalAuth,
+  Owner,
+  Scopes,
+  tryGetOwnerScope,
+} from '../auth/decorators.js';
+import type { ZkpayRequest } from '../common/http.types.js';
+import { notFound } from '../common/refusals.js';
+import { PaymentListResponseDto, PaymentResponseDto } from '../openapi/payments.dto.js';
+import { createPayment } from '../payments/create.js';
+import { toPaymentFilter } from '../payments/filter.js';
+import { idempotencyKeyOf } from '../payments/idempotency-key.js';
+import { digestOfPaymentId } from '../payments/payment-id.js';
+import { registrantOf } from '../payments/registrant.js';
+import { showPayment, showPayments } from '../payments/show.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
+import { createPaymentBody, type PaymentRequest } from '../schemas/create-payment.js';
+import { decisionBody, listPaymentsQuery, paymentCursor } from '../schemas/payments.js';
 
-const SCHEME_SLUG_RE = /^([a-z0-9-]+)\/([0-9]+)$/;
-const VALID_KINDS = new Set(['single', 'reusable', 'per_customer']);
-const VALID_RESOLUTIONS = new Set(['marked_paid', 'refunded', 'ignored']);
-const CLOSED_SCHEME_STATUSES = new Set(['issuance-closed', 'recovery-only']);
-const SDK_UPGRADE_GUIDANCE = 'Update @zkpay/sdk to the latest version.';
-
-function findActiveReplacementScheme(
-  deployments: readonly {
-    readonly caip2: string;
-    readonly scheme: string;
-    readonly status: string;
-  }[],
-  caip2: string,
-  family: string,
-  excludeScheme: string,
-): string | undefined {
-  let best: { readonly scheme: string; readonly version: number } | undefined;
-  for (const dep of deployments) {
-    if (dep.caip2 !== caip2 || dep.status !== 'active' || dep.scheme === excludeScheme) {
-      continue;
-    }
-    const match = SCHEME_SLUG_RE.exec(dep.scheme);
-    if (match?.[1] !== family || match[2] === undefined) {
-      continue;
-    }
-    const version = Number.parseInt(match[2], 10);
-    if (best === undefined || version > best.version) {
-      best = { scheme: dep.scheme, version };
-    }
-  }
-  return best?.scheme;
-}
-
-function isPgUniqueViolation(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as { code?: unknown; driverError?: { code?: unknown } };
-  return (e.code ?? e.driverError?.code) === '23505';
-}
-
-function parsePaymentIdToDigest(id: string): Buffer {
-  try {
-    const decoded = decodeId(id);
-    return Buffer.from(computeDigest(decoded.payload));
-  } catch {
-    throw new ApiDomainError(
-      400,
-      API_ERROR_CODES.invalidKey,
-      'Payment identifier must be a canonical bech32m payment ID (zkpay1...).',
-      { param: 'id' },
-    );
-  }
-}
-
-function registrationWarnings(params: {
-  readonly amount: bigint | undefined;
-  readonly sweepThreshold: bigint;
-  readonly referenceIdDropped: boolean;
-}): PaymentWarningDto[] {
-  const warnings: PaymentWarningDto[] = [];
-  if (params.amount !== undefined && params.amount < params.sweepThreshold) {
-    warnings.push({
-      code: 'below_sweep_threshold',
-      message: `amount ${String(params.amount)} is below ${String(params.sweepThreshold)}, the least that is forwarded automatically. Amounts are in the asset's smallest unit. A payment this small waits at its address until more arrives or you forward it yourself.`,
-    });
-  }
-  if (params.referenceIdDropped) {
-    warnings.push({
-      code: 'reference_id_not_stored',
-      message: 'reference_id is kept only for payments that belong to an account, so send an API key. Or use metadata, which the payer can see.',
-    });
-  }
-  return warnings;
-}
-
-function csvEscape(value: string | null | undefined): string {
-  const s = value ?? '';
-  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
-type ShownPayment = PayerPaymentProjection & {
-  readonly checkout_url: string;
-  readonly owner?: PaymentOwnerBlockDto;
-};
-
-interface Audience {
-  readonly isOwner: boolean;
-}
-
-function ownerBlockOf(payment: PaymentEntity): PaymentOwnerBlockDto {
-  return {
-    reference_id: payment.referenceId,
-    registered_via: payment.registeredVia,
-    resolution: payment.resolution,
-    refund_tx_hash: payment.refundTxHash,
-    deliveries_url: `/v2/events?payment=${encodeId(payment.idBytes)}`,
-  };
-}
-
-@Controller('v2')
+@ApiTags('Payments')
+@Controller('v2/payments')
 export class PaymentsController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
 
-  private async showPayments(
-    payments: readonly PaymentEntity[],
-    { isOwner }: Audience,
-  ): Promise<ShownPayment[]> {
-    const viewed = await viewPayments(this.runtime.dataSource.manager, payments);
-    return viewed.map(({ payment, view }) => ({
-      ...view,
-      checkout_url: `${this.runtime.config.PAY_ORIGIN}/p/${view.id}`,
-      ...(isOwner ? { owner: ownerBlockOf(payment) } : {}),
-    }));
-  }
-
-  private async showPayment(payment: PaymentEntity, audience: Audience): Promise<ShownPayment> {
-    const [shown] = await this.showPayments([payment], audience);
-    if (shown === undefined) throw new Error('A payment has no view');
-    return shown;
-  }
-
-  /**
-   * `POST /v2/payments` — All 11 checks in exact spec order (`API-05`, `D-173`, `D-175`).
-   */
   @OptionalAuth('payments:write')
-  @Post('payments')
-  @ApiTags('Payments')
+  @ApiNeedsAccount()
+  @Post()
   @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'Any text of your own, for example the order number. For 24 hours the same key gives you the same payment, so a request that broke off can be sent again',
+  })
   @ApiBody({
-    type: RegisterPaymentRequestDto,
+    schema: { $ref: getSchemaPath('RegisterPaymentRequestDto') },
     examples: {
       terms: {
         summary: '10 test USDC on Base Sepolia, paid to your wallet',
+        description:
+          'It works as it is without a token. With an API key or a sign-in, `destination` has to be a wallet you signed for in the dashboard, or leave it out',
         value: {
           network: 'base-sepolia',
           asset: 'USDC',
           amount: '10000000',
           destination: '0x1111111111111111111111111111111111111111',
-        } satisfies RegisterPaymentRequestDto,
+        } satisfies z.input<typeof createPaymentBody>,
       },
     },
   })
-  @ApiResponse({ status: 201, type: PaymentResponseDto })
-  @ApiResponse({ status: 200, type: PaymentResponseDto })
-  async registerPayment(
+  @ApiResponse({ status: 201, type: PaymentResponseDto, description: 'The payment is new' })
+  @ApiResponse({
+    status: 200,
+    type: PaymentResponseDto,
+    description: 'The payment exists already, and nothing about it changed',
+    headers: {
+      'Idempotent-Replayed': {
+        description: '`true` when the Idempotency-Key led to the payment',
+        schema: { type: 'string' },
+      },
+    },
+  })
+  async createPayment(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
-    @Body() body: Record<string, unknown>,
-  ) {
-    const isAuthenticated = req.auth.kind !== 'anonymous';
-    const ownerScope = tryGetOwnerScope(req);
-
-    if (ownerScope !== null) {
-      await this.runtime.enforceRateLimit({
-        key: `rl:pay:create:m:${ownerScope.merchantId}`,
-        limit: 600,
-        windowSeconds: 60,
-      });
-    }
-
-    const input = parseCreatePaymentBody(body, { isAuthenticated });
-    const { source, metadata, referenceId, redirectUrl, webhookUrl } = input;
-    const idInput =
-      'id' in source
-        ? source.id
-        : await createPaymentId(
-            source.terms,
-            isAuthenticated ? requireOwnerScope(req) : null,
-            this.runtime,
-          );
-    const paramFor = (field: TermField): string => ('id' in source ? 'id' : field);
-
-    // Check 2: Strict canonical decodeId
-    let decoded: DecodedId;
-    try {
-      decoded = decodeId(idInput);
-    } catch (err) {
-      if (err instanceof IdError) {
-        throw new ApiDomainError(400, API_ERROR_CODES.invalidId, err.message, {
-          param: 'id',
-          details: { reason: err.code },
-        });
-      }
-      throw new ApiDomainError(400, API_ERROR_CODES.invalidId, 'Invalid payment ID.', {
-        param: 'id',
-      });
-    }
-
-    const { fields } = decoded;
-
-    // Check 3: Family & scheme routing
-    const adapter = this.runtime.registry.adapterSet.getByCode(fields.family);
-    const family = adapter?.family ?? familyNameByCode(fields.family);
-    if (adapter === undefined || family === undefined) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.unsupportedFamily,
-        `Unsupported payment ID family code ${String(fields.family)}.`,
-        { param: 'id' },
-      );
-    }
-    if (!adapter.schemes.includes(fields.scheme)) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.unsupportedScheme,
-        `Unsupported scheme ${family}/${String(fields.scheme)}.`,
-        { param: 'id' },
-      );
-    }
-
-    // Check 4: Registry lookup + ENABLED_NETWORKS + active scheme + D-175 API key live/test mode
-    const regNetwork = this.runtime.registry.client.getNetworkByRef(family, fields.networkRef);
-    const schemeName = `${family}/${String(fields.scheme)}`;
-    if (regNetwork === undefined) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.networkNotActive,
-        'Payment ID network is not in the active registry.',
-        { param: paramFor('network') },
-      );
-    }
-    if (!this.runtime.registry.isNetworkEnabled(regNetwork.caip2)) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.networkNotActive,
-        `Network "${regNetwork.caip2}" is not enabled on this server.`,
-        { param: paramFor('network') },
-      );
-    }
-    if (this.runtime.config.issuanceClosedNetworks.includes(regNetwork.caip2)) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.networkNotActive,
-        `Network "${regNetwork.caip2}" is closed for new payments. Payments you already created keep working.`,
-        {
-          param: paramFor('network'),
-          details: { network: regNetwork.caip2, reason: 'issuance_closed' },
-        },
-      );
-    }
-    const deployment = this.runtime.registry.client.getSchemeDeployment(
-      regNetwork.caip2,
-      schemeName,
+    @Body({ schema: createPaymentBody }) request: PaymentRequest,
+  ): Promise<PaymentResponseDto> {
+    const registrant = registrantOf(req);
+    const key = idempotencyKeyOf(req, this.runtime.redis);
+    const { payment, outcome, warnings } = await createPayment(
+      request,
+      registrant,
+      key,
+      this.runtime,
     );
-    if (deployment !== undefined && CLOSED_SCHEME_STATUSES.has(deployment.status)) {
-      const replacementScheme = findActiveReplacementScheme(
-        this.runtime.registry.client.getSnapshot().schemeDeployments,
-        regNetwork.caip2,
-        family,
-        schemeName,
-      );
-      if (replacementScheme !== undefined) {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.schemeIssuanceClosed,
-          `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments (superseded by "${replacementScheme}"). ${SDK_UPGRADE_GUIDANCE} Payments you already created keep working.`,
-          {
-            param: paramFor('network'),
-            details: {
-              scheme: schemeName,
-              network: regNetwork.caip2,
-              status: deployment.status,
-              replacement_scheme: replacementScheme,
-              action: 'upgrade_sdk',
-              package: '@zkpay/sdk',
-            },
-          },
-        );
-      }
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.schemeIssuanceClosed,
-        `Scheme "${schemeName}" on "${regNetwork.caip2}" is closed for new payments. Payments you already created keep working.`,
-        {
-          param: paramFor('network'),
-          details: {
-            scheme: schemeName,
-            network: regNetwork.caip2,
-            status: deployment.status,
-          },
-        },
-      );
-    }
-    if (deployment === undefined || deployment.status !== 'active') {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.networkNotActive,
-        `Scheme "${schemeName}" is not active on "${regNetwork.caip2}".`,
-        { param: paramFor('network') },
-      );
-    }
-
-    const livemode = !regNetwork.testnet;
-    if (req.auth.kind === 'api_key') {
-      const keyIsLive = !req.auth.testMode;
-      if (keyIsLive !== livemode) {
-        throw new ApiDomainError(
-          403,
-          API_ERROR_CODES.forbidden,
-          `API key mode (${req.auth.testMode ? 'test' : 'live'}) does not match network "${regNetwork.caip2}" (${livemode ? 'live' : 'testnet'}).`,
-          { details: { reason: 'key_mode_mismatch' } },
-        );
-      }
-    }
-
-    // Check 5: Anchor equality against registry + adapter.checkAnchor (with immutable success cache)
-    const regAnchorBytes = adapter.parseAddress(deployment.anchor);
-    if (
-      regAnchorBytes.length !== fields.anchor.length ||
-      !Buffer.from(regAnchorBytes).equals(Buffer.from(fields.anchor))
-    ) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.unsupportedAnchor,
-        `Payment ID anchor does not match the active contract for "${schemeName}" on "${regNetwork.caip2}". ${SDK_UPGRADE_GUIDANCE}`,
-        {
-          param: paramFor('network'),
-          details: {
-            scheme: schemeName,
-            network: regNetwork.caip2,
-            expected_anchor: deployment.anchor,
-            action: 'upgrade_sdk',
-            package: '@zkpay/sdk',
-          },
-        },
-      );
-    }
-
-    const reader = this.runtime.getReader(regNetwork.caip2);
-    const anchorCacheKey = `${regNetwork.caip2}\0${schemeName}\0${Buffer.from(fields.anchor).toString('hex')}`;
-    let verifiedAnchor: VerifiedAnchor | undefined =
-      this.runtime.verifiedAnchorCache.get(anchorCacheKey);
-
-    if (verifiedAnchor === undefined) {
-      const check = await adapter.checkAnchor(
-        decoded,
-        reader !== undefined ? { reader } : undefined,
-      );
-      if (check.status === 'unsupported') {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.unsupportedAnchor,
-          `Anchor verification failed (${check.reason}).`,
-          { param: paramFor('network'), details: { reason: check.reason } },
-        );
-      }
-      if (check.status === 'unchecked') {
-        throw new ApiDomainError(
-          503,
-          API_ERROR_CODES.serviceUnavailable,
-          'Unable to verify anchor against chain RPC; please retry.',
-          { retryAfterSeconds: 5 },
-        );
-      }
-      verifiedAnchor = check.anchor;
-      this.runtime.verifiedAnchorCache.set(anchorCacheKey, verifiedAnchor);
-    }
-
-    // Check 6: Terms (must-understand unknown tags, registry asset, family asset-term match, quote_expiry)
-    if (!decoded.payable || decoded.unknownTerms.some((t) => t.mustUnderstand)) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.unknownTerm,
-        'Payment ID contains an unknown must-understand term.',
-        { param: 'id' },
-      );
-    }
-
-    const familySpec = getFamilySpec(family);
-    const suiRefMap = this.runtime.registry.client.getSuiNetworkRefMap();
-    const caip19 =
-      toCaip19(family, fields.networkRef, decoded.terms.asset, suiRefMap) ??
-      (decoded.terms.asset === undefined
-        ? this.runtime.registry.client
-            .getSnapshot()
-            .assets.find(
-              (a) =>
-                a.network === regNetwork.caip2 &&
-                (a.standard === 'native' || a.contract === null),
-            )?.id
-        : undefined);
-    const regAsset =
-      caip19 !== undefined ? this.runtime.registry.client.getAsset(caip19) : undefined;
-    if (
-      regAsset === undefined ||
-      regAsset.network !== regNetwork.caip2 ||
-      (decoded.terms.asset !== undefined &&
-        familySpec?.matchesRegistryAsset?.(decoded.terms.asset, regAsset) === false)
-    ) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.assetNotSupported,
-        'Asset is not in the official registry for this network (custom tokens run permissionlessly in protocol mode via @zkpay/sdk).',
-        { param: paramFor('asset') },
-      );
-    }
-
-    let quoteExpiryDate: Date | null = null;
-    if (decoded.terms.quoteExpiry !== undefined) {
-      if (decoded.terms.quoteExpiry * 1000n < BigInt(Date.now()) + 60_000n) {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.quoteExpired,
-          'quote_expiry must be at least 60 seconds in the future at registration.',
-          { param: paramFor('quote_expiry') },
-        );
-      }
-      if (decoded.terms.quoteExpiry > MAX_RFC3339_EPOCH_SECONDS) {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.invalidRequest,
-          'quote_expiry exceeds RFC 3339 maximum (9999-12-31T23:59:59Z).',
-          { param: paramFor('quote_expiry'), details: { reason: 'quote_expiry_out_of_range' } },
-        );
-      }
-      quoteExpiryDate = new Date(Number(decoded.terms.quoteExpiry) * 1000);
-    }
-
-    // Check 7: Kind rules
-    const hasAmount = decoded.terms.amount !== undefined;
-    if (body['kind'] !== undefined && typeof body['kind'] !== 'string') {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'Field "kind" must be a string when provided.',
-        { param: 'kind' },
-      );
-    }
-    const kind =
-      typeof body['kind'] === 'string' && body['kind'].length > 0
-        ? body['kind']
-        : hasAmount
-          ? 'single'
-          : 'reusable';
-
-    if (!VALID_KINDS.has(kind)) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.kindNotSupported,
-        `Unsupported payment kind "${kind}".`,
-        { param: 'kind' },
-      );
-    }
-    if (kind === 'single' && !hasAmount) {
-      throw new ApiDomainError(
-        422,
-        API_ERROR_CODES.kindNotSupported,
-        'Kind "single" requires an amount term in the payment ID.',
-        { param: 'kind' },
-      );
-    }
-
-    // Check 8: Destination validation (shared API-04 library + D-111 check)
-    const destDisplay = adapter.formatAddress(fields.destination, fields.networkRef);
-    const destCaip10 =
-      toCaip10(family, fields.networkRef, destDisplay, suiRefMap) ??
-      `${regNetwork.caip2}:${destDisplay}`;
-
-    const destResult = await validateDestination({
-      network: regNetwork.caip2,
-      destination: destCaip10,
-      assets: [regAsset.id],
-      registry: this.runtime.registry.client,
-      reader,
-    });
-    assertDestinationAccepted(destResult, paramFor('destination'));
-
-    // Check 9: Pinned destination check for authenticated callers (when enabled)
-    if (ownerScope !== null && this.runtime.config.REQUIRE_PINNED_DESTINATION) {
-      const pinned: Array<{ ok: number }> = await this.runtime.dataSource.query(
-        `SELECT 1 AS ok FROM destinations WHERE merchant_id = $1 AND family = $2 AND destination = $3 AND status = 'active' LIMIT 1`,
-        [ownerScope.merchantId, family, Buffer.from(fields.destination)],
-      );
-      if (pinned.length === 0) {
-        throw new ApiDomainError(
-          422,
-          API_ERROR_CODES.destinationNotPinned,
-          'The id pays a wallet that you did not sign for in the dashboard.',
-          { param: paramFor('destination') },
-        );
-      }
-    }
-
-    // Check 10: Local deposit derivation & deposit_address byte comparison
-    let derivedDeposit;
-    try {
-      derivedDeposit = await adapter.deriveDeposit(decoded, verifiedAnchor);
-    } catch (err) {
-      if (err instanceof UnsupportedAnchorError) {
-        throw new ApiDomainError(422, API_ERROR_CODES.unsupportedAnchor, err.message, {
-          param: 'id',
-        });
-      }
-      if (err instanceof UnsupportedFamilyError) {
-        throw new ApiDomainError(422, API_ERROR_CODES.unsupportedFamily, err.message, {
-          param: 'id',
-        });
-      }
-      if (err instanceof UnsupportedSchemeError) {
-        throw new ApiDomainError(422, API_ERROR_CODES.unsupportedScheme, err.message, {
-          param: 'id',
-        });
-      }
-      throw err;
-    }
-
-    if (body['deposit_address'] !== undefined && body['deposit_address'] !== null) {
-      if (typeof body['deposit_address'] !== 'string') {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'deposit_address must be a string.',
-          { param: 'deposit_address' },
-        );
-      }
-      let callerBytes: Uint8Array;
-      try {
-        callerBytes = adapter.parseAddress(body['deposit_address']);
-      } catch (err) {
-        if (err instanceof AddressError) {
-          throw new ApiDomainError(400, API_ERROR_CODES.invalidRequest, err.message, {
-            param: 'deposit_address',
-          });
-        }
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'Invalid deposit_address format.',
-          { param: 'deposit_address' },
-        );
-      }
-      if (!Buffer.from(callerBytes).equals(Buffer.from(derivedDeposit.raw))) {
-        throw new ApiDomainError(
-          409,
-          API_ERROR_CODES.depositMismatch,
-          'Caller deposit_address does not match server-derived deposit address.',
-          { param: 'deposit_address' },
-        );
-      }
-    }
-
-    // Check 11: SSRF check for anonymous inline webhook_url (outside any DB transaction!)
-    if (webhookUrl !== null) {
-      try {
-        await validateAndResolveWebhookUrl(webhookUrl, {
-          allowHttpLocalhost: this.runtime.allowHttpWebhookLocalhost,
-          nodeEnv: this.runtime.config.NODE_ENV,
-        });
-      } catch (err) {
-        if (err instanceof SsrfHttpError) {
-          throw new ApiDomainError(
-            422,
-            API_ERROR_CODES.webhookUrlNotAllowed,
-            'Inline webhook_url failed SSRF validation.',
-            { param: 'webhook_url' },
-          );
-        }
-        throw err;
-      }
-    }
-
-    const digestBytes = Buffer.from(computeDigest(decoded.payload));
-    const rawRef = paymentRef(digestBytes).replace(/-/g, '');
-    const sweepThreshold = (await readSweepThreshold(this.runtime.redis, regAsset)) ?? 0n;
-    const rawTermsBytes = Buffer.from(extractRawTermsBytes(decoded.payload));
-
-    let toleranceBps = 0;
-    if (ownerScope !== null) {
-      const merchant = await this.runtime.dataSource
-        .getRepository(MerchantEntity)
-        .findOneBy({ id: ownerScope.merchantId });
-      toleranceBps = merchant?.toleranceBps ?? 0;
-    }
-
-    const registeredVia =
-      req.auth.kind === 'api_key'
-        ? `api_key:${req.auth.prefix}`
-        : req.auth.kind === 'session'
-          ? `session:${req.auth.account}`
-          : 'anonymous';
-
-    const watchAddress = canonicalWatchAddressForFamily(family, derivedDeposit.address);
-
-    let txOutcome: {
-      readonly created: boolean;
-      readonly payment: PaymentEntity;
-      readonly includeOwner: boolean;
-    };
-    try {
-      txOutcome = await this.runtime.dataSource.transaction(async (mgr) => {
-        const payments = mgr.getRepository(PaymentEntity);
-        const existing = await payments.findOneBy({ digest: digestBytes });
-
-        if (existing !== null) {
-          if (ownerScope === null) {
-            return { created: false as const, payment: existing, includeOwner: false };
-          }
-          if (existing.merchantId === ownerScope.merchantId) {
-            return { created: false as const, payment: existing, includeOwner: true };
-          }
-          throw new ApiDomainError(
-            409,
-            API_ERROR_CODES.paymentAlreadyRegistered,
-            'This payment ID is already registered.',
-          );
-        }
-
-        // Not save(): it would update a row another request inserted after the lookup above.
-        await payments.insert({
-          digest: digestBytes,
-          idBytes: Buffer.from(decoded.payload),
-          format: 2,
-          family,
-          scheme: fields.scheme,
-          networkRef: Buffer.from(fields.networkRef),
-          network: regNetwork.caip2,
-          anchor: Buffer.from(fields.anchor),
-          destination: Buffer.from(fields.destination),
-          destinationCaip10: destCaip10,
-          nonce: Buffer.from(fields.nonce),
-          terms: rawTermsBytes,
-          asset: regAsset.id,
-          amount: decoded.terms.amount !== undefined ? decoded.terms.amount.toString(10) : null,
-          quoteExpiry: quoteExpiryDate,
-          depositBytes: Buffer.from(derivedDeposit.raw),
-          depositAddress: derivedDeposit.address,
-          watchAddress,
-          ref: rawRef,
-          kind,
-          livemode,
-          merchantId: ownerScope?.merchantId ?? null,
-          registeredVia,
-          registrantIpHash: req.clientIpHash,
-          toleranceBps,
-          sweepThreshold: sweepThreshold.toString(10),
-          metadata,
-          referenceId: ownerScope !== null ? referenceId : null,
-          redirectUrl,
-        });
-        const inserted = await payments.findOneByOrFail({ digest: digestBytes });
-
-        if (webhookUrl !== null) {
-          await mgr.query(
-            `
-            INSERT INTO webhook_endpoints (merchant_id, payment_digest, url, envelope_version, status)
-            VALUES (NULL, $1, $2, 2, 'active')
-            ON CONFLICT DO NOTHING
-            `,
-            [digestBytes, webhookUrl],
-          );
-        }
-
-        return { created: true as const, payment: inserted, includeOwner: ownerScope !== null };
-      });
-    } catch (err: unknown) {
-      if (!isPgUniqueViolation(err)) {
-        throw err;
-      }
-      const existing = await this.runtime.dataSource
-        .getRepository(PaymentEntity)
-        .findOneBy({ digest: digestBytes });
-      if (existing === null) {
-        throw err;
-      }
-      if (ownerScope === null) {
-        txOutcome = { created: false, payment: existing, includeOwner: false };
-      } else if (existing.merchantId === ownerScope.merchantId) {
-        txOutcome = { created: false, payment: existing, includeOwner: true };
-      } else {
-        throw new ApiDomainError(
-          409,
-          API_ERROR_CODES.paymentAlreadyRegistered,
-          'This payment ID is already registered.',
-        );
-      }
-    }
-
-    const shown = await this.showPayment(txOutcome.payment, { isOwner: txOutcome.includeOwner });
-    if (txOutcome.created) {
-      res.status(201);
-      const warnings: readonly PaymentWarningDto[] = [
-        ...destResult.warnings.map(({ code, message }) => ({ code, message })),
-        ...registrationWarnings({
-          amount: decoded.terms.amount,
-          sweepThreshold,
-          referenceIdDropped: ownerScope === null && referenceId !== null,
-        }),
-      ];
-      return { ...shown, warnings };
-    }
-
-    res.status(200);
-    return shown;
+    res.status(outcome === 'created' ? 201 : 200);
+    if (outcome === 'replayed') res.setHeader('Idempotent-Replayed', 'true');
+    const isOwner = registrant.scope !== null;
+    return { ...(await showPayment(payment, { isOwner }, this.runtime)), warnings };
   }
 
-  /**
-   * `GET /v2/payments` — Owner-only keyset-paginated list (batched hydration, zero N+1!).
-   */
   @Owner('owner', 'staff')
   @Scopes('payments:read')
-  @Get('payments')
-  @ApiTags('Payments')
+  @Get()
   @ApiOperation({ summary: 'List your payments. An API key sees only its own mode, live or test' })
-  @ApiQuery({ name: 'status', required: false })
-  @ApiQuery({ name: 'network', required: false })
-  @ApiQuery({ name: 'asset', required: false })
-  @ApiQuery({ name: 'kind', required: false })
-  @ApiQuery({ name: 'livemode', required: false })
-  @ApiQuery({ name: 'reference_id', required: false })
-  @ApiQuery({ name: 'q', required: false })
-  @ApiQuery({ name: 'created_from', required: false })
-  @ApiQuery({ name: 'created_to', required: false })
-  @ApiQuery({ name: 'limit', required: false })
-  @ApiQuery({ name: 'cursor', required: false })
   @ApiResponse({ status: 200, type: PaymentListResponseDto })
   async listPayments(
-    @Req() req: ZkpayRequest,
-    @Query('status') status?: string,
-    @Query('network') network?: string,
-    @Query('asset') asset?: string,
-    @Query('kind') kind?: string,
-    @Query('livemode') livemodeRaw?: string,
-    @Query('reference_id') referenceId?: string,
-    @Query('q') query?: string,
-    @Query('created_from') createdFrom?: string,
-    @Query('created_to') createdTo?: string,
-    @Query('limit') limitRaw?: string,
-    @Query('cursor') cursor?: string,
-  ) {
-    const scope = requireOwnerScope(req);
-    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 25;
-    const livemode =
-      livemodeRaw === 'true' ? true : livemodeRaw === 'false' ? false : undefined;
-    const from =
-      createdFrom !== undefined && !Number.isNaN(Date.parse(createdFrom))
-        ? new Date(createdFrom)
-        : undefined;
-    const to =
-      createdTo !== undefined && !Number.isNaN(Date.parse(createdTo))
-        ? new Date(createdTo)
-        : undefined;
-
-    const { data, nextCursor } = await listOwnerPayments(
+    @CurrentScope() scope: OwnerScope,
+    @Query({ schema: listPaymentsQuery }) query: z.output<typeof listPaymentsQuery>,
+  ): Promise<PaymentListResponseDto> {
+    const { rows, next } = await listOwnerPayments(
       this.runtime.dataSource.manager,
       scope,
-      {
-        ...(status !== undefined && status.length > 0 ? { status } : {}),
-        ...(network !== undefined && network.length > 0 ? { network } : {}),
-        ...(asset !== undefined && asset.length > 0 ? { asset } : {}),
-        ...(kind !== undefined && kind.length > 0 ? { kind } : {}),
-        ...(livemode !== undefined ? { livemode } : {}),
-        ...(referenceId !== undefined && referenceId.length > 0
-          ? { referenceId }
-          : {}),
-        ...(query !== undefined && query.length > 0 ? { query } : {}),
-        ...(from !== undefined ? { from } : {}),
-        ...(to !== undefined ? { to } : {}),
-        limit: Number.isFinite(limit) ? limit : 25,
-        ...(cursor !== undefined && cursor.length > 0 ? { cursor } : {}),
-      },
+      toPaymentFilter(query, scope, this.runtime),
+      { limit: query.limit, after: query.cursor },
     );
-
-    return { data: await this.showPayments(data, { isOwner: true }), next_cursor: nextCursor };
+    return {
+      data: await showPayments(rows, { isOwner: true }, this.runtime),
+      next_cursor: next === null ? null : z.encode(paymentCursor, next),
+    };
   }
 
   @OptionalAuth('payments:read')
-  @Get('payments/:id')
-  @ApiTags('Payments')
+  @Get(':id')
   @ApiOperation({ summary: 'Read a payment by its id' })
+  @ApiHeader({
+    name: 'If-None-Match',
+    required: false,
+    description: 'The ETag of the answer you have. If nothing changed since, you get a 304 without a body',
+  })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   @ApiResponse({ status: 304, description: 'Nothing changed since the answer with this ETag' })
   async getPayment(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
     @Param('id') id: string,
-  ) {
+  ): Promise<PaymentResponseDto> {
     const { manager } = this.runtime.dataSource;
-    const digest = parsePaymentIdToDigest(id);
+    const digest = digestOfPaymentId(id);
     const scope = tryGetOwnerScope(req);
     const owned = scope === null ? null : await getOwnerPaymentByDigest(manager, scope, digest);
-    const payment = owned ?? (await manager.findOneBy(PaymentEntity, { digest }));
-    if (payment === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
-    }
+    const payment = owned ?? (await findPayment(manager, digest));
+    if (payment === null) throw notFound('Payment');
     res.setHeader('cache-control', owned === null ? 'no-cache' : 'private, no-store');
-    return this.showPayment(payment, { isOwner: owned !== null });
+    return showPayment(payment, { isOwner: owned !== null }, this.runtime);
   }
 
-  /**
-   * `POST /v2/payments/:key/resolution` — Manual exception resolution (`API-06`, `D-172` refund_tx_hash).
-   */
   @Owner('owner', 'staff')
   @Scopes('payments:write')
-  @Post('payments/:id/resolution')
-  @ApiTags('Payments')
+  @Post(':id/resolution')
   @HttpCode(200)
   @ApiOperation({ summary: 'Note how you closed a payment by hand: marked as paid, refunded or ignored' })
-  @ApiBody({ type: ResolutionRequestDto })
+  @ApiResponse({ status: 200, type: PaymentResponseDto })
   async setResolution(
-    @Req() req: ZkpayRequest,
+    @CurrentScope() scope: OwnerScope,
     @Param('id') id: string,
-    @Body() body: Record<string, unknown>,
-  ) {
-    const scope = requireOwnerScope(req);
-    const digestBytes = parsePaymentIdToDigest(id);
-    const payment = await getOwnerPaymentByDigest(
+    @Body({ schema: decisionBody }) decision: z.output<typeof decisionBody>,
+  ): Promise<PaymentResponseDto> {
+    const payment = await decideOwnerPayment(
       this.runtime.dataSource.manager,
       scope,
-      digestBytes,
+      digestOfPaymentId(id),
+      { resolution: decision.resolution, refundTxHash: decision.refund_tx_hash ?? null },
     );
-    if (payment === null) {
-      throw new ApiDomainError(404, API_ERROR_CODES.notFound, 'Payment not found.');
-    }
-
-    const resVal = body['resolution'];
-    if (resVal !== null && (typeof resVal !== 'string' || !VALID_RESOLUTIONS.has(resVal))) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'resolution must be "marked_paid", "refunded", "ignored", or null.',
-        { param: 'resolution' },
-      );
-    }
-
-    let refundTxHash: string | null = null;
-    if (resVal === 'refunded' && body['refund_tx_hash'] !== undefined && body['refund_tx_hash'] !== null) {
-      if (
-        typeof body['refund_tx_hash'] !== 'string' ||
-        body['refund_tx_hash'].trim().length === 0 ||
-        body['refund_tx_hash'].length > 128
-      ) {
-        throw new ApiDomainError(
-          400,
-          API_ERROR_CODES.invalidRequest,
-          'refund_tx_hash must be a non-empty string up to 128 characters.',
-          { param: 'refund_tx_hash' },
-        );
-      }
-      refundTxHash = body['refund_tx_hash'].trim();
-    }
-
-    const payments = this.runtime.dataSource.getRepository(PaymentEntity);
-    const change = { resolution: resVal, refundTxHash, updatedAt: new Date() };
-    await payments.update({ digest: digestBytes }, change);
-    return this.showPayment(await payments.findOneByOrFail({ digest: digestBytes }), {
-      isOwner: true,
-    });
-  }
-
-  @Owner('owner', 'staff')
-  @Scopes('payments:read')
-  @Get('forwards')
-  @ApiTags('Forwards and exports')
-  @ApiOperation({ summary: 'List the forwards that reached your destinations, as JSON or CSV' })
-  @ApiQuery({ name: 'network', required: false })
-  @ApiQuery({ name: 'asset', required: false })
-  @ApiQuery({ name: 'livemode', required: false })
-  @ApiQuery({ name: 'from', required: false })
-  @ApiQuery({ name: 'to', required: false })
-  @ApiQuery({ name: 'format', required: false, enum: ['json', 'csv'] })
-  @ApiQuery({ name: 'limit', required: false })
-  @ApiQuery({ name: 'cursor', required: false })
-  @ApiResponse({ status: 200, type: ForwardListResponseDto })
-  async listForwards(
-    @Req() req: ZkpayRequest,
-    @Res() res: Response,
-    @Query('network') network?: string,
-    @Query('asset') asset?: string,
-    @Query('livemode') livemodeRaw?: string,
-    @Query('from') fromRaw?: string,
-    @Query('to') toRaw?: string,
-    @Query('format') format?: string,
-    @Query('limit') limitRaw?: string,
-    @Query('cursor') cursor?: string,
-  ): Promise<void> {
-    const scope = requireOwnerScope(req);
-    const limit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : 25;
-    const livemode =
-      livemodeRaw === 'true' ? true : livemodeRaw === 'false' ? false : undefined;
-    const from =
-      fromRaw !== undefined && !Number.isNaN(Date.parse(fromRaw)) ? new Date(fromRaw) : undefined;
-    const to =
-      toRaw !== undefined && !Number.isNaN(Date.parse(toRaw)) ? new Date(toRaw) : undefined;
-
-    const result = await listOwnerForwards(this.runtime.dataSource.manager, scope, {
-      ...(network !== undefined && network.length > 0 ? { network } : {}),
-      ...(asset !== undefined && asset.length > 0 ? { asset } : {}),
-      ...(livemode !== undefined ? { livemode } : {}),
-      ...(from !== undefined ? { from } : {}),
-      ...(to !== undefined ? { to } : {}),
-      limit: Number.isFinite(limit) ? limit : 25,
-      ...(cursor !== undefined && cursor.length > 0 ? { cursor } : {}),
-    });
-
-    if (format === 'csv') {
-      const header =
-        'network,tx_hash,asset,destination,swept_by,block_time,gross_amount,fee_amount,net_amount,payment_ids,payment_refs';
-      const lines = result.data.map((row) =>
-        [
-          csvEscape(row.network),
-          csvEscape(row.tx_hash),
-          csvEscape(row.asset),
-          csvEscape(row.destination),
-          csvEscape(row.swept_by),
-          csvEscape(row.block_time),
-          csvEscape(row.gross_amount),
-          csvEscape(row.fee_amount),
-          csvEscape(row.net_amount),
-          csvEscape(row.payments.map((p) => p.id).join(';')),
-          csvEscape(row.payments.map((p) => p.ref).join(';')),
-        ].join(','),
-      );
-      res
-        .status(200)
-        .setHeader('content-type', 'text/csv; charset=utf-8')
-        .setHeader('content-disposition', 'attachment; filename="zkpay-forwards.csv"')
-        .send(`${header}\n${lines.join('\n')}\n`);
-      return;
-    }
-
-    res.status(200).json({ data: result.data, next_cursor: result.nextCursor });
-  }
-
-  /**
-   * `GET /v2/transfers?network=&tx_hash=` — Public TxID problem-solver lookup (`API-06`, batched).
-   * Never exposes full payment ID or metadata; only `{ ref, status, network }`.
-   */
-  @Public()
-  @Get('transfers')
-  @ApiTags('Payments')
-  @ApiOperation({ summary: 'Look up the transfers we recorded for a transaction hash. It names a payment only by its short reference' })
-  @ApiQuery({ name: 'network', required: true })
-  @ApiQuery({ name: 'tx_hash', required: true })
-  async lookupTransfers(
-    @Query('network') network?: string,
-    @Query('tx_hash') txHash?: string,
-  ) {
-    if (network === undefined || network.length === 0 || txHash === undefined || txHash.length === 0) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'Query parameters "network" and "tx_hash" are required.',
-      );
-    }
-    const normalizedHash = canonicalTxHashForNetwork(network, txHash);
-    const rows = await this.runtime.dataSource
-      .getRepository(TransferEntity)
-      .createQueryBuilder('t')
-      .where('t.network = :network', { network })
-      .andWhere('t.tx_hash = :txHash', { txHash: normalizedHash })
-      .andWhere(`t.direction = 'in'`)
-      .orderBy('t.source', 'ASC')
-      .getMany();
-
-    const digests = rows
-      .map((r) => r.digest)
-      .filter((d): d is Buffer => d !== null);
-    const payByDigest = new Map<string, PaymentEntity>();
-    if (digests.length > 0) {
-      const pays = await this.runtime.dataSource
-        .getRepository(PaymentEntity)
-        .createQueryBuilder('p')
-        .where('p.digest = ANY(:digests)', { digests })
-        .getMany();
-      for (const p of pays) {
-        payByDigest.set(p.digest.toString('hex'), p);
-      }
-    }
-
-    const data = rows.map((row) => {
-      const pay = row.digest !== null ? payByDigest.get(row.digest.toString('hex')) : undefined;
-      return {
-        network: row.network,
-        tx_hash: row.txHash,
-        source: row.source,
-        asset: row.asset,
-        amount: row.amount,
-        status: row.status,
-        payment:
-          pay !== undefined
-            ? {
-                ref: formatPaymentRefWithHyphen(pay.ref),
-                status: pay.status,
-                network: pay.network,
-              }
-            : null,
-      };
-    });
-    return { data };
-  }
-
-  /**
-   * `GET /v2/exports?from=&to=&format=csv|json` — Owner-scoped CSV/JSON payment export (`API-15`, `D-175`).
-   */
-  @Owner('owner', 'staff')
-  @Scopes('payments:read')
-  @Get('exports')
-  @ApiTags('Forwards and exports')
-  @ApiOperation({ summary: 'Export your payments as CSV or JSON' })
-  @ApiQuery({ name: 'from', required: false })
-  @ApiQuery({ name: 'to', required: false })
-  @ApiQuery({ name: 'format', required: false, enum: ['csv', 'json'] })
-  async exportPayments(
-    @Req() req: ZkpayRequest,
-    @Res() res: Response,
-    @Query('from') fromRaw?: string,
-    @Query('to') toRaw?: string,
-    @Query('format') format?: string,
-  ): Promise<void> {
-    const scope = requireOwnerScope(req);
-    const from =
-      fromRaw !== undefined && !Number.isNaN(Date.parse(fromRaw)) ? new Date(fromRaw) : undefined;
-    const to =
-      toRaw !== undefined && !Number.isNaN(Date.parse(toRaw)) ? new Date(toRaw) : undefined;
-
-    const all: PaymentEntity[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 50; page += 1) {
-      const batch = await listOwnerPayments(this.runtime.dataSource.manager, scope, {
-        ...(from !== undefined ? { from } : {}),
-        ...(to !== undefined ? { to } : {}),
-        limit: 100,
-        ...(cursor !== undefined ? { cursor } : {}),
-      });
-      all.push(...batch.data);
-      if (batch.nextCursor === null) break;
-      cursor = batch.nextCursor;
-    }
-
-    if (format === 'json') {
-      res.status(200).json({ data: await this.showPayments(all, { isOwner: true }) });
-      return;
-    }
-
-    const header =
-      'id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,refund_tx_hash,created_at';
-    const lines = all.map((p) =>
-      [
-        csvEscape(encodeId(p.idBytes)),
-        csvEscape(formatPaymentRefWithHyphen(p.ref)),
-        csvEscape(p.network),
-        csvEscape(p.asset),
-        csvEscape(p.amount),
-        csvEscape(p.receivedConfirmed),
-        csvEscape(p.status),
-        csvEscape(p.settlementStatus),
-        p.livemode ? 'true' : 'false',
-        csvEscape(p.referenceId),
-        csvEscape(p.resolution),
-        csvEscape(p.refundTxHash),
-        csvEscape(formatUtcSeconds(p.createdAt)),
-      ].join(','),
-    );
-    res
-      .status(200)
-      .setHeader('content-type', 'text/csv; charset=utf-8')
-      .setHeader('content-disposition', 'attachment; filename="zkpay-payments.csv"')
-      .send(`${header}\n${lines.join('\n')}\n`);
+    if (payment === null) throw notFound('Payment');
+    return showPayment(payment, { isOwner: true }, this.runtime);
   }
 }

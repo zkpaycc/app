@@ -1,49 +1,41 @@
 import { Body, Controller, Delete, Get, HttpCode, Post, Query, Req } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '#openapi-decorators';
-import { API_ERROR_CODES, ApiDomainError, BACKEND_FAMILIES } from '@app/domain';
-import { AuthService } from '../auth/auth.service.js';
-import { Owner, Public, Session } from '../auth/decorators.js';
-import type { ZkpayRequest } from '../common/http.types.js';
-import {
-  CreateActionChallengeRequestDto,
-  CreateSessionRequestDto,
-} from '../openapi/dto.js';
+import type { z } from 'zod';
+import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
+import { CurrentSession, Owner, Public, Session } from '../auth/decorators.js';
+import { OwnerActionsService } from '../auth/owner-actions.service.js';
+import { SignInService } from '../auth/sign-in.service.js';
+import type { SessionAuth, ZkpayRequest } from '../common/http.types.js';
+import { ActionChallengeDto, SessionDto, SignInNonceDto } from '../openapi/auth.dto.js';
+import { createActionChallengeBody, createSessionBody, nonceQuery } from '../schemas/auth.js';
 
 @ApiTags('Sign-in')
 @Controller('v2/auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly signIn: SignInService,
+    private readonly ownerActions: OwnerActionsService,
+  ) {}
 
   @Public()
   @Get('nonce')
   @ApiOperation({ summary: 'Get a nonce for a wallet sign-in message (CAIP-122). It works once' })
-  @ApiQuery({ name: 'family', required: false, example: 'eip155' })
-  @ApiQuery({ name: 'origin', required: false })
-  @ApiQuery({ name: 'address', required: false })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: SignInNonceDto })
   async getNonce(
     @Req() req: ZkpayRequest,
-    @Query('family') family?: string,
-    @Query('origin') originQuery?: string,
-    @Query('address') address?: string,
-  ) {
-    const originHeader = req.header('origin');
-    return this.authService.issueNonce({
-      family: family ?? BACKEND_FAMILIES[0],
-      ...(originHeader !== undefined ? { originHeader } : {}),
-      ...(originQuery !== undefined ? { originQuery } : {}),
-      ...(address !== undefined ? { address } : {}),
-    });
+    @Query({ schema: nonceQuery }) { family, origin, address }: z.output<typeof nonceQuery>,
+  ): Promise<SignInNonceDto> {
+    return this.signIn.issueNonce({ family, origin: req.header('origin') ?? origin, address });
   }
 
   @Public()
   @Post('session')
   @HttpCode(200)
   @ApiOperation({ summary: 'Sign in: send the signed CAIP-122 message and get a token' })
-  @ApiBody({ type: CreateSessionRequestDto })
-  @ApiResponse({ status: 200 })
-  async createSession(@Body() body: Record<string, unknown>) {
-    return this.authService.createSession(body);
+  @ApiResponse({ status: 200, type: SessionDto })
+  async createSession(
+    @Body({ schema: createSessionBody }) body: z.output<typeof createSessionBody>,
+  ): Promise<SessionDto> {
+    return this.signIn.createSession(body);
   }
 
   @Session()
@@ -51,37 +43,20 @@ export class AuthController {
   @HttpCode(204)
   @ApiOperation({ summary: 'Sign out. The token stops working' })
   @ApiResponse({ status: 204 })
-  async deleteSession(@Req() req: ZkpayRequest): Promise<void> {
-    if (req.auth.kind !== 'session') {
-      throw new ApiDomainError(401, API_ERROR_CODES.unauthorized, 'Session required.');
-    }
-    await this.authService.logoutSession(req.auth.jti, req.auth.exp);
+  async deleteSession(@CurrentSession() session: SessionAuth): Promise<void> {
+    await this.signIn.endSession(session);
   }
 
   @Owner('owner')
   @Post('actions')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get the text that the owner wallet signs before a change such as a new destination. It works once' })
-  @ApiBody({ type: CreateActionChallengeRequestDto })
-  @ApiResponse({ status: 200 })
+  @ApiResponse({ status: 200, type: ActionChallengeDto })
   async createActionChallenge(
     @Req() req: ZkpayRequest,
-    @Body() body: Record<string, unknown>,
-  ) {
-    if (req.auth.kind !== 'session') {
-      throw new ApiDomainError(403, API_ERROR_CODES.forbidden, 'Owner session required.');
-    }
-    if (typeof body['action'] !== 'string' || typeof body['params'] !== 'object' || body['params'] === null || Array.isArray(body['params'])) {
-      throw new ApiDomainError(
-        400,
-        API_ERROR_CODES.invalidRequest,
-        'Fields "action" (string) and "params" (object) are required.',
-      );
-    }
-    return this.authService.issueActionChallenge(
-      req.auth,
-      body['action'],
-      body['params'] as Record<string, unknown>,
-    );
+    @Body({ schema: createActionChallengeBody })
+    { action, params }: z.output<typeof createActionChallengeBody>,
+  ): Promise<ActionChallengeDto> {
+    return this.ownerActions.issueChallenge(req, action, params);
   }
 }

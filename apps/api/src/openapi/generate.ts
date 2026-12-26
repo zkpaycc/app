@@ -4,12 +4,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RegistryProvider } from '@app/chain';
 import { createAppDataSource } from '@app/db';
-import { API_ERROR_CODES, KNOWN_EVENT_TYPES, parseApiConfig } from '@app/domain';
+import { parseApiConfig } from '@app/domain';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
 import { Redis } from 'ioredis';
 import { ApiRuntimeService } from '../runtime/api-runtime.service.js';
-import { ApiErrorEnvelopeDto } from './dto.js';
+import { ApiErrorEnvelopeDto } from './errors.dto.js';
 import { OpenApiDocsModule } from './openapi-docs.module.js';
 
 type PathsObject = OpenAPIObject['paths'];
@@ -60,10 +60,6 @@ function sortObjectKeysDeep(value: unknown): unknown {
   return value;
 }
 
-/**
- * Generates the canonical OpenAPI 3.1.0 document (including `webhooks` and open enum `x-known-values`)
- * without requiring live Postgres or Redis connections (`API-07`, `WH-01`).
- */
 export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
   const config = parseApiConfig({
     NODE_ENV: 'test',
@@ -109,7 +105,15 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       .addBearerAuth(
         { type: 'http', description: 'The token of a wallet sign-in, from `POST /v2/auth/session`' },
         'session',
-      );
+      )
+      .addGlobalResponse({
+        status: 'default',
+        type: ApiErrorEnvelopeDto,
+        description: 'Every error has this body. 429 and 503 also say when to try again',
+        headers: {
+          'Retry-After': { description: 'Seconds to wait, on 429 and 503', schema: { type: 'integer' } },
+        },
+      });
     for (const [name, description] of TAGS) builder.addTag(name, description);
     const docConfig = builder.build();
 
@@ -117,17 +121,6 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       extraModels: [ApiErrorEnvelopeDto],
       autoTagControllers: false,
     });
-
-    // Attach open-enum `x-known-values` metadata for additive compatibility checks (`ARCH-05`, `API-07`)
-    const schemas = (doc.components?.schemas ?? {}) as Record<string, Record<string, unknown>>;
-    const errBody = schemas['ApiErrorBodyDto'] as { properties?: Record<string, Record<string, unknown>> } | undefined;
-    if (errBody?.properties?.['code'] !== undefined) {
-      errBody.properties['code']['x-known-values'] = Object.values(API_ERROR_CODES).sort();
-    }
-    const payWebhook = schemas['PaymentWebhookEnvelopeDto'] as { properties?: Record<string, Record<string, unknown>> } | undefined;
-    if (payWebhook?.properties?.['type'] !== undefined) {
-      payWebhook.properties['type']['x-known-values'] = [...KNOWN_EVENT_TYPES].sort();
-    }
 
     const sorted = sortObjectKeysDeep(doc) as OpenAPIObject;
     return { ...sorted, paths: orderPathsByTag(doc.paths, sorted.paths) };

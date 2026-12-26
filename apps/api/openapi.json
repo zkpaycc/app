@@ -1,9 +1,46 @@
 {
   "components": {
     "schemas": {
+      "AcceptWalletInviteRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "signature": {
+            "description": "The invited wallet's signature of the invite's `text`",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature"
+        ],
+        "type": "object"
+      },
+      "ActionChallengeDto": {
+        "properties": {
+          "expires_at": {
+            "example": "2026-12-18T14:05:00Z",
+            "type": "string"
+          },
+          "nonce": {
+            "description": "Works once, for 5 minutes",
+            "type": "string"
+          },
+          "text": {
+            "description": "The text that the owner wallet has to sign",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "text",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
+            "description": "Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_envelope_version`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`, `webhook_url_requires_endpoint`",
             "example": "invalid_id",
             "type": "string",
             "x-known-values": [
@@ -12,6 +49,8 @@
               "asset_not_supported",
               "delivery_in_progress",
               "deposit_mismatch",
+              "destination_already_active",
+              "destination_already_retired",
               "destination_invalid",
               "destination_not_pinned",
               "destination_rejects_native",
@@ -83,13 +122,112 @@
         ],
         "type": "object"
       },
+      "ApiKeyDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Written at most once a minute",
+            "example": "2026-12-18T14:00:00Z",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "example": "Shop server",
+            "type": "string"
+          },
+          "prefix": {
+            "description": "The part of the key after `zk_live_` or `zk_test_`",
+            "example": "Ab3dE6gH",
+            "type": "string"
+          },
+          "revoked_at": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "example": [
+              "payments:read",
+              "payments:write"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "test_mode": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "test_mode",
+          "created_at",
+          "last_used_at",
+          "revoked_at"
+        ],
+        "type": "object"
+      },
+      "ApiKeyListDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Always null, this list has one page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "next_cursor",
+          "data"
+        ],
+        "type": "object"
+      },
       "CreateActionChallengeRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "action": {
+            "description": "The change you want to make",
+            "enum": [
+              "api_key.create",
+              "destination.retire",
+              "destination.set",
+              "onboarding.setup",
+              "wallet.link",
+              "wallet.remove",
+              "webhook_endpoint.create",
+              "webhook_endpoint.delete",
+              "webhook_endpoint.update"
+            ],
+            "example": "destination.set",
             "type": "string"
           },
           "params": {
-            "additionalProperties": true,
+            "additionalProperties": {},
+            "description": "The fields you will send to the route that makes the change, without the signature. An id that is in the path goes here too, as `destination_id`, `endpoint_id` or `wallet_id`",
             "type": "object"
           }
         },
@@ -100,38 +238,54 @@
         "type": "object"
       },
       "CreateApiKeyRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
             "type": "string"
           },
           "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
             "type": "string"
           },
           "name": {
+            "description": "What the key is for",
+            "example": "Shop server",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           },
           "scopes": {
             "items": {
+              "enum": [
+                "payments:read",
+                "payments:write"
+              ],
               "type": "string"
             },
+            "minItems": 1,
             "type": "array"
           },
           "test_mode": {
+            "description": "`true` for test networks, `false` for main networks",
             "type": "boolean"
           }
         },
         "required": [
           "name",
           "scopes",
-          "test_mode",
-          "action_nonce",
-          "action_signature"
+          "test_mode"
         ],
         "type": "object"
       },
       "CreateMerchantRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "display_name": {
+            "description": "The name of your business. Wallets show it when they sign a change",
+            "example": "Acme Ltd",
+            "maxLength": 120,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -141,30 +295,32 @@
         "type": "object"
       },
       "CreateSessionRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "family": {
-            "enum": [
-              "eip155",
-              "solana",
-              "sui"
-            ],
+            "description": "The kind of wallet: `eip155`, `solana` or `sui`. It is `eip155` when you leave it out",
+            "example": "eip155",
+            "maxLength": 32,
+            "minLength": 1,
             "type": "string"
           },
           "message": {
+            "description": "eip155: the EIP-4361 text you signed",
             "type": "string"
           },
           "nonce": {
+            "description": "solana and sui: the nonce you asked for",
             "type": "string"
           },
           "signature": {
             "type": "string"
           },
           "signed_message": {
+            "description": "solana: the bytes that the wallet signed, in base64",
             "type": "string"
           }
         },
         "required": [
-          "family",
           "signature"
         ],
         "type": "object"
@@ -198,6 +354,66 @@
           "url",
           "action_nonce",
           "action_signature"
+        ],
+        "type": "object"
+      },
+      "CreatedApiKeyDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          },
+          "key": {
+            "description": "The whole key. Keep it now, because it is never shown again",
+            "example": "zk_test_Ab3dE6gH_...",
+            "type": "string"
+          },
+          "name": {
+            "example": "Shop server",
+            "type": "string"
+          },
+          "prefix": {
+            "example": "Ab3dE6gH",
+            "type": "string"
+          },
+          "scopes": {
+            "example": [
+              "payments:read",
+              "payments:write"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "test_mode": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "key",
+          "prefix",
+          "scopes",
+          "test_mode",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "CreatedWalletInviteDto": {
+        "properties": {
+          "invite": {
+            "$ref": "#/components/schemas/WalletInviteDto"
+          }
+        },
+        "required": [
+          "invite"
         ],
         "type": "object"
       },
@@ -263,6 +479,29 @@
         ],
         "type": "object"
       },
+      "DestinationChangeListDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/DestinationChangeItemDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Always null, this list has one page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "DestinationChangedWebhookEnvelopeDto": {
         "properties": {
           "created_at": {
@@ -294,6 +533,370 @@
           "type",
           "version",
           "created_at",
+          "data"
+        ],
+        "type": "object"
+      },
+      "DestinationDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "destination": {
+            "description": "Your wallet, as a CAIP-10 id. It is paid on every network of its family",
+            "example": "eip155:1:0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
+            "type": "string"
+          },
+          "owner_signature": {
+            "description": "The owner wallet's signature of `signed_text`",
+            "type": "string"
+          },
+          "signed_by": {
+            "description": "The wallet that signed it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed_text": {
+            "description": "What the owner signed, so that you can check it without trusting zkpay",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`active`, `replaced` or `retired`. New payments can only go to `active` ones",
+            "example": "active",
+            "type": "string"
+          },
+          "updated_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "destination",
+          "status",
+          "owner_signature",
+          "signed_text",
+          "signed_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "DestinationListDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/DestinationDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Always null, this list has one page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ExportedPaymentDto": {
+        "properties": {
+          "amount": {
+            "example": "10000000",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`",
+            "example": "paid",
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network"
+            ]
+          },
+          "anchor": {
+            "type": "string"
+          },
+          "asset": {
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "type": "string"
+          },
+          "asset_decimals": {
+            "description": "How many of the last digits of an amount are decimals",
+            "example": 6,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "asset_symbol": {
+            "description": "`null` for a token that zkpay does not list",
+            "example": "USDC",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_url": {
+            "description": "Send your customer here",
+            "example": "https://pay.zkpay.cc/p/zkpay1...",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deposit_address": {
+            "type": "string"
+          },
+          "destination": {
+            "example": "0x1111111111111111111111111111111111111111",
+            "type": "string"
+          },
+          "destination_retired_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "exceptions": {
+            "description": "Known values: `below_minimum`, `forward_failed`, `held`, `late`, `overpaid`, `wrong_asset`, `wrong_network`",
+            "example": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-known-values": [
+              "below_minimum",
+              "forward_failed",
+              "held",
+              "late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network"
+            ]
+          },
+          "fee_amount": {
+            "description": "All fees for it",
+            "example": "50000",
+            "type": "string"
+          },
+          "forwarded_at": {
+            "description": "When the newest forward was made",
+            "example": "2025-12-31T10:23:00Z",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "Known values: `single`, `reusable`, `per_customer`",
+            "example": "single",
+            "type": "string",
+            "x-known-values": [
+              "single",
+              "reusable",
+              "per_customer"
+            ]
+          },
+          "livemode": {
+            "example": false,
+            "type": "boolean"
+          },
+          "merchant_amount": {
+            "description": "All that you got of the asset of the payment",
+            "example": "9950000",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "network": {
+            "example": "eip155:84532",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PaymentOwnerBlockDto"
+          },
+          "paid_at": {
+            "example": "2025-12-31T10:22:07Z",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote_expiry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received": {
+            "$ref": "#/components/schemas/ReceivedTotalsDto"
+          },
+          "redirect_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "scheme": {
+            "example": "eip155/1",
+            "type": "string"
+          },
+          "sequence": {
+            "description": "Grows with every change. Of two copies, the one with the higher number is newer",
+            "example": 3,
+            "type": "number"
+          },
+          "settlement_status": {
+            "description": "Known values: `none`, `pending`, `forwarded`, `held`",
+            "example": "forwarded",
+            "type": "string",
+            "x-known-values": [
+              "none",
+              "pending",
+              "forwarded",
+              "held"
+            ]
+          },
+          "settlements": {
+            "description": "The newest 20, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/PayerSettlementDto"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`, `held`",
+            "example": "paid",
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network",
+              "held"
+            ]
+          },
+          "tolerance_bps": {
+            "example": 0,
+            "type": "number"
+          },
+          "transfers": {
+            "description": "The newest 20, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/PayerTransferDto"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "Only in the answer to `POST /v2/payments`: what you should know. None of it stops the payment",
+            "items": {
+              "$ref": "#/components/schemas/PaymentWarningDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "digest",
+          "ref",
+          "scheme",
+          "network",
+          "anchor",
+          "destination",
+          "deposit_address",
+          "asset",
+          "amount",
+          "quote_expiry",
+          "kind",
+          "livemode",
+          "status",
+          "amount_status",
+          "settlement_status",
+          "destination_retired_at",
+          "tolerance_bps",
+          "received",
+          "transfers",
+          "settlements",
+          "exceptions",
+          "metadata",
+          "redirect_url",
+          "created_at",
+          "sequence",
+          "checkout_url",
+          "asset_symbol",
+          "asset_decimals",
+          "merchant_amount",
+          "fee_amount",
+          "paid_at",
+          "forwarded_at"
+        ],
+        "type": "object"
+      },
+      "ExportedPaymentListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ExportedPaymentDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
           "data"
         ],
         "type": "object"
@@ -406,6 +1009,323 @@
         ],
         "type": "object"
       },
+      "FoundTransferDto": {
+        "properties": {
+          "amount": {
+            "example": "10000000",
+            "type": "string"
+          },
+          "asset": {
+            "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "type": "string"
+          },
+          "network": {
+            "example": "eip155:84532",
+            "type": "string"
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReachedPaymentDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` when the transfer reached no payment that we know"
+          },
+          "source": {
+            "description": "Which transfer of the transaction this is",
+            "example": "log:12",
+            "type": "string"
+          },
+          "status": {
+            "example": "confirmed",
+            "type": "string"
+          },
+          "tx_hash": {
+            "example": "0x5a3f0c1b9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a",
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "tx_hash",
+          "source",
+          "asset",
+          "amount",
+          "status",
+          "payment"
+        ],
+        "type": "object"
+      },
+      "FoundTransferListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FoundTransferDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
+      "InviteWalletRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
+            "type": "string"
+          },
+          "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
+            "type": "string"
+          },
+          "address": {
+            "description": "The wallet that may join your team",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "family": {
+            "description": "The kind of network, such as `eip155` for Ethereum, Base and BNB Chain",
+            "example": "eip155",
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "default": "staff",
+            "description": "Only `staff` can be invited",
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "address"
+        ],
+        "type": "object"
+      },
+      "InvitingMerchantDto": {
+        "properties": {
+          "display_name": {
+            "example": "Acme Ltd",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "LivenessDto": {
+        "properties": {
+          "role": {
+            "example": "api",
+            "type": "string"
+          },
+          "status": {
+            "example": "ok",
+            "type": "string"
+          },
+          "version": {
+            "description": "The release that answers",
+            "example": "v2.1.0",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "role",
+          "version"
+        ],
+        "type": "object"
+      },
+      "MerchantDto": {
+        "properties": {
+          "account": {
+            "description": "The wallet you are signed in with, as a CAIP-10 id",
+            "example": "eip155:8453:0x52908400098527886e0f7030069857d2e4169ee7",
+            "type": "string"
+          },
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "display_name": {
+            "example": "Acme Ltd",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          },
+          "owner_wallet": {
+            "description": "The wallet that signs every change, as its family and address",
+            "example": "eip155:0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "role": {
+            "description": "What your wallet may do: `owner` or `staff`",
+            "example": "owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "role",
+          "account",
+          "owner_wallet",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "MerchantSettingsDto": {
+        "properties": {
+          "tolerance_bps": {
+            "description": "How far below the asked amount still counts as paid, in hundredths of a percent",
+            "example": 100,
+            "type": "number"
+          }
+        },
+        "required": [
+          "tolerance_bps"
+        ],
+        "type": "object"
+      },
+      "MerchantSettingsRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "tolerance_bps": {
+            "description": "How far below the asked amount still counts as paid, in hundredths of a percent. 100 is 1%. It applies to payments created from now on",
+            "example": 100,
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tolerance_bps"
+        ],
+        "type": "object"
+      },
+      "OnboardedDestinationDto": {
+        "properties": {
+          "caip10": {
+            "example": "eip155:1:0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          },
+          "status": {
+            "example": "active",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "caip10",
+          "status"
+        ],
+        "type": "object"
+      },
+      "OnboardingDto": {
+        "properties": {
+          "api_keys": {
+            "description": "One test key and one live key, or none if you did not ask for them",
+            "items": {
+              "$ref": "#/components/schemas/CreatedApiKeyDto"
+            },
+            "type": "array"
+          },
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardedDestinationDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "destinations",
+          "api_keys"
+        ],
+        "type": "object"
+      },
+      "OnboardingRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
+            "type": "string"
+          },
+          "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
+            "type": "string"
+          },
+          "create_starter_keys": {
+            "default": false,
+            "description": "Also create one test key and one live key, with every scope",
+            "type": "boolean"
+          },
+          "destinations": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination": {
+                  "description": "The address of your wallet. One address works on every network of its family",
+                  "example": "0x52908400098527886E0F7030069857D2E4169EE7",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "family": {
+                  "description": "The kind of network, such as `eip155` for Ethereum, Base and BNB Chain",
+                  "example": "eip155",
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "family",
+                "destination"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "destinations"
+        ],
+        "type": "object"
+      },
       "PayerPaymentDto": {
         "properties": {
           "amount": {
@@ -416,8 +1336,22 @@
             ]
           },
           "amount_status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`",
             "example": "paid",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network"
+            ]
           },
           "anchor": {
             "type": "string"
@@ -446,17 +1380,34 @@
             "type": "string"
           },
           "exceptions": {
+            "description": "Known values: `below_minimum`, `forward_failed`, `held`, `late`, `overpaid`, `wrong_asset`, `wrong_network`",
+            "example": [],
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": "array",
+            "x-known-values": [
+              "below_minimum",
+              "forward_failed",
+              "held",
+              "late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network"
+            ]
           },
           "id": {
             "type": "string"
           },
           "kind": {
+            "description": "Known values: `single`, `reusable`, `per_customer`",
             "example": "single",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "single",
+              "reusable",
+              "per_customer"
+            ]
           },
           "livemode": {
             "example": false,
@@ -501,8 +1452,15 @@
             "type": "number"
           },
           "settlement_status": {
+            "description": "Known values: `none`, `pending`, `forwarded`, `held`",
             "example": "forwarded",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "none",
+              "pending",
+              "forwarded",
+              "held"
+            ]
           },
           "settlements": {
             "description": "The newest 20, oldest first",
@@ -512,8 +1470,23 @@
             "type": "array"
           },
           "status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`, `held`",
             "example": "paid",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network",
+              "held"
+            ]
           },
           "tolerance_bps": {
             "example": 0,
@@ -730,10 +1703,16 @@
             "type": "string"
           },
           "resolution": {
+            "description": "Known values: `marked_paid`, `refunded`, `ignored`",
             "example": null,
             "type": [
               "string",
               "null"
+            ],
+            "x-known-values": [
+              "marked_paid",
+              "refunded",
+              "ignored"
             ]
           }
         },
@@ -756,8 +1735,22 @@
             ]
           },
           "amount_status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`",
             "example": "paid",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network"
+            ]
           },
           "anchor": {
             "type": "string"
@@ -791,17 +1784,34 @@
             "type": "string"
           },
           "exceptions": {
+            "description": "Known values: `below_minimum`, `forward_failed`, `held`, `late`, `overpaid`, `wrong_asset`, `wrong_network`",
+            "example": [],
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": "array",
+            "x-known-values": [
+              "below_minimum",
+              "forward_failed",
+              "held",
+              "late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network"
+            ]
           },
           "id": {
             "type": "string"
           },
           "kind": {
+            "description": "Known values: `single`, `reusable`, `per_customer`",
             "example": "single",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "single",
+              "reusable",
+              "per_customer"
+            ]
           },
           "livemode": {
             "example": false,
@@ -849,8 +1859,15 @@
             "type": "number"
           },
           "settlement_status": {
+            "description": "Known values: `none`, `pending`, `forwarded`, `held`",
             "example": "forwarded",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "none",
+              "pending",
+              "forwarded",
+              "held"
+            ]
           },
           "settlements": {
             "description": "The newest 20, oldest first",
@@ -860,8 +1877,23 @@
             "type": "array"
           },
           "status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`, `held`",
             "example": "paid",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network",
+              "held"
+            ]
           },
           "tolerance_bps": {
             "example": 0,
@@ -875,7 +1907,7 @@
             "type": "array"
           },
           "warnings": {
-            "description": "Only on a new payment",
+            "description": "Only in the answer to `POST /v2/payments`: what you should know. None of it stops the payment",
             "items": {
               "$ref": "#/components/schemas/PaymentWarningDto"
             },
@@ -916,8 +1948,15 @@
       "PaymentWarningDto": {
         "properties": {
           "code": {
+            "description": "Known values: `below_sweep_threshold`, `fields_ignored`, `reference_id_not_stored`, `solana_unfunded_destination`",
             "example": "below_sweep_threshold",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "below_sweep_threshold",
+              "fields_ignored",
+              "reference_id_not_stored",
+              "solana_unfunded_destination"
+            ]
           },
           "message": {
             "type": "string"
@@ -947,18 +1986,19 @@
             "type": "string"
           },
           "type": {
+            "description": "Known values: `payment.seen`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`, `destination.changed`, `webhook.ping`",
             "example": "payment.confirmed",
             "type": "string",
             "x-known-values": [
-              "destination.changed",
-              "payment.confirmed",
-              "payment.deferred",
-              "payment.forwarded",
-              "payment.overpaid",
-              "payment.partial",
               "payment.seen",
+              "payment.partial",
+              "payment.confirmed",
+              "payment.overpaid",
               "payment.wrong_asset",
               "payment.wrong_network",
+              "payment.forwarded",
+              "payment.deferred",
+              "destination.changed",
               "webhook.ping"
             ]
           },
@@ -974,6 +2014,129 @@
           "version",
           "created_at",
           "data"
+        ],
+        "type": "object"
+      },
+      "PinnedDestinationDto": {
+        "properties": {
+          "change_id": {
+            "description": "The entry in `GET /v2/destinations/changes`",
+            "type": "string"
+          },
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "destination": {
+            "example": "eip155:1:0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
+            "type": "string"
+          },
+          "status": {
+            "example": "active",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "destination",
+          "status",
+          "change_id",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ReachedPaymentDto": {
+        "properties": {
+          "network": {
+            "description": "Where the payment was asked for",
+            "example": "eip155:84532",
+            "type": "string"
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "status": {
+            "description": "Known values: `waiting`, `seen`, `arrivals`, `below_minimum`, `partial`, `paid`, `paid_within_tolerance`, `paid_late`, `overpaid`, `wrong_asset`, `wrong_network`, `held`",
+            "example": "paid",
+            "type": "string",
+            "x-known-values": [
+              "waiting",
+              "seen",
+              "arrivals",
+              "below_minimum",
+              "partial",
+              "paid",
+              "paid_within_tolerance",
+              "paid_late",
+              "overpaid",
+              "wrong_asset",
+              "wrong_network",
+              "held"
+            ]
+          }
+        },
+        "required": [
+          "ref",
+          "status",
+          "network"
+        ],
+        "type": "object"
+      },
+      "ReadinessChecksDto": {
+        "properties": {
+          "postgres": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StoreCheckDto"
+              }
+            ],
+            "description": "It answers, and has the tables this release needs"
+          },
+          "redis": {
+            "$ref": "#/components/schemas/StoreCheckDto"
+          }
+        },
+        "required": [
+          "postgres",
+          "redis"
+        ],
+        "type": "object"
+      },
+      "ReadinessDto": {
+        "properties": {
+          "checks": {
+            "$ref": "#/components/schemas/ReadinessChecksDto"
+          },
+          "role": {
+            "example": "api",
+            "type": "string"
+          },
+          "status": {
+            "description": "`ready` or `not_ready`",
+            "example": "ready",
+            "type": "string"
+          },
+          "version": {
+            "description": "The release that answers",
+            "example": "v2.1.0",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "role",
+          "version",
+          "checks"
         ],
         "type": "object"
       },
@@ -994,7 +2157,39 @@
         ],
         "type": "object"
       },
+      "ReceivedWalletInviteDto": {
+        "properties": {
+          "expires_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "id": {
+            "example": "mZ0b1kq8TzK5cQ4n2v7X9w",
+            "type": "string"
+          },
+          "merchant": {
+            "$ref": "#/components/schemas/InvitingMerchantDto"
+          },
+          "role": {
+            "example": "staff",
+            "type": "string"
+          },
+          "text": {
+            "description": "The text to sign with the invited wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "merchant",
+          "role",
+          "text",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "RegisterPaymentRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "amount": {
             "description": "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Smart Chain (18 decimals). Leave it out to accept any amount",
@@ -1003,25 +2198,36 @@
             "type": "string"
           },
           "asset": {
-            "description": "A symbol, or the CAIP-19 id that payments return. Required without id",
+            "description": "A symbol in any case, or the CAIP-19 id that payments return. Required without id",
             "example": "USDC",
+            "minLength": 1,
             "type": "string"
           },
           "deposit_address": {
             "description": "Only with id: the payment address that your own code worked out for it. If ours is different, the payment is refused",
+            "minLength": 1,
             "type": "string"
           },
           "destination": {
-            "description": "The wallet that receives the money. Required without id if you have no account. With an account it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network",
+            "description": "The wallet that receives the money. Required without id if you send no token. With an API key or a sign-in it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network",
+            "minLength": 1,
             "type": "string"
           },
           "id": {
             "description": "An id you created yourself, as the SDK does. It already holds network, asset, amount, destination and quote_expiry, so send it without them",
+            "maxLength": 832,
+            "minLength": 1,
             "type": "string"
           },
           "kind": {
             "description": "`single` is paid once and needs an amount. `reusable` and `per_customer` can be paid many times. Left out, it is `single` with an amount and `reusable` without one",
+            "enum": [
+              "single",
+              "reusable",
+              "per_customer"
+            ],
             "example": "single",
+            "minLength": 1,
             "type": "string"
           },
           "metadata": {
@@ -1032,41 +2238,67 @@
             "type": "object"
           },
           "network": {
-            "description": "A network name, or the CAIP-2 id that payments return. Required without id",
+            "description": "A network name in lower case, or the CAIP-2 id that payments return. Required without id",
             "example": "base-sepolia",
+            "minLength": 1,
             "type": "string"
           },
           "quote_expiry": {
             "description": "When the price stops being valid, in UTC",
             "example": "2027-01-31T12:00:00Z",
+            "format": "date-time",
             "type": "string"
           },
           "redirect_url": {
-            "description": "An https address. Once the payment is paid, the pay page links back to it",
+            "description": "An https link to your website. Once the payment is paid, the pay page links back to it",
+            "example": "https://shop.example/thanks",
+            "maxLength": 2048,
             "type": "string"
           },
           "reference_id": {
             "description": "Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account",
+            "maxLength": 128,
             "type": "string"
           },
           "webhook_url": {
-            "description": "Where the events of this payment go if you have no account. With an account, add a webhook endpoint instead",
+            "description": "Where the events of this payment go if you send no token. With an API key or a sign-in it is refused, because your account has webhook endpoints instead",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           }
         },
         "type": "object"
       },
+      "RenameMerchantRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "description": "The name of your business. Wallets show it when they sign a change",
+            "example": "Acme Ltd",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "type": "object"
+      },
       "ResolutionRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "refund_tx_hash": {
-            "description": "The transaction that paid the customer back. Kept only with `refunded`",
+            "description": "The transaction that paid the customer back. Only with `refunded`",
+            "maxLength": 128,
+            "minLength": 1,
             "type": [
               "string",
               "null"
             ]
           },
           "resolution": {
-            "description": "null takes an earlier note back",
+            "description": "What you did, or `null` to take an earlier note back",
             "enum": [
               "marked_paid",
               "refunded",
@@ -1081,6 +2313,415 @@
         },
         "required": [
           "resolution"
+        ],
+        "type": "object"
+      },
+      "RetireDestinationRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
+            "type": "string"
+          },
+          "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "RetiredDestinationDto": {
+        "properties": {
+          "change_id": {
+            "description": "The entry in `GET /v2/destinations/changes`",
+            "type": "string"
+          },
+          "destination": {
+            "example": "eip155:1:0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
+            "type": "string"
+          },
+          "retired_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "reusable_payments": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReusablePaymentsDto"
+              }
+            ],
+            "description": "Links and stickers that still send money to this wallet, because they can be paid many times. Take them down or replace them"
+          },
+          "status": {
+            "example": "retired",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "destination",
+          "status",
+          "retired_at",
+          "change_id",
+          "reusable_payments"
+        ],
+        "type": "object"
+      },
+      "ReusablePaymentDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "id": {
+            "example": "zkpay1...",
+            "type": "string"
+          },
+          "kind": {
+            "example": "reusable",
+            "type": "string"
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "reference_id": {
+            "example": "Counter 1",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "kind",
+          "reference_id",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ReusablePaymentsDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/ReusablePaymentDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many there are. `data` has at most the newest 100",
+            "example": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "data"
+        ],
+        "type": "object"
+      },
+      "SessionDto": {
+        "properties": {
+          "account": {
+            "example": "eip155:8453:0x52908400098527886e0f7030069857d2e4169ee7",
+            "type": "string"
+          },
+          "expires_at": {
+            "example": "2026-12-18T14:05:00Z",
+            "type": "string"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionMerchantDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The account that this wallet works for, or null if it has none yet"
+          },
+          "token": {
+            "description": "Send it as `Authorization: Bearer <token>`",
+            "type": "string"
+          },
+          "token_type": {
+            "example": "Bearer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "token_type",
+          "expires_at",
+          "account",
+          "merchant"
+        ],
+        "type": "object"
+      },
+      "SessionMerchantDto": {
+        "properties": {
+          "display_name": {
+            "example": "Acme Ltd",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          },
+          "role": {
+            "example": "owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "SetDestinationRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
+            "type": "string"
+          },
+          "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
+            "type": "string"
+          },
+          "destination": {
+            "description": "The address of your wallet. One address works on every network of its family",
+            "example": "0x52908400098527886E0F7030069857D2E4169EE7",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "family": {
+            "description": "The kind of network, such as `eip155` for Ethereum, Base and BNB Chain",
+            "example": "eip155",
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "replaces": {
+            "description": "An active wallet that new payments should no longer go to: its address, or the `id` of the destination. Leave it out to add a wallet next to the others",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "family",
+          "destination"
+        ],
+        "type": "object"
+      },
+      "SignInInputDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "chainId": {
+            "example": "mainnet",
+            "type": "string"
+          },
+          "domain": {
+            "example": "app.example.com",
+            "type": "string"
+          },
+          "issuedAt": {
+            "example": "2026-12-18T14:05:00Z",
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "statement": {
+            "example": "Sign in to zkpay.",
+            "type": "string"
+          },
+          "uri": {
+            "example": "https://app.example.com",
+            "type": "string"
+          },
+          "version": {
+            "example": "1",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "address",
+          "statement",
+          "uri",
+          "version",
+          "chainId",
+          "nonce",
+          "issuedAt"
+        ],
+        "type": "object"
+      },
+      "SignInNonceDto": {
+        "properties": {
+          "expires_at": {
+            "example": "2026-12-18T14:05:00Z",
+            "type": "string"
+          },
+          "input": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SignInInputDto"
+              }
+            ],
+            "description": "Only for solana: what to sign"
+          },
+          "nonce": {
+            "description": "Works once, for 5 minutes",
+            "type": "string"
+          },
+          "text": {
+            "description": "Only for sui: the text to sign",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "StoreCheckDto": {
+        "properties": {
+          "ok": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "TeamWalletDto": {
+        "properties": {
+          "added_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "address": {
+            "example": "0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "example": "7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e",
+            "type": "string"
+          },
+          "role": {
+            "example": "staff",
+            "type": "string"
+          },
+          "verified_chain": {
+            "description": "The one network that a contract wallet signs in on. Null for any other wallet",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "address",
+          "verified_chain",
+          "role",
+          "added_at"
+        ],
+        "type": "object"
+      },
+      "TeamWalletListDto": {
+        "properties": {
+          "data": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/TeamWalletDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Always null, this list has one page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "next_cursor",
+          "data"
+        ],
+        "type": "object"
+      },
+      "WalletInviteDto": {
+        "properties": {
+          "accept_url": {
+            "description": "Send this to the person you invite",
+            "example": "https://app.zkpay.cc/settings/team/accept?invite=mZ0b1kq8TzK5cQ4n2v7X9w",
+            "type": "string"
+          },
+          "address": {
+            "example": "0x52908400098527886E0F7030069857D2E4169EE7",
+            "type": "string"
+          },
+          "expires_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "family": {
+            "example": "eip155",
+            "type": "string"
+          },
+          "id": {
+            "example": "mZ0b1kq8TzK5cQ4n2v7X9w",
+            "type": "string"
+          },
+          "role": {
+            "example": "staff",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "address",
+          "role",
+          "accept_url",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -1172,26 +2813,77 @@
         "operationId": "PaymentsController_listPayments",
         "parameters": [
           {
+            "description": "Finds a payment by its whole id, digest, short code, deposit address or `reference_id`, or by the hash of a transaction that paid or forwarded it",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "description": "Finds a payment by its whole id, digest, short code, deposit address or `reference_id`, or by the hash of a transaction that paid or forwarded it",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
+              "enum": [
+                "waiting",
+                "seen",
+                "arrivals",
+                "below_minimum",
+                "partial",
+                "paid",
+                "paid_within_tolerance",
+                "paid_late",
+                "overpaid",
+                "wrong_asset",
+                "wrong_network",
+                "held"
+              ],
               "type": "string"
             }
           },
           {
+            "description": "Payments that need a decision from you, for one reason or for `any`. One that you gave a resolution is left out",
+            "in": "query",
+            "name": "exception",
+            "required": false,
+            "schema": {
+              "description": "Payments that need a decision from you, for one reason or for `any`. One that you gave a resolution is left out",
+              "enum": [
+                "any",
+                "partial",
+                "below_minimum",
+                "forward_failed",
+                "held",
+                "late",
+                "overpaid",
+                "wrong_asset",
+                "wrong_network"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "A network name in lower case, or a CAIP-2 id",
             "in": "query",
             "name": "network",
             "required": false,
             "schema": {
+              "description": "A network name in lower case, or a CAIP-2 id",
+              "example": "base",
               "type": "string"
             }
           },
           {
+            "description": "A symbol in any case, which means the asset on every network, or a CAIP-19 id",
             "in": "query",
             "name": "asset",
             "required": false,
             "schema": {
+              "description": "A symbol in any case, which means the asset on every network, or a CAIP-19 id",
+              "example": "USDC",
               "type": "string"
             }
           },
@@ -1200,15 +2892,22 @@
             "name": "kind",
             "required": false,
             "schema": {
+              "enum": [
+                "single",
+                "reusable",
+                "per_customer"
+              ],
               "type": "string"
             }
           },
           {
+            "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
             "in": "query",
             "name": "livemode",
             "required": false,
             "schema": {
-              "type": "string"
+              "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
+              "type": "boolean"
             }
           },
           {
@@ -1220,42 +2919,49 @@
             }
           },
           {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
+            "description": "Only payments created at this time or later",
             "in": "query",
             "name": "created_from",
             "required": false,
             "schema": {
+              "description": "Only payments created at this time or later",
+              "example": "2027-01-31T12:00:00Z",
+              "format": "date-time",
               "type": "string"
             }
           },
           {
+            "description": "Only payments created before this time",
             "in": "query",
             "name": "created_to",
             "required": false,
             "schema": {
+              "description": "Only payments created before this time",
+              "example": "2027-01-31T12:00:00Z",
+              "format": "date-time",
               "type": "string"
             }
           },
           {
+            "description": "How many to send at most",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "default": 25,
+              "description": "How many to send at most",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
+            "description": "The `next_cursor` of the answer before, to go on after it",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
+              "description": "The `next_cursor` of the answer before, to go on after it",
               "type": "string"
             }
           }
@@ -1270,6 +2976,34 @@
               }
             },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1288,13 +3022,24 @@
         ]
       },
       "post": {
-        "operationId": "PaymentsController_registerPayment",
-        "parameters": [],
+        "operationId": "PaymentsController_createPayment",
+        "parameters": [
+          {
+            "description": "Any text of your own, for example the order number. For 24 hours the same key gives you the same payment, so a request that broke off can be sent again",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "examples": {
                 "terms": {
+                  "description": "It works as it is without a token. With an API key or a sign-in, `destination` has to be a wallet you signed for in the dashboard, or leave it out",
                   "summary": "10 test USDC on Base Sepolia, paid to your wallet",
                   "value": {
                     "amount": "10000000",
@@ -1320,7 +3065,15 @@
                 }
               }
             },
-            "description": ""
+            "description": "The payment exists already, and nothing about it changed",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "`true` when the Idempotency-Key led to the payment",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "201": {
             "content": {
@@ -1330,7 +3083,35 @@
                 }
               }
             },
-            "description": ""
+            "description": "The payment is new"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1361,6 +3142,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The ETag of the answer you have. If nothing changed since, you get a 304 without a body",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1376,6 +3166,24 @@
           },
           "304": {
             "description": "Nothing changed since the answer with this ETag"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1420,7 +3228,42 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponseDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1441,28 +3284,60 @@
     },
     "/v2/transfers": {
       "get": {
-        "operationId": "PaymentsController_lookupTransfers",
+        "operationId": "TransfersController_findTransfers",
         "parameters": [
           {
+            "description": "A network name in lower case, or a CAIP-2 id",
             "in": "query",
             "name": "network",
             "required": true,
             "schema": {
+              "description": "A network name in lower case, or a CAIP-2 id",
+              "example": "base",
               "type": "string"
             }
           },
           {
+            "description": "The hash of the transaction",
             "in": "query",
             "name": "tx_hash",
             "required": true,
             "schema": {
+              "description": "The hash of the transaction",
+              "maxLength": 128,
+              "minLength": 1,
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundTransferListDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Look up the transfers we recorded for a transaction hash. It names a payment only by its short reference",
@@ -1476,8 +3351,33 @@
         "operationId": "WebhooksController_listEndpoints",
         "parameters": [],
         "responses": {
-          "200": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1504,8 +3404,33 @@
           "required": true
         },
         "responses": {
-          "201": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1553,8 +3478,33 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1582,8 +3532,33 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1613,8 +3588,33 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1674,8 +3674,33 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1708,8 +3733,33 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1742,8 +3792,33 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": ""
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1765,7 +3840,33 @@
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The networks, coins, minimums and contracts that zkpay knows, with a SHA-256 of the file in a header",
@@ -1780,7 +3881,33 @@
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "This OpenAPI document",
@@ -1791,53 +3918,72 @@
     },
     "/v2/forwards": {
       "get": {
-        "operationId": "PaymentsController_listForwards",
+        "operationId": "ForwardsController_listForwards",
         "parameters": [
           {
+            "description": "A network name in lower case, or a CAIP-2 id",
             "in": "query",
             "name": "network",
             "required": false,
             "schema": {
+              "description": "A network name in lower case, or a CAIP-2 id",
+              "example": "base",
               "type": "string"
             }
           },
           {
+            "description": "A symbol in any case, which means the asset on every network, or a CAIP-19 id",
             "in": "query",
             "name": "asset",
             "required": false,
             "schema": {
+              "description": "A symbol in any case, which means the asset on every network, or a CAIP-19 id",
+              "example": "USDC",
               "type": "string"
             }
           },
           {
+            "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
             "in": "query",
             "name": "livemode",
             "required": false,
             "schema": {
-              "type": "string"
+              "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
+              "type": "boolean"
             }
           },
           {
+            "description": "Only forwards at this time or later. A CSV file covers at most 366 days, and the last ones when you leave this out",
             "in": "query",
             "name": "from",
             "required": false,
             "schema": {
+              "description": "Only forwards at this time or later. A CSV file covers at most 366 days, and the last ones when you leave this out",
+              "example": "2027-01-31T12:00:00Z",
+              "format": "date-time",
               "type": "string"
             }
           },
           {
+            "description": "Only forwards before this time",
             "in": "query",
             "name": "to",
             "required": false,
             "schema": {
+              "description": "Only forwards before this time",
+              "example": "2027-01-31T12:00:00Z",
+              "format": "date-time",
               "type": "string"
             }
           },
           {
+            "description": "JSON comes in pages. A CSV file has every forward of its days",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
+              "default": "json",
+              "description": "JSON comes in pages. A CSV file has every forward of its days",
               "enum": [
                 "json",
                 "csv"
@@ -1846,18 +3992,25 @@
             }
           },
           {
+            "description": "How many to send at most. Only with JSON",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "default": 25,
+              "description": "How many to send at most. Only with JSON",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
+            "description": "The `next_cursor` of the answer before, to go on after it",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
+              "description": "The `next_cursor` of the answer before, to go on after it",
               "type": "string"
             }
           }
@@ -1869,9 +4022,43 @@
                 "schema": {
                   "$ref": "#/components/schemas/ForwardListResponseDto"
                 }
+              },
+              "text/csv": {
+                "example": "network,tx_hash,asset,destination,swept_by,block_time,gross_amount,fee_amount,net_amount,payment_ids,payment_refs",
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": ""
+            "description": "One entry for each transaction, asset and wallet. JSON comes in pages, and a CSV file has all of them. A file that takes longer than a minute breaks off, so ask for fewer days at a time when you have very many rows"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1892,22 +4079,40 @@
     },
     "/v2/exports": {
       "get": {
-        "operationId": "PaymentsController_exportPayments",
+        "operationId": "ExportsController_exportPayments",
         "parameters": [
           {
+            "description": "Only payments created at this time or later. A file covers at most 366 days, and the last ones when you leave this out",
             "in": "query",
             "name": "from",
             "required": false,
             "schema": {
+              "description": "Only payments created at this time or later. A file covers at most 366 days, and the last ones when you leave this out",
+              "example": "2027-01-31T12:00:00Z",
+              "format": "date-time",
               "type": "string"
             }
           },
           {
+            "description": "Only payments created before this time",
             "in": "query",
             "name": "to",
             "required": false,
             "schema": {
+              "description": "Only payments created before this time",
+              "example": "2027-01-31T12:00:00Z",
+              "format": "date-time",
               "type": "string"
+            }
+          },
+          {
+            "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
+              "type": "boolean"
             }
           },
           {
@@ -1915,6 +4120,7 @@
             "name": "format",
             "required": false,
             "schema": {
+              "default": "csv",
               "enum": [
                 "csv",
                 "json"
@@ -1925,7 +4131,48 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportedPaymentListDto"
+                }
+              },
+              "text/csv": {
+                "example": "id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,refund_tx_hash,created_at,digest,kind,asset_symbol,asset_decimals,payer_tx_hashes,forward_tx_hashes,merchant_amount,fee_amount,paid_at,forwarded_at",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Every payment that was created in this time. Of a payment with many transactions, the file names the newest 20 and adds up all of them. A file that takes longer than a minute breaks off, so ask for fewer days at a time when you have very many rows"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1960,7 +4207,32 @@
         },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1980,7 +4252,42 @@
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1992,6 +4299,71 @@
         "tags": [
           "Account"
         ]
+      },
+      "patch": {
+        "operationId": "MerchantsController_renameMerchant",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameMerchantRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Change the name of your account",
+        "tags": [
+          "Account"
+        ]
       }
     },
     "/v2/merchant/settings": {
@@ -2000,7 +4372,42 @@
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantSettingsDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2016,9 +4423,54 @@
       "patch": {
         "operationId": "MerchantsController_patchSettings",
         "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MerchantSettingsRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantSettingsDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2038,9 +4490,54 @@
       "post": {
         "operationId": "MerchantsController_completeOnboarding",
         "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2056,13 +4553,496 @@
         ]
       }
     },
-    "/v2/merchants/me/wallets": {
+    "/v2/destinations": {
       "get": {
-        "operationId": "MerchantsController_listWallets",
+        "operationId": "DestinationsController_listDestinations",
+        "parameters": [
+          {
+            "description": "`active` ones take new payments. A `replaced` one does not, because another wallet took over. Payers of a `retired` one are warned",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "description": "`active` ones take new payments. A `replaced` one does not, because another wallet took over. Payers of a `retired` one are warned",
+              "enum": [
+                "active",
+                "replaced",
+                "retired"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List your destinations",
+        "tags": [
+          "Account"
+        ]
+      },
+      "post": {
+        "operationId": "DestinationsController_setDestination",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDestinationRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinnedDestinationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Add or replace a destination. The owner signs it, and it applies immediately",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/destinations/changes": {
+      "get": {
+        "operationId": "DestinationsController_listDestinationChanges",
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationChangeListDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List every change to your destinations",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/destinations/{id}/retire": {
+      "post": {
+        "operationId": "DestinationsController_retireDestination",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireDestinationRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetiredDestinationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Retire a destination immediately. Payments to it show destination_retired_at from then on",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/api-keys": {
+      "get": {
+        "operationId": "ApiKeysController_listApiKeys",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List your API keys. The secrets are never returned",
+        "tags": [
+          "Account"
+        ]
+      },
+      "post": {
+        "operationId": "ApiKeysController_createApiKey",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiKeyRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKeyDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Create an API key, test or live. The secret is shown only this once",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/api-keys/{id}": {
+      "delete": {
+        "operationId": "ApiKeysController_revokeApiKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [
+              "owner"
+            ]
+          }
+        ],
+        "summary": "Revoke an API key. It stops working immediately",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v2/merchants/me/wallets": {
+      "get": {
+        "operationId": "TeamController_listWallets",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamWalletListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2076,11 +5056,56 @@
         ]
       },
       "post": {
-        "operationId": "MerchantsController_inviteWallet",
+        "operationId": "TeamController_inviteWallet",
         "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteWalletRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWalletInviteDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2098,13 +5123,14 @@
     },
     "/v2/merchants/me/wallets/{id}": {
       "delete": {
-        "operationId": "MerchantsController_removeWallet",
+        "operationId": "TeamController_removeWallet",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -2130,6 +5156,34 @@
         "responses": {
           "204": {
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2147,7 +5201,7 @@
     },
     "/v2/wallet-invites/{id}": {
       "get": {
-        "operationId": "MerchantsController_getWalletInvite",
+        "operationId": "TeamController_getWalletInvite",
         "parameters": [
           {
             "in": "path",
@@ -2160,7 +5214,32 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedWalletInviteDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2176,7 +5255,7 @@
     },
     "/v2/wallet-invites/{id}/accept": {
       "post": {
-        "operationId": "MerchantsController_acceptWalletInvite",
+        "operationId": "TeamController_acceptWalletInvite",
         "parameters": [
           {
             "in": "path",
@@ -2187,9 +5266,44 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptWalletInviteRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamWalletDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2203,225 +5317,73 @@
         ]
       }
     },
-    "/v2/api-keys": {
-      "get": {
-        "operationId": "MerchantsController_listApiKeys",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "List your API keys. The secrets are never returned",
-        "tags": [
-          "Account"
-        ]
-      },
-      "post": {
-        "operationId": "MerchantsController_createApiKey",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateApiKeyRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": [
-              "owner"
-            ]
-          }
-        ],
-        "summary": "Create an API key, test or live. The secret is shown only this once",
-        "tags": [
-          "Account"
-        ]
-      }
-    },
-    "/v2/api-keys/{id}": {
-      "delete": {
-        "operationId": "MerchantsController_revokeApiKey",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": [
-              "owner"
-            ]
-          }
-        ],
-        "summary": "Revoke an API key. It stops working immediately",
-        "tags": [
-          "Account"
-        ]
-      }
-    },
-    "/v2/destinations": {
-      "get": {
-        "operationId": "MerchantsController_listDestinations",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "enum": [
-                "active",
-                "replaced",
-                "retired"
-              ],
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "List your destinations",
-        "tags": [
-          "Account"
-        ]
-      },
-      "post": {
-        "operationId": "MerchantsController_setDestination",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": [
-              "owner"
-            ]
-          }
-        ],
-        "summary": "Add or replace a destination. The owner signs it, and it applies immediately",
-        "tags": [
-          "Account"
-        ]
-      }
-    },
-    "/v2/destinations/changes": {
-      "get": {
-        "operationId": "MerchantsController_listDestinationChanges",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "List every change to your destinations",
-        "tags": [
-          "Account"
-        ]
-      }
-    },
-    "/v2/destinations/{id}/retire": {
-      "post": {
-        "operationId": "MerchantsController_retireDestination",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": [
-              "owner"
-            ]
-          }
-        ],
-        "summary": "Retire a destination immediately. Payments to it show destination_retired_at from then on",
-        "tags": [
-          "Account"
-        ]
-      }
-    },
     "/v2/auth/nonce": {
       "get": {
         "operationId": "AuthController_getNonce",
         "parameters": [
           {
+            "description": "The kind of wallet: `eip155`, `solana` or `sui`. It is `eip155` when you leave it out",
             "in": "query",
             "name": "family",
             "required": false,
             "schema": {
+              "description": "The kind of wallet: `eip155`, `solana` or `sui`. It is `eip155` when you leave it out",
               "example": "eip155",
+              "maxLength": 32,
+              "minLength": 1,
               "type": "string"
             }
           },
           {
+            "description": "The https address of your site. Send it when the request has no `Origin` header, which only browsers add",
             "in": "query",
             "name": "origin",
             "required": false,
             "schema": {
+              "description": "The https address of your site. Send it when the request has no `Origin` header, which only browsers add",
+              "example": "https://app.example.com",
               "type": "string"
             }
           },
           {
+            "description": "The wallet that signs in. Solana and Sui need it",
             "in": "query",
             "name": "address",
             "required": false,
             "schema": {
+              "description": "The wallet that signs in. Solana and Sui need it",
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInNonceDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Get a nonce for a wallet sign-in message (CAIP-122). It works once",
@@ -2437,6 +5399,24 @@
         "responses": {
           "204": {
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2464,7 +5444,32 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Sign in: send the signed CAIP-122 message and get a token",
@@ -2489,7 +5494,42 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChallengeDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2511,7 +5551,32 @@
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivenessDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Tells whether the API is running",
@@ -2526,10 +5591,42 @@
         "parameters": [],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessDto"
+                }
+              }
+            },
             "description": ""
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessDto"
+                }
+              }
+            },
             "description": ""
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Tells whether the API and its databases can take requests",
@@ -2597,6 +5694,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The owner wallet added, changed or retired a destination. It applies immediately",
@@ -2623,6 +5738,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The payment is paid and confirmed. A payment that can be paid many times sends one for each confirmed transfer",
@@ -2648,6 +5781,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The money could not be forwarded. It is still at the payment address",
@@ -2673,6 +5824,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The money reached your destination",
@@ -2698,6 +5867,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "More than the asked amount arrived",
@@ -2724,6 +5911,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "A confirmed transfer left the payment short",
@@ -2749,6 +5954,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The first transfer was detected but is not confirmed yet",
@@ -2774,6 +5997,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Another coin from the registry arrived. A token that the registry does not list sends no event",
@@ -2799,6 +6040,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "The money arrived on another network of the same family",
@@ -2824,6 +6083,24 @@
         "responses": {
           "204": {
             "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Endpoint verification, or a test ping from the dashboard",

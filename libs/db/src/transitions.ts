@@ -47,10 +47,8 @@ export async function applyTransitions(
   changed: readonly TransferEntity[] = [],
 ): Promise<void> {
   const payments = await lockPayments(manager, digests);
-  await updateUnsweptBalances(
-    manager,
-    changed.filter(({ status }) => status === 'confirmed'),
-  );
+  const confirmed = changed.filter(({ status }) => status === 'confirmed');
+  await updateUnsweptBalances(manager, confirmed);
   const unconfirmed = await readUnconfirmed(manager, digests);
   const unswept = await readUnsweptFacts(manager, digests);
   const transfers = Map.groupBy(changed, ({ digest }) => digest?.toString('hex'));

@@ -45,19 +45,13 @@ function createRecordingQueryRunner(
       }
       if (prop === 'then') return undefined;
       throw new Error(
-        `Migration "${migrationName}" called disallowed QueryRunner.${String(prop)}(); migrations must use raw queryRunner.query() only (API-02).`,
+        `Migration "${migrationName}" called disallowed QueryRunner.${String(prop)}(); migrations must use raw queryRunner.query() only.`,
       );
     },
   }) as unknown as QueryRunner;
 }
 
-/**
- * Expand-only migration linter (`API-02`):
- * - Executes every migration's `up()` against a strict recording stub `QueryRunner`.
- * - Never inspects `down()`.
- * - Fails on `DROP TABLE`, `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, or `ALTER COLUMN ... TYPE`
- *   unless an exact `(migration, collapsed statement)` entry exists in `allowlist`.
- */
+/** The image of the last release still runs while a migration does, so nothing it reads may go away. */
 export async function lintMigrations(
   migrations: readonly (new () => MigrationInterface)[],
   allowlist: readonly MigrationAllowlistEntry[] = [],

@@ -4,12 +4,9 @@ import {
   DestinationChangedWebhookEnvelopeDto,
   PaymentWebhookEnvelopeDto,
   WebhookPingEnvelopeDto,
-} from './dto.js';
+} from './webhooks.dto.js';
 
-/**
- * Docs-ONLY controller declaring the OpenAPI 3.1.0 top-level `webhooks` section (`WH-01`, `API-07`).
- * NEVER imported by runtime `ApiModule` (because Nest mounts `@ApiWebhook` methods as HTTP routes).
- */
+/** Only for the document. The api never imports this, because Nest would serve the methods as routes. */
 @ApiTags('Webhooks')
 @Controller('__webhooks_docs_only__')
 export class WebhooksDocsController {

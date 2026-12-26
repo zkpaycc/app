@@ -41,6 +41,20 @@ const RETIRED_PACKAGES = [
   },
 ];
 
+const DEPRECATED_SOLANA_CALLS = [
+  {
+    selector: "Literal[value='getTokenAccountsByOwner']",
+    message: 'getTokenAccountsByOwner is deprecated in Agave 4.5 (D-89).',
+  },
+  {
+    selector: "Literal[value='getProgramAccounts']",
+    message: 'getProgramAccounts is deprecated in Agave 4.5 (D-89).',
+  },
+];
+
+const USE_AN_OWNER_SCOPE =
+  'The api reads and writes rows through the functions of libs/db. Those for the rows of a merchant take an OwnerScope.';
+
 function forbidImport(files, name, message) {
   return {
     files,
@@ -204,17 +218,7 @@ export default defineConfig(
           paths: RETIRED_PACKAGES,
         },
       ],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "Literal[value='getTokenAccountsByOwner']",
-          message: 'getTokenAccountsByOwner is deprecated in Agave 4.5 (D-89).',
-        },
-        {
-          selector: "Literal[value='getProgramAccounts']",
-          message: 'getProgramAccounts is deprecated in Agave 4.5 (D-89).',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...DEPRECATED_SOLANA_CALLS],
     },
   },
   {
@@ -282,32 +286,28 @@ export default defineConfig(
   // Network extensibility boundary: production code never hardcodes a CAIP-2 network ID
   {
     files: ['libs/**/*.ts', 'apps/**/*.ts'],
-    ignores: ['**/*.test.ts', '**/*.spec.ts', 'apps/api/src/openapi/dto.ts'],
+    ignores: ['**/*.test.ts', '**/*.spec.ts', 'apps/api/src/openapi/*dto.ts'],
     plugins: { families: familiesPlugin },
     rules: {
       'families/no-hardcoded-network': 'error',
     },
   },
-  // AUTH-03: forbid raw TypeORM list queries on owner-scoped repositories outside libs/db/src/owner/
+  // A merchant must never reach the rows of another one
   {
-    files: ['apps/**/*.ts'],
-    ignores: ['**/*.test.ts', '**/*.spec.ts'],
+    files: ['apps/api/src/**/*.ts'],
+    ignores: ['**/*.test.ts', 'apps/api/src/controllers/webhooks.controller.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',
-        {
-          selector: "Literal[value='getTokenAccountsByOwner']",
-          message: 'getTokenAccountsByOwner is deprecated in Agave 4.5 (D-89).',
-        },
-        {
-          selector: "Literal[value='getProgramAccounts']",
-          message: 'getProgramAccounts is deprecated in Agave 4.5 (D-89).',
-        },
+        ...DEPRECATED_SOLANA_CALLS,
         {
           selector:
-            "CallExpression[callee.property.name='createQueryBuilder'][callee.object.name=/^(paymentsRepo|deliveriesRepo|endpointsRepo|destinationsRepo|apiKeysRepo|walletsRepo)$/]",
-          message:
-            'AUTH-03: Owner-scoped queries must go through libs/db/src/owner/ helpers taking an OwnerScope.',
+            "ImportDeclaration[source.value='@app/db'][importKind!='type'] > ImportSpecifier[importKind!='type'][imported.name=/Entity$/]",
+          message: `${USE_AN_OWNER_SCOPE} Import only the type of a row.`,
+        },
+        {
+          selector: 'CallExpression[callee.property.name=/^(createQueryBuilder|getRepository|query)$/]',
+          message: USE_AN_OWNER_SCOPE,
         },
       ],
     },
