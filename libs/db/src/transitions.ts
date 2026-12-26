@@ -8,9 +8,10 @@ import {
 } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import { PaymentEntity, type TransferEntity } from './entities/index.js';
-import { viewPayments, type ViewedPayment } from './payment-views.js';
+import { viewPayments } from './payment-views.js';
 import { toByteaText } from './query-utils.js';
 import { readUnsweptFacts, updateUnsweptBalances, type UnsweptFacts } from './unswept-balances.js';
+import { wakeRelay } from './webhook-deliveries.js';
 
 interface MovedPayment {
   readonly payment: PaymentEntity;
@@ -189,20 +190,26 @@ async function savePayments(
   );
 }
 
-/** Every change stores an event, as open checkout pages learn about it from there. */
+/** Every change stores an event, as the relay tells open checkout pages about it from there. */
 async function storeEvents(
   manager: EntityManager,
   moved: readonly MovedPayment[],
 ): Promise<void> {
+  const telling = moved.filter(({ events }) => events.length > 0);
   const viewed = await viewPayments(
     manager,
-    moved.map(({ payment }) => payment),
+    telling.map(({ payment }) => payment),
   );
-  const events = new Map(moved.map((move) => [move.payment, move.events]));
-  const told = await insertEvents(manager, viewed, (payment) => events.get(payment) ?? []);
-  const untold = viewed.filter(({ payment }) => !told.has(payment.digest.toString('hex')));
-  await insertEvents(manager, untold, (payment) => [stateChangedEvent(payment)]);
-  await manager.query('NOTIFY zkpay_events');
+  const told = await insertEvents(
+    manager,
+    telling.map((move, i) => ({ ...move, shared: { payment: viewed[i]?.view } })),
+  );
+  const untold = moved.filter(({ payment }) => !told.has(payment.digest.toString('hex')));
+  await insertEvents(
+    manager,
+    untold.map(({ payment }) => ({ payment, events: [stateChangedEvent(payment)], shared: {} })),
+  );
+  await wakeRelay(manager);
 }
 
 function stateChangedEvent(payment: PaymentEntity): PaymentEvent {
@@ -211,17 +218,18 @@ function stateChangedEvent(payment: PaymentEntity): PaymentEvent {
   return { type, dedupeKey: `${type}:${version}`, cause: {} };
 }
 
+/** Returns the digests of the payments that have a new event, in hex. */
 async function insertEvents(
   manager: EntityManager,
-  viewed: readonly ViewedPayment[],
-  listEvents: (payment: PaymentEntity) => readonly PaymentEvent[],
+  moved: readonly (MovedPayment & { readonly shared: object })[],
 ): Promise<ReadonlySet<string>> {
-  if (viewed.length === 0) return new Set();
-  const rows = viewed.map(({ payment, view }) => ({
+  if (moved.length === 0) return new Set();
+  const rows = moved.map(({ payment, events, shared }) => ({
     digest: toByteaText(payment.digest),
     merchant_id: payment.merchantId,
-    view,
-    events: listEvents(payment).map(({ type, dedupeKey, cause }, position) => ({
+    livemode: payment.livemode,
+    shared,
+    events: events.map(({ type, dedupeKey, cause }, position) => ({
       position,
       id: generateEventId(),
       type,
@@ -230,11 +238,11 @@ async function insertEvents(
     })),
   }));
   const inserted = await manager.query<{ digest: Buffer }[]>(
-    `INSERT INTO events (id, type, digest, merchant_id, data, dedupe_key)
-     SELECT event.id, event.type, payment.digest, payment.merchant_id,
-            jsonb_build_object('payment', payment.view) || event.cause, event.dedupe_key
+    `INSERT INTO events (id, type, digest, merchant_id, livemode, data, dedupe_key)
+     SELECT event.id, event.type, payment.digest, payment.merchant_id, payment.livemode,
+            payment.shared || event.cause, event.dedupe_key
      FROM jsonb_to_recordset($1::jsonb)
-            AS payment (digest bytea, merchant_id uuid, view jsonb, events jsonb),
+            AS payment (digest bytea, merchant_id uuid, livemode boolean, shared jsonb, events jsonb),
           jsonb_to_recordset(payment.events)
             AS event (position int, id text, type text, dedupe_key text, cause jsonb)
      ORDER BY payment.digest, event.position

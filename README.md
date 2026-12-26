@@ -44,7 +44,7 @@ flowchart LR
 
 `sweeper` and `relay` are the only roles that may share a process. Each still writes its own Redis heartbeat, and `main.js sweeper` and `main.js relay` still run alone, so splitting the worker into two pools needs no application change. It takes a second pool in Terraform, and that pool added to `scripts/deploy-live.sh`, `rollout-and-verify.sh` and the Cloud Build config. `main.js migrate` applies migrations and exits. `main.js check-readiness` waits until `monitor`, `sweeper` and `relay` all report the expected image tag.
 
-For local signing, `LOCAL_EVM_PRIVATE_KEY` is the sweeper's operator key and `LOCAL_WEBHOOK_PRIVATE_KEYS` (comma-separated, first one is primary) holds the relay's webhook keys. Production accepts only Cloud KMS.
+For local signing, `LOCAL_EVM_PRIVATE_KEY` is the sweeper's operator key and `LOCAL_WEBHOOK_PRIVATE_KEYS` (comma-separated, first one is primary) holds the relay's webhook keys. Without one the relay sends nothing and never reports ready. Compose uses the first account of Anvil, which everybody knows. Production accepts only Cloud KMS.
 
 ## Quickstart
 

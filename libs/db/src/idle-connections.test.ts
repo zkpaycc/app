@@ -1,9 +1,9 @@
-import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { createAppDataSource } from './data-source.js';
-import { createIdleRetiringRedisClient, createRedisClient } from './queues.js';
+import { createIdleRetiringRedisClient, createRedisClient } from './redis-clients.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -14,71 +14,12 @@ function freezeEventLoop(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Forwards TCP, and can delay replies or swallow packets without closing anything. */
-class UnreliableNetwork {
-  private replyDelayMs = 0;
-  private readonly links = new Set<{ readonly sockets: readonly Socket[]; forgotten: boolean }>();
-  private readonly server: Server;
-
-  constructor(port: number, host: string) {
-    this.server = createServer((client) => {
-      const upstream = connect(port, host);
-      const link = { sockets: [client, upstream], forgotten: false };
-      this.links.add(link);
-      this.forward(client, upstream, link, () => 0);
-      this.forward(upstream, client, link, () => this.replyDelayMs);
-    });
-  }
-
-  private forward(
-    from: Socket,
-    to: Socket,
-    link: { readonly forgotten: boolean },
-    delayMs: () => number,
-  ): void {
-    from.on('data', (chunk) => {
-      if (link.forgotten) return;
-      if (delayMs() === 0) to.write(chunk);
-      else setTimeout(() => to.write(chunk), delayMs());
-    });
-    from.on('error', () => {});
-    from.on('close', () => to.destroy());
-  }
-
-  async listen(): Promise<number> {
-    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
-    return (this.server.address() as AddressInfo).port;
-  }
-
-  forgetConnections(): void {
-    for (const link of this.links) link.forgotten = true;
-  }
-
-  delayReplies(ms: number): void {
-    this.replyDelayMs = ms;
-  }
-
-  async close(): Promise<void> {
-    for (const link of this.links) for (const socket of link.sockets) socket.destroy();
-    await new Promise((resolve) => this.server.close(resolve));
-  }
-}
-
-async function openThroughUnreliableNetwork(
-  url: string,
-): Promise<{ readonly network: UnreliableNetwork; readonly url: string }> {
-  const target = new URL(url);
-  const network = new UnreliableNetwork(Number(target.port), target.hostname);
-  target.port = String(await network.listen());
-  return { network, url: target.toString() };
-}
-
 describe('Postgres connections dropped while the process has no CPU', () => {
   let network: UnreliableNetwork;
   let dataSource: DataSource;
 
   beforeEach(async () => {
-    const proxied = await openThroughUnreliableNetwork(DATABASE_URL);
+    const proxied = await UnreliableNetwork.before(DATABASE_URL);
     network = proxied.network;
     dataSource = createAppDataSource(proxied.url);
     await dataSource.initialize();
@@ -153,7 +94,7 @@ describe('Redis connections dropped while the process has no CPU', () => {
   let redis: Redis;
 
   beforeEach(async () => {
-    const proxied = await openThroughUnreliableNetwork(REDIS_URL);
+    const proxied = await UnreliableNetwork.before(REDIS_URL);
     network = proxied.network;
     redis = createIdleRetiringRedisClient(proxied.url);
     redis.on('error', () => {});

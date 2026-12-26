@@ -11,8 +11,5 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc --noEmit"
-  },
-  "dependencies": {
-    "undici": "8.14.1"
   }
 }

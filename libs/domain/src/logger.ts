@@ -85,16 +85,7 @@ function redactRecursive(value: unknown, depth: number, seen: WeakSet<object>): 
   if (value instanceof Uint8Array) {
     return `bytes(${String(value.byteLength)})`;
   }
-  if (value instanceof Error) {
-    const errOut: Record<string, unknown> = {
-      name: value.name,
-      message: redactLogString(value.message),
-    };
-    if ('code' in value && typeof (value as { code?: unknown }).code === 'string') {
-      errOut['code'] = (value as { code: string }).code;
-    }
-    return errOut;
-  }
+  if (value instanceof Error) return describeError(value, depth, seen);
   if (typeof value !== 'object') {
     return typeof value === 'symbol' ? value.toString() : '[UNSERIALIZABLE]';
   }
@@ -115,6 +106,20 @@ function redactRecursive(value: unknown, depth: number, seen: WeakSet<object>): 
     }
   }
   return out;
+}
+
+function describeError(
+  error: Error,
+  depth: number,
+  seen: WeakSet<object>,
+): Readonly<Record<string, unknown>> {
+  const { name, message, cause } = error;
+  return {
+    name,
+    message: redactLogString(message),
+    ...('code' in error && typeof error.code === 'string' && { code: error.code }),
+    ...(cause instanceof Error && { cause: redactRecursive(cause, depth + 1, seen) }),
+  };
 }
 
 export function redactLogValue(value: unknown): unknown {
@@ -139,7 +144,7 @@ const LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
 export class StructuredLogger {
   private readonly service: string;
   private readonly sink: LogSink;
-  private readonly minRank: number;
+  private readonly minLevel: LogLevel;
   private readonly nowFn: () => Date;
   private readonly bindings: Readonly<Record<string, unknown>>;
 
@@ -150,7 +155,7 @@ export class StructuredLogger {
       ((line: string) => {
         process.stdout.write(`${line}\n`);
       });
-    this.minRank = LEVEL_RANK[options.minLevel ?? 'info'];
+    this.minLevel = options.minLevel ?? 'info';
     this.nowFn = options.nowFn ?? (() => new Date());
     this.bindings = options.bindings ?? {};
   }
@@ -159,21 +164,14 @@ export class StructuredLogger {
     return new StructuredLogger({
       service: this.service,
       sink: this.sink,
-      minLevel:
-        this.minRank <= 10
-          ? 'debug'
-          : this.minRank <= 20
-            ? 'info'
-            : this.minRank <= 30
-              ? 'warn'
-              : 'error',
+      minLevel: this.minLevel,
       nowFn: this.nowFn,
       bindings: { ...this.bindings, ...bindings },
     });
   }
 
   log(level: LogLevel, message: string, fields?: Readonly<Record<string, unknown>>): void {
-    if (LEVEL_RANK[level] < this.minRank) return;
+    if (LEVEL_RANK[level] < LEVEL_RANK[this.minLevel]) return;
     const merged: Record<string, unknown> = {
       ...this.bindings,
       ...(fields ?? {}),

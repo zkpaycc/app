@@ -130,7 +130,6 @@ export class DestinationEntity {
   updatedAt!: Date;
 }
 
-/** Rows are only added and read. */
 @Entity({ name: 'merchant_actions' })
 export class MerchantActionEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -494,6 +493,10 @@ export class EventEntity {
   @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
   merchantId!: string | null;
 
+  /** What concerns the whole account counts as live. */
+  @Column({ type: 'boolean' })
+  livemode!: boolean;
+
   @Column({ type: 'jsonb' })
   data!: EventData;
 
@@ -549,38 +552,60 @@ export class WebhookEndpointEntity {
   updatedAt!: Date;
 }
 
-/**
- * Append-only webhook delivery attempt audit log (BullMQ 6 owns scheduling, retries, 3-day backoff,
- * and leases; this table records every attempt outcome for dashboard visibility and replay checks).
- */
+/** How one attempt to deliver an event ended. */
+export interface DeliveryAttempt {
+  readonly attempt: number;
+  readonly at: string;
+  readonly statusCode: number | null;
+  readonly durationMs: number;
+  readonly error: string | null;
+  readonly signerAddress: string | null;
+}
+
+/** Those with a next attempt are what the relay still has to send. */
 @Entity({ name: 'webhook_deliveries' })
 export class WebhookDeliveryEntity {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ name: 'event_seq', type: 'bigint' })
+  @PrimaryColumn({ name: 'event_seq', type: 'bigint' })
   eventSeq!: string;
 
-  @Column({ name: 'endpoint_id', type: 'uuid' })
+  @PrimaryColumn({ name: 'endpoint_id', type: 'uuid' })
   endpointId!: string;
 
-  @Column({ type: 'integer' })
-  attempt!: number;
-
+  /** Of the event, like its mode, so that the index of an endpoint's deliveries can have both. */
   @Column({ type: 'text' })
-  status!: string;
+  type!: string;
 
-  @Column({ name: 'status_code', type: 'smallint', nullable: true })
-  statusCode!: number | null;
+  @Column({ type: 'boolean' })
+  livemode!: boolean;
 
-  @Column({ name: 'duration_ms', type: 'integer' })
-  durationMs!: number;
+  /** Deliveries to one receiver are limited together. */
+  @Column({ type: 'text' })
+  receiver!: string;
 
-  @Column({ type: 'text', nullable: true })
-  error!: string | null;
+  /** Set for a ping, whose answer decides about this URL. */
+  @Column({ name: 'ping_url', type: 'text', nullable: true })
+  pingUrl!: string | null;
 
-  @Column({ name: 'signer_address', type: 'text', nullable: true })
-  signerAddress!: string | null;
+  @Column({ type: 'text', default: 'pending' })
+  status!: 'pending' | 'retrying' | 'delivered' | 'failed';
+
+  /** Counts each one from its start, so it is also the number of the last. */
+  @Column({ type: 'integer', default: 0 })
+  attempts!: number;
+
+  /** The wait between two attempts grows with those that came after. */
+  @Column({ name: 'attempts_before_resend', type: 'integer', default: 0 })
+  attemptsBeforeResend!: number;
+
+  /** The last `LOGGED_ATTEMPTS` that ended, oldest first. */
+  @Column({ name: 'attempt_log', type: 'jsonb', default: () => `'[]'::jsonb` })
+  attemptLog!: readonly DeliveryAttempt[];
+
+  @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true, default: () => 'now()' })
+  nextAttemptAt!: Date | null;
+
+  @Column({ name: 'gives_up_at', type: 'timestamptz' })
+  givesUpAt!: Date;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;

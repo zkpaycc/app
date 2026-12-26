@@ -11,6 +11,7 @@ import {
 import { mapConcurrently } from '@app/domain';
 import type { DataSource, EntityManager } from 'typeorm';
 import { USDC, arrivalAt, operatorTxOf, paymentOf, sweepOf } from '../payments.js';
+import { attemptOf } from '../webhooks.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1_000;
 const MERCHANTS = 500;
@@ -189,11 +190,13 @@ async function writeDeliveries(dataSource: DataSource): Promise<void> {
   await mapConcurrently(startsOf(Number(newest), EVENTS_PER_STATEMENT), WRITERS, (start) =>
     dataSource.query(
       `INSERT INTO webhook_deliveries
-         (event_seq, endpoint_id, attempt, status, status_code, duration_ms)
-       SELECT e.seq, w.id, 1, 'succeeded', 200, 100
+         (event_seq, endpoint_id, type, livemode, receiver, status, attempts, attempt_log,
+          next_attempt_at, gives_up_at)
+       SELECT e.seq, w.id, e.type, e.livemode, w.id::text, 'delivered', 1, $3::jsonb, NULL,
+              e.created_at + interval '72 hours'
        FROM events e JOIN webhook_endpoints w USING (merchant_id)
-       WHERE e.seq > $1 AND e.seq <= $2`,
-      [start, start + EVENTS_PER_STATEMENT],
+       WHERE e.type <> 'payment.state_changed' AND e.seq > $1 AND e.seq <= $2`,
+      [start, start + EVENTS_PER_STATEMENT, JSON.stringify([attemptOf({ statusCode: 200 })])],
     ),
   );
 }

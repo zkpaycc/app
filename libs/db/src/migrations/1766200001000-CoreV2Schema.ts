@@ -314,6 +314,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         type          text        NOT NULL,
         digest        bytea       REFERENCES payments(digest),
         merchant_id   uuid        REFERENCES merchants(id),
+        livemode      boolean     NOT NULL,
         data          jsonb       NOT NULL,
         dedupe_key    text        NOT NULL UNIQUE,
         created_at    timestamptz NOT NULL DEFAULT now(),
@@ -327,12 +328,12 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     `);
     await queryRunner.query(`
       CREATE INDEX events_merchant_list
-        ON events (merchant_id, seq DESC)
+        ON events (merchant_id, livemode, type, seq DESC)
         WHERE merchant_id IS NOT NULL
     `);
     await queryRunner.query(`
       CREATE INDEX events_digest_list
-        ON events (digest, seq DESC)
+        ON events (digest, livemode, type, seq DESC)
         WHERE digest IS NOT NULL
     `);
 
@@ -362,30 +363,36 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE UNIQUE INDEX webhook_endpoints_inline_payment
         ON webhook_endpoints (payment_digest)
-        WHERE merchant_id IS NULL AND payment_digest IS NOT NULL AND deleted_at IS NULL
+        WHERE payment_digest IS NOT NULL
     `);
 
     await queryRunner.query(`
       CREATE TABLE webhook_deliveries (
-        id             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-        event_seq      bigint      NOT NULL REFERENCES events(seq),
-        endpoint_id    uuid        NOT NULL REFERENCES webhook_endpoints(id),
-        attempt        integer     NOT NULL,
-        status         text        NOT NULL CHECK (status IN ('succeeded', 'retrying', 'failed')),
-        status_code    smallint,
-        duration_ms    integer     NOT NULL,
-        error          text,
-        signer_address text,
-        created_at     timestamptz NOT NULL DEFAULT now()
+        event_seq              bigint      NOT NULL REFERENCES events(seq),
+        endpoint_id            uuid        NOT NULL REFERENCES webhook_endpoints(id),
+        type                   text        NOT NULL,
+        livemode               boolean     NOT NULL,
+        receiver               text        NOT NULL,
+        ping_url               text,
+        status                 text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'retrying', 'delivered', 'failed')),
+        attempts               integer     NOT NULL DEFAULT 0,
+        attempts_before_resend integer     NOT NULL DEFAULT 0,
+        attempt_log            jsonb       NOT NULL DEFAULT '[]',
+        next_attempt_at        timestamptz DEFAULT now(),
+        gives_up_at            timestamptz NOT NULL,
+        created_at             timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (event_seq, endpoint_id),
+        CHECK ((next_attempt_at IS NOT NULL) = (status IN ('pending', 'retrying')))
       )
     `);
     await queryRunner.query(`
-      CREATE INDEX webhook_deliveries_event_idx
-        ON webhook_deliveries (event_seq, endpoint_id, attempt)
+      CREATE INDEX webhook_deliveries_open
+        ON webhook_deliveries (receiver, next_attempt_at)
+        WHERE next_attempt_at IS NOT NULL
     `);
     await queryRunner.query(`
-      CREATE INDEX webhook_deliveries_endpoint_idx
-        ON webhook_deliveries (endpoint_id, created_at DESC)
+      CREATE INDEX webhook_deliveries_endpoint_list
+        ON webhook_deliveries (endpoint_id, livemode, type, event_seq DESC)
     `);
 
     await queryRunner.query(`

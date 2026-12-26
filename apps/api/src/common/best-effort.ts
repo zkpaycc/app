@@ -1,4 +1,4 @@
-import { createLogger } from '@app/domain';
+import { createLogger, withTimeLimit } from '@app/domain';
 
 const BEST_EFFORT_TIMEOUT_MS = 2_000;
 
@@ -13,17 +13,9 @@ export async function bestEffort(
   work: () => Promise<unknown>,
   timeoutMs = BEST_EFFORT_TIMEOUT_MS,
 ): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`gave up after ${String(timeoutMs)}ms`));
-    }, timeoutMs);
-  });
   try {
-    await Promise.race([work(), deadline]);
+    await withTimeLimit(work(), timeoutMs);
   } catch (error) {
     logger.warn('best_effort_failed', { task, error });
-  } finally {
-    clearTimeout(timer);
   }
 }

@@ -40,7 +40,7 @@
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
-            "description": "Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_envelope_version`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`, `webhook_url_requires_endpoint`",
+            "description": "Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`, `webhook_url_requires_endpoint`",
             "example": "invalid_id",
             "type": "string",
             "x-known-values": [
@@ -59,7 +59,6 @@
               "forbidden",
               "idempotency_conflict",
               "internal_error",
-              "invalid_envelope_version",
               "invalid_id",
               "invalid_key",
               "invalid_request",
@@ -77,6 +76,7 @@
               "service_unavailable",
               "siwe_chain_unsupported",
               "siwe_invalid",
+              "too_many_endpoints",
               "unauthorized",
               "unknown_term",
               "unsupported_anchor",
@@ -206,6 +206,50 @@
         ],
         "type": "object"
       },
+      "ChangeWebhookEndpointRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
+            "type": "string"
+          },
+          "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
+            "type": "string"
+          },
+          "types": {
+            "description": "The events that you want, or `null` for all of them",
+            "items": {
+              "enum": [
+                "payment.seen",
+                "payment.partial",
+                "payment.confirmed",
+                "payment.overpaid",
+                "payment.wrong_asset",
+                "payment.wrong_network",
+                "payment.forwarded",
+                "payment.deferred",
+                "destination.changed",
+                "webhook.ping"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Where your events go. It starts with `https://` and names a server that is public",
+            "example": "https://shop.example/webhooks/zkpay",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CreateActionChallengeRequestDto": {
         "additionalProperties": false,
         "properties": {
@@ -326,34 +370,49 @@
         "type": "object"
       },
       "CreateWebhookEndpointRequestDto": {
+        "additionalProperties": false,
         "properties": {
           "action_nonce": {
+            "description": "The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too",
             "type": "string"
           },
           "action_signature": {
+            "description": "The owner wallet's signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too",
             "type": "string"
           },
-          "envelope_version": {
-            "example": 2,
-            "type": "number"
-          },
           "types": {
+            "description": "The events that you want, or `null` for all of them",
             "items": {
+              "enum": [
+                "payment.seen",
+                "payment.partial",
+                "payment.confirmed",
+                "payment.overpaid",
+                "payment.wrong_asset",
+                "payment.wrong_network",
+                "payment.forwarded",
+                "payment.deferred",
+                "destination.changed",
+                "webhook.ping"
+              ],
               "type": "string"
             },
+            "minItems": 1,
             "type": [
               "array",
               "null"
             ]
           },
           "url": {
+            "description": "Where your events go. It starts with `https://` and names a server that is public",
+            "example": "https://shop.example/webhooks/zkpay",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           }
         },
         "required": [
-          "url",
-          "action_nonce",
-          "action_signature"
+          "url"
         ],
         "type": "object"
       },
@@ -414,6 +473,53 @@
         },
         "required": [
           "invite"
+        ],
+        "type": "object"
+      },
+      "DeliveryAttemptDto": {
+        "properties": {
+          "at": {
+            "example": "2025-12-31T10:22:32Z",
+            "type": "string"
+          },
+          "attempt": {
+            "example": 1,
+            "type": "number"
+          },
+          "duration_ms": {
+            "example": 312,
+            "type": "number"
+          },
+          "error": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signer_address": {
+            "description": "The zkpay key that signed it",
+            "example": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status_code": {
+            "example": 204,
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "attempt",
+          "at",
+          "status_code",
+          "duration_ms",
+          "error",
+          "signer_address"
         ],
         "type": "object"
       },
@@ -608,6 +714,231 @@
           },
           "next_cursor": {
             "description": "Always null, this list has one page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "DetailedDeliveryDto": {
+        "properties": {
+          "attempt_count": {
+            "description": "Also counts those from before you sent it again",
+            "example": 1,
+            "type": "number"
+          },
+          "attempts": {
+            "description": "The last 50, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryAttemptDto"
+            },
+            "type": "array"
+          },
+          "endpoint_id": {
+            "example": "9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01",
+            "type": "string"
+          },
+          "envelope_version": {
+            "description": "The version of the body that the endpoint gets",
+            "example": 2,
+            "type": "number"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD:9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01",
+            "type": "string"
+          },
+          "last_error": {
+            "description": "Why the last attempt failed, such as `http_500` or `timeout`",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_status_code": {
+            "description": "What your server answered last. `null` when it did not answer",
+            "example": 204,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`pending` until an attempt has ended, `retrying` between attempts, and `delivered` or `failed` at the end",
+            "example": "delivered",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "endpoint_id",
+          "envelope_version",
+          "status",
+          "attempt_count",
+          "last_status_code",
+          "last_error",
+          "attempts"
+        ],
+        "type": "object"
+      },
+      "EventDeliveryDto": {
+        "properties": {
+          "attempt_count": {
+            "description": "Also counts those from before you sent it again",
+            "example": 1,
+            "type": "number"
+          },
+          "endpoint_id": {
+            "example": "9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01",
+            "type": "string"
+          },
+          "envelope_version": {
+            "description": "The version of the body that the endpoint gets",
+            "example": 2,
+            "type": "number"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD:9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01",
+            "type": "string"
+          },
+          "last_error": {
+            "description": "Why the last attempt failed, such as `http_500` or `timeout`",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_status_code": {
+            "description": "What your server answered last. `null` when it did not answer",
+            "example": 204,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`pending` until an attempt has ended, `retrying` between attempts, and `delivered` or `failed` at the end",
+            "example": "delivered",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "endpoint_id",
+          "envelope_version",
+          "status",
+          "attempt_count",
+          "last_status_code",
+          "last_error"
+        ],
+        "type": "object"
+      },
+      "EventDetailDto": {
+        "properties": {
+          "bodies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The exact bytes that we sign and send, by envelope version",
+            "example": {
+              "2": "{\"object\":\"event\",\"id\":\"evt_01KDSYWEJRNZNVM0JSY01JJQXD\",...}"
+            },
+            "type": "object"
+          },
+          "created_at": {
+            "example": "2025-12-31T10:22:31Z",
+            "type": "string"
+          },
+          "deliveries": {
+            "description": "One for each endpoint that it goes to",
+            "items": {
+              "$ref": "#/components/schemas/DetailedDeliveryDto"
+            },
+            "type": "array"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+            "type": "string"
+          },
+          "payment": {
+            "description": "The id of its payment. `null` when the event is not about a payment",
+            "example": "zkpay1...",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "example": "payment.confirmed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "payment",
+          "deliveries",
+          "bodies"
+        ],
+        "type": "object"
+      },
+      "EventDto": {
+        "properties": {
+          "created_at": {
+            "example": "2025-12-31T10:22:31Z",
+            "type": "string"
+          },
+          "deliveries": {
+            "description": "One for each endpoint that it goes to",
+            "items": {
+              "$ref": "#/components/schemas/EventDeliveryDto"
+            },
+            "type": "array"
+          },
+          "id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+            "type": "string"
+          },
+          "payment": {
+            "description": "The id of its payment. `null` when the event is not about a payment",
+            "example": "zkpay1...",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "example": "payment.confirmed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "payment",
+          "deliveries"
+        ],
+        "type": "object"
+      },
+      "EventListDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/EventDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
             "type": [
               "string",
               "null"
@@ -2285,6 +2616,35 @@
         ],
         "type": "object"
       },
+      "ResendEventRequestDto": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint_id": {
+            "description": "The endpoint to send it to, also one that never got it. Without it, the event goes to every endpoint that it went to before",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ResentEventDto": {
+        "properties": {
+          "deliveries": {
+            "description": "The ids of the deliveries that started over",
+            "example": [
+              "evt_01KDSYWEJRNZNVM0JSY01JJQXD:9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "deliveries"
+        ],
+        "type": "object"
+      },
       "ResolutionRequestDto": {
         "additionalProperties": false,
         "properties": {
@@ -2687,6 +3047,29 @@
         ],
         "type": "object"
       },
+      "TestPingDto": {
+        "properties": {
+          "endpoint_id": {
+            "example": "9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01",
+            "type": "string"
+          },
+          "event_id": {
+            "example": "evt_01KDSYWEJRNZNVM0JSY01JJQXD",
+            "type": "string"
+          },
+          "status": {
+            "description": "Read the event to see what came of it",
+            "example": "queued",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "endpoint_id",
+          "status"
+        ],
+        "type": "object"
+      },
       "WalletInviteDto": {
         "properties": {
           "accept_url": {
@@ -2722,6 +3105,108 @@
           "role",
           "accept_url",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "WebhookEndpointDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "disabled_at": {
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "envelope_version": {
+            "description": "The version of the body that it gets",
+            "example": 2,
+            "type": "number"
+          },
+          "failing_since": {
+            "description": "When the failures began. `null` once something got through",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01",
+            "type": "string"
+          },
+          "pending_url": {
+            "description": "The new URL, until it has answered a ping. Your events still go to `url`",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`verifying` until its URL has answered a ping, then `active`. `failing` when nothing got through for 24 hours, and `disabled` after 7 days. A `verifying` or `disabled` one gets no events",
+            "example": "active",
+            "type": "string"
+          },
+          "types": {
+            "description": "The events that it gets, or `null` for all of them",
+            "example": [
+              "payment.confirmed"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "url": {
+            "example": "https://shop.example/webhooks/zkpay",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "pending_url",
+          "envelope_version",
+          "status",
+          "types",
+          "failing_since",
+          "disabled_at",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "WebhookEndpointListDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEndpointDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Always null, this list has one page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -3348,9 +3833,19 @@
     },
     "/v2/webhook-endpoints": {
       "get": {
-        "operationId": "WebhooksController_listEndpoints",
+        "operationId": "WebhookEndpointsController_listEndpoints",
         "parameters": [],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointListDto"
+                }
+              }
+            },
+            "description": ""
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3391,7 +3886,7 @@
         ]
       },
       "post": {
-        "operationId": "WebhooksController_createEndpoint",
+        "operationId": "WebhookEndpointsController_createEndpoint",
         "parameters": [],
         "requestBody": {
           "content": {
@@ -3404,6 +3899,26 @@
           "required": true
         },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointDto"
+                }
+              }
+            },
+            "description": "The URL has not answered the ping yet. Read the endpoint again to see if it did"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3448,13 +3963,14 @@
     },
     "/v2/webhook-endpoints/{id}": {
       "delete": {
-        "operationId": "WebhooksController_deleteEndpoint",
+        "operationId": "WebhookEndpointsController_deleteEndpoint",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -3478,6 +3994,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": ""
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3520,18 +4039,49 @@
         ]
       },
       "patch": {
-        "operationId": "WebhooksController_patchEndpoint",
+        "operationId": "WebhookEndpointsController_changeEndpoint",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeWebhookEndpointRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointDto"
+                }
+              }
+            },
+            "description": "The URL has not answered the ping yet. Read the endpoint again to see if it did"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3568,7 +4118,7 @@
             ]
           }
         ],
-        "summary": "Change the URL, the event types or the envelope version of an endpoint",
+        "summary": "Change the URL or the event types of an endpoint",
         "tags": [
           "Webhooks"
         ]
@@ -3576,18 +4126,29 @@
     },
     "/v2/webhook-endpoints/{id}/ping": {
       "post": {
-        "operationId": "WebhooksController_sendTestPing",
+        "operationId": "WebhookEndpointsController_sendTestPing",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
         ],
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestPingDto"
+                }
+              }
+            },
+            "description": ""
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3630,21 +4191,26 @@
     },
     "/v2/events": {
       "get": {
-        "operationId": "WebhooksController_listEvents",
+        "operationId": "EventsController_listEvents",
         "parameters": [
           {
+            "description": "Only events of the payment with this id",
             "in": "query",
             "name": "payment",
             "required": false,
             "schema": {
+              "description": "Only events of the payment with this id",
               "type": "string"
             }
           },
           {
+            "description": "Only events that went to this webhook endpoint. Not together with `payment`",
             "in": "query",
             "name": "endpoint",
             "required": false,
             "schema": {
+              "description": "Only events that went to this webhook endpoint. Not together with `payment`",
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -3653,27 +4219,66 @@
             "name": "type",
             "required": false,
             "schema": {
+              "enum": [
+                "payment.seen",
+                "payment.partial",
+                "payment.confirmed",
+                "payment.overpaid",
+                "payment.wrong_asset",
+                "payment.wrong_network",
+                "payment.forwarded",
+                "payment.deferred",
+                "destination.changed",
+                "webhook.ping"
+              ],
               "type": "string"
             }
           },
           {
+            "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many to send at most",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "default": 50,
+              "description": "How many to send at most",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
+            "description": "The `next_cursor` of the answer before, to go on after it",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
+              "description": "The `next_cursor` of the answer before, to go on after it",
               "type": "string"
             }
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventListDto"
+                }
+              }
+            },
+            "description": ""
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3721,7 +4326,7 @@
     },
     "/v2/events/{id}": {
       "get": {
-        "operationId": "WebhooksController_getEvent",
+        "operationId": "EventsController_getEvent",
         "parameters": [
           {
             "in": "path",
@@ -3733,6 +4338,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDetailDto"
+                }
+              }
+            },
+            "description": ""
+          },
           "403": {
             "content": {
               "application/json": {
@@ -3772,7 +4387,7 @@
             "session": []
           }
         ],
-        "summary": "Read one event, with the exact bodies we sent and every delivery attempt",
+        "summary": "Read one event, with the exact bodies we sent and its delivery attempts",
         "tags": [
           "Events"
         ]
@@ -3780,7 +4395,7 @@
     },
     "/v2/events/{id}/resend": {
       "post": {
-        "operationId": "WebhooksController_resendEvent",
+        "operationId": "EventsController_resendEvent",
         "parameters": [
           {
             "in": "path",
@@ -3791,7 +4406,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendEventRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResentEventDto"
+                }
+              }
+            },
+            "description": ""
+          },
           "403": {
             "content": {
               "application/json": {

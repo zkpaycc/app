@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTimeout as wait, waits } from '../../../test/fast-timers.js';
-import { repeat, type RepeatOptions } from './repeat.js';
+import { WakeUp, repeat, type RepeatOptions } from './repeat.js';
 
 vi.mock('node:timers/promises', () => import('../../../test/fast-timers.js'));
 
@@ -78,5 +78,94 @@ describe('repeat', () => {
     });
 
     expect(isOver).toBe(true);
+  });
+
+  describe('with a wake-up', () => {
+    const PAUSE_MS = 100;
+    let wakeUp: WakeUp;
+
+    beforeEach(() => {
+      wakeUp = new WakeUp({ pauseMs: PAUSE_MS });
+      options = { ...options, everyMs: DAY_MS, longestWaitMs: DAY_MS, wakeUp };
+    });
+
+    const untilItWaitsForADay = (): Promise<void> =>
+      vi.waitFor(() => {
+        expect(waits.at(-1)).toBeGreaterThan(DAY_MS / 2);
+      });
+
+    it('does not wait any longer once it is called', async () => {
+      const run = vi.fn(succeed);
+      const running = repeat(run, options);
+      await untilItWaitsForADay();
+
+      wakeUp.call();
+      await vi.waitFor(() => {
+        expect(run).toHaveBeenCalledTimes(2);
+      });
+
+      stopping.abort();
+      await running;
+    });
+
+    it.each([
+      ['most of the time to others', DAY_MS, 170, 1_000],
+      ['no more than it would without a call', 150, 90, 140],
+    ])('leaves %s when a run takes long', async (_case, everyMs, atLeast, atMost) => {
+      wakeUp = new WakeUp({ pauseMs: PAUSE_MS, longestShare: 0.1 });
+      options = { ...options, everyMs, wakeUp };
+      const takeTwentyMs = (): Promise<void> => {
+        wakeUp.call();
+        return new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+      };
+
+      await repeatFor(takeTwentyMs, succeed);
+
+      expect(waits[0]).toBeGreaterThan(atLeast);
+      expect(waits[0]).toBeLessThan(atMost);
+    });
+
+    it('runs once more, however often it was called during a run', async () => {
+      const run = vi.fn(succeed).mockImplementationOnce(() => {
+        wakeUp.call();
+        wakeUp.call();
+        return succeed();
+      });
+      const running = repeat(run, options);
+
+      await untilItWaitsForADay();
+      expect(run).toHaveBeenCalledTimes(2);
+
+      stopping.abort();
+      await running;
+    });
+
+    it('pauses between two runs even when it is called all the time', async () => {
+      const call = (): Promise<void> => {
+        wakeUp.call();
+        return succeed();
+      };
+
+      await repeatFor(call, call, call);
+
+      const pauses = waits.filter((ms) => ms <= PAUSE_MS && ms > PAUSE_MS / 2);
+      expect(pauses).toHaveLength(3);
+    });
+
+    it('still waits after a failure', async () => {
+      const run = vi.fn(succeed).mockImplementationOnce(() => {
+        wakeUp.call();
+        return Promise.reject(new Error('the database is down'));
+      });
+      const running = repeat(run, options);
+
+      await untilItWaitsForADay();
+      expect(run).toHaveBeenCalledOnce();
+
+      stopping.abort();
+      await running;
+    });
   });
 });

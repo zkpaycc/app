@@ -66,6 +66,7 @@ describe('docker-compose.yml', () => {
       'DATABASE_URL',
       'JWT_SECRET',
       'IP_HASH_PEPPER',
+      'LOCAL_WEBHOOK_PRIVATE_KEYS',
     ]);
   });
 

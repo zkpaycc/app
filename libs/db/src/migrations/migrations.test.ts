@@ -12,7 +12,6 @@ import {
   OperatorTxEntity,
   PaymentEntity,
   TransferEntity,
-  checkDatabaseReadiness,
 } from '../index.js';
 
 describe('the database schema', () => {
@@ -26,17 +25,22 @@ describe('the database schema', () => {
     await dataSource.destroy();
   });
 
-  const isReady = async (): Promise<boolean> => (await checkDatabaseReadiness(dataSource)).ok;
+  const listTables = async (): Promise<string[]> => {
+    const rows = await dataSource.query<{ name: string }[]>(
+      `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public'`,
+    );
+    return rows.map(({ name }) => name).toSorted();
+  };
 
   it('can be taken back and built again', async () => {
-    expect(await isReady()).toBe(true);
+    const tables = await listTables();
     expect(await dataSource.runMigrations()).toEqual([]);
 
     for (const _ of ALL_V2_MIGRATIONS) await dataSource.undoLastMigration();
-    expect(await isReady()).toBe(false);
+    expect(await listTables()).toEqual(['migrations']);
 
     await dataSource.runMigrations();
-    expect(await isReady()).toBe(true);
+    expect(await listTables()).toEqual(tables);
   });
 
   describe('the role the processes sign in as', () => {

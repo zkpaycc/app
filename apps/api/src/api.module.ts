@@ -9,6 +9,7 @@ import { InputPipe } from './common/input.js';
 import { ApiKeysController } from './controllers/api-keys.controller.js';
 import { AuthController } from './controllers/auth.controller.js';
 import { DestinationsController } from './controllers/destinations.controller.js';
+import { EventsController } from './controllers/events.controller.js';
 import { ExportsController } from './controllers/exports.controller.js';
 import { ForwardsController } from './controllers/forwards.controller.js';
 import { HealthController } from './controllers/health.controller.js';
@@ -16,7 +17,7 @@ import { MerchantsController } from './controllers/merchants.controller.js';
 import { PaymentsController } from './controllers/payments.controller.js';
 import { TeamController } from './controllers/team.controller.js';
 import { TransfersController } from './controllers/transfers.controller.js';
-import { WebhooksController } from './controllers/webhooks.controller.js';
+import { WebhookEndpointsController } from './controllers/webhook-endpoints.controller.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from './runtime/api-runtime.service.js';
 
 @Module({})
@@ -35,7 +36,8 @@ export class ApiModule {
         TransfersController,
         ForwardsController,
         ExportsController,
-        WebhooksController,
+        WebhookEndpointsController,
+        EventsController,
       ],
       providers: [
         { provide: API_RUNTIME_TOKEN, useValue: runtime },

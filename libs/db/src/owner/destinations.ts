@@ -8,6 +8,7 @@ import {
   type DestinationChange,
 } from '../entities/index.js';
 import { unwrapReturningRows } from '../query-utils.js';
+import { wakeRelay } from '../webhook-deliveries.js';
 import { insertMerchantAction, type SignedAction } from './actions.js';
 import type { OwnerScope } from './scope.js';
 
@@ -156,6 +157,7 @@ export async function recordDestinationChange(
     id: generateEventId(),
     type: 'destination.changed',
     merchantId: signed.merchantId,
+    livemode: true,
     dedupeKey: `destination.changed:${action.id}`,
     data: {
       merchant_id: signed.merchantId,
@@ -167,7 +169,7 @@ export async function recordDestinationChange(
       },
     },
   });
-  await manager.query('NOTIFY zkpay_events');
+  await wakeRelay(manager);
   return action;
 }
 

@@ -1,0 +1,79 @@
+import type {
+  DeliveryAttempt,
+  EventEntity,
+  OwnerDelivery,
+  OwnerEvent,
+  WebhookEndpointEntity,
+} from '@app/db';
+import { WEBHOOK_ENVELOPE_VERSION, formatUtcSeconds, renderEvent } from '@app/domain';
+import { encodeId } from '@zkpay/core';
+import type { DeliveryAttemptDto, EventDetailDto } from '../openapi/events.dto.js';
+import type { WebhookEndpointDto } from '../openapi/webhook-endpoints.dto.js';
+
+export function showEndpoint(endpoint: WebhookEndpointEntity): WebhookEndpointDto {
+  return {
+    id: endpoint.id,
+    url: endpoint.url,
+    pending_url: endpoint.pendingUrl,
+    envelope_version: endpoint.envelopeVersion,
+    status: endpoint.status,
+    types: endpoint.types,
+    failing_since: showTime(endpoint.failingSince),
+    disabled_at: showTime(endpoint.disabledAt),
+    created_at: formatUtcSeconds(endpoint.createdAt),
+    updated_at: formatUtcSeconds(endpoint.updatedAt),
+  };
+}
+
+export function showEvent({ event, paymentIdBytes, deliveries }: OwnerEvent) {
+  return {
+    id: event.id,
+    type: event.type,
+    created_at: formatUtcSeconds(event.createdAt),
+    payment: paymentIdBytes === null ? null : encodeId(paymentIdBytes),
+    deliveries: deliveries.map((delivery) => showDelivery(event, delivery)),
+  };
+}
+
+export function showEventDetail(found: OwnerEvent): EventDetailDto {
+  return {
+    ...showEvent(found),
+    bodies: { [WEBHOOK_ENVELOPE_VERSION]: new TextDecoder().decode(renderEvent(found.event)) },
+    deliveries: found.deliveries.map((delivery) => ({
+      ...showDelivery(found.event, delivery),
+      attempts: delivery.attemptLog.map(showAttempt),
+    })),
+  };
+}
+
+function showDelivery(event: EventEntity, delivery: OwnerDelivery) {
+  const lastAttempt = delivery.attemptLog.at(-1);
+  return {
+    id: deliveryId(event, delivery.endpointId),
+    endpoint_id: delivery.endpointId,
+    envelope_version: WEBHOOK_ENVELOPE_VERSION,
+    status: delivery.status,
+    attempt_count: delivery.attempts,
+    last_status_code: lastAttempt?.statusCode ?? null,
+    last_error: lastAttempt?.error ?? null,
+  };
+}
+
+function showAttempt(attempt: DeliveryAttempt): DeliveryAttemptDto {
+  return {
+    attempt: attempt.attempt,
+    at: formatUtcSeconds(new Date(attempt.at)),
+    status_code: attempt.statusCode,
+    duration_ms: attempt.durationMs,
+    error: attempt.error,
+    signer_address: attempt.signerAddress,
+  };
+}
+
+function showTime(time: Date | null): string | null {
+  return time === null ? null : formatUtcSeconds(time);
+}
+
+export function deliveryId({ id }: EventEntity, endpointId: string): string {
+  return `${id}:${endpointId}`;
+}

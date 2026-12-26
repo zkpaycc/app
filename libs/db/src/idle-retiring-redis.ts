@@ -1,5 +1,5 @@
-import { Redis } from 'ioredis';
-import type { RedisClientOptions } from './queues.js';
+import type { Redis } from 'ioredis';
+import { TimeLimitedRedis, type RedisClientOptions } from './time-limited-redis.js';
 
 const RETIRE_AFTER_IDLE_MS = 10_000;
 
@@ -8,10 +8,10 @@ type SendCommand = Redis['sendCommand'];
 /**
  * An `ioredis` client for a process that gets no CPU between requests, as on Cloud Run with
  * request-based billing. A connection the network dropped in that time looks open, and a command
- * sent on it waits for minutes. An idle connection is therefore replaced before its next command,
- * which `ioredis` queues until the new one is ready.
+ * sent on it is lost. An idle connection is therefore replaced before its next command, which
+ * `ioredis` queues until the new one is ready.
  */
-export class IdleRetiringRedis extends Redis {
+export class IdleRetiringRedis extends TimeLimitedRedis {
   private lastSentAt = Date.now();
 
   constructor(options: RedisClientOptions) {

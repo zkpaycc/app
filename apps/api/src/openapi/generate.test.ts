@@ -122,11 +122,7 @@ describe('buildOpenApiDocument', () => {
       ({ route, requestBody }) => /^(POST|PATCH|PUT) /.test(route) && !hasSchema(requestBody ?? {}),
     );
 
-    expect(withoutBody.map(({ route }) => route)).toEqual([
-      'PATCH /v2/webhook-endpoints/{id}',
-      'POST /v2/webhook-endpoints/{id}/ping',
-      'POST /v2/events/{id}/resend',
-    ]);
+    expect(withoutBody.map(({ route }) => route)).toEqual(['POST /v2/webhook-endpoints/{id}/ping']);
   });
 
   it('describes every answer that has a body, errors included', () => {
@@ -137,16 +133,7 @@ describe('buildOpenApiDocument', () => {
       );
     const undescribed = listOperations().filter((operation) => !isComplete(operation));
 
-    expect(undescribed.map(({ route }) => route)).toEqual([
-      'GET /v2/webhook-endpoints',
-      'POST /v2/webhook-endpoints',
-      'DELETE /v2/webhook-endpoints/{id}',
-      'PATCH /v2/webhook-endpoints/{id}',
-      'POST /v2/webhook-endpoints/{id}/ping',
-      'GET /v2/events',
-      'GET /v2/events/{id}',
-      'POST /v2/events/{id}/resend',
-    ]);
+    expect(undescribed.map(({ route }) => route)).toEqual([]);
     for (const { route, responses } of listOperations()) {
       expect(JSON.stringify(responses['default']), route).toContain('ApiErrorEnvelopeDto');
     }

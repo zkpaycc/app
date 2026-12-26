@@ -10,7 +10,7 @@ import {
 } from '@app/db';
 import { createLogger, parseApiConfig } from '@app/domain';
 import { ChainMonitor, createEvmAdapter } from '@app/monitor';
-import { RelayEngine } from '@app/relay';
+import type { RelayModule } from '@app/relay';
 import { LocalDevKeyBackend, SigningService } from '@app/signing';
 import {
   createNetworkSweeper,
@@ -24,8 +24,9 @@ import { mintId } from '@zkpay/sdk/mint';
 import { Redis } from 'ioredis';
 import request from 'supertest';
 import type { Address } from 'viem';
-import { afterAll, beforeAll, beforeEach } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 import { providerAt } from '../provider-at.js';
+import { startRelay } from '../relay.js';
 import { AnvilChain } from './anvil-chain.js';
 import {
   FORK_CHAINS,
@@ -61,15 +62,17 @@ interface Services {
   readonly contracts: DeployedTestContracts;
   readonly registry: RegistryClient;
   readonly signing: SigningService;
-  readonly apiRuntime: ApiRuntimeService;
   readonly api: INestApplication;
-  readonly relay: RelayEngine;
 }
 
 export function useForkHarness(profile: ForkProfile): EvmForkHarness {
   const harness = new EvmForkHarness(profile);
   beforeAll(() => harness.start());
-  beforeEach(() => harness.reset());
+  beforeEach(async () => {
+    await harness.reset();
+    await harness.startRelay();
+  });
+  afterEach(() => harness.stopRelay());
   afterAll(() => harness.stop());
   return harness;
 }
@@ -82,6 +85,7 @@ export class EvmForkHarness {
   private readonly redis = new Redis(FORK_REDIS_URL, { maxRetriesPerRequest: 1 });
   private readonly chains: readonly AnvilChain[];
   private services: Services | undefined;
+  private relay: RelayModule | undefined;
 
   constructor(profile: ForkProfile) {
     this.ethereum = new AnvilChain(FORK_CHAINS.ethereum, profile);
@@ -90,10 +94,6 @@ export class EvmForkHarness {
 
   get contracts(): DeployedTestContracts {
     return this.running.contracts;
-  }
-
-  get relay(): RelayEngine {
-    return this.running.relay;
   }
 
   private get running(): Services {
@@ -111,13 +111,21 @@ export class EvmForkHarness {
 
   async stop(): Promise<void> {
     for (const chain of this.chains) chain.stop();
-    await this.services?.relay.shutdown();
-    await this.services?.apiRuntime.closeQueues();
     await this.services?.api.close();
     this.webhookReceiver.stop();
     await Promise.allSettled([this.redis.quit(), this.dataSource.destroy()]);
   }
 
+  async startRelay(): Promise<void> {
+    const { dataSource, redis } = this;
+    this.relay = await startRelay({ dataSource, redis, signing: this.running.signing });
+  }
+
+  async stopRelay(): Promise<void> {
+    await this.relay?.stop();
+  }
+
+  /** Not while a relay runs, as emptying its tables would lock them in another order than it does. */
   async reset(): Promise<void> {
     await this.dataSource.query(`
       TRUNCATE TABLE
@@ -235,11 +243,8 @@ export class EvmForkHarness {
       familyKeyIds: { eip155: 'operator' },
       webhookKeyIds: ['operator'],
     });
-    const apiRuntime = this.createApiRuntime(registry);
-    const api = await createApiNestApp(apiRuntime);
-    const relay = this.createRelay(signing);
-    await relay.start();
-    return { contracts, registry, signing, apiRuntime, api, relay };
+    const api = await createApiNestApp(this.createApiRuntime(registry));
+    return { contracts, registry, signing, api };
   }
 
   private createApiRuntime(registry: RegistryClient): ApiRuntimeService {
@@ -263,20 +268,6 @@ export class EvmForkHarness {
         this.chains.map(({ network, proxy }) => [network, createEip155Reader(proxy.url)]),
       ),
       allowHttpWebhookLocalhost: true,
-    });
-  }
-
-  private createRelay(signingService: SigningService): RelayEngine {
-    return new RelayEngine({
-      dataSource: this.dataSource,
-      redis: this.redis,
-      redisUrl: FORK_REDIS_URL,
-      queueName: 'zkpay-fork-test',
-      signingService,
-      pollIntervalMs: 120,
-      allowHttpLocalhost: true,
-      nodeEnv: 'test',
-      databaseUrlForListen: FORK_DATABASE_URL,
     });
   }
 }

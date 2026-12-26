@@ -11,7 +11,8 @@ type CheckoutCallback = (
 ) => void;
 
 /**
- * A `pg` pool that never hands out a connection the server or the network dropped while idle.
+ * A `pg` pool that never hands out a connection that still owes an answer, or that the server or
+ * the network dropped while idle.
  *
  * `pg` retires idle connections with a timer and a socket listener. Neither runs while Cloud Run
  * withholds CPU between requests, so the first query afterwards would fail on a closed socket, or
@@ -56,10 +57,16 @@ export class IdleCheckedPool extends pg.Pool {
   private async isUsable(client: PoolClient): Promise<boolean> {
     const releasedAt = this.releasedAt.get(client);
     if (releasedAt === undefined) return true;
+    if (owesAnAnswer(client)) return false;
     const idleMs = Date.now() - releasedAt;
     if (idleMs < PROBE_AFTER_IDLE_MS) return true;
     return idleMs < IDLE_TIMEOUT_MS && (await answersProbe(client));
   }
+}
+
+/** `pg` gives up waiting for a query, but the next one on the same connection would wait for it. */
+function owesAnAnswer(client: PoolClient): boolean {
+  return Boolean((client as PoolClient & { readonly _activeQuery: unknown })._activeQuery);
 }
 
 async function answersProbe(client: PoolClient): Promise<boolean> {

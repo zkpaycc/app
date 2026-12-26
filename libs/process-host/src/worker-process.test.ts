@@ -5,9 +5,9 @@ import {
 } from '@app/db';
 import { parseWorkerConfig, type WorkerRole } from '@app/domain';
 import type { Redis } from 'ioredis';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModuleContext, ProcessModule } from './process-module.js';
-import { startWorkerProcess } from './worker-process.js';
+import { startWorkerProcess, type RunningWorkerProcess } from './worker-process.js';
 
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgresql://zkpay:zkpay_dev_password@127.0.0.1:5432/zkpay';
@@ -99,7 +99,9 @@ describe('startWorkerProcess', () => {
     try {
       const response = await fetch(`http://127.0.0.1:${String(running.probes.port)}/readyz`);
       expect(response.status).toBe(200);
-      expect((await readHeartbeats()).readyRoles).toEqual(['sweeper', 'relay']);
+      await vi.waitFor(async () => {
+        expect((await readHeartbeats()).readyRoles).toEqual(['sweeper', 'relay']);
+      });
     } finally {
       await running.shutdown();
     }
@@ -114,10 +116,58 @@ describe('startWorkerProcess', () => {
       expect(await response.json()).toMatchObject({
         checks: { postgres: { ok: true }, redis: { ok: true }, sweeper: { ok: true }, relay: { ok: false } },
       });
-      expect((await readHeartbeats()).readyRoles).toEqual(['sweeper']);
+      await vi.waitFor(async () => {
+        expect((await readHeartbeats()).readyRoles).toEqual(['sweeper']);
+      });
     } finally {
       await running.shutdown();
     }
+  });
+
+  it('names the store that is down on /readyz, and nothing more', async () => {
+    const running = await startWorkerProcess(config, [relay]);
+    relay.context?.redis.disconnect();
+
+    const response = await fetch(`http://127.0.0.1:${String(running.probes.port)}/readyz`);
+
+    expect(await response.json()).toEqual({
+      status: 'not_ready',
+      role: 'relay',
+      checks: { postgres: { ok: true }, redis: { ok: false }, relay: { ok: true } },
+    });
+    await running.shutdown().catch(() => {});
+  });
+
+  describe('/livez', () => {
+    let running: RunningWorkerProcess;
+
+    beforeEach(async () => {
+      running = await startWorkerProcess(config, [relay], { heartbeatMs: 10, hangsAfterMs: 300 });
+    });
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await running.shutdown();
+    });
+
+    async function statusAfter(ms: number): Promise<number> {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return (await fetch(`http://127.0.0.1:${String(running.probes.port)}/livez`)).status;
+    }
+
+    it('answers 200 for as long as the checks of the process come back', async () => {
+      expect(await statusAfter(500)).toBe(200);
+    });
+
+    it('answers 200 while Postgres fails, which a restart does not repair', async () => {
+      vi.spyOn(running.dataSource, 'query').mockRejectedValue(new Error('no route to host'));
+      expect(await statusAfter(500)).toBe(200);
+    });
+
+    it('answers 503 once they hang, so that the platform starts a new process', async () => {
+      vi.spyOn(running.dataSource, 'query').mockReturnValue(new Promise(() => {}));
+      expect(await statusAfter(500)).toBe(503);
+    });
   });
 
   it('stops modules at the same time', async () => {

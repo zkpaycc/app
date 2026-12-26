@@ -13,7 +13,7 @@ import type {
 } from './event-types.js';
 
 export const MAX_WEBHOOK_BODY_BYTES = 65_536;
-const ENVELOPE_VERSION = 2;
+export const WEBHOOK_ENVELOPE_VERSION = 2;
 
 export class WebhookBodyTooLargeError extends Error {
   override readonly name = 'WebhookBodyTooLargeError';
@@ -46,7 +46,7 @@ export function renderEvent(event: RenderableEvent): Uint8Array {
       object: 'event',
       id: event.id,
       type: event.type,
-      version: ENVELOPE_VERSION,
+      version: WEBHOOK_ENVELOPE_VERSION,
       created_at: formatUtcSeconds(event.createdAt),
       data: event.data,
     }),

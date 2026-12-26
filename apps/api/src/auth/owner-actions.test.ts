@@ -85,13 +85,13 @@ describe('owner actions', () => {
         'webhook_endpoint.create',
         () => ({ url: 'https://shop.example/hook' }),
         'add a webhook endpoint',
-        () => ['URL: https://shop.example/hook', 'Event types: all', 'Envelope version: current'],
+        () => ['URL: https://shop.example/hook', 'Event types: all'],
       ],
       [
         'webhook_endpoint.update',
         () => ({ endpoint_id: endpointId, types: ['payment.seen', 'payment.confirmed'] }),
         'change a webhook endpoint',
-        () => [`Endpoint id: ${endpointId}`, 'New event types: payment.seen, payment.confirmed'],
+        () => [`Endpoint id: ${endpointId}`, 'New event types: payment.confirmed, payment.seen'],
       ],
       [
         'webhook_endpoint.delete',

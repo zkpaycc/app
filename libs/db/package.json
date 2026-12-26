@@ -16,8 +16,7 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc --noEmit",
-    "migrate": "node dist/cli-migrate.js up",
-    "migrate:revert": "node dist/cli-migrate.js down",
+    "migrate:revert": "node dist/revert-migration.js",
     "lint-migrations": "node dist/tools/lint-migrations.js",
     "seed": "node dist/seed/seed.js"
   },
@@ -26,7 +25,6 @@
     "@noble/hashes": "2.5.1",
     "@zkpay/core": "2.1.0",
     "@zkpay/registry": "2.0.1",
-    "bullmq": "6.9.0",
     "ioredis": "6.2.0",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",

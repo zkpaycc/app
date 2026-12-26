@@ -1,79 +1,65 @@
+import { parseArgs } from 'node:util';
 import { createRedisClient, waitForWorkerHeartbeats } from '@app/db';
 import { createLogger, isWorkerRole, WORKER_ROLES, type WorkerRole } from '@app/domain';
 
-const DEFAULT_TIMEOUT_MS = 300_000;
-const DEFAULT_POLL_INTERVAL_MS = 3_000;
-
 type Env = Readonly<Record<string, string | undefined>>;
 
-function readFlag(args: readonly string[], name: string): string | undefined {
-  const inline = args.find((arg) => arg.startsWith(`${name}=`));
-  if (inline !== undefined) return inline.slice(name.length + 1);
-  const position = args.indexOf(name);
-  return position === -1 ? undefined : args[position + 1];
-}
-
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  const value = Number.parseInt(raw ?? '', 10);
-  return value > 0 ? value : fallback;
-}
-
-function parseRoles(raw: string): readonly WorkerRole[] {
-  const roles = raw
-    .split(',')
-    .map((role) => role.trim())
-    .filter(isWorkerRole);
-  if (roles.length === 0) {
-    throw new Error(
-      `No valid worker roles in "${raw}". Expected a subset of: ${WORKER_ROLES.join(', ')}.`,
-    );
-  }
-  return roles;
-}
-
 export async function checkWorkerReadiness(args: readonly string[], env: Env): Promise<boolean> {
-  const logger = createLogger('check-readiness');
+  const { values: flags } = parseArgs({
+    args: [...args],
+    options: {
+      'expected-tag': { type: 'string', default: env['IMAGE_DIGEST'] ?? 'dev-local' },
+      roles: { type: 'string', default: WORKER_ROLES.join(',') },
+      'timeout-ms': { type: 'string', default: '300000' },
+      'poll-ms': { type: 'string', default: '3000' },
+    },
+  });
+  const expectedImageTag = flags['expected-tag'];
+  const roles = parseRoles(flags.roles);
+  const timeoutMs = parseMilliseconds('--timeout-ms', flags['timeout-ms']);
+  const pollIntervalMs = parseMilliseconds('--poll-ms', flags['poll-ms']);
   const redisUrl = env['REDIS_URL']?.trim() ?? '';
-  if (redisUrl.length === 0) {
-    throw new Error('REDIS_URL is required for the check-readiness role.');
-  }
-  const expectedImageTag = readFlag(args, '--expected-tag') ?? env['IMAGE_DIGEST'] ?? 'dev-local';
-  const roles = parseRoles(
-    readFlag(args, '--roles') ?? env['CHECK_READINESS_ROLES'] ?? WORKER_ROLES.join(','),
-  );
-  const timeoutMs = parsePositiveInt(
-    readFlag(args, '--timeout-ms') ?? env['CHECK_READINESS_TIMEOUT_MS'],
-    DEFAULT_TIMEOUT_MS,
-  );
-  const pollIntervalMs = parsePositiveInt(
-    readFlag(args, '--poll-ms') ?? env['CHECK_READINESS_POLL_MS'],
-    DEFAULT_POLL_INTERVAL_MS,
-  );
-  const caCertPem = env['REDIS_TLS_CA_CERT']?.trim() ?? '';
+  if (redisUrl === '') throw new Error('REDIS_URL is required for the check-readiness role.');
 
-  const redis = createRedisClient(redisUrl, caCertPem.length > 0 ? { caCertPem } : {});
+  const logger = createLogger('check-readiness');
+  const redis = createRedisClient(redisUrl, { caCertPem: env['REDIS_TLS_CA_CERT'] ?? '' });
   try {
-    logger.info('check_readiness_start', { expected_tag: expectedImageTag, roles, timeout_ms: timeoutMs });
-    const result = await waitForWorkerHeartbeats(redis, {
+    logger.info('check_readiness_start', {
+      expected_tag: expectedImageTag,
+      roles,
+      timeout_ms: timeoutMs,
+    });
+    const { ok, readyRoles, missingRoles } = await waitForWorkerHeartbeats(redis, {
       roles,
       expectedImageTag,
       timeoutMs,
       pollIntervalMs,
     });
-    if (!result.ok) {
-      logger.error('check_readiness_failed', {
-        expected_tag: expectedImageTag,
-        ready_roles: result.readyRoles,
-        missing_roles: result.missingRoles,
-      });
-      return false;
-    }
-    logger.info('check_readiness_passed', {
+    const result = {
       expected_tag: expectedImageTag,
-      ready_roles: result.readyRoles,
-    });
-    return true;
+      ready_roles: readyRoles,
+      missing_roles: missingRoles,
+    };
+    if (ok) logger.info('check_readiness_passed', result);
+    else logger.error('check_readiness_failed', result);
+    return ok;
   } finally {
     await redis.quit().catch(() => {});
   }
+}
+
+function parseRoles(raw: string): readonly WorkerRole[] {
+  const roles = raw.split(',').map((role) => role.trim());
+  if (!roles.every(isWorkerRole)) {
+    throw new Error(`--roles takes some of ${WORKER_ROLES.join(', ')}, not "${raw}"`);
+  }
+  return roles;
+}
+
+function parseMilliseconds(flag: string, raw: string): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${flag} takes a whole number of milliseconds, not "${raw}"`);
+  }
+  return value;
 }
