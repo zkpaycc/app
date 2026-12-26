@@ -236,7 +236,7 @@ After mutual TLS is first turned on or its certificate is replaced, requests can
 gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
 ```
 
-To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. Do not go back past a release that opened a network, because the older monitor does not watch it and payments there would be missed. Close the network with `issuance_closed_networks` instead. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261223-84526b7eb9b5-785a1f`: older ones start the sweeper on `zkpay-worker` and silently never start the relay, and they do not match the current schema.
+To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. Do not go back past a release that opened a network, because the older monitor does not watch it and payments there would be missed. Close the network with `issuance_closed_networks` instead. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261226-8aea982cfb3e-6220ff`: older ones read their networks from two variables that Terraform no longer sets, so they serve none and still report that they are healthy.
 
 ## RPC providers and their keys
 
