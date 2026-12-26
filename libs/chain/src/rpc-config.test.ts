@@ -108,12 +108,48 @@ describe('resolveProviders', () => {
       expect(() => headersOf({ ...PAID, auth: 'JWT_SECRET' })).toThrow(/auth/);
     });
   });
+
+  describe('for a Sui network', () => {
+    const PAID = { ...NODE, name: 'paid', auth: 'SUI_GRPC_AUTH' };
+    const resolveSui = (...providers: object[]): ReturnType<typeof resolveProviders> =>
+      resolve({
+        RPC_CONFIG_JSON: JSON.stringify({ networks: { 'sui:mainnet': providers } }),
+        enabledNetworks: ['sui:mainnet'],
+        providerAuth: { SUI_GRPC_AUTH: { 'x-token': 'key' } },
+      });
+
+    it('refuses a config in which every provider needs a header', () => {
+      const withRegion = { ...NODE, headers: { 'x-region': 'eu' } };
+
+      expect(() => resolveSui(PAID, withRegion)).toThrow(
+        'Config error: sui:mainnet needs a provider without a key or another header',
+      );
+    });
+
+    it('takes one with a key next to one without', () => {
+      expect(resolveSui(PAID, NODE).get('sui:mainnet')).toMatchObject([PAID, NODE]);
+    });
+  });
 });
 
 describe('terraform/live/rpc-config.json', () => {
-  const { networks } = parseRpcConfigJson(
-    readFileSync(new URL('../../../terraform/live/rpc-config.json', import.meta.url), 'utf8'),
+  const json = readFileSync(
+    new URL('../../../terraform/live/rpc-config.json', import.meta.url),
+    'utf8',
   );
+  const { networks } = parseRpcConfigJson(json);
+
+  it('has what every network needs, once the keys are set', () => {
+    const enabledNetworks = Object.keys(networks);
+    const keyNames = Object.values(networks).flatMap((providers) =>
+      providers.flatMap(({ auth }) => auth ?? []),
+    );
+    const providerAuth = Object.fromEntries(keyNames.map((name) => [name, { 'x-key': 'key' }]));
+
+    const providers = resolve({ RPC_CONFIG_JSON: json, enabledNetworks, providerAuth });
+
+    expect([...providers.keys()]).toEqual(enabledNetworks);
+  });
 
   it.each(Object.values(networks).flat())('holds no key for $name at $url', (provider) => {
     const { search, username, password, pathname } = new URL(provider.url);

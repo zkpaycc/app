@@ -28,6 +28,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
    - Name two or more where you can. They are asked in the order you list them, and one that is slow, limited or failing comes after the others. A provider that serves another chain than the one it is listed under is left out, with `rpc_provider_on_other_network` in the log.
    - EVM providers have to serve `eth_getBlockReceipts`.
    - An EVM chain that does not log transfers of its own coin yet (EIP-7708) shows the coin that a contract sends only in traces. To see such payments, mark a provider that serves `debug_traceBlockByHash` with `"capabilities": { "trace": true }`.
+   - Sui is followed over gRPC (`"transport": "grpc"`). The objects of a payment are read without a key or any other header, so name at least one provider that needs none. Full nodes drop old transactions after about two weeks, so on mainnet also name a GraphQL endpoint that needs none (`"transport": "graphql"`).
    - If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor does not start while a named variable is empty.
 
 4. Create `watch-ids.txt` with one payment id on a line. Leave it empty if your own service adds payments to the database, but create it, because Compose does not start without it.

@@ -1,7 +1,7 @@
 import { chainIdentifierToNetworkRef, createSuiGraphqlReader } from '@zkpay/sdk/sui';
 import type { ChainFamilyDriver } from './contract.js';
 import { readSuiChainId } from './sui-grpc.js';
-import { createPoolSuiReader, isGraphqlProvider, isGraphqlUrl } from './sui-reader.js';
+import { createPoolSuiReader, isGraphqlProvider, isGraphqlUrl, needsNoKey } from './sui-reader.js';
 import { suiAuth } from './sui-sign-in.js';
 
 export const suiChainFamily: ChainFamilyDriver = {
@@ -17,4 +17,9 @@ export const suiChainFamily: ChainFamilyDriver = {
   },
 
   inferPublicRpcTransport: (url) => (isGraphqlUrl(url) ? 'graphql' : 'grpc'),
+
+  findConfigProblem: (providers) =>
+    providers.some(needsNoKey)
+      ? undefined
+      : 'needs a provider without a key or another header, because objects are read without any',
 };

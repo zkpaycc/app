@@ -118,12 +118,24 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
     expect(historyUrls).toEqual([url]);
   });
 
-  it('asks no provider that needs a key, as the reader sends none', async () => {
-    const pool = new RpcProviderPool({ network: NETWORK, providers: [PAID_FULLNODE] });
+  it('asks no public node on a mainnet', async () => {
+    const pool = new RpcProviderPool({ network: 'sui:mainnet', providers: [FULLNODE] });
 
     await expect(createPoolSuiReader(pool).getPackage(PACKAGE_ID)).rejects.toThrow(
-      'none is available',
+      'which published the package, could not be read: Transaction not found',
     );
     expect(historyUrls).toEqual([]);
+  });
+
+  it('passes over a provider that needs a key, as the reader sends none', async () => {
+    const pool = new RpcProviderPool({
+      network: NETWORK,
+      providers: [PAID_FULLNODE, FULLNODE, GRAPHQL],
+    });
+
+    expect(await createPoolSuiReader(pool).getPackage(PACKAGE_ID)).toMatchObject({
+      immutable: true,
+    });
+    expect(historyUrls).toEqual([GRAPHQL.url]);
   });
 });

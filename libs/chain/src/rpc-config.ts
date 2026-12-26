@@ -3,7 +3,7 @@ import { PROVIDER_AUTH_VARIABLE, type AuthHeaders, type WorkerConfig } from '@ap
 import { getSnapshot } from '@zkpay/registry';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { z } from 'zod';
-import { CHAIN_FAMILIES } from './families/index.js';
+import { CHAIN_FAMILIES, type ChainFamilyDriver } from './families/index.js';
 
 const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest']);
 
@@ -51,9 +51,12 @@ export function resolveProviders({
   const config = readRpcConfig(source);
   return new Map(
     enabledNetworks.map((network) => {
-      const providers = config === undefined ? listPublicProviders(network) : config.networks[network];
-      if (!providers?.length) throw new Error(`Config error: no provider for ${network}`);
-      return [network, providers.map((provider) => withAuthHeader(provider, network, providerAuth))];
+      const listed = config === undefined ? listPublicProviders(network) : config.networks[network];
+      if (!listed?.length) throw new Error(`Config error: no provider for ${network}`);
+      const providers = listed.map((provider) => withAuthHeader(provider, network, providerAuth));
+      const problem = driverOf(network)?.findConfigProblem?.(providers);
+      if (problem !== undefined) throw new Error(`Config error: ${network} ${problem}`);
+      return [network, providers];
     }),
   );
 }
@@ -77,14 +80,17 @@ function listPublicProviders(network: string): readonly ProviderEntry[] {
       `Config error: ${network} is a mainnet, so RPC_CONFIG_JSON or RPC_CONFIG_PATH must name its providers`,
     );
   }
-  const family = CHAIN_FAMILIES.get(network.split(':')[0] ?? '');
   return getPublicRpcs(network).map((url, index) =>
     ProviderEntrySchema.parse({
       name: `public-${String(index + 1)}`,
       url,
-      transport: family?.inferPublicRpcTransport?.(url),
+      transport: driverOf(network)?.inferPublicRpcTransport?.(url),
     }),
   );
+}
+
+function driverOf(network: string): ChainFamilyDriver | undefined {
+  return CHAIN_FAMILIES.get(network.split(':')[0] ?? '');
 }
 
 function isMainnet(network: string): boolean {

@@ -99,6 +99,8 @@ export interface ChainFamilyDriver {
     signal: AbortSignal,
   ): Promise<boolean>;
   inferPublicRpcTransport?(url: string): ProviderTransport;
+  /** Says what the providers of a network lack to serve payments. */
+  findConfigProblem?(providers: readonly ProviderEntry[]): string | undefined;
 }
 
 export function resolvePrimaryFamilyNetwork(
