@@ -1,4 +1,5 @@
 import type { OperatorTxEntity } from '@app/db';
+import { mapConcurrently } from '@app/domain';
 import { eip155SigningDriver, type Eip155SweepRequest } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { getAddress, hexToBytes, parseTransaction, toHex, type Address } from 'viem';
@@ -9,6 +10,7 @@ import { EvmChain, type EvmReceipt } from './evm-chain.js';
 import { encodeSweep, listFailures } from './evm-factory.js';
 import { offerFor, raiseOffer } from './evm-fees.js';
 import { inspect } from './evm-inspection.js';
+import { CONCURRENCY } from './inspection.js';
 import { cannotPay } from './wallet.js';
 
 const MOST_BALANCES = 50;
@@ -34,7 +36,7 @@ export class EvmSweepExecutor implements SweepExecutor {
     const inFlight = await store.listInFlight();
     if (inFlight.length === 0) return MOST_BALANCES;
     for (const [signer, transactions] of Map.groupBy(inFlight, signerOf)) {
-      await this.track(signer, transactions, canSign);
+      await this.trackWallet(signer, transactions, canSign);
     }
     return (await store.listInFlight()).length === 0 ? MOST_BALANCES : 0;
   }
@@ -93,20 +95,33 @@ export class EvmSweepExecutor implements SweepExecutor {
   }
 
   /** Reads the nonce first. A transaction before it that has no receipt afterwards never gets one. */
-  private async track(
+  private async trackWallet(
     signer: Address,
     transactions: readonly OperatorTxEntity[],
     canSign: CanSign,
   ): Promise<void> {
     const finalNonce = await this.chain.readFinalNonce(signer);
-    const pending = new Map<bigint, OperatorTxEntity[]>();
-    for (const [nonce, versions] of Map.groupBy(transactions, nonceOf)) {
-      const receipt = await this.chain.findReceipt(versions.map(({ txHash }) => txHash));
-      if (receipt !== null) await this.settle(versions, receipt);
-      else if (nonce >= finalNonce) pending.set(nonce, versions);
-      else await this.options.store.expire(versions, 'Another transaction took its nonce');
+    const byNonce = [...Map.groupBy(transactions, nonceOf)];
+    const isWaiting = await mapConcurrently(byNonce, CONCURRENCY, ([nonce, versions]) =>
+      this.trackNonce(versions, nonce < finalNonce),
+    );
+    const waiting = byNonce.filter((_, index) => isWaiting[index]);
+    if (waiting.length > 0) await this.resendNext(signer, new Map(waiting), canSign);
+  }
+
+  /** Returns whether one of the versions can still be mined. */
+  private async trackNonce(
+    versions: readonly OperatorTxEntity[],
+    isNonceUsed: boolean,
+  ): Promise<boolean> {
+    const receipt = await this.chain.findReceipt(versions.map(({ txHash }) => txHash));
+    if (receipt !== null) {
+      await this.settle(versions, receipt);
+      return false;
     }
-    if (pending.size > 0) await this.resendNext(signer, pending, canSign);
+    if (!isNonceUsed) return true;
+    await this.options.store.expire(versions, 'Another transaction took its nonce');
+    return false;
   }
 
   private async settle(

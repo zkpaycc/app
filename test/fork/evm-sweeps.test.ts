@@ -1,5 +1,6 @@
 import { PaymentEntity } from '@app/db';
 import { createLogger } from '@app/domain';
+import { DailyGasCap } from '@app/signing';
 import { DualSourcePriceReader, type NetworkSweeper } from '@app/sweeper';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
@@ -7,6 +8,7 @@ import {
   encodeFunctionData,
   getAddress,
   numberToHex,
+  parseGwei,
   toHex,
   zeroAddress,
   type Address,
@@ -153,6 +155,56 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
 
     expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
   }, 120_000);
+
+  describe('sends one transaction for each of seven contracts next to the one for the wallets', () => {
+    let destinations: Address[];
+
+    beforeEach(async () => {
+      ethereum.proxy.answer('eth_gasPrice', { result: numberToHex(parseGwei('1')) });
+      destinations = await receiveForNewOnes();
+      await sweeper.runPassOnce();
+    });
+
+    async function receiveForNewOnes(): Promise<Address[]> {
+      const contracts = Array.from({ length: 7 }, () => newContract(CONTRACT_WALLET));
+      const created = [...(await Promise.all(contracts)), newWallet(), newWallet()];
+      await receive(...created);
+      return created;
+    }
+
+    it('in one pass, and settles them all in the next', async () => {
+      const paid = await Promise.all(destinations.map((wallet) => ethereum.readBalance(wallet)));
+      expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
+      const [first = 0] = await listNonces();
+      expect(await listNonces()).toEqual(Array.from({ length: 8 }, (_, index) => first + index));
+
+      await sweeper.runPassOnce();
+      expect(await listStatuses()).toEqual(Array.from({ length: 8 }, () => 'included'));
+    });
+
+    it.each<[string, string, (budget: bigint) => unknown]>([
+      ['its wallet can pay for', 'cannot pay for the next sweep', setGasMoney],
+      ['the daily cap has room for', 'today', setDailyCap],
+    ])('but no more than %s', async (_, reason, allow) => {
+      const costs = (await harness.listForwards()).map(({ feeCap }) => BigInt(feeCap));
+      const [shared = 0n, single = 0n] = costs;
+      await sweeper.runPassOnce();
+      await receiveForNewOnes();
+      await allow(shared + (single * 5n) / 2n);
+
+      await expect(sweeper.runPassOnce()).rejects.toThrow(reason);
+
+      expect(await harness.listForwards()).toHaveLength(8 + 3);
+    });
+
+    function setDailyCap(cap: bigint): void {
+      const dailyGasCap = new DailyGasCap({
+        caps: { [ethereum.network]: cap },
+        readSpent: () => Promise.resolve(0n),
+      });
+      sweeper = harness.createSweeper({ signing: harness.createSigning({ dailyGasCap }) });
+    }
+  });
 
   it('counts a sweep that would fail without sending it, and sweeps the others', async () => {
     const [broken, healthy] = await receive(newWallet(), newWallet());

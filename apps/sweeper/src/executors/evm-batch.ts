@@ -10,6 +10,8 @@ const GAS_PER_BATCH = 10_000_000n;
 /** EIP-7825 allows no transaction to use more. */
 export const MOST_GAS = 16_777_216n;
 const SHARED_LANE = 'shared';
+/** With the shared one it makes eight. Nodes keep at least 16 waiting transactions of a wallet. */
+const MOST_SINGLE_LANES = 7;
 
 export interface SweepItem {
   readonly balance: DueBalance;
@@ -20,16 +22,17 @@ export interface SweepItem {
 }
 
 /**
- * What is safe shares a transaction. What could spoil it for others goes alone, one of them in each
- * pass, so that a bad destination delays only itself.
+ * What is safe shares a transaction. What could spoil it for others gets one of its own, so that a bad
+ * destination delays only itself.
  */
 export function planBatches(items: readonly SweepItem[]): {
   readonly batches: readonly SweepItem[][];
   readonly left: readonly SweepItem[];
 } {
-  const { [SHARED_LANE]: shared = [], ...others } = Object.groupBy(items, laneOf);
-  const [first = []] = Object.values(others);
-  const batches = [shared, first].map(takeFitting).filter(({ length }) => length > 0);
+  const lanes = [...Map.groupBy(items, laneOf)];
+  const shared = lanes.filter(([lane]) => lane === SHARED_LANE);
+  const single = lanes.filter(([lane]) => lane !== SHARED_LANE).slice(0, MOST_SINGLE_LANES);
+  const batches = [...shared, ...single].map(([, lane]) => takeFitting(lane));
   const taken = new Set(batches.flat());
   return { batches, left: items.filter((item) => !taken.has(item)) };
 }
