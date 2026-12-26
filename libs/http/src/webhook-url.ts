@@ -8,9 +8,8 @@ const BLOCKED_HOST_SUFFIXES = ['.local', '.internal', '.localhost', '.home.arpa'
 const LOCAL_RECEIVER: DnsRecord = { address: '127.0.0.1', family: 4 };
 
 export interface WebhookUrlOptions {
-  /** Lets a local receiver take webhooks over http. Has no effect in production. */
-  readonly allowHttpLocalhost?: boolean | undefined;
-  readonly nodeEnv?: string | undefined;
+  /** Any port of this machine, also over http. */
+  readonly allowLocalhost?: boolean;
 }
 
 export interface ResolveWebhookUrlOptions extends WebhookUrlOptions {
@@ -63,11 +62,10 @@ export async function validateAndResolveWebhookUrl(
 
 function isLocalReceiver(
   { protocol, hostname }: URL,
-  { allowHttpLocalhost = false, nodeEnv = process.env['NODE_ENV'] }: WebhookUrlOptions,
+  { allowLocalhost = false }: WebhookUrlOptions,
 ): boolean {
   return (
-    allowHttpLocalhost &&
-    nodeEnv !== 'production' &&
+    allowLocalhost &&
     ['http:', 'https:'].includes(protocol) &&
     ['localhost', '127.0.0.1'].includes(hostname)
   );

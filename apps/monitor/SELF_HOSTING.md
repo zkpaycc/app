@@ -21,9 +21,8 @@ cp rpc.selfhost.example.json rpc.selfhost.json
 ```
 
 2. Edit `.env.selfhost`:
-   - Set `POSTGRES_PASSWORD`, and the same password in `DATABASE_URL`.
+   - Set `POSTGRES_PASSWORD`. `openssl rand -hex 32` makes one without characters that break a database URL.
    - Set `ENABLED_NETWORKS` to a comma-separated list of CAIP-2 ids, for example `eip155:8453,eip155:1` or `eip155:11155111`.
-   - Leave `NETWORK_ENV=testnet` out as soon as a mainnet is enabled.
 
 3. Edit `rpc.selfhost.json`. Every network in `ENABLED_NETWORKS` needs at least one provider:
    - Name two or more where you can. They are asked in the order you list them, and one that is slow, limited or failing comes after the others. A provider that serves another chain than the one it is listed under is left out, with `rpc_provider_on_other_network` in the log.
@@ -31,7 +30,7 @@ cp rpc.selfhost.example.json rpc.selfhost.json
    - An EVM chain that does not log transfers of its own coin yet (EIP-7708) shows the coin that a contract sends only in traces. To see such payments, mark a provider that serves `debug_traceBlockByHash` with `"capabilities": { "trace": true }`.
    - If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_AUTH"`) and set it in `.env.selfhost` as `'<header>: <key>'`, for example `'x-api-key: abc123'`. The monitor does not start while a named variable is empty.
 
-4. Create `watch-ids.txt` with one payment id on a line. Leave it empty if your own service adds payments to the database.
+4. Create `watch-ids.txt` with one payment id on a line. Leave it empty if your own service adds payments to the database, but create it, because Compose does not start without it.
 
 5. Start Postgres and Valkey, create the tables and start the monitor:
 
@@ -41,7 +40,7 @@ docker compose -f docker-compose.selfhost.yml --env-file .env.selfhost up -d --b
 
 ## Health probes
 
-The monitor answers on `PROBE_PORT` (`9101` by default):
+The monitor answers on port 9101 of this machine:
 
 - `GET http://127.0.0.1:9101/livez`: the process runs.
 - `GET http://127.0.0.1:9101/readyz`: Postgres and Valkey answer, and every enabled network makes progress. It turns red when a network has stored no block, or could not tell which blocks are final, for five minutes. That is nearly always a provider problem, and the monitor goes on by itself once one answers again.

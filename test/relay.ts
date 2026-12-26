@@ -24,7 +24,7 @@ export async function startRelay({
       DATABASE_URL: process.env['DATABASE_URL'],
       REDIS_URL: process.env['REDIS_URL'],
       LOCAL_WEBHOOK_PRIVATE_KEYS: `0x${'07'.repeat(32)}`,
-      RELAY_ALLOW_HTTP_LOCALHOST: 'true',
+      ALLOW_LOCAL_WEBHOOKS: 'true',
       RELAY_SIGNATURES_PER_SECOND: '1000',
       ...env,
     },

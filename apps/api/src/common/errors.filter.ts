@@ -1,7 +1,9 @@
 import { Catch, HttpException, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
+import { isDatabaseOutage } from '@app/db';
 import { API_ERROR_CODES, ApiDomainError, createLogger } from '@app/domain';
 import type { Response } from 'express';
 import type { ZkpayRequest } from './http.types.js';
+import { unavailable } from './refusals.js';
 
 export const MAX_BODY_BYTES = 16_384;
 
@@ -34,6 +36,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
 function toDomainError(exception: unknown): ApiDomainError {
   if (exception instanceof ApiDomainError) return exception;
+  if (isDatabaseOutage(exception)) return unavailable(exception);
   const status = exception instanceof HttpException ? exception.getStatus() : 500;
   if (status === 404) {
     return new ApiDomainError(404, API_ERROR_CODES.notFound, 'There is no such route.');

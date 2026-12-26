@@ -242,6 +242,18 @@ run "api_bills_per_request_with_a_warm_instance" {
   }
 }
 
+run "api_has_fifteen_minutes_to_write_a_file" {
+  command = plan
+  module {
+    source = "../modules/gcp/compute"
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.api.template[0].timeout == "900s"
+    error_message = "Cloud Run cuts an answer off at the timeout, and the API document promises 15 minutes for a file."
+  }
+}
+
 run "api_instance_cap_covers_all_revisions" {
   command = plan
   module {

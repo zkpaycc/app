@@ -58,7 +58,7 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | --- | --- |
 | `bootstrap/` | Applied once locally: CMEK-encrypted, versioned GCS state bucket (`zkpay-tfstate-*`, one per project). Zero GitHub WIF pools or CI service accounts (`D-185`). |
 | `modules/gcp/network/` | VPC, Direct VPC egress subnet, Private Services Access, Memorystore PSC policy, the `worker` egress firewall, and Global Static API IP. |
-| `modules/gcp/kms-operator/` | Cloud KMS keyring, secp256k1 HSM keys (EVM + Sui), Ed25519 software key (Solana), Cloud SQL CMEK key, and strict least-privilege `roles/cloudkms.signer` IAM (`worker` only; zero KMS on `api`/`monitor`). |
+| `modules/gcp/kms-operator/` | Cloud KMS keyring, secp256k1 HSM keys (EVM + Sui), Ed25519 software key (Solana), Cloud SQL CMEK key, the request for enough signatures a second, and strict least-privilege `roles/cloudkms.signer` IAM (`worker` only; zero KMS on `api`/`monitor`). |
 | `modules/gcp/data/` | Cloud SQL `POSTGRES_18` (private IP, CMEK, PITR, 14-day backups, Query Insights), Memorystore for Valkey `VALKEY_9_1` (`noeviction`, TLS, `TOKEN_AUTH`), and minimal 5-secret Secret Manager matrix (`D-183`). |
 | `modules/gcp/compute/` | Artifact Registry (`immutable_tags = true`), `api` Cloud Run service, `monitor` and `worker` worker pools, and `migrate` & `check-readiness` jobs. Enforces explicit version-tagged images (`D-177`). |
 | `modules/gcp/cloudbuild/` | Dedicated least-privilege `zkpay-cloudbuild` SA, 2nd-gen GitHub repo link, **inline** Cloud Build trigger on `main` push with `approval_required = true` (Google 2FA gate, Trivy CRITICAL scan before push, expand-only migrate, worker heartbeat check + auto-rollback, live `/readyz` version verification), and native GCP Application Integration workflow emailing `PENDING` build approvals from `noreply-application-integration@google.com` (`D-185`). |
@@ -158,6 +158,35 @@ Replies go out through Cloudflare too. In the mail program, add `support@<root_d
 | Password | An API token that can only do "Email Sending: Edit" |
 
 Without the Workers Paid plan, Cloudflare sends only to addresses that are confirmed in the account.
+
+## Signing Quota
+
+Cloud KMS counts tokens per minute, and a signature with one of our HSM keys takes [4,500](https://docs.cloud.google.com/kms/quotas). A new project gets 3,000,000, which is 11 signatures a second for all webhooks, EVM sweeps and Sui sweeps together. `modules/gcp/kms-operator/` asks for 50 a second.
+
+`quota_contact_email` has to be a Google account that may change quotas in the project, or Google refuses the request. Google decides after the apply and writes to that address. This shows what we asked for, what it granted, and `True` until it has decided:
+
+```bash
+gcloud quotas preferences list --project="$PROJECT_ID" --format='value(quotaConfig.preferredValue, quotaConfig.grantedValue, reconciling)'
+```
+
+Nothing is lost while the quota is too small. Google lets more through as long as it has room, and what gets no signature is tried again seconds later.
+
+## Database Logins
+
+Terraform creates two logins, each with a random password that nobody has seen: `zkpay_app` for the services and `zkpay_migrate` for the `migrate` job. On a new instance, give both a password and store their URLs in Secret Manager. `openssl rand -hex 32` makes one that needs no escaping in a URL.
+
+```bash
+gcloud sql users set-password zkpay_app --instance=zkpay-pg18 --prompt-for-password
+gcloud secrets versions add zkpay-database-url-app --data-file=-
+```
+
+Cloud SQL puts every new login into [`cloudsqlsuperuser`](https://docs.cloud.google.com/sql/docs/postgres/create-manage-users), which may create more logins and databases. The services need none of that, because the first migration grants `zkpay_app` what they use. Take it away:
+
+```bash
+gcloud sql users assign-roles zkpay_app --type=BUILT_IN --instance=zkpay-pg18 --database-roles= --revoke-existing-roles
+```
+
+`zkpay_migrate` keeps it, because it creates the tables.
 
 ## Creating or Replacing a Workload
 

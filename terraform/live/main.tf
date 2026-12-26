@@ -75,6 +75,7 @@ module "gcp_kms" {
   region                       = var.region
   environment                  = local.environment
   worker_service_account_email = local.sa_emails.worker
+  quota_contact_email          = var.quota_contact_email
   labels                       = local.labels
 
   depends_on = [google_project_service.apis]

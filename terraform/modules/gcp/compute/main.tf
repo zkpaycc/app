@@ -140,7 +140,7 @@ resource "google_cloud_run_v2_service" "api" {
 
   template {
     service_account = var.service_account_emails.api
-    timeout         = "60s"
+    timeout         = "900s"
 
     scaling {
       min_instance_count = var.api_min_instances

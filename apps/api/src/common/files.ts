@@ -1,7 +1,8 @@
 import { Readable } from 'node:stream';
-import type { Page, PageRequest, Place } from '@app/db';
+import type { OwnerScope, Page, PageRequest, Place } from '@app/db';
 import { createLogger } from '@app/domain';
 import { StreamableFile } from '@nestjs/common';
+import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { invalidRequest } from './input.js';
 
 type Cell = string | number | boolean | null;
@@ -20,11 +21,21 @@ interface AskedRange {
 
 const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
-const ROWS_PER_PAGE = 100;
+const ROWS_PER_PAGE = 50;
+const FILES_PER_MINUTE = 10;
 const STARTS_A_FORMULA = /^[=+\-@\t\r]/;
 const NEEDS_QUOTES = /[",\r\n]/;
 
 const logger = createLogger('api');
+
+/** A file can take minutes, and the api has only so many requests open at once. */
+export function limitFiles({ merchantId }: OwnerScope, runtime: ApiRuntimeService): Promise<void> {
+  return runtime.enforceRateLimit({
+    key: `files:${merchantId}`,
+    limit: FILES_PER_MINUTE,
+    windowSeconds: 60,
+  });
+}
 
 export function rangeOfFile({ from, to = new Date() }: AskedRange): FileRange {
   const earliest = new Date(to.getTime() - MAX_DAYS * DAY_MS);
@@ -42,16 +53,25 @@ export function fileName(subject: string, { from, to }: FileRange, extension: st
   return `zkpay-${subject}_${day(from)}_${day(to)}.${extension}`;
 }
 
-/** Between two pages, other requests get their turn and no database connection is taken. */
+/** Other requests wait while a page is worked on, so there is one at a time for all files together. */
 export async function* readPages<Row, Next = Place>(
   read: (page: PageRequest<Next>) => Promise<Page<Row, Next>>,
 ): AsyncGenerator<readonly Row[]> {
   let after: Next | undefined;
   do {
-    const { rows, next } = await read({ limit: ROWS_PER_PAGE, after });
+    const page = { limit: ROWS_PER_PAGE, after };
+    const { rows, next } = await inTurn(() => read(page));
     yield rows;
     after = next ?? undefined;
   } while (after !== undefined);
+}
+
+let lastTurn: Promise<unknown> = Promise.resolve();
+
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const turn = lastTurn.then(work, work);
+  lastTurn = turn;
+  return turn;
 }
 
 export function csvFile<Row>(

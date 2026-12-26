@@ -4665,7 +4665,7 @@
                 }
               }
             },
-            "description": "One entry for each transaction, asset and wallet. JSON comes in pages, and a CSV file has all of them. A file that takes longer than a minute breaks off, so ask for fewer days at a time when you have very many rows"
+            "description": "One entry for each transaction, asset and wallet. JSON comes in pages, and a CSV file has all of them. You can ask for ten files a minute. One that takes longer than 15 minutes breaks off, so ask for fewer days at a time when you have millions of rows"
           },
           "403": {
             "content": {
@@ -4779,7 +4779,7 @@
                 }
               }
             },
-            "description": "Every payment that was created in this time. Of a payment with many transactions, the file names the newest 20 and adds up all of them. A file that takes longer than a minute breaks off, so ask for fewer days at a time when you have very many rows"
+            "description": "Every payment that was created in this time. Of a payment with many transactions, the file names the newest 20 and adds up all of them. You can ask for ten files a minute. One that takes longer than 15 minutes breaks off, so ask for fewer days at a time when you have millions of rows"
           },
           "403": {
             "content": {

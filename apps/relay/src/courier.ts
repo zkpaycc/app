@@ -1,5 +1,5 @@
 import { WebhookBodyTooLargeError, renderEvent, withTimeLimit } from '@app/domain';
-import { SsrfHttpError, SsrfSafeClient, type WebhookUrlOptions } from '@app/http';
+import { SsrfHttpError, SsrfSafeClient } from '@app/http';
 import { SigningService } from '@app/signing';
 import type { DataSource } from 'typeorm';
 import { keccak256 } from 'viem';
@@ -14,9 +14,10 @@ import { recordAttempt, recordUnsendable, type Attempt } from './record-attempt.
 
 const SIGNATURE_TIMEOUT_MS = 3_000;
 
-export interface CourierOptions extends WebhookUrlOptions {
+export interface CourierOptions {
   readonly dataSource: DataSource;
   readonly signing: SigningService;
+  readonly allowLocalhost: boolean;
 }
 
 interface SignedWebhook {
@@ -35,8 +36,7 @@ export class Courier {
   private readonly stopping = new AbortController();
 
   constructor(private readonly options: CourierOptions) {
-    const { allowHttpLocalhost, nodeEnv } = options;
-    this.client = new SsrfSafeClient({ allowHttpLocalhost, nodeEnv });
+    this.client = new SsrfSafeClient({ allowLocalhost: options.allowLocalhost });
   }
 
   async deliverNext(lane: Lane, receiver: string): Promise<void> {

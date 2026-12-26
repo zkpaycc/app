@@ -1,10 +1,3 @@
-# =============================================================================
-# Cloud Monitoring: Notification Channels, Uptime Checks & Alerts (OPS-08)
-#
-# Every `page`-severity alert links directly to its operational runbook URL
-# (enforced by OPS-11).
-# =============================================================================
-
 locals {
   name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 }
@@ -26,10 +19,6 @@ resource "google_monitoring_notification_channel" "team" {
     email_address = var.team_email
   }
 }
-
-# ---------------------------------------------------------------------------
-# External HTTPS Uptime Checks (API /readyz + pay.<domain>)
-# ---------------------------------------------------------------------------
 
 resource "google_monitoring_uptime_check_config" "api_readyz" {
   project      = var.project_id
@@ -74,10 +63,6 @@ resource "google_monitoring_uptime_check_config" "pay_home" {
     }
   }
 }
-
-# ---------------------------------------------------------------------------
-# Page-Severity Alerts (every policy carries a mandatory runbook link)
-# ---------------------------------------------------------------------------
 
 resource "google_monitoring_alert_policy" "api_down" {
   project               = var.project_id
@@ -214,29 +199,30 @@ resource "google_monitoring_alert_policy" "valkey_high_memory" {
   }
 }
 
-resource "google_monitoring_alert_policy" "kms_throttling" {
+resource "google_monitoring_alert_policy" "kms_errors" {
   project               = var.project_id
-  display_name          = "[${var.environment}] [page] Cloud KMS operator signing quota/throttling errors"
+  display_name          = "[${var.environment}] [page] Cloud KMS refuses our services"
   combiner              = "OR"
   notification_channels = [google_monitoring_notification_channel.pager.id]
 
   conditions {
-    display_name = "Cloud KMS AsymmetricSign returning RESOURCE_EXHAUSTED or errors"
+    display_name = "More than 5 failed Cloud KMS requests of our service accounts in 5 minutes"
     condition_threshold {
-      filter          = "metric.type=\"serviceruntime.googleapis.com/api/request_count\" AND resource.type=\"consumed_api\" AND resource.labels.service=\"cloudkms.googleapis.com\" AND metric.labels.response_code_class!=\"2xx\""
+      filter          = "metric.type=\"serviceruntime.googleapis.com/api/request_count\" AND resource.type=\"consumed_api\" AND resource.labels.service=\"cloudkms.googleapis.com\" AND resource.labels.credential_id=starts_with(\"serviceaccount:\") AND metric.labels.response_code_class!=\"2xx\""
       comparison      = "COMPARISON_GT"
       threshold_value = 5
-      duration        = "120s"
+      duration        = "0s"
       aggregations {
-        alignment_period   = "60s"
-        per_series_aligner = "ALIGN_RATE"
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_DELTA"
+        cross_series_reducer = "REDUCE_SUM"
       }
     }
   }
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/sweeper-and-signing.md#1-stuck-sweeps\n\nCloud KMS signing errors stall both sweeps and EIP-712 webhooks (50 HSM req/s planning ceiling)."
+    content   = "Runbook: ${var.runbook_base_url}/sweeper-and-signing.md#1-stuck-sweeps\n\nWithout signatures, sweeps and webhooks wait. Causes are a used up quota (`hsm_usage`, 4,500 tokens per signature), a lost role or a disabled key."
   }
 }
 

@@ -52,8 +52,7 @@ export class RelayModule implements ProcessModule {
       signing,
       signaturesPerSecond: config.RELAY_SIGNATURES_PER_SECOND,
       pollMs: config.RELAY_POLL_MS,
-      allowHttpLocalhost: config.RELAY_ALLOW_HTTP_LOCALHOST,
-      nodeEnv: config.NODE_ENV,
+      allowLocalhost: config.ALLOW_LOCAL_WEBHOOKS,
       liveUpdates: this.createLiveUpdates(dataSource, logger),
       logger,
     });

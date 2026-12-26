@@ -90,7 +90,7 @@ export async function startApi(
   const registryPath = join(folder, 'registry.json');
   writeFileSync(registryPath, JSON.stringify(snapshot));
 
-  const dataSource = await openEmptyDatabase();
+  const dataSource = await openEmptyDatabase(env['DATABASE_URL']);
   const redisUrl = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
   const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
   await redis.flushdb();
@@ -105,6 +105,7 @@ export async function startApi(
     IP_HASH_PEPPER: 'b'.repeat(64),
     ENABLED_NETWORKS: NETWORKS.join(','),
     CORS_ORIGINS: DASHBOARD_ORIGIN,
+    ALLOW_LOCAL_WEBHOOKS: 'true',
     REGISTRY_OVERRIDE_PATH: registryPath,
     RPC_CONFIG_JSON: nodes.rpcConfig,
     ...env,
@@ -114,13 +115,7 @@ export async function startApi(
     nodeEnv: 'test',
     enabledNetworks: config.enabledNetworks,
   });
-  const runtime = new ApiRuntimeService({
-    config,
-    dataSource,
-    redis,
-    registry,
-    allowHttpWebhookLocalhost: true,
-  });
+  const runtime = new ApiRuntimeService({ config, dataSource, redis, registry });
   trustAnchor(runtime, 'solana', SOLANA_DEVNET);
   trustAnchor(runtime, 'sui', SUI_TESTNET);
 

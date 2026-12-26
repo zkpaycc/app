@@ -1,5 +1,6 @@
 import { get } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setImmediate } from 'node:timers/promises';
 import type { StreamableFile } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -166,5 +167,42 @@ describe('readPages', () => {
 
     expect(seen).toEqual(all);
     expect(asked).toEqual([undefined, { time: '0', key: '2' }, { time: '0', key: '4' }]);
+  });
+
+  describe('for several files at once', () => {
+    let log: string[];
+
+    const readFile = async (name: string, readRows = () => Promise.resolve([])): Promise<void> => {
+      const pages = readPages<Row>(async ({ after }) => {
+        log.push(`${name} starts`);
+        await setImmediate();
+        log.push(`${name} ends`);
+        return { rows: await readRows(), next: after === undefined ? { time: '0', key: '1' } : null };
+      });
+      for await (const _page of pages);
+    };
+
+    beforeEach(() => {
+      log = [];
+    });
+
+    it('reads one page at a time, of each file in turn', async () => {
+      await Promise.all([readFile('a'), readFile('b')]);
+
+      const round = ['a starts', 'a ends', 'b starts', 'b ends'];
+      expect(log).toEqual([...round, ...round]);
+    });
+
+    it('goes on with the others when one cannot be read', async () => {
+      const files = [
+        readFile('a', () => Promise.reject(new Error('the database is down'))),
+        readFile('b'),
+      ];
+
+      await expect(files[0]).rejects.toThrow('the database is down');
+      await files[1];
+
+      expect(log.filter((line) => line === 'b ends')).toHaveLength(2);
+    });
   });
 });

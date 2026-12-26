@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseEnv } from 'node:util';
+import { promisify } from 'node:util';
 import { PaymentEntity } from '@app/db';
 import { parseWorkerConfig } from '@app/domain';
 import { startWorkerProcess } from '@app/process-host';
@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { findFreePort } from '../../../test/free-port.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { openEmptyDatabase } from '../../../test/payments.js';
+import { openTemporaryFolder } from '../../../test/temporary-folder.js';
 import { ERC20_TRANSFER_TOPIC } from './families/evm-logs.js';
 import { MonitorModule } from './index.js';
 
@@ -27,24 +28,23 @@ const PAYER = `0x${'12'.repeat(20)}`;
 const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 
 describe('a monitor that somebody else runs', () => {
+  const resources = new AsyncDisposableStack();
   let folder: string;
   let dataSource: DataSource;
   let node: JsonRpcTestServer;
 
   beforeAll(async () => {
-    folder = await mkdtemp(join(tmpdir(), 'self-hosting-'));
-    dataSource = await openEmptyDatabase();
+    folder = await openTemporaryFolder(resources);
+    dataSource = resources.adopt(await openEmptyDatabase(), (source) => source.destroy());
+    node = resources.adopt(await startJsonRpcServer(), (server) => {
+      server.close();
+    });
     const redis = new Redis(REDIS_URL);
     await redis.flushdb();
     await redis.quit();
-    node = await startJsonRpcServer();
   });
 
-  afterAll(async () => {
-    node.close();
-    await dataSource.destroy();
-    await rm(folder, { recursive: true });
-  });
+  afterAll(() => resources.disposeAsync());
 
   /** A node whose newest and final block has one transaction, which pays `to`. */
   function answersPaying(to: string, amount: bigint): JsonRpcTestServer['answers'] {
@@ -108,13 +108,91 @@ describe('a monitor that somebody else runs', () => {
       await host.shutdown();
     }
   });
+});
 
-  it('takes the example configuration that comes with it', async () => {
-    const shipped = (name: string): string => fileURLToPath(new URL(`../${name}`, import.meta.url));
-    const example = parseEnv(await readFile(shipped('.env.selfhost.example'), 'utf8'));
-    const env = { ...example, RPC_CONFIG_PATH: shipped('rpc.selfhost.example.json') };
+describe('the example that comes with it', () => {
+  const PASSWORD = 'made-with-openssl';
+  const SETTINGS = '.env.selfhost';
+  const resources = new AsyncDisposableStack();
+  let folder: string;
 
-    expect(() => new MonitorModule(env)).not.toThrow();
-    expect(parseWorkerConfig(env)).toMatchObject({ enabledNetworks: [SEPOLIA] });
+  beforeAll(async () => {
+    folder = await openTemporaryFolder(resources);
+    await copyShipped('docker-compose.selfhost.yml', 'docker-compose.selfhost.yml');
+    await copyShipped('.env.selfhost.example', SETTINGS);
+    await copyShipped('rpc.selfhost.example.json', 'rpc.selfhost.json');
+    await writeFile(join(folder, 'watch-ids.txt'), '');
+  });
+
+  afterAll(() => resources.disposeAsync());
+
+  async function copyShipped(from: string, to: string): Promise<void> {
+    await copyFile(fileURLToPath(new URL(`../${from}`, import.meta.url)), join(folder, to));
+  }
+
+  /** What Compose makes of the files, without starting anything. */
+  async function readProject(): Promise<ComposeProject> {
+    const { stdout } = await promisify(execFile)(
+      'docker',
+      ['compose', '-f', 'docker-compose.selfhost.yml', '--env-file', SETTINGS, 'config', '--format=json'],
+      { cwd: folder, env: { PATH: process.env['PATH'], HOME: process.env['HOME'] } },
+    );
+    return JSON.parse(stdout) as ComposeProject;
+  }
+
+  it('does not start until somebody chooses a password', async () => {
+    await expect(readProject()).rejects.toThrow('POSTGRES_PASSWORD');
+  });
+
+  describe('with a password', () => {
+    let project: ComposeProject;
+
+    beforeAll(async () => {
+      const settings = await readFile(join(folder, SETTINGS), 'utf8');
+      const chosen = settings.replace(/^POSTGRES_PASSWORD=$/m, `POSTGRES_PASSWORD=${PASSWORD}`);
+      await writeFile(join(folder, SETTINGS), chosen);
+      project = await readProject();
+    });
+
+    it('uses it everywhere', () => {
+      const { postgres, migrate, monitor } = project.services;
+
+      expect(postgres.environment['POSTGRES_PASSWORD']).toBe(PASSWORD);
+      expect(new URL(migrate.environment['DATABASE_URL'] ?? '').password).toBe(PASSWORD);
+      expect(new URL(monitor.environment['DATABASE_URL'] ?? '').password).toBe(PASSWORD);
+    });
+
+    it('gives the monitor settings that it takes', () => {
+      const { environment, configs } = project.services.monitor;
+      const onThisMachine = (path: string | undefined): string | undefined =>
+        project.configs[configs.find(({ target }) => target === path)?.source ?? '']?.file;
+      const env = {
+        ...environment,
+        RPC_CONFIG_PATH: onThisMachine(environment['RPC_CONFIG_PATH']),
+        WATCH_IDS_PATH: onThisMachine(environment['WATCH_IDS_PATH']),
+      };
+
+      expect(() => new MonitorModule(env)).not.toThrow();
+      expect(parseWorkerConfig(env)).toMatchObject({ enabledNetworks: [SEPOLIA] });
+      expect(env.WATCH_IDS_PATH).toMatch(/watch-ids\.txt$/);
+    });
+  });
+
+  it('keeps what somebody fills in out of git', async () => {
+    const filledIn = [SETTINGS, 'rpc.selfhost.json', 'watch-ids.txt'];
+    const { stdout } = await promisify(execFile)('git', ['check-ignore', ...filledIn], {
+      cwd: fileURLToPath(new URL('../', import.meta.url)),
+    });
+    expect(stdout.trim().split('\n')).toEqual(filledIn);
   });
 });
+
+interface ComposeProject {
+  readonly services: Readonly<Record<'postgres' | 'migrate' | 'monitor', ComposeService>>;
+  readonly configs: Readonly<Record<string, { readonly file: string }>>;
+}
+
+interface ComposeService {
+  readonly environment: Readonly<Record<string, string>>;
+  readonly configs: readonly { readonly source: string; readonly target: string }[];
+}

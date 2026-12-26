@@ -2,18 +2,18 @@ services:
   postgres:
     image: postgres:18.6
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-monitor}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.selfhost}
-      POSTGRES_DB: ${POSTGRES_DB:-monitor}
+      POSTGRES_USER: monitor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set it in .env.selfhost}
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-monitor} -d ${POSTGRES_DB:-monitor}']
+      # Over TCP, because the image also answers on its socket while it sets the database up.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'monitor']
       interval: 5s
       timeout: 3s
       retries: 10
     volumes:
-      - monitor_postgres_data:/var/lib/postgresql
+      - postgres_data:/var/lib/postgresql
 
-  redis:
+  valkey:
     image: valkey/valkey:9.1.5
     command: ['valkey-server', '--maxmemory-policy', 'noeviction']
     healthcheck:
@@ -22,49 +22,49 @@ services:
       timeout: 3s
       retries: 10
     volumes:
-      - monitor_redis_data:/data
+      - valkey_data:/data
 
   migrate:
-    build:
+    build: &image
       context: ../..
-      dockerfile: Dockerfile
       target: monitor-selfhost
     entrypoint: ['/nodejs/bin/node', 'dist/main.js', 'migrate']
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env.selfhost}
+      DATABASE_URL: &database postgresql://monitor:${POSTGRES_PASSWORD}@postgres:5432/monitor
     depends_on:
       postgres:
         condition: service_healthy
 
   monitor:
-    build:
-      context: ../..
-      dockerfile: Dockerfile
-      target: monitor-selfhost
+    build: *image
     env_file: .env.selfhost
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
-      PROBE_PORT: ${PROBE_PORT:-9101}
-      IMAGE_DIGEST: ${IMAGE_DIGEST:-selfhost-local}
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env.selfhost}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      ENABLED_NETWORKS: ${ENABLED_NETWORKS:?Set ENABLED_NETWORKS in .env.selfhost}
-      NETWORK_ENV: ${NETWORK_ENV:-mainnet}
-      RPC_CONFIG_PATH: ${RPC_CONFIG_PATH:-/config/rpc.selfhost.json}
-      WATCH_IDS_PATH: ${WATCH_IDS_PATH:-}
+      ENABLED_NETWORKS: ${ENABLED_NETWORKS:?Set it in .env.selfhost}
+      DATABASE_URL: *database
+      REDIS_URL: redis://valkey:6379
+      RPC_CONFIG_PATH: /config/rpc.selfhost.json
+      WATCH_IDS_PATH: /config/watch-ids.txt
+      PROBE_PORT: 9101
+    configs:
+      - source: rpc
+        target: /config/rpc.selfhost.json
+      - source: watch-ids
+        target: /config/watch-ids.txt
     ports:
       - '127.0.0.1:9101:9101'
-    volumes:
-      - ./rpc.selfhost.json:/config/rpc.selfhost.json:ro
-      - ./watch-ids.txt:/config/watch-ids.txt:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
+      valkey:
         condition: service_healthy
     restart: unless-stopped
 
+configs:
+  rpc:
+    file: ./rpc.selfhost.json
+  watch-ids:
+    file: ./watch-ids.txt
+
 volumes:
-  monitor_postgres_data:
-  monitor_redis_data:
+  postgres_data:
+  valkey_data:

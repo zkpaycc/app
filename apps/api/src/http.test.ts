@@ -9,8 +9,39 @@ import {
   type Body,
   type TestApi,
 } from '../../../test/api.js';
+import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 
 const OTHER_SITE = 'https://shop.example';
+
+describe('the api while Postgres is away', () => {
+  let network: UnreliableNetwork;
+  let api: TestApi;
+
+  beforeAll(async () => {
+    const proxied = await UnreliableNetwork.before(process.env['DATABASE_URL'] ?? '');
+    network = proxied.network;
+    api = await startApi({ DATABASE_URL: proxied.url });
+  });
+
+  afterAll(async () => {
+    await api.close();
+    await network.close();
+  });
+
+  it('asks the caller to come back in a few seconds, and answers then', async () => {
+    const { owner } = await api.openMerchant();
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    network.goDown();
+
+    const answer = await owner.get('/v2/merchants/me');
+
+    expect(answer.status).toBe(503);
+    expect(answer.headers['retry-after']).toBe('5');
+    expect(answer.body).toMatchObject({ error: { code: 'service_unavailable' } });
+    network.comeUp();
+    expect((await owner.get('/v2/merchants/me')).status).toBe(200);
+  });
+});
 
 describe('the api over HTTP', () => {
   let api: TestApi;
@@ -34,6 +65,13 @@ describe('the api over HTTP', () => {
       expect(headers['x-request-id']).toMatch(/^req_/);
       expect(headers['x-content-type-options']).toBe('nosniff');
       expect(headers).not.toHaveProperty('x-powered-by');
+    });
+
+    it('leaves its connection open for longer than Google uses one again', async () => {
+      const { headers } = await fetch(new URL('/livez', await api.app.getUrl()));
+      const [, seconds] = /^timeout=(\d+)$/.exec(headers.get('keep-alive') ?? '') ?? [];
+
+      expect(Number(seconds)).toBeGreaterThan(600);
     });
 
     it.each([
@@ -62,9 +100,9 @@ describe('the api over HTTP', () => {
     });
 
     it.each([
-      ['Postgres', 500, 'internal_error', () => vi.spyOn(api.dataSource.manager, 'query')],
+      ['our code', 500, 'internal_error', () => vi.spyOn(api.dataSource.manager, 'query')],
       ['Valkey', 503, 'service_unavailable', () => vi.spyOn(api.redis, 'exists')],
-    ])('tells our log why %s failed, and nobody else', async (_store, status, code, read) => {
+    ])('tells our log why %s failed, and nobody else', async (_part, status, code, read) => {
       const { token } = await api.signIn();
       read().mockRejectedValue(new Error('connect ECONNREFUSED 10.1.2.3'));
       const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);

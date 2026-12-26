@@ -1,13 +1,3 @@
-# =============================================================================
-# Operator Signing Keys & CMEK in Cloud KMS (D-137, D-167, SWP-03)
-#
-# Strict least-privilege IAM:
-# - `worker` SA: roles/cloudkms.signer + roles/cloudkms.publicKeyViewer on the
-#   EVM (sweeps and EIP-712 webhook signatures), Sui, and Solana operator keys.
-# - `api` and `monitor` SAs: ZERO Cloud KMS permissions.
-# - No human holds roles/cloudkms.signer on operator keys.
-# =============================================================================
-
 locals {
   name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
 }
@@ -18,7 +8,7 @@ resource "google_kms_key_ring" "operators" {
   location = var.region
 }
 
-# EVM operator key: secp256k1 at HSM protection level (signs eip155 sweeps + EIP-712 webhooks)
+# Signs EVM sweeps, and the webhooks of every network.
 resource "google_kms_crypto_key" "evm_operator" {
   name     = "evm-operator-secp256k1"
   key_ring = google_kms_key_ring.operators.id
@@ -35,7 +25,6 @@ resource "google_kms_crypto_key" "evm_operator" {
   }
 }
 
-# Sui operator key: dedicated secp256k1 HSM key (isolated gas coins & nonce/object state)
 resource "google_kms_crypto_key" "sui_operator" {
   name     = "sui-operator-secp256k1"
   key_ring = google_kms_key_ring.operators.id
@@ -52,7 +41,7 @@ resource "google_kms_crypto_key" "sui_operator" {
   }
 }
 
-# Solana operator key: Ed25519 at SOFTWARE protection level (the only level Cloud KMS offers Ed25519; D-137)
+# Cloud KMS has Ed25519 in software only.
 resource "google_kms_crypto_key" "solana_operator" {
   name     = "solana-operator-ed25519"
   key_ring = google_kms_key_ring.operators.id
@@ -69,7 +58,6 @@ resource "google_kms_crypto_key" "solana_operator" {
   }
 }
 
-# Symmetric CMEK key for Cloud SQL PostgreSQL 18 disk encryption (OPS-03)
 resource "google_kms_crypto_key" "cloudsql_cmek" {
   name            = "cloudsql-postgres-cmek"
   key_ring        = google_kms_key_ring.operators.id
@@ -82,9 +70,20 @@ resource "google_kms_crypto_key" "cloudsql_cmek" {
   }
 }
 
-# ---------------------------------------------------------------------------
-# Strict IAM bindings: only the worker SA, on the three operator keys
-# ---------------------------------------------------------------------------
+# Up to 30 signatures a second for webhooks (RELAY_SIGNATURES_PER_SECOND) and 20 for sweeps.
+# Google counts tokens, 4,500 for each: https://docs.cloud.google.com/kms/quotas
+resource "google_cloud_quotas_quota_preference" "hsm_signatures" {
+  parent        = "projects/${var.project_id}"
+  service       = "cloudkms.googleapis.com"
+  quota_id      = "HsmTokensUsagePerMinutePerProjectPerRegion"
+  dimensions    = { region = var.region }
+  contact_email = var.quota_contact_email
+  justification = "Our service signs its webhooks and transactions with secp256k1 HSM keys, up to 50 times a second at 4,500 tokens each."
+
+  quota_config {
+    preferred_value = (30 + 20) * 4500 * 60
+  }
+}
 
 locals {
   operator_keys = {

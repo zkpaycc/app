@@ -1,6 +1,7 @@
 export * from './asset-policies.js';
 export * from './data-source.js';
 export * from './database-limits.js';
+export * from './database-outage.js';
 export * from './datastore-readiness.js';
 export * from './entities/index.js';
 export * from './forwards.js';

@@ -135,6 +135,11 @@ variable "team_email" {
   type        = string
 }
 
+variable "quota_contact_email" {
+  description = "Google account that may change quotas in this project. Google writes to it about the signing quota."
+  type        = string
+}
+
 variable "kms_webhook_key_names" {
   description = "Optional ordered list of Cloud KMS CryptoKeyVersion paths for zero-downtime webhook key rotation."
   type        = list(string)

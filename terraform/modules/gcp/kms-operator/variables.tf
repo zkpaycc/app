@@ -18,6 +18,11 @@ variable "worker_service_account_email" {
   type        = string
 }
 
+variable "quota_contact_email" {
+  description = "Google account that may change quotas in this project. Google writes to it about the signing quota."
+  type        = string
+}
+
 variable "labels" {
   description = "Common labels applied to KMS keys."
   type        = map(string)

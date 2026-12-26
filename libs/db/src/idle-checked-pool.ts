@@ -1,4 +1,5 @@
 import pg, { type PoolClient, type PoolConfig } from 'pg';
+import { DatabaseUnreachableError } from './database-outage.js';
 
 const IDLE_TIMEOUT_MS = 10_000;
 const PROBE_AFTER_IDLE_MS = 1_000;
@@ -48,7 +49,9 @@ export class IdleCheckedPool extends pg.Pool {
 
   private async checkOutLiveClient(): Promise<PoolClient> {
     for (;;) {
-      const client = await super.connect();
+      const client = await super.connect().catch((error: unknown) => {
+        throw new DatabaseUnreachableError(error);
+      });
       if (await this.isUsable(client)) return client;
       client.release(true);
     }

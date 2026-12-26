@@ -34,7 +34,7 @@ variable "postgres_instance_name" {
 }
 
 variable "valkey_instance_id" {
-  description = "Memorystore for Valkey instance ID for memory/eviction alerts."
+  description = "Short ID of the Memorystore for Valkey instance, without its project and location."
   type        = string
 }
 
