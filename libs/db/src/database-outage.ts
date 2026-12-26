@@ -17,6 +17,9 @@ export function isDatabaseOutage(error: unknown): boolean {
   if (error instanceof DatabaseUnreachableError) return true;
   if (!(error instanceof QueryFailedError)) return false;
   const driverError: unknown = error.driverError;
-  if (!(driverError instanceof pg.DatabaseError)) return true;
-  return OUTAGES.includes(driverError.code?.slice(0, 2) ?? '');
+  if (driverError instanceof pg.DatabaseError) {
+    return OUTAGES.includes(driverError.code?.slice(0, 2) ?? '');
+  }
+  // `pg` throws a TypeError for a value that it cannot send, and other errors for the connection.
+  return !(driverError instanceof TypeError);
 }
