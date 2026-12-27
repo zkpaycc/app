@@ -421,6 +421,10 @@ export class UnsweptBalanceEntity {
   @Column({ name: 'last_error', type: 'text', nullable: true })
   lastError!: string | null;
 
+  /** Caps how many balances may share a batch with this one after a batch refusal or cancel. */
+  @Column({ name: 'max_batch_size', type: 'integer', nullable: true })
+  maxBatchSize!: number | null;
+
   /** Set while one of our transactions is sweeping it. */
   @Column({ name: 'operator_tx_id', type: 'uuid', nullable: true })
   operatorTxId!: string | null;

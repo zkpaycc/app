@@ -14,7 +14,7 @@ import { withOpenNetworks } from '../../../test/registry.js';
 import { SolanaNode } from '../../../test/solana/solana-node.js';
 import { SolanaVm } from '../../../test/solana/solana-vm.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
-import { DualSourcePriceReader } from './economics.js';
+import { DualSourcePriceReader } from './core/economics.js';
 import { SweeperModule, type SweeperModuleOverrides } from './sweeper-module.js';
 
 const EVM_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';

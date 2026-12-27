@@ -3,7 +3,9 @@ import { bytesToHex, serializeSignature, type Address, type Hex } from 'viem';
 import type { DailyGasCap } from './daily-gas-cap.js';
 import {
   eip155SigningDriver,
+  signEip155Cancel,
   signEip155Evacuation,
+  type Eip155CancelRequest,
   type Eip155EvacuationRequest,
   type FamilySigningContext,
   type SignedEip155Tx,
@@ -76,6 +78,11 @@ export class SigningService {
     request: Request,
   ): Promise<Result> {
     return driver.signSweep(this.contextOf(driver.family), request);
+  }
+
+  async signCancel(request: Eip155CancelRequest): Promise<SignedEip155Tx> {
+    const context = this.contextOf(eip155SigningDriver.family);
+    return signEip155Cancel(context, request);
   }
 
   async signEvacuate(request: Eip155EvacuationRequest): Promise<SignedEip155Tx> {

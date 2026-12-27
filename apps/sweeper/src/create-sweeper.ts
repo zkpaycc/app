@@ -4,11 +4,12 @@ import type { SigningService } from '@app/signing';
 import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { SweepEconomics, type DualSourcePriceReader } from './economics.js';
-import { SWEEPER_FAMILIES } from './families/index.js';
-import { NetworkSweeper } from './network-sweeper.js';
-import { SweepLease } from './sweep-lease.js';
-import { SweepStore } from './sweep-store.js';
+import { SWEEPER_FAMILIES } from './adapters/registry.js';
+import { SweepEconomics, type DualSourcePriceReader } from './core/economics.js';
+import { SweepEngine } from './core/sweep-engine.js';
+import { NetworkSweeper } from './core/sweep-flow.js';
+import { SweepLease } from './core/sweep-lease.js';
+import { SweepStore } from './core/sweep-store.js';
 
 export interface CreateSweeperOptions {
   readonly network: string;
@@ -20,6 +21,13 @@ export interface CreateSweeperOptions {
   readonly signing: SigningService;
   readonly margin: number;
   readonly pollMs: number;
+  readonly batchSize?: number | undefined;
+  readonly maxBatchAttempts?: number | undefined;
+  readonly batchRetryDelayMs?: number | undefined;
+  readonly raiseFeeAfterMs?: number | undefined;
+  readonly staleBumpAfterMs?: number | undefined;
+  readonly cancelAfterMs?: number | undefined;
+  readonly inFlightPollMs?: number | undefined;
   readonly prices?: DualSourcePriceReader | undefined;
   readonly logger: StructuredLogger;
 }
@@ -29,16 +37,36 @@ export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSwee
   const { margin, pollMs, prices } = options;
   const family = SWEEPER_FAMILIES.get(registry.getNetwork(network)?.family ?? '');
   if (family === undefined) throw new Error(`No sweeper is known for ${network}`);
+
   const store = new SweepStore(dataSource, network, logger);
   const economics = new SweepEconomics({ network, registry, redis, margin, prices, logger });
+  const anchors = deployedAnchors(registry, network);
+  const adapter = family.createAdapter({ network, pool, registry, signing, logger });
+  const engine = new SweepEngine({
+    network,
+    adapter,
+    store,
+    economics,
+    anchors,
+    logger,
+    batchSize: options.batchSize,
+    raiseFeeAfterMs: options.raiseFeeAfterMs,
+    staleBumpAfterMs: options.staleBumpAfterMs,
+    cancelAfterMs: options.cancelAfterMs,
+    inFlightPollMs: options.inFlightPollMs,
+  });
+
   return new NetworkSweeper({
     network,
+    redis,
     store,
     economics,
     lease: new SweepLease(redis, network, leaseHolder),
-    executor: family.createExecutor({ network, pool, registry, signing, store, economics, logger }),
-    anchors: deployedAnchors(registry, network),
+    engine,
+    anchors,
     pollMs,
+    maxBatchAttempts: options.maxBatchAttempts,
+    batchRetryDelayMs: options.batchRetryDelayMs,
     logger,
   });
 }

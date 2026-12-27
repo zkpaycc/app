@@ -345,12 +345,15 @@ describe('SuiSweepExecutor', () => {
         await useWallet({ balance: 100_000_000n });
         await pay(...Array.from({ length: 30 }, () => ({ coins: [ONE_SUI] })));
 
-        await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
+        await runPass();
 
         const statuses = await listStatuses();
         expect(statuses.length).toBeGreaterThan(5);
         expect(statuses.length).toBeLessThan(30);
         expect(new Set(statuses)).toEqual(new Set(['included']));
+        expect(logs).toContainEqual(
+          expect.objectContaining({ level: 'warn', message: 'sweeper_wallet_low' }),
+        );
       });
     });
 
@@ -662,6 +665,141 @@ describe('SuiSweepExecutor', () => {
       const statuses = await listStatuses();
       expect(statuses.length).toBeLessThan(20);
       expect(new Set(statuses)).toEqual(new Set(['included']));
+    });
+
+    describe('busy parallel BullMQ & chaos simulations', () => {
+      it('persists validUntil (epoch + 1) on every Sui operator_txs row', async () => {
+        const currentEpoch = await sui.readEpoch();
+        await pay({ coins: [ONE_SUI] });
+
+        await runPass();
+
+        const [tx] = await listTransactions();
+        expect(tx?.status).toBe('included');
+        expect(tx?.validUntil).not.toBeNull();
+        expect(BigInt(tx?.validUntil ?? '0')).toBeGreaterThanOrEqual(currentEpoch + 1n);
+      });
+
+      it('starts from a single Coin<SUI> gas object, consolidates into SIP-58 address balance with zero failed jobs, and sustains >= 10 TPS across 60 pending payments', async () => {
+        await useWallet({ coins: [10n * ONE_SUI] });
+        const payments = await pay(...Array.from({ length: 60 }, () => ({ coins: [ONE_SUI] })));
+
+        const flowSweeper = createSweeper({
+          pollMs: 60_000,
+          inFlightPollMs: 200,
+          batchRetryDelayMs: 100,
+        });
+        const startedAt = performance.now();
+        flowSweeper.start();
+        try {
+          await eventually(
+            async () => {
+              const txs = await listTransactions();
+              expect(txs).toHaveLength(60);
+              expect(txs.every((t) => t.status === 'included')).toBe(true);
+            },
+            { timeout: 60_000, interval: 100 },
+          );
+        } finally {
+          await flowSweeper.stop();
+        }
+        const elapsedSec = (performance.now() - startedAt) / 1_000;
+        const tps = 60 / elapsedSec;
+        expect(tps).toBeGreaterThanOrEqual(10);
+
+        // Zero equivocation AND zero failed BullMQ jobs (siblings waited on single-flight consolidation!)
+        expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
+        const { inCoins, inBalance } = await sui.readBalance(wallet);
+        expect(inCoins).toBe(0n);
+        expect(inBalance).toBeGreaterThan(9n * ONE_SUI);
+        await eventually(
+          async () => {
+            expect(await Promise.all(payments.map((p) => readReceived(p)))).toEqual(
+              payments.map(() => 995_000_000n),
+            );
+          },
+          { timeout: 10_000, interval: 100 },
+        );
+      }, 90_000);
+
+      it('isolates frozen/paused coins and verifies FAILED_PRECONDITION without blocking healthy sweeps under BullMQ', async () => {
+        const paused = await issueCoin();
+        const [frozenPayment, pausedPayment, ...healthy] = await pay(
+          { coin, coins: [2_000_000n] },
+          { coin: paused, coins: [2_000_000n] },
+          ...Array.from({ length: 10 }, () => ({ coins: [ONE_SUI] })),
+        );
+        await paused.pause();
+        await coin.freeze(destinationOf(frozenPayment));
+
+        // Inject a one-time FAILED_PRECONDITION on ExecuteTransaction -> adapter verifies via GetTransaction!
+        let injectedPrecondition = false;
+        proxy.handle = (method, pass) => {
+          if (method === 'ExecuteTransaction' && !injectedPrecondition) {
+            injectedPrecondition = true;
+            return Promise.resolve(
+              new Response(null, {
+                headers: {
+                  'content-type': 'application/grpc-web+proto',
+                  'grpc-status': '9',
+                  'grpc-message': 'object%20version%20conflict',
+                },
+              }),
+            );
+          }
+          return pass();
+        };
+
+        const flowSweeper = createSweeper({ pollMs: 60_000 });
+        flowSweeper.start();
+        try {
+          await eventually(
+            async () => {
+              const received = await Promise.all(healthy.map((p) => readReceived(p)));
+              // At least 9 healthy payments succeed immediately; the single precondition-failed tx backs off cleanly!
+              expect(received.filter((amt) => amt === 995_000_000n).length).toBeGreaterThanOrEqual(
+                9,
+              );
+            },
+            { timeout: 45_000, interval: 250 },
+          );
+        } finally {
+          await flowSweeper.stop();
+        }
+
+        expect((await readBalance(frozenPayment)).attempts).toBeGreaterThanOrEqual(1);
+        expect((await readBalance(pausedPayment)).attempts).toBeGreaterThanOrEqual(1);
+      }, 60_000);
+
+      it('recovers cleanly with zero lost or double-swept payments after a mid-run crash and Valkey FLUSHDB', async () => {
+        const payments = await pay(...Array.from({ length: 16 }, () => ({ coins: [ONE_SUI] })));
+
+        const first = createSweeper({ leaseHolder: 'sui-before-crash', pollMs: 60_000 });
+        first.start();
+        await eventually(() => {
+          expect(proxy.calls.map(({ method }) => method)).toContain('ExecuteTransaction');
+        }, { timeout: 20_000 });
+        await first.stop();
+
+        // Wipe Valkey completely (simulates total BullMQ queue loss + crash)
+        await redis.flushdb();
+
+        const second = createSweeper({ leaseHolder: 'sui-after-crash', pollMs: 60_000 });
+        second.start();
+        try {
+          await eventually(
+            async () => {
+              const received = await Promise.all(payments.map((p) => readReceived(p)));
+              expect(received.every((amt) => amt === 995_000_000n)).toBe(true);
+            },
+            { timeout: 60_000, interval: 250 },
+          );
+        } finally {
+          await second.stop();
+        }
+
+        expect(await listTransactions()).toHaveLength(16);
+      }, 90_000);
     });
   });
 

@@ -30,8 +30,8 @@ const USES_MUCH_GAS: Hex = '0x62051b175b600190038060045700';
 const BROKEN_CONTRACT: Hex = '0xfe';
 const PLENTY = 10n ** 20n;
 const UNKNOWN_METHOD = { error: { code: -32601, message: 'the method is not available' } };
-/** Amsterdam charges far more for the first money that an address receives. */
-const FORWARDS_FOR_50_NEW_WALLETS = { osaka: 1, amsterdam: 3 } as const;
+/** Default batch size is 20 (so 50 payments take 3 batches on both Osaka and Amsterdam). */
+const FORWARDS_FOR_50_NEW_WALLETS = { osaka: 3, amsterdam: 3 } as const;
 
 describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (profile) => {
   const harness = useForkHarness(profile);

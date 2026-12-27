@@ -8,10 +8,10 @@ import { parseSweeperConfig, type SweeperConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
 import { createSweeperSigningService, type SigningService } from '@app/signing';
 import type { Network } from '@zkpay/registry';
+import type { DualSourcePriceReader } from './core/economics.js';
+import type { NetworkSweeper } from './core/sweep-flow.js';
+import { readSpentToday } from './core/sweep-store.js';
 import { createNetworkSweeper } from './create-sweeper.js';
-import type { DualSourcePriceReader } from './economics.js';
-import type { NetworkSweeper } from './network-sweeper.js';
-import { readSpentToday } from './sweep-store.js';
 
 export interface SweeperModuleOverrides {
   readonly prices?: DualSourcePriceReader;
@@ -99,6 +99,8 @@ export class SweeperModule implements ProcessModule {
       signing,
       margin: this.config.SWEEPER_MARGIN,
       pollMs: this.config.SWEEPER_POLL_MS,
+      batchSize: this.config.SWEEPER_BATCH_SIZE,
+      maxBatchAttempts: this.config.SWEEPER_BATCH_MAX_ATTEMPTS,
       prices: this.overrides.prices,
       logger,
     });

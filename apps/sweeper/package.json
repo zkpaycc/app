@@ -28,6 +28,7 @@
     "@zkpay/core": "catalog:",
     "@zkpay/registry": "catalog:",
     "@zkpay/sdk": "catalog:",
+    "bullmq": "catalog:",
     "ioredis": "catalog:",
     "pg": "catalog:",
     "typeorm": "catalog:",

@@ -13,10 +13,11 @@ import {
 } from 'viem';
 import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
-import type { FamilyKeyContext, SigningFamilyDriver } from './contract.js';
+import type { FamilyKeyContext, FamilySigningContext, SigningFamilyDriver } from './contract.js';
 
 const GWEI = 1_000_000_000n;
 export const HIGHEST_FEE_PER_GAS = 500n * GWEI;
+export const CANCEL_GAS = 21_000n;
 
 export interface Eip155ReplacementContext {
   readonly network: string;
@@ -42,6 +43,14 @@ export interface Eip155SweepRequest {
 }
 
 export type Eip155EvacuationRequest = Omit<Eip155SweepRequest, 'data' | 'paymentIds' | 'replaces'>;
+
+export interface Eip155CancelRequest {
+  readonly network: string;
+  readonly nonce: bigint;
+  readonly maxFeePerGas: bigint;
+  readonly maxPriorityFeePerGas: bigint;
+  readonly replaces: Eip155ReplacementContext;
+}
 
 export interface SignedEip155Tx {
   readonly rawTxHex: Hex;
@@ -156,14 +165,15 @@ function assertFee(maxFeePerGas: bigint): void {
 
 function assertReplaces(
   previous: Eip155ReplacementContext,
-  next: Eip155SweepRequest,
+  next: Pick<Eip155SweepRequest, 'network' | 'nonce' | 'maxFeePerGas' | 'maxPriorityFeePerGas'>,
   signerAddress: Address,
+  allowedStatuses: readonly string[] = ['broadcast'],
 ): void {
   const { network, signerAddress: signer, status, nonce } = previous;
-  if (status !== 'broadcast') {
+  if (!allowedStatuses.includes(status)) {
     throw new SigningPolicyError(
       'replace_not_broadcast',
-      `The transaction to replace is ${status}, not broadcast`,
+      `The transaction to replace is ${status}, not ${allowedStatuses.join(' or ')}`,
     );
   }
   if (network !== next.network || signer.toLowerCase() !== signerAddress.toLowerCase()) {
@@ -191,6 +201,37 @@ function assertReplaces(
 
 function raisedByAnEighth(price: bigint): bigint {
   return (price * 9n + 7n) / 8n;
+}
+
+/**
+ * Replaces a stuck same-nonce transaction with a 0-value 21k-gas self-transfer so the nonce
+ * cannot wedge subsequent sweeps. Only adds cost above the replaced transaction's fee cap.
+ */
+export async function signEip155Cancel(
+  ctx: FamilySigningContext,
+  request: Eip155CancelRequest,
+): Promise<SignedEip155Tx> {
+  const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
+  assertFee(request.maxFeePerGas);
+  assertReplaces(request.replaces, request, signerAddress, ['broadcast', 'signed']);
+  const cost = CANCEL_GAS * request.maxFeePerGas;
+  const counted = request.replaces.gas * request.replaces.maxFeePerGas;
+  const added = cost > counted ? cost - counted : 0n;
+  await ctx.takeFromDailyCap(request.network, signerAddress, added);
+  return signTransaction(
+    ctx,
+    {
+      network: request.network,
+      to: signerAddress,
+      value: 0n,
+      data: '0x',
+      nonce: request.nonce,
+      gas: CANCEL_GAS,
+      maxFeePerGas: request.maxFeePerGas,
+      maxPriorityFeePerGas: request.maxPriorityFeePerGas,
+    },
+    signerAddress,
+  );
 }
 
 /** The daily cap does not hold it back, as a rescue cannot wait for tomorrow. */

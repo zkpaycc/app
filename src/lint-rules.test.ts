@@ -70,8 +70,38 @@ describe('the lint rules', () => {
     [
       'the sweeper needs the relay',
       'zkpay/sweeper-and-relay-apart',
-      'apps/sweeper/src/network-sweeper.ts',
+      'apps/sweeper/src/core/sweep-flow.ts',
       `import '@app/relay';`,
+    ],
+    [
+      'the sweeper core imports a chain SDK',
+      'zkpay/sweeper-core-no-chain-sdks',
+      'apps/sweeper/src/core/sweep-engine.ts',
+      `import 'viem';`,
+    ],
+    [
+      'the sweeper core imports an adapter directly',
+      'zkpay/sweeper-core-no-chain-sdks',
+      'apps/sweeper/src/core/sweep-engine.ts',
+      `import '../adapters/registry.js';`,
+    ],
+    [
+      'a sweeper adapter imports the database',
+      'zkpay/sweeper-adapters-no-business-logic',
+      'apps/sweeper/src/adapters/evm/evm-adapter.ts',
+      `import '@app/db';`,
+    ],
+    [
+      'a sweeper adapter imports BullMQ',
+      'zkpay/sweeper-adapters-no-business-logic',
+      'apps/sweeper/src/adapters/evm/evm-adapter.ts',
+      `import 'bullmq';`,
+    ],
+    [
+      'a sweeper adapter imports core business logic',
+      'zkpay/sweeper-adapters-no-business-logic',
+      'apps/sweeper/src/adapters/evm/evm-adapter.ts',
+      `import '../../core/sweep-engine.js';`,
     ],
     [
       'the relay needs the sweeper',
@@ -231,6 +261,13 @@ describe('the lint rules', () => {
       'shared code compares two networks',
       MONITOR,
       `export const isSame = (left: string, right: string): boolean => left === right;`,
+    ],
+    [
+      'a sweeper adapter imports its chain SDK and the pure adapter contract',
+      'apps/sweeper/src/adapters/evm/evm-adapter.ts',
+      `import 'viem';
+       import type { BlockchainSweepAdapter } from '../../core/adapter.js';
+       export type Check = BlockchainSweepAdapter;`,
     ],
   ])('let in code in which %s', async (_use, file, code) => {
     expect(await listBrokenRules(file, code)).toEqual([]);
