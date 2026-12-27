@@ -29,6 +29,7 @@
     "@zkpay/sdk": "catalog:",
     "bullmq": "catalog:",
     "ioredis": "catalog:",
+    "lru-cache": "catalog:",
     "typeorm": "catalog:",
     "viem": "catalog:"
   }

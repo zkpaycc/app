@@ -4,7 +4,7 @@ import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { WebhookVerificationError, verifyWebhook } from '@zkpay/sdk/webhooks';
 import { keccak256, toHex, type Hex } from 'viem';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalDevKeyBackend, SigningService } from './index.js';
+import { LocalKms, SigningService } from './index.js';
 
 interface WebhookVectorCase {
   readonly name: string;
@@ -46,7 +46,7 @@ describe('the webhook vectors of the spec', () => {
       vi.useFakeTimers({ toFake: ['Date'], now: nowSeconds * 1_000 });
       const { 'webhook-id': id = '', 'webhook-signature': header = '' } = headers;
       const service = new SigningService({
-        backend: new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: KEYS }),
+        kms: new LocalKms({ nodeEnv: 'test', secp256k1Keys: KEYS }),
         registry: createRegistryClient(getSnapshot()),
         webhookKeyIds: Object.keys(KEYS).filter((address) => header.includes(address)),
       });

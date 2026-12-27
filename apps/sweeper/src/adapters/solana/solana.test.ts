@@ -7,7 +7,7 @@ import {
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
-import { LocalDevKeyBackend, SigningService, solanaSigningDriver } from '@app/signing';
+import { LocalKms, SigningService, solanaSigningDriver } from '@app/signing';
 import { address, getAddressEncoder, type Address } from '@solana/kit';
 import { createRegistryClient, getSnapshot, type Asset } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/sdk/solana';
@@ -85,7 +85,7 @@ describe('SolanaSweepAdapter', () => {
   let logs: { readonly message: string; readonly level: string }[];
 
   const signing = new SigningService({
-    backend: new LocalDevKeyBackend({ ed25519Seeds: { ours: randomBytes(32) }, nodeEnv: 'test' }),
+    kms: new LocalKms({ ed25519Seeds: { ours: randomBytes(32) }, nodeEnv: 'test' }),
     registry,
     familyKeyIds: { solana: 'ours' },
   });

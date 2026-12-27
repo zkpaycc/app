@@ -30,11 +30,9 @@
     "@app/db": "workspace:*",
     "@app/domain": "workspace:*",
     "@app/http": "workspace:*",
-    "@mysten/sui": "catalog:",
     "@nestjs/common": "catalog:",
     "@nestjs/core": "catalog:",
     "@nestjs/platform-express": "catalog:",
-    "@solana/kit": "catalog:",
     "@zkpay/core": "catalog:",
     "@zkpay/registry": "catalog:",
     "@zkpay/sdk": "catalog:",
@@ -45,7 +43,6 @@
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
     "typeorm": "catalog:",
-    "viem": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -10,8 +10,8 @@ For the architectural rules behind this separation — pure generic blockchain c
 | --- | --- | --- | --- |
 | `libs/domain` | `BackendFamilySpec` | `FAMILY_SPECS` | Address and hash formats, destination checks. No network or database access. |
 | `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | Generic transaction reader (`getTransaction`), API reader, wallet sign-in, and whether a provider serves the right chain |
-| `apps/monitor` | `MonitorFamilyFactory` | `MONITOR_FAMILIES` | Reads blocks and tells which ones are final |
-| `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signs sweeps, with limits on what it signs |
+| `apps/monitor` | `BlockAdapterFactory` (`BlockAdapter`) | `MONITOR_FAMILIES` | Pure generic block/slot/checkpoint reading, finality proofs, optional trace & live stream |
+| `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signs sweeps (and optional cancel/evacuate), with policy limits on what it signs |
 | `apps/sweeper` | `AdapterFactory` (`TxAdapter`) | `ADAPTER_FACTORIES` | Pure generic transaction simulation, building/signing, broadcast, and status checks |
 
 `apps/relay` needs **no** family adapter: it verifies outgoing payment webhooks purely through `@app/chain`'s generic `getTransaction()` interface (enforced by `zkpay/relay-no-chain-sdks`). Signing is a package of its own because `apps/api` and `apps/monitor` must never hold a key. ESLint refuses the import there.
@@ -39,32 +39,34 @@ A gRPC family uses `GrpcChannels` (`libs/chain/src/grpc/channels.ts`), which own
 
 ## The monitor adapter
 
-`apps/monitor/src/families/adapter.ts` holds the interfaces. An adapter reads and returns data. Queues, retries, matching and storing are the same for every chain and live in `ChainMonitor`.
+`apps/monitor/src/core/adapter.ts` holds the pure generic `BlockAdapter` interfaces. An adapter reads and returns `BlockData` with zero knowledge of payments or Postgres. Queues, retries, payment matching (`BlockProcessor`), and storing live in `apps/monitor/src/core/`.
 
 | Part | Needed | What it does |
 | --- | --- | --- |
-| `scanner` | always | Reads the chain by height |
-| `finality` | always | Tells which blocks can no longer be replaced |
-| `tracer` | when a payment can hide in a trace and a provider can trace | Finds the payments that a block does not show |
+| `scanner` | always | Reads the chain by height, returning pure `BlockData` |
+| `finality` | always | Tells which blocks can no longer be replaced (resolving `finalityOf(registry, network, confirmations)`) |
+| `tracer` | when a transfer can hide in a trace and a provider can trace | Finds internal native transfers that a block does not show |
 | `streamer` | when a provider can push blocks | Delivers new blocks as they are made |
+| `isCanonicalReceivingAccount` | when one owner can hold multiple token accounts (e.g. Solana ATA) | Lazily validates whether a matched transfer landed in the canonical sub-account |
 
 ```mermaid
 flowchart LR
   scanner -- "tip" --> feed["feed: one job for each new height"]
-  streamer -- "blocks" --> store
+  streamer -- "BlockData" --> processor["processor: match watched addresses"]
   feed --> readers["readers: six blocks at a time"]
   scanner -- "readBlock" --> readers
-  readers --> store["store: payments as detected"]
+  readers --> processor
+  processor --> store["store: payments as detected"]
   store --> confirm["confirm: compare with the final chain"]
   finality -- "readFinalChain" --> confirm
 ```
 
 - `scanner.tip(atLeast)` gives the newest height. It asks the next node when one is below `atLeast`.
-- `scanner.readBlock(height, payments, hash?)` gives the block's header, the transfers to our deposits and what sweeps did with the money. Collect the credited addresses and look them up with one `payments.byAddress` call. With a `hash`, only that block will do.
+- `scanner.readBlock(height, hash?)` gives the block's header, all observed transfers (`BlockTransfer[]`), and all observed contract settlements (`BlockSettlement[]`). With a `hash`, only that block will do.
 - `scanner.listHeights(from, to)` is only for a chain that skips heights, as Solana does.
-- `finality.readFinalChain(atLeast, known)` gives the newest final height and `hashAt(height)`. Payments are confirmed on this and nothing else, so it needs proof: on EVM the parent hashes from the final block down to the payment's block, on Solana an answer at `finalized`, on Sui the checkpoint itself. `known` has the headers the monitor read, which saves most of the calls.
-- `tracer.traceBlock(block, payments)` gives the payments that only a trace shows. Set `needsTrace` on a block that can hold one.
-- `streamer.stream(session)` gives blocks in the form `readBlock` does. When the provider filters on its side, take the addresses from `payments.addressPages(createdSince)` and set `mayMissPayments` on a block it picked before it knew all of them. The scanner then reads that block in full. A stream always leaves some blocks out, which is why its chain needs a scanner too.
+- `finality.readFinalChain(atLeast, known)` gives the newest final height and `hashAt(height)`. Payments are confirmed on this and nothing else, so it needs proof: on EVM the parent hashes from the final block down to the payment's block, on Solana an answer at `finalized` (or `confirmed` with depth override), on Sui the checkpoint itself. `known` has the headers the monitor read, which saves most of the calls.
+- `tracer.traceBlock(block)` gives the internal transfers that only a trace shows. Set `needsTrace` on a block that can hold one.
+- `streamer.stream(session)` gives blocks in the form `readBlock` does. When the provider filters on its side, take the addresses from `session.addresses.addressPages(createdSince)` and set `incomplete: true` on a block it picked before it knew all of them. The scanner then reads that block in full. A stream always leaves some blocks out, which is why its chain needs a scanner too.
 - `close()` closes connections. Leave it out when there are none.
 
 Throw whenever an answer is not complete and certain. The block is read again up to six times over about four minutes and then given up. A payment can be missed that way, but none is confirmed without proof.
@@ -107,7 +109,7 @@ A family can also list facts that the registry states and the chain can change (
 
 1. Publish the family's adapter in `@zkpay/sdk` as `@zkpay/sdk/<name>` and install that version.
 2. Add `<name>` to `BACKEND_FAMILIES` in `libs/domain/src/families/contract.ts`. `pnpm typecheck` now fails at each of the five lists until it has an entry for the family.
-3. Write the five adapters in `families/<name>.ts` of each package (`adapters/<name>/` in the sweeper).
+3. Write the five adapters in `families/<name>.ts` of `libs/{domain,chain,signing}` and `adapters/<name>/` of `apps/{monitor,sweeper}`.
 4. Test them, and run `pnpm openapi:generate`.
 
 `test/invented-family.ts` is the smallest complete example. It invents a chain that lives in memory and writes all five adapters for it.
@@ -118,8 +120,8 @@ ESLint refuses these outside `families/` and `adapters/`:
 
 - an import from a chain's own entry, such as `@zkpay/sdk/evm` (`zkpay/family-sdk-in-its-adapter`)
 - a comparison with a family name, or with a prefix such as `eip155:` or `/erc20:` (`zkpay/family-names-in-adapters`)
-- any chain SDK import in `apps/relay` (`zkpay/relay-no-chain-sdks`) or `apps/sweeper/src/core/` (`zkpay/sweeper-core-no-chain-sdks`)
-- any database, BullMQ, or core business import inside `apps/sweeper/src/adapters/` (`zkpay/sweeper-adapters-no-business-logic`)
+- any chain SDK import in `apps/api/src/` (`zkpay/api-no-chain-sdks`), `apps/relay/src/` (`zkpay/relay-no-chain-sdks`), `apps/monitor/src/core/` (`zkpay/monitor-core-no-chain-sdks`), `apps/sweeper/src/core/` (`zkpay/sweeper-core-no-chain-sdks`), or `libs/signing` core (`zkpay/signing-core-no-chain-sdks`)
+- any database, BullMQ, or core business import inside `apps/monitor/src/adapters/` (`zkpay/monitor-adapters-no-business-logic`) or `apps/sweeper/src/adapters/` (`zkpay/sweeper-adapters-no-business-logic`)
 
 A CAIP-2 id written into production code is refused everywhere but in the examples of the API reference (`zkpay/networks-from-the-registry`).
 

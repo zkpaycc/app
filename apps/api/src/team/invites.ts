@@ -1,9 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { MerchantEntity } from '@app/db';
 import { formatAccountDisplay } from '@app/domain';
-import { generateSiweNonce } from 'viem/siwe';
 import type { SessionAuth } from '../common/http.types.js';
-import { keepOnce } from '../common/one-time.js';
+import { generateChallengeNonce, keepOnce } from '../common/one-time.js';
 import { failClosed, notFound } from '../common/refusals.js';
 import { buildSigningText } from '../auth/actions/signing-text.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
@@ -44,7 +43,7 @@ export function createInvite(
         `Role: ${invited.role}`,
         `Invited by: ${formatAccountDisplay(owner.family, owner.address)}`,
       ],
-      nonce: generateSiweNonce(),
+      nonce: generateChallengeNonce(),
       issuedAt,
     }),
   };

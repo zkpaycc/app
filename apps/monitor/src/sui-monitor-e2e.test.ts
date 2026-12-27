@@ -1,0 +1,317 @@
+import { RegistryProvider, RpcProviderPool } from '@app/chain';
+import { PaymentEntity } from '@app/db';
+import { createLogger } from '@app/domain';
+import { bcs } from '@mysten/sui/bcs';
+import { createRegistryClient } from '@zkpay/registry';
+import { deriveSuiDepositRaw, formatSuiAddress, parseSuiAddress } from '@zkpay/sdk/sui';
+import { Redis } from 'ioredis';
+import type { DataSource } from 'typeorm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eventually } from '../../../test/eventually.js';
+import { insertPayment, mintPayment } from '../../../test/payments.js';
+import { providerAt } from '../../../test/provider-at.js';
+import { REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
+import { SuiNode } from '../../../test/sui/sui-node.js';
+import { createSuiAdapter } from './adapters/sui/sui-adapter.js';
+import { encodeSuiCoinCaip19 } from './adapters/sui/sui-coin-type.js';
+import { SweptEvent } from './adapters/sui/sui-sweeps.js';
+import { ChainMonitor } from './core/chain-monitor.js';
+
+const NETWORK = 'sui:testnet';
+const SUI_TYPE = `0x${'2'.padStart(64, '0')}::sui::SUI`;
+const USDC_TYPE = `0x${'0c'.repeat(32)}::usdc::USDC`;
+const SUI_ASSET = `${NETWORK}/slip44:784`;
+const USDC_ASSET = encodeSuiCoinCaip19(NETWORK, USDC_TYPE);
+
+const bytesOf = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
+const addressOf = (byte: number): string => formatSuiAddress(bytesOf(byte));
+
+const SENDER = addressOf(0x12);
+const MERCHANT = bytesOf(0x33);
+
+describe('Sui monitor end-to-end', () => {
+  const baseClient = new RegistryProvider().client;
+  const baseSnapshot = baseClient.getSnapshot();
+  const deployment = baseClient.getSchemeDeployment(NETWORK, 'sui/1');
+  if (deployment?.packageId === undefined) {
+    throw new Error(`No Sui deployment for ${NETWORK}`);
+  }
+  const REGISTRY = parseSuiAddress(deployment.anchor);
+  const PACKAGE = deployment.packageId;
+  const snapshot = {
+    ...baseSnapshot,
+    assets: [
+      ...baseSnapshot.assets,
+      {
+        id: USDC_ASSET,
+        network: NETWORK,
+        symbol: 'TESTUSDC',
+        decimals: 6,
+        standard: 'coin',
+        contract: USDC_TYPE,
+        sweepThreshold: '1000',
+      },
+    ],
+  };
+  const registry = createRegistryClient(snapshot);
+
+  let dataSource: DataSource;
+  let redis: Redis;
+  let node: SuiNode;
+  let monitor: ChainMonitor | undefined;
+
+  beforeAll(async () => {
+    dataSource = await openEmptyDatabase();
+    redis = new Redis(REDIS_URL);
+  });
+
+  beforeEach(async () => {
+    await dataSource.query('TRUNCATE events, transfers, payments CASCADE');
+    await redis.flushdb();
+    node = await SuiNode.start();
+  });
+
+  afterEach(async () => {
+    await monitor?.stop();
+    monitor = undefined;
+    await node.close();
+  });
+
+  afterAll(async () => {
+    await redis.quit();
+    await dataSource.destroy();
+  });
+
+  function startMonitor(
+    options: { readonly firstBlock?: bigint; readonly confirmations?: number } = {},
+  ): ChainMonitor {
+    const pool = new RpcProviderPool({
+      network: NETWORK,
+      providers: [providerAt(node.url, { transport: 'grpc' })],
+    });
+    const adapter = createSuiAdapter({
+      network: NETWORK,
+      pool,
+      registry,
+      confirmations: options.confirmations,
+    });
+    monitor = new ChainMonitor({
+      adapter,
+      dataSource,
+      redis,
+      registry,
+      firstBlock: options.firstBlock ?? 10n,
+      pollIntervalMs: 25,
+      retryDelayMs: 25,
+      logger: createLogger('test', { sink: () => undefined }),
+    });
+    return monitor;
+  }
+
+  async function registerDeposit(
+    asset: string,
+    amount: bigint,
+  ): Promise<{ readonly deposit: string; readonly digest: Buffer }> {
+    const minted = await mintPayment(
+      { id: asset, network: NETWORK },
+      formatSuiAddress(MERCHANT),
+      snapshot,
+    );
+    const saved = await insertPayment(dataSource, {
+      ...minted,
+      kind: 'single',
+      amount: amount.toString(10),
+    });
+    const expectedDeposit = formatSuiAddress(deriveSuiDepositRaw(REGISTRY, MERCHANT, saved.digest));
+    expect(saved.depositAddress).toBe(expectedDeposit);
+    return { deposit: saved.depositAddress, digest: saved.digest };
+  }
+
+  function readPayment(digest: Buffer): Promise<PaymentEntity> {
+    return dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
+  }
+
+  it('tracks a Sui payment from detection to paid and forwarded via polling', async () => {
+    const { deposit, digest } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
+    node.addCheckpoint(10n, {
+      transactions: [
+        {
+          digest: 'pay-tx-10',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: SUI_TYPE, amount: '2500000000' }],
+          events: { events: [] },
+        },
+      ],
+    });
+
+    const mon = startMonitor({ firstBlock: 10n });
+    await mon.runOnce();
+
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'paid',
+      receivedConfirmed: '2500000000',
+      settlementStatus: 'none',
+    });
+
+    const sweptBytes = SweptEvent.serialize({
+      registry: formatSuiAddress(REGISTRY),
+      deposit,
+      destination: formatSuiAddress(MERCHANT),
+      digest,
+      coinType: SUI_TYPE.slice(2),
+      merchantAmount: 2_487_500_000,
+      feeAmount: 12_500_000,
+    }).toBytes();
+    node.addCheckpoint(11n, {
+      transactions: [
+        {
+          digest: 'sweep-tx-11',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: SUI_TYPE, amount: '-2500000000' }],
+          events: {
+            events: [
+              { eventType: `${PACKAGE}::deposit::Swept`, contents: { value: sweptBytes } },
+            ],
+          },
+        },
+      ],
+    });
+
+    await mon.runOnce();
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'paid',
+      settlementStatus: 'forwarded',
+    });
+  });
+
+  it('detects and confirms a streamed checkpoint over gRPC', async () => {
+    const { deposit, digest } = await registerDeposit(SUI_ASSET, 1_000_000_000n);
+    node.addCheckpoint(10n, {
+      transactions: [
+        {
+          digest: 'stream-tx-10',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: SUI_TYPE, amount: '1000000000' }],
+          events: { events: [] },
+        },
+      ],
+    });
+
+    const mon = startMonitor({ firstBlock: 10n });
+    mon.start();
+
+    await eventually(async () => {
+      expect(await readPayment(digest)).toMatchObject({
+        status: 'paid',
+        receivedConfirmed: '1000000000',
+      });
+    });
+  });
+
+  it('persists a refused coin payout as deferred', async () => {
+    const { deposit, digest } = await registerDeposit(USDC_ASSET, 2_000_000n);
+    const inputs = [
+      { objectId: formatSuiAddress(REGISTRY) },
+      { objectId: addressOf(0xcf) },
+      { pure: MERCHANT },
+      { pure: bcs.byteVector().serialize(digest).toBytes() },
+    ];
+    node.addCheckpoint(10n, {
+      transactions: [
+        {
+          digest: 'pay-usdc-10',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: USDC_TYPE, amount: '2000000' }],
+          events: { events: [] },
+        },
+        {
+          digest: 'denied-sweep-10',
+          transaction: {
+            sender: SENDER,
+            kind: {
+              data: {
+                oneofKind: 'programmableTransaction',
+                programmableTransaction: {
+                  inputs,
+                  commands: [
+                    {
+                      command: {
+                        oneofKind: 'moveCall',
+                        moveCall: {
+                          package: PACKAGE,
+                          module: 'deposit',
+                          function: 'sweep_coins',
+                          typeArguments: [USDC_TYPE],
+                          arguments: inputs.map((_, index) => ({ input: index })),
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          effects: {
+            status: {
+              success: false,
+              error: {
+                errorDetails: {
+                  oneofKind: 'coinDenyListError',
+                  coinDenyListError: {
+                    address: formatSuiAddress(MERCHANT),
+                    coinType: USDC_TYPE.slice(2),
+                  },
+                },
+              },
+            },
+          },
+          balanceChanges: [],
+          events: { events: [] },
+        },
+      ],
+    });
+
+    const mon = startMonitor({ firstBlock: 10n });
+    await mon.runOnce();
+
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'held',
+      settlementStatus: 'held',
+    });
+  });
+
+  it('waits for configured confirmations depth override before confirming', async () => {
+    const { deposit, digest } = await registerDeposit(SUI_ASSET, 500_000_000n);
+    node.addCheckpoint(10n, {
+      transactions: [
+        {
+          digest: 'depth-tx-10',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: SUI_TYPE, amount: '500000000' }],
+          events: { events: [] },
+        },
+      ],
+    });
+    node.addCheckpoint(11n);
+
+    const mon = startMonitor({ firstBlock: 10n, confirmations: 2 });
+    await mon.runOnce();
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'seen',
+      receivedPending: '500000000',
+      receivedConfirmed: '0',
+    });
+
+    node.addCheckpoint(12n);
+    await mon.runOnce();
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'paid',
+      receivedConfirmed: '500000000',
+    });
+  });
+});

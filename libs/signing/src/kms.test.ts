@@ -1,12 +1,13 @@
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto';
 import type { KeyManagementServiceClient } from '@google-cloud/kms';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
-import { hexToBytes, numberToBytes, numberToHex, toHex, type Address, type Hex } from 'viem';
+import { hexToBytes, numberToBytes, numberToHex, toHex, type Hex } from 'viem';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloudKmsKeyBackend, LocalDevKeyBackend } from './index.js';
+import { GcpKms, LocalKms } from './index.js';
 
 const KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const ADDRESS: Address = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const PUBLIC_KEY = secp256k1.getPublicKey(hexToBytes(KEY), true);
+const PUBLIC_KEY_HEX = toHex(PUBLIC_KEY);
 const ORDER = secp256k1.Point.Fn.ORDER;
 
 interface SignRequest {
@@ -38,12 +39,12 @@ function derOf(first: readonly number[]): Uint8Array {
   return Uint8Array.from([0x30, numbers.length, ...numbers]);
 }
 
-describe('CloudKmsKeyBackend', () => {
+describe('GcpKms', () => {
   const ed25519 = generateKeyPairSync('ed25519');
   const digest = randomBytes(32);
   const getKmsKey = vi.fn<(request: { readonly name: string }) => Promise<unknown>>();
   const asymmetricSign = vi.fn<(request: SignRequest) => Promise<unknown>>();
-  let backend: CloudKmsKeyBackend;
+  let kms: GcpKms;
 
   beforeEach(() => {
     getKmsKey.mockReset().mockImplementation(({ name }) => {
@@ -54,7 +55,7 @@ describe('CloudKmsKeyBackend', () => {
       return Promise.resolve([{ pem }]);
     });
     asymmetricSign.mockReset();
-    backend = new CloudKmsKeyBackend({
+    kms = new GcpKms({
       getPublicKey: getKmsKey,
       asymmetricSign,
     } as unknown as KeyManagementServiceClient);
@@ -66,18 +67,15 @@ describe('CloudKmsKeyBackend', () => {
     );
   }
 
-  it('knows the wallet and the public key of a key', async () => {
-    expect(await backend.getSecp256k1Address('evm')).toBe(ADDRESS);
-    expect(toHex(await backend.getSecp256k1PublicKey('evm'))).toBe(
-      toHex(secp256k1.getPublicKey(hexToBytes(KEY))),
-    );
+  it('knows the compressed public key of a secp256k1 key', async () => {
+    expect(toHex(await kms.getSecp256k1PublicKey('evm'))).toBe(PUBLIC_KEY_HEX);
   });
 
   it('asks for a public key only once', async () => {
     answerWith((asked) => signAsDer(KEY, asked));
 
-    await backend.getSecp256k1Address('evm');
-    await backend.signSecp256k1Digest('evm', digest);
+    await kms.getSecp256k1PublicKey('evm');
+    await kms.signSecp256k1Digest('evm', digest);
 
     expect(getKmsKey).toHaveBeenCalledTimes(1);
   });
@@ -87,10 +85,10 @@ describe('CloudKmsKeyBackend', () => {
     ['with the high s', (asked) => signAsDer(KEY, asked, true)],
     ['in base64', (asked) => Buffer.from(signAsDer(KEY, asked)).toString('base64')],
   ])('gives the signature that the key gives here when KMS answers %s', async (_, signDigest) => {
-    const local = new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { evm: KEY } });
+    const local = new LocalKms({ nodeEnv: 'test', secp256k1Keys: { evm: KEY } });
     answerWith(signDigest);
 
-    expect(await backend.signSecp256k1Digest('evm', digest)).toEqual(
+    expect(await kms.signSecp256k1Digest('evm', digest)).toEqual(
       await local.signSecp256k1Digest('evm', digest),
     );
   });
@@ -98,8 +96,8 @@ describe('CloudKmsKeyBackend', () => {
   it('refuses a signature of another key', async () => {
     answerWith((asked) => signAsDer(`0x${'11'.repeat(32)}`, asked));
 
-    await expect(backend.signSecp256k1Digest('evm', digest)).rejects.toThrow(
-      `did not match key address ${ADDRESS}`,
+    await expect(kms.signSecp256k1Digest('evm', digest)).rejects.toThrow(
+      `did not match secp256k1 public key ${PUBLIC_KEY_HEX}`,
     );
   });
 
@@ -107,11 +105,11 @@ describe('CloudKmsKeyBackend', () => {
     const xOfNoPoint = 5;
     answerWith(() => derOf([xOfNoPoint]));
 
-    await expect(backend.signSecp256k1Digest('evm', digest)).rejects.toThrow('not on curve');
+    await expect(kms.signSecp256k1Digest('evm', digest)).rejects.toThrow('not on curve');
   });
 
   it.each([31, 33])('does not ask KMS to sign a digest of %i bytes', async (length) => {
-    await expect(backend.signSecp256k1Digest('evm', randomBytes(length))).rejects.toThrow(
+    await expect(kms.signSecp256k1Digest('evm', randomBytes(length))).rejects.toThrow(
       '32-byte digest',
     );
     expect(asymmetricSign).not.toHaveBeenCalled();
@@ -123,7 +121,7 @@ describe('CloudKmsKeyBackend', () => {
       Promise.resolve([{ signature: sign(null, data ?? new Uint8Array(), ed25519.privateKey) }]),
     );
 
-    const { signature, publicKey } = await backend.signEd25519Message('solana', message);
+    const { signature, publicKey } = await kms.signEd25519Message('solana', message);
 
     expect(verify(null, message, ed25519.publicKey, signature)).toBe(true);
     expect(Buffer.from(publicKey).toString('base64url')).toBe(
@@ -134,15 +132,15 @@ describe('CloudKmsKeyBackend', () => {
   it('fails when KMS answers without a key', async () => {
     getKmsKey.mockResolvedValue([{}]);
 
-    await expect(backend.getSecp256k1Address('evm')).rejects.toThrow('empty PEM for evm');
-    await expect(backend.getEd25519PublicKey('solana')).rejects.toThrow('empty PEM for solana');
+    await expect(kms.getSecp256k1PublicKey('evm')).rejects.toThrow('empty PEM for evm');
+    await expect(kms.getEd25519PublicKey('solana')).rejects.toThrow('empty PEM for solana');
   });
 
   it('fails when KMS answers without a signature', async () => {
     asymmetricSign.mockResolvedValue([{}]);
 
-    await expect(backend.signSecp256k1Digest('evm', digest)).rejects.toThrow(/empty .*for evm/);
-    await expect(backend.signEd25519Message('solana', digest)).rejects.toThrow(
+    await expect(kms.signSecp256k1Digest('evm', digest)).rejects.toThrow(/empty .*for evm/);
+    await expect(kms.signEd25519Message('solana', digest)).rejects.toThrow(
       /empty .*for solana/,
     );
   });
@@ -158,16 +156,16 @@ describe('CloudKmsKeyBackend', () => {
   ])('refuses a signature that %s', async (_, change) => {
     answerWith((asked) => change(signAsDer(KEY, asked)));
 
-    await expect(backend.signSecp256k1Digest('evm', digest)).rejects.toThrow(
+    await expect(kms.signSecp256k1Digest('evm', digest)).rejects.toThrow(
       'invalid DER signature',
     );
   });
 });
 
-describe('LocalDevKeyBackend', () => {
+describe('LocalKms', () => {
   it('refuses to run in production', () => {
     expect(
-      () => new LocalDevKeyBackend({ nodeEnv: 'production', secp256k1Keys: { webhook: KEY } }),
+      () => new LocalKms({ nodeEnv: 'production', secp256k1Keys: { webhook: KEY } }),
     ).toThrow(/forbidden/);
   });
 
@@ -179,14 +177,14 @@ describe('LocalDevKeyBackend', () => {
     ['the order of the curve', numberToHex(ORDER, { size: 32 })],
   ])('refuses a secp256k1 key that is %s, without showing it', (_, key) => {
     expect(
-      () => new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { webhook: key } }),
+      () => new LocalKms({ nodeEnv: 'test', secp256k1Keys: { webhook: key } }),
     ).toThrow(/^Invalid secp256k1 private key hex for key "webhook"$/);
   });
 
   it.each([31, 33])('does not sign a digest of %i bytes', async (length) => {
-    const backend = new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { evm: KEY } });
+    const kms = new LocalKms({ nodeEnv: 'test', secp256k1Keys: { evm: KEY } });
 
-    await expect(backend.signSecp256k1Digest('evm', randomBytes(length))).rejects.toThrow(
+    await expect(kms.signSecp256k1Digest('evm', randomBytes(length))).rejects.toThrow(
       '32-byte digest',
     );
   });
@@ -196,20 +194,20 @@ describe('LocalDevKeyBackend', () => {
     const { d = '', x = '' } = privateKey.export({ format: 'jwk' });
     const [seed, publicKey] = [Buffer.from(d, 'base64url'), Buffer.from(x, 'base64url')];
     const keypair = Buffer.concat([seed, publicKey]);
-    const backend = new LocalDevKeyBackend({ nodeEnv: 'test', ed25519Seeds: { seed, keypair } });
+    const kms = new LocalKms({ nodeEnv: 'test', ed25519Seeds: { seed, keypair } });
     const message = Buffer.from('a transaction');
 
-    const signed = await backend.signEd25519Message(id, message);
+    const signed = await kms.signEd25519Message(id, message);
 
     expect(toHex(signed.signature)).toBe(toHex(sign(null, message, privateKey)));
     expect(toHex(signed.publicKey)).toBe(toHex(publicKey));
   });
 
   it('names a key that it does not have', async () => {
-    const backend = new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { webhook: KEY } });
+    const kms = new LocalKms({ nodeEnv: 'test', secp256k1Keys: { webhook: KEY } });
 
-    await expect(backend.getSecp256k1Address('evm')).rejects.toThrow('"evm"');
-    await expect(backend.signSecp256k1Digest('evm', randomBytes(32))).rejects.toThrow('"evm"');
-    await expect(backend.signEd25519Message('solana', randomBytes(32))).rejects.toThrow('"solana"');
+    await expect(kms.getSecp256k1PublicKey('evm')).rejects.toThrow('"evm"');
+    await expect(kms.signSecp256k1Digest('evm', randomBytes(32))).rejects.toThrow('"evm"');
+    await expect(kms.signEd25519Message('solana', randomBytes(32))).rejects.toThrow('"solana"');
   });
 });

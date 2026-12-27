@@ -1,23 +1,18 @@
 import type { RegistryProvider } from '@app/chain';
 import type { RelayConfig } from '@app/domain';
-import {
-  CloudKmsKeyBackend,
-  LocalDevKeyBackend,
-  SigningService,
-  type KeyBackend,
-} from '@app/signing';
+import { GcpKms, LocalKms, SigningService, type Kms } from '@app/signing';
 
 export function createRelaySigningService(
   config: RelayConfig,
   registry: RegistryProvider,
-  kmsBackend?: KeyBackend,
+  kms?: Kms,
 ): SigningService | undefined {
   if (config.SIGNER_BACKEND === 'kms') {
     if (config.kmsWebhookKeyNames.length === 0) {
       return undefined;
     }
     return new SigningService({
-      backend: kmsBackend ?? new CloudKmsKeyBackend(),
+      kms: kms ?? new GcpKms(),
       registry: registry.client,
       webhookKeyIds: config.kmsWebhookKeyNames,
     });
@@ -29,11 +24,11 @@ export function createRelaySigningService(
   const secp256k1Keys = Object.fromEntries(
     config.localWebhookPrivateKeys.map((key, index) => [
       `local-webhook-${String(index)}`,
-      (key.startsWith('0x') ? key : `0x${key}`) as `0x${string}`,
+      key.replace(/^0x/, ''),
     ]),
   );
   return new SigningService({
-    backend: new LocalDevKeyBackend({ secp256k1Keys, nodeEnv: config.NODE_ENV }),
+    kms: new LocalKms({ secp256k1Keys, nodeEnv: config.NODE_ENV }),
     registry: registry.client,
     webhookKeyIds: Object.keys(secp256k1Keys),
   });

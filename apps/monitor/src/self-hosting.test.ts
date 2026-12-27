@@ -19,7 +19,7 @@ import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-r
 import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { openTemporaryFolder } from '../../../test/temporary-folder.js';
-import { ERC20_TRANSFER_TOPIC } from './families/evm-logs.js';
+import { ERC20_TRANSFER_TOPIC } from './adapters/evm/evm-logs.js';
 import { MonitorModule } from './index.js';
 
 const { SEPOLIA } = NETWORKS;

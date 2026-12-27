@@ -45,13 +45,13 @@ export const solanaSigningDriver: SigningFamilyDriver<SolanaSweepRequest, Ed2551
       localKeyId: 'local-solana',
     },
 
-    async getAddress({ backend, keyId }): Promise<string> {
-      return formatSolanaAddress(await backend.getEd25519PublicKey(keyId));
+    async getAddress({ kms, keyId }): Promise<string> {
+      return formatSolanaAddress(await kms.getEd25519PublicKey(keyId));
     },
 
-    async signSweep({ backend, keyId, registry, takeFromDailyCap }, request) {
+    async signSweep({ kms, keyId, registry, takeFromDailyCap }, request) {
       const { network, message, costLamports } = request;
-      const wallet = formatSolanaAddress(await backend.getEd25519PublicKey(keyId));
+      const wallet = formatSolanaAddress(await kms.getEd25519PublicKey(keyId));
       const parsed = readMessage(message, wallet);
       assertSweepsOnly(parsed, request, registry);
       if (costLamports < feeOf(parsed)) {
@@ -61,7 +61,7 @@ export const solanaSigningDriver: SigningFamilyDriver<SolanaSweepRequest, Ed2551
         );
       }
       await takeFromDailyCap(network, wallet, costLamports);
-      return backend.signEd25519Message(keyId, message);
+      return kms.signEd25519Message(keyId, message);
     },
   };
 

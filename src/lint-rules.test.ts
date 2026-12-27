@@ -3,8 +3,8 @@ import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
 const CONTROLLER = 'apps/api/src/controllers/health.controller.ts';
-const MONITOR = 'apps/monitor/src/chain-monitor.ts';
-const MONITOR_OF_A_FAMILY = 'apps/monitor/src/families/solana.ts';
+const MONITOR = 'apps/monitor/src/core/chain-monitor.ts';
+const MONITOR_OF_A_FAMILY = 'apps/monitor/src/adapters/solana/solana-adapter.ts';
 const PAYMENT_DTO = 'apps/api/src/openapi/payments.dto.ts';
 
 describe('the lint rules', () => {
@@ -72,6 +72,54 @@ describe('the lint rules', () => {
       'zkpay/sweeper-and-relay-apart',
       'apps/sweeper/src/core/sweep-flow.ts',
       `import '@app/relay';`,
+    ],
+    [
+      'the api imports a chain SDK',
+      'zkpay/api-no-chain-sdks',
+      CONTROLLER,
+      `import 'viem/siwe';`,
+    ],
+    [
+      'the monitor core imports a chain SDK',
+      'zkpay/monitor-core-no-chain-sdks',
+      MONITOR,
+      `import 'viem';`,
+    ],
+    [
+      'the monitor core imports an adapter directly',
+      'zkpay/monitor-core-no-chain-sdks',
+      MONITOR,
+      `import '../adapters/registry.js';`,
+    ],
+    [
+      'a monitor adapter imports the database',
+      'zkpay/monitor-adapters-no-business-logic',
+      MONITOR_OF_A_FAMILY,
+      `import '@app/db';`,
+    ],
+    [
+      'a monitor adapter imports BullMQ',
+      'zkpay/monitor-adapters-no-business-logic',
+      MONITOR_OF_A_FAMILY,
+      `import 'bullmq';`,
+    ],
+    [
+      'a monitor adapter imports core business logic',
+      'zkpay/monitor-adapters-no-business-logic',
+      MONITOR_OF_A_FAMILY,
+      `import '../../core/watched-payments.js';`,
+    ],
+    [
+      'the signing core imports a chain SDK',
+      'zkpay/signing-core-no-chain-sdks',
+      'libs/signing/src/signing-service.ts',
+      `import 'viem';`,
+    ],
+    [
+      'the signing core imports a family driver directly',
+      'zkpay/signing-core-no-chain-sdks',
+      'libs/signing/src/signing-service.ts',
+      `import './families/eip155.js';`,
     ],
     [
       'the sweeper core imports a chain SDK',
@@ -181,7 +229,7 @@ describe('the lint rules', () => {
     [
       'Sui is read over JSON-RPC',
       'zkpay/sui-over-grpc',
-      'apps/monitor/src/families/sui.ts',
+      'apps/monitor/src/adapters/sui/sui-adapter.ts',
       `import '@mysten/sui/jsonRpc';`,
     ],
     [
@@ -274,6 +322,19 @@ describe('the lint rules', () => {
       `import 'viem';
        import type { TxAdapter } from '../../core/adapter.js';
        export type Check = TxAdapter;`,
+    ],
+    [
+      'a monitor adapter imports its chain SDK and the pure adapter contract',
+      'apps/monitor/src/adapters/evm/evm-scanner.ts',
+      `import 'viem';
+       import type { BlockScanner } from '../../core/adapter.js';
+       export type Check = BlockScanner;`,
+    ],
+    [
+      'the signing service imports the pure family driver contract',
+      'libs/signing/src/signing-service.ts',
+      `import type { SigningFamilyDriver } from './families/contract.js';
+       export type Check = SigningFamilyDriver;`,
     ],
     [
       'the relay queries blockchain data through @app/chain generic adapters',

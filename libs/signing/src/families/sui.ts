@@ -44,19 +44,19 @@ export const suiSigningDriver: SigningFamilyDriver<SuiSweepRequest, string> = {
     localKeyId: 'local-sui',
   },
 
-  async getAddress({ backend, keyId }): Promise<string> {
-    return new Secp256k1PublicKey(await backend.getSecp256k1PublicKey(keyId)).toSuiAddress();
+  async getAddress({ kms, keyId }): Promise<string> {
+    return new Secp256k1PublicKey(await kms.getSecp256k1PublicKey(keyId)).toSuiAddress();
   },
 
-  async signSweep({ backend, keyId, registry, takeFromDailyCap }, request): Promise<string> {
+  async signSweep({ kms, keyId, registry, takeFromDailyCap }, request): Promise<string> {
     const { network, transaction } = request;
-    const publicKey = new Secp256k1PublicKey(await backend.getSecp256k1PublicKey(keyId));
+    const publicKey = new Secp256k1PublicKey(await kms.getSecp256k1PublicKey(keyId));
     const wallet = publicKey.toSuiAddress();
     const program = readProgram(transaction, wallet);
     assertSweepsOnly(program, request, registry);
     await takeFromDailyCap(network, wallet, program.budget);
     const intent = blake2b(messageWithIntent('TransactionData', transaction), { dkLen: 32 });
-    const { r, s } = await backend.signSecp256k1Digest(keyId, sha256(intent));
+    const { r, s } = await kms.signSecp256k1Digest(keyId, sha256(intent));
     return toSerializedSignature({
       signatureScheme: 'Secp256k1',
       signature: Uint8Array.from([...r, ...s]),

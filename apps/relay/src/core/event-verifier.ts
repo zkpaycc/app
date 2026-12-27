@@ -5,6 +5,7 @@ import {
   type PayerSettlementProjection,
   type PayerTransferProjection,
 } from '@app/domain';
+import { LRUCache } from 'lru-cache';
 import type { SentEvent } from './delivery-store.js';
 import { DEFAULT_VERIFY_TIMEOUT_MS } from './retry-policy.js';
 
@@ -23,11 +24,6 @@ export interface EventVerifierOptions {
   readonly timeoutMs?: number;
 }
 
-interface CacheEntry {
-  readonly transaction: Transaction;
-  readonly expiresAt: number;
-}
-
 /**
  * Chain-agnostic business verifier for outgoing webhook events.
  *
@@ -36,7 +32,10 @@ interface CacheEntry {
  */
 export class EventVerifier {
   private readonly timeoutMs: number;
-  private readonly finalizedCache = new Map<string, CacheEntry>();
+  private readonly finalizedCache = new LRUCache<string, Transaction>({
+    max: CACHE_MAX_ENTRIES,
+    ttl: CACHE_TTL_MS,
+  });
 
   constructor(private readonly options: EventVerifierOptions) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
@@ -142,7 +141,7 @@ export class EventVerifier {
   ): Promise<GetTransactionResult> {
     const cacheKey = `${network}:${txHash.toLowerCase()}`;
     if (useFinalizedCache) {
-      const hit = this.readCache(cacheKey);
+      const hit = this.finalizedCache.get(cacheKey);
       if (hit !== undefined) return { status: 'found', transaction: hit };
     }
 
@@ -151,7 +150,7 @@ export class EventVerifier {
     try {
       const result = await this.options.transactionReader.getTransaction(network, txHash, combined);
       if (result.status === 'found' && result.transaction.finalized) {
-        this.writeCache(cacheKey, result.transaction);
+        this.finalizedCache.set(cacheKey, result.transaction);
       }
       return result;
     } catch (error) {
@@ -161,25 +160,6 @@ export class EventVerifier {
         status: 'unavailable',
         reason: error instanceof Error ? error.message : String(error),
       };
-    }
-  }
-
-  private readCache(key: string): Transaction | undefined {
-    const entry = this.finalizedCache.get(key);
-    if (entry === undefined) return undefined;
-    if (Date.now() >= entry.expiresAt) {
-      this.finalizedCache.delete(key);
-      return undefined;
-    }
-    return entry.transaction;
-  }
-
-  private writeCache(key: string, transaction: Transaction): void {
-    this.finalizedCache.delete(key);
-    this.finalizedCache.set(key, { transaction, expiresAt: Date.now() + CACHE_TTL_MS });
-    if (this.finalizedCache.size > CACHE_MAX_ENTRIES) {
-      const oldest = this.finalizedCache.keys().next().value;
-      if (oldest !== undefined) this.finalizedCache.delete(oldest);
     }
   }
 }
