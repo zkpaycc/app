@@ -19,21 +19,21 @@ import {
 } from 'viem';
 import { cannotPay } from '../../core/error-policy.js';
 import type {
+  AccountState,
   AdapterCapabilities,
-  BlockchainSweepAdapter,
+  AdapterOptions,
   BroadcastOutcome,
   CancelOutcome,
-  ClaimedBalance,
-  DueBalance,
-  InFlightRecord,
-  InFlightStatus,
-  InspectOutcome,
-  PreparedBalance,
+  ItemRef,
+  PreparedItem,
   RefusalCategory,
   ReplacementOutcome,
   SignedTx,
-  SweepAdapterOptions,
-  SweepContext,
+  SimulationOutcome,
+  TrackedTx,
+  TransferItem,
+  TxAdapter,
+  TxStatus,
 } from '../../core/adapter.js';
 import { EvmChain, type Question } from './evm-chain.js';
 import {
@@ -50,14 +50,14 @@ import {
 } from './evm-factory.js';
 import { cancelOfferFor, offerFor, raiseOffer, type GasOffer } from './evm-fees.js';
 
-export interface EvmContext extends SweepContext {
+export interface EvmContext extends AccountState {
   readonly wallet: Address;
   readonly nonce: bigint;
   readonly gasPrice: bigint;
   readonly offer: GasOffer;
 }
 
-export interface EvmPreparedBalance extends PreparedBalance {
+export interface EvmPreparedBalance extends PreparedItem {
   readonly call: BatchedSweepCall;
 }
 
@@ -71,7 +71,7 @@ const EVM_CAPABILITIES: AdapterCapabilities = {
   synchronousFinality: false,
 };
 
-export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalance, EvmContext> {
+export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext> {
   readonly family = 'eip155';
   readonly network: string;
   readonly capabilities = EVM_CAPABILITIES;
@@ -79,20 +79,20 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
   private readonly chain: EvmChain;
   private readonly factory: Address;
 
-  constructor(private readonly options: SweepAdapterOptions) {
-    const { network, registry, pool } = options;
+  constructor(private readonly options: AdapterOptions) {
+    const { network, registry, pool, confirmations } = options;
     this.network = network;
     const deployment = registry.getSchemeDeployment(network, 'eip155/1');
     if (deployment === undefined) throw new Error(`No factory contract is known for ${network}`);
     this.factory = getAddress(deployment.anchor);
-    this.chain = new EvmChain(network, registry, pool);
+    this.chain = new EvmChain(network, registry, pool, confirmations);
   }
 
-  getOperatorAddress(): Promise<string> {
+  getSignerAddress(): Promise<string> {
     return this.options.signing.getAddress(eip155SigningDriver);
   }
 
-  async readContext(wallet: string, inFlightFeeCaps: bigint): Promise<EvmContext> {
+  async getAccountState(wallet: string, inFlightFeeCaps: bigint): Promise<EvmContext> {
     const signer = getAddress(wallet);
     const nonce = await this.chain.readNextNonce(signer);
     const { funds, ...market } = await this.chain.readMarket(signer);
@@ -107,10 +107,10 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
     };
   }
 
-  async inspectBalance(
-    balance: DueBalance,
+  async simulate(
+    balance: TransferItem,
     context: EvmContext,
-  ): Promise<InspectOutcome<EvmPreparedBalance>> {
+  ): Promise<SimulationOutcome<EvmPreparedBalance>> {
     const { asset, threshold, attempts } = balance;
     const call = toSweepCall(balance);
     const isRetry = attempts > 0;
@@ -145,7 +145,7 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
     return {
       kind: 'ready',
       prepared: {
-        balance: { ...balance, asset },
+        item: { ...balance, asset },
         call: { ...call, gasLimit },
         onChainAmount: amount,
         estimatedCostNative,
@@ -167,7 +167,7 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
       nonce: context.nonce,
       gas,
       data: encodeBatch(calls),
-      paymentIds: items.map(({ balance: { idBytes } }) => encodeId(idBytes)),
+      paymentIds: items.map(({ item: { idBytes } }) => encodeId(idBytes)),
     });
   }
 
@@ -183,11 +183,11 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
     };
   }
 
-  async checkInFlight(
-    versions: readonly InFlightRecord[],
-    claimedBalances: readonly ClaimedBalance[],
+  async getTransactionStatus(
+    versions: readonly TrackedTx[],
+    claimedBalances: readonly ItemRef[],
     wallet: string,
-  ): Promise<InFlightStatus> {
+  ): Promise<TxStatus> {
     const signer = getAddress(wallet);
     const txNonce = BigInt(versions[0]?.nonce ?? 0);
     const finalNonce = await this.chain.readFinalNonce(signer);
@@ -239,10 +239,10 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
   }
 
   async buildReplacement(
-    versions: readonly InFlightRecord[],
+    versions: readonly TrackedTx[],
     paymentIds: readonly Buffer[],
     options: {
-      readonly wallet: string;
+      readonly signer: string;
       readonly force: boolean;
       readonly bumpStep: number;
       readonly behindFeeCaps: bigint;
@@ -252,7 +252,7 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
     const latest = versions.at(-1);
     if (latest === undefined || latest.broadcastAt === null) return { kind: 'keep_waiting' };
 
-    const signer = getAddress(options.wallet);
+    const signer = getAddress(options.signer);
     const nonce = BigInt(latest.nonce ?? 0);
     const { data, gas, ...offer } = parseSweep(latest);
     const { funds, ...market } = await this.chain.readMarket(signer);
@@ -310,9 +310,9 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
   }
 
   async buildCancel(
-    versions: readonly InFlightRecord[],
+    versions: readonly TrackedTx[],
     options: {
-      readonly wallet: string;
+      readonly signer: string;
       readonly bumpStep: number;
       readonly behindFeeCaps: bigint;
       readonly canSign?: () => boolean;
@@ -321,7 +321,7 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
     const latest = versions.at(-1);
     if (latest === undefined) return { kind: 'cannot_cancel', reason: 'No transaction to cancel' };
 
-    const signer = getAddress(options.wallet);
+    const signer = getAddress(options.signer);
     const nonce = BigInt(latest.nonce ?? 0);
     const { gas, ...offer } = parseSweep(latest);
     const { funds, ...market } = await this.chain.readMarket(signer);
@@ -440,7 +440,7 @@ function readCode(contract: Address): Question {
   return { method: 'eth_getCode', params: [contract, 'latest'], mayBeEmpty: true };
 }
 
-function readAmount({ depositAddress }: DueBalance, call: SweepCall): Question {
+function readAmount({ depositAddress }: TransferItem, call: SweepCall): Question {
   if (paysInCoin(call)) return { method: 'eth_getBalance', params: [depositAddress, 'latest'] };
   const data = encodeFunctionData({
     abi: erc20Abi,
@@ -455,7 +455,7 @@ function estimateSweep(call: SweepCall, wallet: Address, factory: Address): Ques
 }
 
 function estimatePayout(
-  { depositAddress: from, threshold: amount }: DueBalance,
+  { depositAddress: from, threshold: amount }: TransferItem,
   call: SweepCall,
 ): Question {
   const {
@@ -482,7 +482,7 @@ function estimateGas(transaction: Readonly<Record<string, string>>): Question {
 
 function parseSweep({
   rawTx,
-}: InFlightRecord): Omit<Eip155SweepRequest, 'network' | 'to' | 'value' | 'nonce' | 'paymentIds' | 'replaces'> {
+}: TrackedTx): Omit<Eip155SweepRequest, 'network' | 'to' | 'value' | 'nonce' | 'paymentIds' | 'replaces'> {
   const {
     data = '0x',
     gas = 0n,

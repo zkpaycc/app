@@ -15,17 +15,17 @@ import {
 } from '../../../../test/payments.js';
 import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
 import type {
+  AccountState,
   AdapterCapabilities,
-  BlockchainSweepAdapter,
   BroadcastOutcome,
   CancelOutcome,
-  DueBalance,
-  InFlightStatus,
-  InspectOutcome,
-  PreparedBalance,
+  PreparedItem,
   ReplacementOutcome,
   SignedTx,
-  SweepContext,
+  SimulationOutcome,
+  TransferItem,
+  TxAdapter,
+  TxStatus,
 } from './adapter.js';
 import { SweepEconomics } from './economics.js';
 import { SweepEngine } from './sweep-engine.js';
@@ -78,8 +78,8 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
   }
 
   function makeAdapter(
-    overrides: Partial<BlockchainSweepAdapter> & { capabilities?: Partial<AdapterCapabilities> } = {},
-  ): BlockchainSweepAdapter {
+    overrides: Partial<TxAdapter> & { capabilities?: Partial<AdapterCapabilities> } = {},
+  ): TxAdapter {
     let nextNonce = 0n;
     const capabilities: AdapterCapabilities = {
       maxBatchSize: 20,
@@ -94,14 +94,14 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
       family: 'eip155',
       network: NETWORK,
       capabilities,
-      getOperatorAddress: vi.fn().mockResolvedValue(WALLET),
-      readContext: vi.fn().mockResolvedValue({ spendableNative: 10n ** 18n } satisfies SweepContext),
-      inspectBalance: vi.fn().mockImplementation(
-        (balance: DueBalance): Promise<InspectOutcome> =>
+      getSignerAddress: vi.fn().mockResolvedValue(WALLET),
+      getAccountState: vi.fn().mockResolvedValue({ spendableNative: 10n ** 18n } satisfies AccountState),
+      simulate: vi.fn().mockImplementation(
+        (item: TransferItem): Promise<SimulationOutcome> =>
           Promise.resolve({
             kind: 'ready',
             prepared: {
-              balance,
+              item,
               onChainAmount: BigInt(WORTH),
               estimatedCostNative: 10n,
               maxFeeNative: 100n,
@@ -110,7 +110,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
           }),
       ),
       buildAndSign: vi.fn().mockImplementation(
-        (items: readonly PreparedBalance[]): Promise<SignedTx> => {
+        (items: readonly PreparedItem[]): Promise<SignedTx> => {
           const nonce = capabilities.accountModel === 'nonce' ? (nextNonce++).toString(10) : null;
           return Promise.resolve({
             signerAddress: WALLET,
@@ -122,10 +122,10 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
         },
       ),
       broadcast: vi.fn().mockResolvedValue({ kind: 'accepted' } satisfies BroadcastOutcome),
-      checkInFlight: vi.fn().mockResolvedValue({
+      getTransactionStatus: vi.fn().mockResolvedValue({
         kind: 'pending',
         shouldResend: true,
-      } satisfies InFlightStatus),
+      } satisfies TxStatus),
       buildReplacement: vi.fn().mockResolvedValue({ kind: 'keep_waiting' } satisfies ReplacementOutcome),
       buildCancel: vi.fn().mockImplementation(
         ([tx]: readonly OperatorTxEntity[]): Promise<CancelOutcome> =>
@@ -144,7 +144,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     };
   }
 
-  function makeEngine(adapter: BlockchainSweepAdapter, extra: Partial<ConstructorParameters<typeof SweepEngine>[0]> = {}) {
+  function makeEngine(adapter: TxAdapter, extra: Partial<ConstructorParameters<typeof SweepEngine>[0]> = {}) {
     const logger = createLogger('test', {
       sink: (line) => logs.push(JSON.parse(line) as (typeof logs)[number]),
     });
@@ -223,11 +223,11 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     if (cancelTx === undefined) throw new Error('expected cancel tx');
 
     // Cancel tx mines -> settles cancelled, releases balances with bisected max_batch_size = 1!
-    const checkInFlight = vi.fn().mockResolvedValueOnce({
+    const getTransactionStatus = vi.fn().mockResolvedValueOnce({
       kind: 'mined',
       outcome: { txHash: cancelTx.txHash, succeeded: true },
     });
-    const engineAfterCancel = makeEngine({ ...adapter, checkInFlight }, {
+    const engineAfterCancel = makeEngine({ ...adapter, getTransactionStatus }, {
       raiseFeeAfterMs: 30_000,
       staleBumpAfterMs: 60_000,
       cancelAfterMs: 300_000,
@@ -304,8 +304,8 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
         supportsCancel: false,
         synchronousFinality: true,
       },
-      buildAndSign: vi.fn().mockImplementation(([item]: readonly PreparedBalance[]) => {
-        if (item?.balance.digest.equals(bad.digest)) {
+      buildAndSign: vi.fn().mockImplementation(([prepared]: readonly PreparedItem[]) => {
+        if (prepared?.item.digest.equals(bad.digest)) {
           return Promise.reject(new SigningPolicyError('payment_id_mismatch', 'bad id'));
         }
         return Promise.resolve({
@@ -346,15 +346,15 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
         supportsCancel: false,
         synchronousFinality: true,
       },
-      readContext: vi.fn().mockResolvedValue({ spendableNative: 500n }),
-      inspectBalance: vi.fn().mockImplementation((balance: DueBalance) =>
+      getAccountState: vi.fn().mockResolvedValue({ spendableNative: 500n }),
+      simulate: vi.fn().mockImplementation((item: TransferItem) =>
         Promise.resolve({
           kind: 'ready',
           prepared: {
-            balance,
+            item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 10n,
-            maxFeeNative: balance.digest.equals(expensive.digest) ? 2_000n : 100n,
+            maxFeeNative: item.digest.equals(expensive.digest) ? 2_000n : 100n,
           },
         }),
       ),
@@ -382,7 +382,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
         supportsCancel: false,
         synchronousFinality: false,
       },
-      checkInFlight: vi.fn().mockResolvedValue({
+      getTransactionStatus: vi.fn().mockResolvedValue({
         kind: 'expired',
         reason: 'No block took the transaction in time',
         isLifetimeExpiry: true,
@@ -412,7 +412,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     const payment = await pay();
     const adapter = makeAdapter({
       broadcast: vi.fn().mockResolvedValue({ kind: 'accepted' }),
-      checkInFlight: vi.fn().mockResolvedValue({ kind: 'pending', shouldResend: false }),
+      getTransactionStatus: vi.fn().mockResolvedValue({ kind: 'pending', shouldResend: false }),
     });
     const engine = makeEngine(adapter, { inFlightPollMs: 15, watchTimeoutMs: 60 });
 

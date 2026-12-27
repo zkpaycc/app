@@ -14,6 +14,8 @@ export interface WebhookUrlOptions {
 
 export interface ResolveWebhookUrlOptions extends WebhookUrlOptions {
   readonly resolver?: DnsResolver;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 export interface CheckedResolution {
@@ -48,8 +50,14 @@ export async function validateAndResolveWebhookUrl(
   const url = validateWebhookUrlSyntax(rawUrl, options);
   if (isLocalReceiver(url, options)) return { url, record: LOCAL_RECEIVER };
 
-  const { resolver = resolveHost } = options;
-  const records = await resolver(url.hostname);
+  const { resolver, timeoutMs, signal } = options;
+  const records =
+    resolver !== undefined
+      ? await resolver(url.hostname, signal)
+      : await resolveHost(url.hostname, {
+          ...(timeoutMs !== undefined && { timeoutMs }),
+          ...(signal !== undefined && { signal }),
+        });
   const record = records.find(({ family }) => family === 4) ?? records[0];
   if (record === undefined) {
     throw new SsrfHttpError('dns_failed', `No address found for ${url.hostname}`);

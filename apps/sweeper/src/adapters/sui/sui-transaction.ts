@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { bcs } from '@mysten/sui/bcs';
 import { Transaction, TransactionDataBuilder } from '@mysten/sui/transactions';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
-import type { DueBalance } from '../../core/adapter.js';
+import type { TransferItem as DueBalance } from '../../core/adapter.js';
 import { addSweep, type Coin, type SuiContract } from './sui-package.js';
 
 const NONCES = 2 ** 32;

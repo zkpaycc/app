@@ -13,7 +13,7 @@ import {
   type RpcProviderPool,
 } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
-import type { Address, Hex, RpcLog } from 'viem';
+import { numberToHex, type Address, type Hex, type RpcLog } from 'viem';
 import { broadcast, type BroadcastResult } from '../broadcast.js';
 import type { GasMarket } from './evm-fees.js';
 
@@ -31,16 +31,15 @@ export interface Question extends JsonRpcBatchCall {
 type Answer<T = Hex> = JsonRpcBatchItemResult<T>;
 
 export class EvmChain {
-  private readonly finalBlock: string;
+  private readonly finality: { readonly tag: string; readonly depth: bigint };
 
   constructor(
     network: string,
     registry: RegistryClient,
     private readonly pool: RpcProviderPool,
+    confirmations?: number,
   ) {
-    const { tag, depth } = finalityOf(registry, network);
-    if (depth > 0n) throw new Error(`${network} has no tag for its final block`);
-    this.finalBlock = tag;
+    this.finality = finalityOf(registry, network, confirmations);
   }
 
   /** One node has to answer all of it. That a contract fails is an answer too. */
@@ -70,9 +69,17 @@ export class EvmChain {
   }
 
   async readFinalNonce(wallet: Address): Promise<bigint> {
+    let blockTag = this.finality.tag;
+    if (this.finality.depth > 0n) {
+      const head = BigInt(
+        await this.pool.jsonRpc<Hex>('eth_blockNumber', [], { methodClass: 'head' }),
+      );
+      const finalHeight = head > this.finality.depth ? head - this.finality.depth : 0n;
+      blockTag = numberToHex(finalHeight);
+    }
     const nonce = await this.pool.jsonRpc<Hex>(
       'eth_getTransactionCount',
-      [wallet, this.finalBlock],
+      [wallet, blockTag],
       { methodClass: 'block' },
     );
     return BigInt(nonce);

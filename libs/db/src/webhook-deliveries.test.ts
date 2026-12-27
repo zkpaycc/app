@@ -45,7 +45,7 @@ describe('webhook deliveries', () => {
   const open = (key: DeliveryKey): Promise<readonly DeliveryKey[]> =>
     openDeliveries(dataSource.manager, [{ ...key, receiver: receiverOf(endpoint) }]);
 
-  it('are due at once, and give up after three days', async () => {
+  it('are due at once, and give up after twelve hours', async () => {
     const { merchantId } = endpoint;
     const { seq, type } = await insertEvent(dataSource, { merchantId, livemode: false });
     const key = { eventSeq: seq, endpointId: endpoint.id };
@@ -62,7 +62,7 @@ describe('webhook deliveries', () => {
       attempts: 0,
       nextAttemptAt: delivery?.createdAt,
     });
-    expect(Number(delivery?.givesUpAt) - Number(delivery?.createdAt)).toBe(72 * HOUR_MS);
+    expect(Number(delivery?.givesUpAt) - Number(delivery?.createdAt)).toBe(12 * HOUR_MS);
   });
 
   it('start over when they are opened again, and keep counting their attempts', async () => {
@@ -77,7 +77,7 @@ describe('webhook deliveries', () => {
 
     const delivery = await readDelivery(dataSource, key);
     expect(delivery).toMatchObject({ status: 'pending', attempts: 21, attemptsBeforeResend: 21 });
-    expect(Number(delivery?.givesUpAt) - Number(delivery?.nextAttemptAt)).toBe(72 * HOUR_MS);
+    expect(Number(delivery?.givesUpAt) - Number(delivery?.nextAttemptAt)).toBe(12 * HOUR_MS);
   });
 
   it('are left alone while they are still open', async () => {

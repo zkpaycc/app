@@ -4,14 +4,24 @@ import { SsrfHttpError } from './ssrf-error.js';
 import { validateAndResolveWebhookUrl, type ResolveWebhookUrlOptions } from './webhook-url.js';
 
 const MAX_BODY_BYTES = 65_536;
+const MAX_DNS_TIMEOUT_MS = 2_000;
+const PROBE_BODY = new TextEncoder().encode('{}');
+const PROBE_HEADERS: Readonly<Record<string, string>> = {
+  'content-type': 'application/json',
+  'user-agent': 'zkpay-webhooks/2',
+  'x-zkpay-probe': '1',
+};
+
 const DEFAULT_LIMITS: SsrfSafeClientLimits = {
-  connectMs: 3_000,
-  totalMs: 10_000,
+  connectMs: 2_500,
+  totalMs: 5_000,
   keepIdleMs: 5_000,
+  maxSockets: 8,
+  maxTotalSockets: 256,
 };
 
 export interface SsrfSafeClientLimits extends ConnectionLimits {
-  /** Without looking up the host, which has a limit of its own. */
+  /** Unified end-to-end budget covering DNS, connect, TLS, headers, and response body. */
   readonly totalMs: number;
 }
 
@@ -40,19 +50,46 @@ export class SsrfSafeClient {
   }
 
   async post({ url, headers, body, signal }: SsrfPostRequest): Promise<SsrfPostResponse> {
-    const target = await validateAndResolveWebhookUrl(url, this.options);
     const timeout = AbortSignal.timeout(this.limits.totalMs);
     const either = signal === undefined ? timeout : AbortSignal.any([timeout, signal]);
     try {
+      const target = await validateAndResolveWebhookUrl(url, {
+        ...this.options,
+        timeoutMs: Math.min(MAX_DNS_TIMEOUT_MS, this.limits.totalMs),
+        signal: either,
+      });
+      if (isAborted(signal)) throw new SsrfHttpError('aborted', 'The caller stopped');
+      if (isAborted(timeout)) {
+        throw new SsrfHttpError('timeout', 'The receiver did not answer in time');
+      }
       const answer = await this.connections.post(target, { headers, body, signal: either });
       await dropBody(answer).catch(() => null);
+      if (isAborted(signal)) throw new SsrfHttpError('aborted', 'The caller stopped');
+      if (isAborted(timeout)) {
+        throw new SsrfHttpError('timeout', 'The receiver did not finish answering in time');
+      }
       return { statusCode: finalStatusOf(answer) };
     } catch (error) {
-      if (error instanceof SsrfHttpError) throw error;
-      if (signal?.aborted === true) throw new SsrfHttpError('aborted', 'The caller stopped');
-      if (timeout.aborted) throw new SsrfHttpError('timeout', 'The receiver did not answer in time');
+      if (error instanceof SsrfHttpError) {
+        if (isAborted(signal)) throw new SsrfHttpError('aborted', 'The caller stopped');
+        throw error;
+      }
+      if (isAborted(signal)) throw new SsrfHttpError('aborted', 'The caller stopped');
+      if (isAborted(timeout)) {
+        throw new SsrfHttpError('timeout', 'The receiver did not answer in time');
+      }
       throw new SsrfHttpError('network_error', error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** Lightweight SSRF-safe reachability check under the same 5s total timeout and redirect guard. */
+  probe(url: string, signal?: AbortSignal): Promise<SsrfPostResponse> {
+    return this.post({
+      url,
+      headers: PROBE_HEADERS,
+      body: PROBE_BODY,
+      ...(signal !== undefined && { signal }),
+    });
   }
 
   close(): void {
@@ -65,8 +102,15 @@ async function dropBody(answer: IncomingMessage): Promise<void> {
   let bytes = 0;
   for await (const chunk of answer) {
     bytes += (chunk as Buffer).length;
-    if (bytes > MAX_BODY_BYTES) return;
+    if (bytes > MAX_BODY_BYTES) {
+      answer.destroy();
+      return;
+    }
   }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 function finalStatusOf({ statusCode = 0 }: IncomingMessage): number {

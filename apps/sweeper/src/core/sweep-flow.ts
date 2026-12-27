@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { repeat, type StructuredLogger } from '@app/domain';
 import { FlowProducer, Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
-import type { BalanceKey } from './adapter.js';
+import type { ItemKey as BalanceKey } from './adapter.js';
 import type { SweepEconomics } from './economics.js';
 import type { BatchExecutionResult, CanSign, SweepEngine } from './sweep-engine.js';
 import type { SweepLease } from './sweep-lease.js';

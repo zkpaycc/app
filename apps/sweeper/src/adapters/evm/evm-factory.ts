@@ -13,7 +13,7 @@ import {
   type Hex,
   type RpcLog,
 } from 'viem';
-import type { BalanceKey, SweepFailure } from '../../core/adapter.js';
+import type { ItemFailure as SweepFailure, ItemKey as BalanceKey } from '../../core/adapter.js';
 
 const ERC20 = '/erc20:';
 

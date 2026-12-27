@@ -1,7 +1,12 @@
 import { LOGGED_ATTEMPTS, WebhookDeliveryEntity, type DeliveryAttempt } from '@app/db';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { TakenDelivery } from './delivery-store.js';
-import { recordFailure, recordPingFailure, recordPingSuccess, recordSuccess } from './endpoint-health.js';
+import {
+  recordFailure,
+  recordPingFailure,
+  recordPingSuccess,
+  recordSuccess,
+} from './endpoint-health.js';
 
 export type Attempt = Omit<DeliveryAttempt, 'attempt' | 'at'>;
 
@@ -17,16 +22,31 @@ export async function recordAttempt(
   });
 }
 
-/** Says nothing about the endpoint, as nobody could be sent this event. */
+/** Permanently fails an unsendable delivery without blaming endpoint health (e.g. body too large or invalid on-chain tx). */
 export async function recordUnsendable(
   dataSource: DataSource,
   delivery: TakenDelivery,
   error: string,
+  durationMs = 0,
 ): Promise<void> {
-  const attempt = { statusCode: null, error, durationMs: 0, signerAddress: null };
+  const attempt = { statusCode: null, error, durationMs, signerAddress: null };
   await dataSource.transaction((manager) =>
     recordOutcome(manager, { ...delivery, isLast: true }, attempt),
   );
+}
+
+/**
+ * Defers a delivery for retry when on-chain verification is temporarily unavailable (e.g. RPC lag
+ * or outage) without blaming the merchant's endpoint health. Gives up cleanly if `isLast`.
+ */
+export async function recordVerificationDeferred(
+  dataSource: DataSource,
+  delivery: TakenDelivery,
+  error: string,
+  durationMs: number,
+): Promise<void> {
+  const attempt = { statusCode: null, error, durationMs, signerAddress: null };
+  await dataSource.transaction((manager) => recordOutcome(manager, delivery, attempt));
 }
 
 async function recordHealth(

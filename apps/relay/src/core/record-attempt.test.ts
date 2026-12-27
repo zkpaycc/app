@@ -8,21 +8,22 @@ import {
 } from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { sendDuring, waitForBlocked } from '../../../test/concurrent-writers.js';
-import { insertPayment } from '../../../test/payments.js';
-import { openEmptyDatabase } from '../../../test/stores.js';
+import { sendDuring, waitForBlocked } from '../../../../test/concurrent-writers.js';
+import { insertPayment } from '../../../../test/payments.js';
+import { openEmptyDatabase } from '../../../../test/stores.js';
 import {
   attemptOf,
   insertDelivery,
   insertEndpoint,
   insertEvent,
   readDelivery,
-} from '../../../test/webhooks.js';
+} from '../../../../test/webhooks.js';
 import { takeDelivery, type TakenDelivery } from './delivery-store.js';
 import type { Lane } from './lanes.js';
-import { recordAttempt, type Attempt } from './record-attempt.js';
+import { recordAttempt, recordVerificationDeferred, type Attempt } from './record-attempt.js';
 
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const SIGNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const ANSWERED: Attempt = { statusCode: 204, error: null, durationMs: 35, signerAddress: SIGNER };
@@ -228,8 +229,8 @@ describe('recordAttempt', () => {
     });
 
     it.each([
-      [23 * HOUR_MS, 'active'],
-      [25 * HOUR_MS, 'failing'],
+      [50 * MINUTE_MS, 'active'],
+      [65 * MINUTE_MS, 'failing'],
     ])('after %i ms of failures it is %s', async (ms, status) => {
       const failingSince = since(ms);
       await setUp({ failingSince });
@@ -238,42 +239,23 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject({ status, failingSince, disabledAt: null });
     });
 
-    it.each([
-      ['a delivery fails for good', 8 * DAY_MS, true, 'disabled'],
-      ['a delivery will be tried again', 8 * DAY_MS, false, 'failing'],
-      ['it has failed for less than a week', 6 * DAY_MS, true, 'failing'],
-    ])('when %s after %i ms, last attempt %s: %s', async (_case, ms, isLast, status) => {
-      await setUp({ status: 'failing', failingSince: since(ms) });
-      await record({ ...(await take('failing')), isLast }, REFUSED);
-
-      expect((await reload()).status).toBe(status);
-    });
-
-    it('ends all of its deliveries when it is disabled', async () => {
-      await setUp({ status: 'failing', failingSince: since(8 * DAY_MS) });
-      const other = await insertDelivery(
-        dataSource,
-        await insertEvent(dataSource, { merchantId: endpoint.merchantId }),
-        endpoint,
-        { nextAttemptAt: new Date(Date.now() + HOUR_MS) },
-      );
-
+    it('moves to degraded failing status immediately when a delivery exhausts retries, without disabling', async () => {
+      await setUp({ status: 'active', failingSince: since(10 * MINUTE_MS) });
       await record({ ...(await take('failing')), isLast: true }, REFUSED);
 
-      expect((await reload()).disabledAt).not.toBeNull();
-      expect((await readDelivery(dataSource, other))?.status).toBe('failed');
+      expect(await reload()).toMatchObject({ status: 'failing', disabledAt: null });
     });
 
-    it('is good again after one success', async () => {
+    it('self-heals from degraded failing back to active on the first 2xx', async () => {
       await setUp({ status: 'failing', failingSince: since(2 * DAY_MS) });
       await record(await take('failing'), ANSWERED);
 
       expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
     });
 
-    it('stays disabled when a webhook that was under way arrives', async () => {
+    it('stays disabled when explicitly disabled and an in-flight webhook arrives', async () => {
       const disabled = { status: 'disabled', disabledAt: new Date() } as const;
-      await setUp({ status: 'failing', failingSince: since(8 * DAY_MS) });
+      await setUp({ status: 'failing', failingSince: since(2 * DAY_MS) });
       const taken = await take('failing');
       await dataSource.manager.update(WebhookEndpointEntity, { id: endpoint.id }, disabled);
 
@@ -282,12 +264,29 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject(disabled);
     });
 
-    it('does not matter for the URL of a payment', async () => {
+    it('isolates a failing inline URL into the failing lane and heals it on 2xx', async () => {
       const { digest } = await insertPayment(dataSource);
       await setUp({ merchantId: null, paymentDigest: digest });
       await record(await take('inline', 'hooks.example.com'), REFUSED);
 
-      expect((await reload()).failingSince).toBeNull();
+      expect((await reload()).failingSince).not.toBeNull();
+
+      await makeDue();
+      await record(await take('failing', 'hooks.example.com'), ANSWERED);
+      expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
+    });
+
+    it('does not blame endpoint health on transient on-chain verification deferrals', async () => {
+      await setUp();
+      const taken = await take();
+
+      await recordVerificationDeferred(dataSource, taken, 'onchain_unavailable:rpc_behind', 42);
+
+      expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
+      expect(await readDelivery(dataSource, key)).toMatchObject({
+        status: 'retrying',
+        attemptLog: [{ error: 'onchain_unavailable:rpc_behind', durationMs: 42 }],
+      });
     });
 
     it('leaves alone what the merchant changed during the attempt', async () => {

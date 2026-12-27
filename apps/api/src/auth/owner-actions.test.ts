@@ -11,6 +11,7 @@ import {
   type TestApi,
   type TestMerchant,
 } from '../../../../test/api.js';
+import { insertEndpoint } from '../../../../test/webhooks.js';
 
 const NEW_WALLET = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
 const KEY = { name: 'Shop server', scopes: ['payments:write', 'payments:read'], test_mode: true };
@@ -23,12 +24,11 @@ describe('owner actions', () => {
   beforeAll(async () => {
     api = await startApi();
     merchant = await api.openMerchant([WALLET]);
-    const endpoint = { url: 'http://127.0.0.1:9/hook' };
-    const created = await merchant.owner.post('/v2/webhook-endpoints', {
-      ...endpoint,
-      ...(await merchant.owner.sign('webhook_endpoint.create', endpoint)),
+    const endpoint = await insertEndpoint(api.dataSource, {
+      merchantId: merchant.id,
+      url: 'http://127.0.0.1:9/hook',
     });
-    endpointId = (created.body as { id: string }).id;
+    endpointId = endpoint.id;
   });
 
   afterAll(async () => {

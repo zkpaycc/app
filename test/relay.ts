@@ -8,6 +8,7 @@ import { DATABASE_URL, REDIS_URL } from './stores.js';
 export interface TestRelayOptions extends RelayModuleOverrides {
   readonly dataSource: DataSource;
   readonly redis: Redis;
+  readonly registry?: RegistryProvider;
   readonly env?: Readonly<Record<string, string>>;
   readonly onLog?: (line: string) => void;
 }
@@ -15,6 +16,7 @@ export interface TestRelayOptions extends RelayModuleOverrides {
 export async function startRelay({
   dataSource,
   redis,
+  registry = new RegistryProvider(),
   env = {},
   onLog = () => {},
   ...overrides
@@ -34,7 +36,7 @@ export async function startRelay({
   await relay.start({
     dataSource,
     redis,
-    registry: new RegistryProvider(),
+    registry,
     instanceId: 'relay-under-test',
     logger: createLogger('relay', { sink: onLog }),
   });

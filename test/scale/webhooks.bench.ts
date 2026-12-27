@@ -7,8 +7,8 @@ import {
   type EventFilter,
 } from '@app/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { listDueReceivers, takeDelivery } from '../../apps/relay/src/delivery-store.js';
-import { handOutEvents } from '../../apps/relay/src/hand-out.js';
+import { listDueReceivers, takeDelivery } from '../../apps/relay/src/core/delivery-store.js';
+import { handOutEvents } from '../../apps/relay/src/core/hand-out.js';
 import { DATABASE_URL } from '../stores.js';
 import { BIGGEST_MERCHANT, DONATIONS } from './history.js';
 import { times } from './traffic.js';

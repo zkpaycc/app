@@ -3909,16 +3909,6 @@
             },
             "description": ""
           },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WebhookEndpointDto"
-                }
-              }
-            },
-            "description": "The URL has not answered the ping yet. Read the endpoint again to see if it did"
-          },
           "403": {
             "content": {
               "application/json": {
@@ -3955,7 +3945,7 @@
             ]
           }
         ],
-        "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping",
+        "summary": "Register a webhook endpoint. zkpay verifies it with a signed webhook.ping within 5s",
         "tags": [
           "Webhooks"
         ]
@@ -4071,16 +4061,6 @@
               }
             },
             "description": ""
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WebhookEndpointDto"
-                }
-              }
-            },
-            "description": "The URL has not answered the ping yet. Read the endpoint again to see if it did"
           },
           "403": {
             "content": {

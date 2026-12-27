@@ -2,8 +2,9 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { readDeliveryStatus, type Ping, type WebhookDeliveryEntity } from '@app/db';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
-const LONGEST_WAIT_MS = 5_000;
-const BETWEEN_LOOKS_MS = 200;
+/** Covers relay pickup + KMS signing + the hard 5s HTTP webhook timeout. */
+const LONGEST_WAIT_MS = 6_500;
+const BETWEEN_LOOKS_MS = 100;
 
 export async function waitForPing(
   ping: Ping,

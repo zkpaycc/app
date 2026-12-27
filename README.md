@@ -9,15 +9,15 @@ This is the backend: one image that runs as three processes, on Node 26 with Nes
 - `apps/api`: the HTTP API. People sign in with their wallet, servers with an API key (`zk_live_`, `zk_test_`).
 - `apps/monitor`: reads the chains, and stores the payments that arrive and the forwards that leave. A payment is confirmed once its block is final.
 - `apps/sweeper`: forwards what has arrived, with one transaction for many deposits where the chain allows it.
-- `apps/relay`: sends signed webhooks to merchants, and live updates to the Cloudflare Worker `apps/realtime` in the web repo.
+- `apps/relay`: verifies payment events against on-chain truth via `@app/chain`'s generic `getTransaction()`, sends signed webhooks to merchants with isolated lanes and a 5s hard timeout, and pushes live updates to the Cloudflare Worker `apps/realtime` in the web repo. See [apps/relay/README.md](apps/relay/README.md).
 - `libs/domain`: the settings, what a payment is and how it moves from one state to the next, and what payers and webhooks see of it.
 - `libs/db`: the tables, `applyTransitions`, which is the only code that moves payments on, and the queries of the API. Those for the rows of a merchant take an `OwnerScope`.
-- `libs/chain`: the registry of networks and tokens, and the pool that asks one RPC provider after the other.
+- `libs/chain`: the registry of networks and tokens, pure generic blockchain primitives (`getTransaction()`, `finalityOf()`), and the pool that asks one RPC provider after the other.
 - `libs/signing`: signs webhooks and sweeps with keys in Cloud KMS, and refuses every other transaction.
 - `libs/http`: an HTTP client that reaches no private address, and the server for `/livez` and `/readyz`.
 - `libs/process-host`: runs one or more modules as one process.
 
-Only the worker can sign. The service accounts of `api` and `monitor` have no right to use a key, and ESLint refuses the import of `@app/signing` there. [docs/extending-chains-and-families.md](docs/extending-chains-and-families.md) says how to add a chain.
+Only the worker can sign. The service accounts of `api` and `monitor` have no right to use a key, and ESLint refuses the import of `@app/signing` there. See [docs/generic-chain-adapters.md](docs/generic-chain-adapters.md) for the Generic Chain Adapter architecture and [docs/extending-chains-and-families.md](docs/extending-chains-and-families.md) for how to add a chain or family.
 
 ## Processes
 
@@ -39,7 +39,7 @@ flowchart LR
   end
   WRK --> DB
   WRK -- "sign" --> KMS["Cloud KMS"]
-  API & MON & SWP --> RPC["RPC providers"]
+  API & MON & SWP & REL --> RPC["RPC providers"]
   REL -- "live push" --> RT["zkpay-realtime<br/>Cloudflare"]
   REL -- "webhooks" --> M["Merchant servers"]
 ```

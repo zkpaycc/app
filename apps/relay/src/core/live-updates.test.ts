@@ -3,11 +3,11 @@ import type { StructuredLogger } from '@app/domain';
 import { encodeId } from '@zkpay/core';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eventually } from '../../../test/eventually.js';
-import { insertPayment } from '../../../test/payments.js';
-import { openEmptyDatabase } from '../../../test/stores.js';
-import { startWebhookReceiver, type WebhookReceiver } from '../../../test/webhook-receiver.js';
-import { insertEvent } from '../../../test/webhooks.js';
+import { eventually } from '../../../../test/eventually.js';
+import { insertPayment } from '../../../../test/payments.js';
+import { openEmptyDatabase } from '../../../../test/stores.js';
+import { startWebhookReceiver, type WebhookReceiver } from '../../../../test/webhook-receiver.js';
+import { insertEvent } from '../../../../test/webhooks.js';
 import { LiveUpdates } from './live-updates.js';
 
 describe('LiveUpdates', () => {

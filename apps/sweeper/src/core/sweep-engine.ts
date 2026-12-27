@@ -1,5 +1,5 @@
 import type { StructuredLogger } from '@app/domain';
-import type { BalanceKey, BlockchainSweepAdapter, DueBalance } from './adapter.js';
+import type { ItemKey, TransferItem, TxAdapter } from './adapter.js';
 import { planBatches } from './batch-planner.js';
 import type { SweepEconomics } from './economics.js';
 import { cannotPay, errorMessageOf, isSystemicError } from './error-policy.js';
@@ -15,7 +15,7 @@ const DEFAULT_RUN_LIMIT = 200;
 
 export interface SweepEngineOptions {
   readonly network: string;
-  readonly adapter: BlockchainSweepAdapter;
+  readonly adapter: TxAdapter;
   readonly store: SweepStore;
   readonly economics: SweepEconomics;
   readonly anchors: readonly Buffer[];
@@ -34,7 +34,7 @@ export interface SweepEngineOptions {
 }
 
 export interface PlannedRun {
-  readonly batches: readonly BalanceKey[][];
+  readonly batches: readonly ItemKey[][];
   readonly hasInFlight: boolean;
 }
 
@@ -101,7 +101,7 @@ export class SweepEngine {
    */
   async planRun(canSign: CanSign): Promise<PlannedRun> {
     const { adapter, store, economics, anchors } = this.options;
-    const wallet = await adapter.getOperatorAddress();
+    const wallet = await adapter.getSignerAddress();
     const stillInFlight = await this.reconciler.reconcileWalletInFlight(wallet, canSign);
     if (adapter.capabilities.accountModel === 'nonce' && stillInFlight) {
       return { batches: [], hasInFlight: true };
@@ -121,13 +121,13 @@ export class SweepEngine {
    * Executes one planned batch (called by a BullMQ child job or directly in tests).
    */
   async executeBatch(
-    keys: readonly BalanceKey[],
+    keys: readonly ItemKey[],
     canSign: CanSign,
     options: ExecuteBatchOptions = {},
   ): Promise<BatchExecutionResult> {
     const { adapter } = this.options;
     const { followToTerminal = false, signal } = options;
-    const wallet = await adapter.getOperatorAddress();
+    const wallet = await adapter.getSignerAddress();
 
     const prior = await this.guardPriorInFlight(wallet, keys, canSign, followToTerminal, signal);
     if (prior !== null) return prior;
@@ -147,7 +147,7 @@ export class SweepEngine {
    */
   async runPassOnce(canSign: CanSign): Promise<void> {
     const { adapter, store, economics, anchors, logger, network } = this.options;
-    const wallet = await adapter.getOperatorAddress();
+    const wallet = await adapter.getSignerAddress();
     const stillInFlight = await this.reconciler.reconcileWalletInFlight(wallet, canSign);
     if (adapter.capabilities.accountModel === 'nonce' && stillInFlight) return;
     if (!canSign()) return;
@@ -163,7 +163,7 @@ export class SweepEngine {
     if (due.length === 0) return;
 
     const load = await store.readInFlightLoad(wallet);
-    const context = await adapter.readContext(wallet, load.feeCaps, load.count, due);
+    const context = await adapter.getAccountState(wallet, load.feeCaps, load.count, due);
     try {
       if (
         context.reorgFromNonce !== undefined &&
@@ -192,7 +192,7 @@ export class SweepEngine {
       if (adapter.capabilities.accountModel === 'nonce') {
         const [first, ...rest] = batches;
         if (rest.length > 0) {
-          await store.moveToBack(rest.flat().map(({ balance }) => balance));
+          await store.moveToBack(rest.flat().map(({ item }) => item));
         }
         if (first === undefined) return;
         await this.submitter.submitPrepared(wallet, first, context, canSign);
@@ -202,7 +202,7 @@ export class SweepEngine {
       let remainingSpendable = context.spendableNative;
       let submitted = 0;
       let skippedForFunds = 0;
-      const toRun = context.singleSweepOnly === true ? batches.slice(0, 1) : batches;
+      const toRun = context.singleTxOnly === true ? batches.slice(0, 1) : batches;
 
       for (const batch of toRun) {
         if (!canSign()) break;
@@ -218,7 +218,7 @@ export class SweepEngine {
         } catch (error) {
           if (isSystemicError(error)) throw error;
           await this.submitter.handlePerBatchFailure(
-            batch.map(({ balance }) => balance),
+            batch.map(({ item }) => item),
             error,
           );
         }
@@ -234,7 +234,7 @@ export class SweepEngine {
         });
       }
     } finally {
-      adapter.releaseContext?.(context);
+      adapter.releaseAccountState?.(context);
     }
   }
 
@@ -244,7 +244,7 @@ export class SweepEngine {
   }
 
   /** Called when a BullMQ child batch exhausts all attempts (default 5): back off and move on. */
-  async handleBatchExhausted(keys: readonly BalanceKey[], error: unknown): Promise<void> {
+  async handleBatchExhausted(keys: readonly ItemKey[], error: unknown): Promise<void> {
     const { store, logger, network } = this.options;
     const reason = errorMessageOf(error);
     this.submitter.invalidateBudget();
@@ -258,7 +258,7 @@ export class SweepEngine {
 
   private async guardPriorInFlight(
     wallet: string,
-    keys: readonly BalanceKey[],
+    keys: readonly ItemKey[],
     canSign: CanSign,
     followToTerminal: boolean,
     signal?: AbortSignal,
@@ -304,15 +304,15 @@ export class SweepEngine {
  * - Healthy balances pack up to `effectiveBatchSize` (20 on EVM, 1 on Solana/Sui).
  */
 function sliceDueIntoBatches(
-  due: readonly DueBalance[],
+  due: readonly TransferItem[],
   effectiveBatchSize: number,
-): BalanceKey[][] {
+): ItemKey[][] {
   if (effectiveBatchSize <= 1) {
     return due.map(({ digest, asset }) => [{ digest, asset }]);
   }
 
-  const solo: DueBalance[] = [];
-  const groupable: DueBalance[] = [];
+  const solo: TransferItem[] = [];
+  const groupable: TransferItem[] = [];
   for (const balance of due) {
     if (balance.maxBatchSize === 1) {
       solo.push(balance);
@@ -321,8 +321,8 @@ function sliceDueIntoBatches(
     }
   }
 
-  const batches: BalanceKey[][] = [];
-  let current: BalanceKey[] = [];
+  const batches: ItemKey[][] = [];
+  let current: ItemKey[] = [];
   let currentCap = effectiveBatchSize;
 
   for (const balance of groupable) {

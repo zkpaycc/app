@@ -67,13 +67,19 @@ export class MonitorModule implements ProcessModule {
   }
 
   private openNetwork(
-    { network, providers }: NetworkProviders,
+    { network, providers, confirmations }: NetworkProviders,
     { registry, logger }: ModuleContext,
   ): WatchedNetwork {
     const family = MONITOR_FAMILIES.get(network.family);
     if (family === undefined) throw new Error(`No monitor can watch ${network.caip2}`);
     const pool = createProviderPool({ network, providers, logger });
-    return { network: network.caip2, family, pool, registry: registry.client };
+    return {
+      network: network.caip2,
+      family,
+      pool,
+      registry: registry.client,
+      ...(confirmations !== undefined && { confirmations }),
+    };
   }
 
   private async storeWatchList(

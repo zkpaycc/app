@@ -1,4 +1,4 @@
-import type { PreparedBalance } from './adapter.js';
+import type { PreparedItem } from './adapter.js';
 
 export interface BatchPlanOptions {
   readonly maxBatchSize: number;
@@ -15,7 +15,7 @@ export interface BatchPlanOptions {
  * A single item whose weight exceeds `maxBatchWeight` still gets its own 1-item batch (for
  * example an EVM contract sweep between 10M and EIP-7825's 16.77M gas).
  */
-export function planBatches<P extends PreparedBalance>(
+export function planBatches<P extends PreparedItem>(
   items: readonly P[],
   { maxBatchSize, maxBatchWeight }: BatchPlanOptions,
 ): P[][] {
@@ -33,7 +33,7 @@ export function planBatches<P extends PreparedBalance>(
     const deferred: P[] = [];
 
     for (const item of remaining) {
-      const itemCap = item.balance.maxBatchSize ?? cap;
+      const itemCap = item.item.maxBatchSize ?? cap;
       const itemWeight = item.batchWeight ?? 0n;
       const nextLimit = Math.min(batchLimit, itemCap);
 

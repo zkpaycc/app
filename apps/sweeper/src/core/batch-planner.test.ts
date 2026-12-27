@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { PreparedBalance } from './adapter.js';
+import type { PreparedItem } from './adapter.js';
 import { planBatches } from './batch-planner.js';
 
-function itemOf(batchWeight: bigint, maxBatchSize: number | null = null): PreparedBalance {
+function itemOf(batchWeight: bigint, maxBatchSize: number | null = null): PreparedItem {
   const digest = randomBytes(32);
   return {
-    balance: {
+    item: {
       digest,
       asset: 'eip155:1/slip44:60',
       threshold: 1n,

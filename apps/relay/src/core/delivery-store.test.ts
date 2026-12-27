@@ -9,14 +9,14 @@ import {
 } from '@app/db';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { insertPayment } from '../../../test/payments.js';
-import { openEmptyDatabase } from '../../../test/stores.js';
+import { insertPayment } from '../../../../test/payments.js';
+import { openEmptyDatabase } from '../../../../test/stores.js';
 import {
   insertDelivery,
   insertEndpoint,
   insertEvent,
   readDelivery,
-} from '../../../test/webhooks.js';
+} from '../../../../test/webhooks.js';
 import { giveBackDelivery, listDueReceivers, takeDelivery } from './delivery-store.js';
 
 const SECOND_MS = 1_000;
@@ -92,54 +92,69 @@ describe('the deliveries that are due', () => {
       expect(taken).toMatchObject([oldest, newer]);
     });
 
-    it('sets the next attempt at once, long after this one must have ended', async () => {
+    it('sets the next attempt at once, after the first 10s backoff window', async () => {
       const key = await insert();
 
       await take();
 
-      expect(await waitOf(key)).toBeGreaterThan(20 * SECOND_MS);
+      expect(await waitOf(key)).toBeGreaterThan(7 * SECOND_MS);
       expect(await take()).toBeNull();
     });
 
     it.each([
-      [0, 30 * SECOND_MS],
-      [1, MINUTE_MS],
-      [5, 16 * MINUTE_MS],
-      [12, 6 * HOUR_MS],
-    ])('waits longer after %i attempts, up to six hours', async (attempts, waitMs) => {
+      [0, 10 * SECOND_MS],
+      [1, 30 * SECOND_MS],
+      [2, 2 * MINUTE_MS],
+      [3, 5 * MINUTE_MS],
+      [4, 30 * MINUTE_MS],
+      [18, 30 * MINUTE_MS],
+    ])('follows 10s -> 30s -> 2m -> 5m -> 30m backoff after %i attempts', async (attempts, waitMs) => {
       const key = await insert({ attempts });
 
       await take();
 
       const actualMs = await waitOf(key);
-      expect(actualMs).toBeGreaterThan(0.79 * waitMs);
-      expect(actualMs).toBeLessThan(1.21 * waitMs);
+      expect(actualMs).toBeGreaterThan(0.75 * waitMs);
+      expect(actualMs).toBeLessThan(1.25 * waitMs);
     });
 
     it('spreads what failed together', async () => {
-      const keys = await Promise.all(Array.from({ length: 5 }, () => insert({ attempts: 12 })));
+      const keys = await Promise.all(Array.from({ length: 5 }, () => insert({ attempts: 5 })));
       for (const _ of keys) await take();
 
       const waits = await Promise.all(keys.map(waitOf));
 
-      expect(Math.max(...waits) - Math.min(...waits)).toBeGreaterThan(MINUTE_MS);
+      expect(Math.max(...waits) - Math.min(...waits)).toBeGreaterThan(10 * SECOND_MS);
     });
 
     it('starts over with short waits when it is sent again', async () => {
-      const key = await insert({ attempts: 12, status: 'failed', nextAttemptAt: null });
+      const key = await insert({ attempts: 20, status: 'failed', nextAttemptAt: null });
       await openDeliveries(dataSource.manager, [{ ...key, receiver: endpoint.id }]);
 
-      expect(await take()).toMatchObject({ attempt: 13 });
-      expect(await waitOf(key)).toBeLessThan(MINUTE_MS);
+      expect(await take()).toMatchObject({ attempt: 21, isLast: false });
+      expect(await waitOf(key)).toBeLessThan(15 * SECOND_MS);
     });
 
     it.each([
-      [71 * HOUR_MS, false],
-      [HOUR_MS, true],
-    ])('knows with %i ms left whether it is the last attempt', async (leftMs, isLast) => {
-      await insert({ attempts: 12, givesUpAt: new Date(Date.now() + leftMs) });
+      [18, false],
+      [19, true],
+    ])('marks attempt after %i prior attempts as isLast=%s (max 20 attempts)', async (attempts, isLast) => {
+      await insert({ attempts });
 
       expect(await take()).toMatchObject({ isLast });
+    });
+
+    it('gives a degraded failing endpoint 1 immediate try with isLast=true (0 retries)', async () => {
+      const degraded = await insertEndpoint(dataSource, {
+        status: 'failing',
+        failingSince: new Date(),
+      });
+      await insert({ attempts: 0 }, degraded);
+
+      expect(await takeDelivery(dataSource.manager, 'failing', degraded.id)).toMatchObject({
+        attempt: 1,
+        isLast: true,
+      });
     });
 
     it('brings the event as it is stored', async () => {
@@ -266,6 +281,20 @@ describe('the deliveries that are due', () => {
       await insert({}, other);
 
       expect(await list(1)).toEqual([{ lane: 'answering', receiver: other.id, due: 1 }]);
+    });
+
+    it('moves a failing inline URL out of the inline lane into the failing lane', async () => {
+      const { digest } = await insertPayment(dataSource);
+      const failingInline = await insertEndpoint(dataSource, {
+        merchantId: null,
+        paymentDigest: digest,
+        failingSince: new Date(),
+      });
+      await insert({}, failingInline);
+
+      expect(await list()).toEqual([
+        { lane: 'failing', receiver: receiverOf(failingInline), due: 1 },
+      ]);
     });
 
     it('agrees with those who take the deliveries', async () => {

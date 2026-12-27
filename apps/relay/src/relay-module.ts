@@ -1,13 +1,22 @@
+import {
+  createProviderPool,
+  createTransactionReader,
+  listServedNetworks,
+  resolveProviders,
+  type RpcProviderPool,
+  type TransactionReader,
+} from '@app/chain';
 import { parseRelayConfig, type RelayConfig } from '@app/domain';
 import type { ModuleContext, ProcessModule } from '@app/process-host';
 import type { SigningService } from '@app/signing';
+import { LiveUpdates } from './core/live-updates.js';
+import { Relay } from './core/relay.js';
 import { createIdentityTokenSource } from './identity-token.js';
-import { LiveUpdates } from './live-updates.js';
-import { Relay } from './relay.js';
 import { createRelaySigningService } from './signing-service.js';
 
 export interface RelayModuleOverrides {
   readonly signing?: SigningService;
+  readonly transactionReader?: TransactionReader;
 }
 
 export class RelayModule implements ProcessModule {
@@ -45,19 +54,50 @@ export class RelayModule implements ProcessModule {
       logger.error('relay_without_key', { signer_backend: config.SIGNER_BACKEND });
       return;
     }
+    const transactionReader =
+      overrides.transactionReader ?? this.createTransactionReader(registry, logger);
     this.relay = new Relay({
       dataSource,
       databaseUrl: config.DATABASE_URL,
       redis,
       signing,
+      transactionReader,
       signaturesPerSecond: config.RELAY_SIGNATURES_PER_SECOND,
       pollMs: config.RELAY_POLL_MS,
+      maxAttempts: config.RELAY_MAX_ATTEMPTS,
+      httpTimeoutMs: config.RELAY_HTTP_TIMEOUT_MS,
+      verifyTimeoutMs: config.RELAY_VERIFY_TIMEOUT_MS,
       allowLocalhost: config.ALLOW_LOCAL_WEBHOOKS,
       liveUpdates: this.createLiveUpdates(dataSource, logger),
       logger,
     });
     this.relay.start();
     logger.info('relay_started', { signer_backend: config.SIGNER_BACKEND });
+  }
+
+  private createTransactionReader(
+    registry: ModuleContext['registry'],
+    logger: ModuleContext['logger'],
+  ): TransactionReader {
+    const client = registry.client;
+    const pools = new Map<string, RpcProviderPool>();
+    const confirmationsByNetwork = new Map<string, number>();
+    const resolved = resolveProviders(this.config, listServedNetworks(client));
+    for (const { network, providers, confirmations } of resolved) {
+      pools.set(
+        network.caip2,
+        createProviderPool({
+          network,
+          providers,
+          answerWithinMs: this.config.RELAY_VERIFY_TIMEOUT_MS,
+          logger,
+        }),
+      );
+      if (confirmations !== undefined) {
+        confirmationsByNetwork.set(network.caip2, confirmations);
+      }
+    }
+    return createTransactionReader({ registry: client, pools, confirmationsByNetwork });
   }
 
   private createLiveUpdates(

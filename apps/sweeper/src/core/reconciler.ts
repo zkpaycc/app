@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { OperatorTxEntity } from '@app/db';
 import type { StructuredLogger } from '@app/domain';
-import type { BlockchainSweepAdapter, InFlightRecord } from './adapter.js';
+import type { TrackedTx, TxAdapter } from './adapter.js';
 import { InsufficientFundsError, isSystemicError } from './error-policy.js';
 import { inclusionOf, type SweepStore } from './sweep-store.js';
 
@@ -21,7 +21,7 @@ const DEFAULT_WATCH_TIMEOUT_MS = 180_000;
 
 export interface ReconcilerOptions {
   readonly network: string;
-  readonly adapter: BlockchainSweepAdapter;
+  readonly adapter: TxAdapter;
   readonly store: SweepStore;
   readonly logger: StructuredLogger;
   readonly raiseFeeAfterMs?: number | undefined;
@@ -164,13 +164,13 @@ export class InFlightReconciler {
    */
   async reconcileGroup(
     signer: string,
-    versions: readonly InFlightRecord[],
+    versions: readonly TrackedTx[],
     behindFeeCaps: bigint,
     canSign: CanSign,
   ): Promise<boolean> {
     const { adapter, store, logger, network } = this.options;
     const claimed = await store.listClaimed(versions);
-    const status = await adapter.checkInFlight(versions, claimed, signer);
+    const status = await adapter.getTransactionStatus(versions, claimed, signer);
 
     if (status.kind === 'mined') {
       const mined = versions.find(({ txHash }) => txHash === status.outcome.txHash);
@@ -270,7 +270,7 @@ export class InFlightReconciler {
       if (adapter.buildReplacement !== undefined) {
         const paymentIds = await store.listPaymentIds(latest);
         const bumped = await adapter.buildReplacement(versions, paymentIds, {
-          wallet: signer,
+          signer,
           force,
           bumpStep: expiredReplacements,
           behindFeeCaps,
@@ -319,8 +319,8 @@ export class InFlightReconciler {
   }
 
   private async tryCancel(
-    versions: readonly InFlightRecord[],
-    latest: InFlightRecord,
+    versions: readonly TrackedTx[],
+    latest: TrackedTx,
     signer: string,
     bumpStep: number,
     behindFeeCaps: bigint,
@@ -329,7 +329,7 @@ export class InFlightReconciler {
     const { adapter, store, logger, network } = this.options;
     if (adapter.buildCancel === undefined) return false;
     const outcome = await adapter.buildCancel(versions, {
-      wallet: signer,
+      signer,
       bumpStep,
       behindFeeCaps,
       canSign,
@@ -361,7 +361,7 @@ export class InFlightReconciler {
 
   private async resendReplacementOrOriginal(
     replacement: OperatorTxEntity,
-    original: InFlightRecord,
+    original: TrackedTx,
     logger: StructuredLogger,
     network: string,
   ): Promise<void> {
@@ -394,7 +394,7 @@ export class InFlightReconciler {
     });
   }
 
-  private async resendRaw(transaction: InFlightRecord): Promise<void> {
+  private async resendRaw(transaction: TrackedTx): Promise<void> {
     const { adapter, store, logger, network } = this.options;
     const result = await adapter.broadcast(transaction.rawTx, transaction.txHash);
     if (result.kind === 'finalized') {
@@ -468,7 +468,7 @@ function groupLogicalTransactions(transactions: readonly OperatorTxEntity[]): Op
   });
 }
 
-function highestFeeCap(versions: readonly InFlightRecord[]): bigint {
+function highestFeeCap(versions: readonly TrackedTx[]): bigint {
   return versions.reduce((max, { feeCap }) => {
     const cap = BigInt(feeCap);
     return cap > max ? cap : max;

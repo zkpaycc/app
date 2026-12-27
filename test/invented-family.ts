@@ -7,7 +7,7 @@ import {
 } from '@app/domain';
 import { MONITOR_FAMILIES, type BlockHeader, type MonitorFamilyFactory } from '@app/monitor';
 import { SIGNING_FAMILIES, type SigningFamilyDriver } from '@app/signing';
-import { SWEEPER_FAMILIES, type SweepAdapterFactory } from '@app/sweeper';
+import { SWEEPER_FAMILIES, type AdapterFactory } from '@app/sweeper';
 import {
   AddressError,
   CORE_TERM_TAGS,
@@ -53,6 +53,13 @@ export class InventedChain {
     return this.transactions[Number(height) - 1];
   }
 
+  transactionByHash(hash: string): { readonly blockNumber: bigint; readonly transaction: Transaction } | undefined {
+    const index = this.transactions.findIndex((tx) => tx.hash === hash);
+    if (index === -1) return undefined;
+    const transaction = this.transactions[index];
+    return transaction === undefined ? undefined : { blockNumber: BigInt(index + 1), transaction };
+  }
+
   balanceOf(deposit: string): bigint {
     return this.transactions
       .filter((transaction) => transaction.deposit === deposit)
@@ -77,7 +84,7 @@ export class InventedChain {
 /** Adds the family as a real one would be, and takes it out again with the other `resources`. */
 export function addInventedFamily(resources: AsyncDisposableStack, chain: InventedChain): void {
   resources.defer(FAMILY_SPECS.add(spec));
-  resources.defer(CHAIN_FAMILIES.add(chainDriver));
+  resources.defer(CHAIN_FAMILIES.add(chainDriverOf(chain)));
   resources.defer(MONITOR_FAMILIES.add(monitorOf(chain)));
   resources.defer(SIGNING_FAMILIES.add(signingDriver));
   resources.defer(SWEEPER_FAMILIES.add(sweeperOf(chain)));
@@ -195,11 +202,42 @@ const spec: BackendFamilySpec = {
     Promise.resolve([{ code: 'invented_warning', message: 'This chain was invented.' }]),
 };
 
-const chainDriver: ChainFamilyDriver = {
-  family: FAMILY,
-  createReader: () => ({}),
-  servesOtherNetwork: () => Promise.resolve(false),
-  auth: {
+function chainDriverOf(chain: InventedChain): ChainFamilyDriver {
+  return {
+    family: FAMILY,
+    createReader: () => ({}),
+    getTransaction({ network, txHash }) {
+      const found = chain.transactionByHash(txHash);
+      if (found === undefined) {
+        return Promise.resolve({ status: 'not_found', headBlock: chain.height });
+      }
+      const { blockNumber, transaction } = found;
+      const transfers =
+        transaction.signer === undefined
+          ? [
+              {
+                asset: INVENTED_COIN,
+                to: transaction.deposit,
+                from: null,
+                amount: transaction.amount,
+                source: 'tx',
+              },
+            ]
+          : [];
+      return Promise.resolve({
+        status: 'found',
+        transaction: {
+          network: network.caip2,
+          txHash: transaction.hash,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber,
+          transfers,
+        },
+      });
+    },
+    servesOtherNetwork: () => Promise.resolve(false),
+    auth: {
     issueSignInChallenge({ nonce, origin, nowMs, address = '' }) {
       const wallet = spec.canonicalAccountAddress(address);
       const text = `${wallet} signs in to ${origin} with ${nonce}`;
@@ -222,8 +260,9 @@ const chainDriver: ChainFamilyDriver = {
       };
     },
     verifyTextSignature: ({ address, text, signature }) => isSignedBy(address, text, signature),
-  },
-};
+    },
+  };
+}
 
 function isSignedBy(wallet: string, message: string, signature: string): Promise<boolean> {
   return verifyMessage({
@@ -304,7 +343,7 @@ const signingDriver: SigningFamilyDriver<string, SignedSweep> = {
   },
 };
 
-function sweeperOf(chain: InventedChain): SweepAdapterFactory {
+function sweeperOf(chain: InventedChain): AdapterFactory {
   return {
     family: FAMILY,
     createAdapter: ({ network, signing }) => ({
@@ -318,28 +357,28 @@ function sweeperOf(chain: InventedChain): SweepAdapterFactory {
         supportsCancel: false,
         synchronousFinality: true,
       },
-      getOperatorAddress: () => signing.getAddress(signingDriver),
-      readContext: () => Promise.resolve({ spendableNative: 10n ** 18n }),
-      inspectBalance: (balance) => {
-        const amount = chain.balanceOf(balance.depositAddress);
-        if (amount < balance.threshold) return Promise.resolve({ kind: 'skip' });
+      getSignerAddress: () => signing.getAddress(signingDriver),
+      getAccountState: () => Promise.resolve({ spendableNative: 10n ** 18n }),
+      simulate: (item) => {
+        const amount = chain.balanceOf(item.depositAddress);
+        if (amount < item.threshold) return Promise.resolve({ kind: 'skip' });
         return Promise.resolve({
           kind: 'ready',
           prepared: {
-            balance,
+            item,
             onChainAmount: amount,
             estimatedCostNative: 0n,
             maxFeeNative: 0n,
           },
         });
       },
-      async buildAndSign([item]) {
-        if (item === undefined) throw new Error('Expected one balance');
-        const signed = await signing.signSweep(signingDriver, item.balance.depositAddress);
+      async buildAndSign([prepared]) {
+        if (prepared === undefined) throw new Error('Expected one item');
+        const signed = await signing.signSweep(signingDriver, prepared.item.depositAddress);
         return {
           signerAddress: signed.signer,
           rawTx: Buffer.from(JSON.stringify(signed)),
-          txHash: `sweep:${item.balance.depositAddress}:${String(chain.height + 1n)}`,
+          txHash: `sweep:${prepared.item.depositAddress}:${String(chain.height + 1n)}`,
           feeCap: 0n,
         };
       },
@@ -348,7 +387,7 @@ function sweeperOf(chain: InventedChain): SweepAdapterFactory {
         chain.sweep(signed);
         return Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } });
       },
-      checkInFlight: ([tx]) =>
+      getTransactionStatus: ([tx]) =>
         Promise.resolve({
           kind: 'mined',
           outcome: { txHash: tx?.txHash ?? '', succeeded: true },

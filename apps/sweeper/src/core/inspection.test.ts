@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { createLogger } from '@app/domain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DueBalance, InspectOutcome, SweepContext } from './adapter.js';
+import type { AccountState, SimulationOutcome, TransferItem } from './adapter.js';
 import { inspectBalances } from './inspection.js';
 
 const NETWORK = 'eip155:1';
-const CONTEXT: SweepContext = { spendableNative: 10n ** 18n };
+const CONTEXT: AccountState = { spendableNative: 10n ** 18n };
 
-const dueBalances = (count: number): DueBalance[] =>
+const dueBalances = (count: number): TransferItem[] =>
   Array.from({ length: count }, () => ({
     digest: randomBytes(32),
     asset: `${NETWORK}/slip44:60`,
@@ -20,10 +20,10 @@ const dueBalances = (count: number): DueBalance[] =>
     maxBatchSize: null,
   }));
 
-const readyOf = (balance: DueBalance, onChainAmount = 1_000n): InspectOutcome => ({
+const readyOf = (item: TransferItem, onChainAmount = 1_000n): SimulationOutcome => ({
   kind: 'ready',
   prepared: {
-    balance,
+    item,
     onChainAmount,
     estimatedCostNative: 10n,
     maxFeeNative: 20n,
@@ -43,14 +43,14 @@ describe('inspectBalances', () => {
   });
 
   function run(
-    balances: readonly DueBalance[],
-    inspectBalance: (balance: DueBalance) => Promise<InspectOutcome>,
+    balances: readonly TransferItem[],
+    simulate: (balance: TransferItem) => Promise<SimulationOutcome>,
     options: { coversCost?: boolean; totalTimeoutMs?: number } = {},
   ) {
     const logger = createLogger('test', { sink: (line) => logs.push(JSON.parse(line)) });
     return inspectBalances(balances, CONTEXT, {
       network: NETWORK,
-      adapter: { inspectBalance },
+      adapter: { simulate },
       economics: { coversCost: () => Promise.resolve(options.coversCost ?? true) },
       logger,
       ...(options.totalTimeoutMs !== undefined && { totalTimeoutMs: options.totalTimeoutMs }),
@@ -58,7 +58,7 @@ describe('inspectBalances', () => {
   }
 
   it('separates ready sweeps, simulation failures, and skipped/postponed balances', async () => {
-    const [good, bad, early] = dueBalances(3) as [DueBalance, DueBalance, DueBalance];
+    const [good, bad, early] = dueBalances(3) as [TransferItem, TransferItem, TransferItem];
 
     const result = await run([good, bad, early], (balance) => {
       if (balance === good) return Promise.resolve(readyOf(balance));
@@ -66,7 +66,7 @@ describe('inspectBalances', () => {
       return Promise.resolve({ kind: 'skip' });
     });
 
-    expect(result.ready.map(({ balance }) => balance)).toEqual([good]);
+    expect(result.ready.map(({ item }) => item)).toEqual([good]);
     expect(result.failures).toEqual([{ digest: bad.digest, asset: bad.asset, reason: 'frozen' }]);
     expect(result.postponed).toEqual([early]);
     expect(result.unstarted).toEqual([]);
@@ -74,7 +74,7 @@ describe('inspectBalances', () => {
   });
 
   it('postpones balances that fail economics coversCost without counting a failure', async () => {
-    const [balance] = dueBalances(1) as [DueBalance];
+    const [balance] = dueBalances(1) as [TransferItem];
 
     const result = await run([balance], (item) => Promise.resolve(readyOf(item)), {
       coversCost: false,
@@ -86,7 +86,7 @@ describe('inspectBalances', () => {
   });
 
   it('postpones only the balance that threw and logs sweep_not_simulated', async () => {
-    const [first, unclear, last] = dueBalances(3) as [DueBalance, DueBalance, DueBalance];
+    const [first, unclear, last] = dueBalances(3) as [TransferItem, TransferItem, TransferItem];
 
     const result = await run([first, unclear, last], (balance) =>
       balance === unclear
@@ -94,7 +94,7 @@ describe('inspectBalances', () => {
         : Promise.resolve(readyOf(balance)),
     );
 
-    expect(result.ready.map(({ balance }) => balance)).toEqual([first, last]);
+    expect(result.ready.map(({ item }) => item)).toEqual([first, last]);
     expect(result.postponed).toEqual([unclear]);
     expect(logs).toMatchObject([
       {
@@ -112,7 +112,7 @@ describe('inspectBalances', () => {
     const balances = dueBalances(50);
     const fast = balances[3];
     expect(fast).toBeDefined();
-    const asked: DueBalance[] = [];
+    const asked: TransferItem[] = [];
 
     const inspecting = run(balances, (balance) => {
       asked.push(balance);
@@ -124,7 +124,7 @@ describe('inspectBalances', () => {
     const result = await inspecting;
 
     // Fast balance succeeded immediately; hanging started ones were postponed; unstarted stay untouched!
-    expect(result.ready.map(({ balance }) => balance)).toEqual([fast]);
+    expect(result.ready.map(({ item }) => item)).toEqual([fast]);
     expect(result.failures).toEqual([]);
     expect(result.postponed.length).toBeGreaterThanOrEqual(8);
     expect(result.postponed.length).toBeLessThan(49);

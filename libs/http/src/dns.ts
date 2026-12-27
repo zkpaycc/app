@@ -9,12 +9,13 @@ export interface DnsRecord {
   readonly family: 4 | 6;
 }
 
-export type DnsResolver = (hostname: string) => Promise<readonly DnsRecord[]>;
+export type DnsResolver = (hostname: string, signal?: AbortSignal) => Promise<readonly DnsRecord[]>;
 
 export interface ResolveHostOptions {
   readonly timeoutMs?: number;
   /** As `address:port`. Without them, the servers of the machine. */
   readonly servers?: readonly string[];
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -23,13 +24,18 @@ export interface ResolveHostOptions {
  */
 export async function resolveHost(
   hostname: string,
-  { timeoutMs = DNS_TIMEOUT_MS, servers }: ResolveHostOptions = {},
+  { timeoutMs = DNS_TIMEOUT_MS, servers, signal }: ResolveHostOptions = {},
 ): Promise<readonly DnsRecord[]> {
+  if (signal?.aborted) {
+    throw new SsrfHttpError('timeout', `DNS lookup cancelled for ${hostname}`);
+  }
   const resolver = new Resolver({ timeout: Math.ceil(timeoutMs / (TRIES + 1)), tries: TRIES });
   if (servers !== undefined) resolver.setServers(servers);
-  const limit = setTimeout(() => {
+  const cancel = (): void => {
     resolver.cancel();
-  }, timeoutMs);
+  };
+  const limit = setTimeout(cancel, timeoutMs);
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
     const [ipv4, ipv6] = await Promise.allSettled([
       resolver.resolve4(hostname),
@@ -42,6 +48,7 @@ export async function resolveHost(
       : new SsrfHttpError('dns_failed', `No address found for ${hostname}`);
   } finally {
     clearTimeout(limit);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 

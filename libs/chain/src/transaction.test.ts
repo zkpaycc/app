@@ -1,0 +1,466 @@
+import { GrpcTypes } from '@mysten/sui/grpc';
+import { createRegistryClient, getSnapshot } from '@zkpay/registry';
+import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
+import { encodeEventTopics, erc20Abi, numberToHex } from 'viem';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  finishResponse,
+  grpcFrame,
+  onGrpcMessage,
+  startGrpcServer,
+  startResponse,
+  type GrpcTestServer,
+} from '../../../test/grpc-server.js';
+import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
+import { providerAt } from '../../../test/provider-at.js';
+import { RpcProviderPool } from './provider-pool.js';
+import { createTransactionReader, getTransaction } from './transaction.js';
+
+const ETH = 'eip155:1';
+const SOL = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+const SUI = 'sui:testnet';
+const TX_HASH = `0x${'ab'.repeat(32)}`;
+const DEPOSIT = '0x1111111111111111111111111111111111111111';
+const SENDER = '0x2222222222222222222222222222222222222222';
+const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+
+describe('getTransaction', () => {
+  const registry = createRegistryClient(getSnapshot());
+  const jsonServers: JsonRpcTestServer[] = [];
+  const grpcServers: GrpcTestServer[] = [];
+
+  afterEach(async () => {
+    for (const server of jsonServers.splice(0)) server.close();
+    await Promise.all(grpcServers.splice(0).map((server) => server.close()));
+  });
+
+  async function openJsonPool(
+    network: string,
+    answers: JsonRpcTestServer['answers'],
+  ): Promise<{ readonly server: JsonRpcTestServer; readonly pool: RpcProviderPool }> {
+    const server = await startJsonRpcServer();
+    server.answers = answers;
+    jsonServers.push(server);
+    return {
+      server,
+      pool: new RpcProviderPool({ network, providers: [providerAt(server.url)] }),
+    };
+  }
+
+  describe('EVM (eip155)', () => {
+    it('reads receipt, transfers, and evaluates numeric confirmation overrides', async () => {
+      const transferLog = {
+        address: USDC.toLowerCase(),
+        topics: encodeEventTopics({
+          abi: erc20Abi,
+          eventName: 'Transfer',
+          args: { from: SENDER, to: DEPOSIT },
+        }),
+        data: numberToHex(50_000_000n, { size: 32 }),
+      };
+      const { pool } = await openJsonPool(ETH, {
+        eth_getTransactionReceipt: {
+          result: {
+            transactionHash: TX_HASH,
+            blockNumber: '0x64', // 100
+            status: '0x1',
+            logs: [transferLog],
+          },
+        },
+        eth_getTransactionByHash: {
+          result: {
+            hash: TX_HASH,
+            from: SENDER,
+            to: DEPOSIT,
+            value: '0xde0b6b3a7640000', // 1 ETH
+          },
+        },
+        eth_blockNumber: { result: '0x6a' }, // 106 -> 6 confirmations
+      });
+
+      const reader = createTransactionReader({
+        registry,
+        pools: new Map([[ETH, pool]]),
+        confirmationsByNetwork: new Map([[ETH, 6]]),
+      });
+
+      const result = await reader.getTransaction(ETH, TX_HASH);
+      expect(result).toEqual({
+        status: 'found',
+        transaction: {
+          network: ETH,
+          txHash: TX_HASH,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 100n,
+          transfers: [
+            {
+              asset: `${ETH}/slip44:60`,
+              to: DEPOSIT,
+              from: SENDER,
+              amount: 1_000_000_000_000_000_000n,
+              source: 'tx',
+            },
+            {
+              asset: `${ETH}/erc20:${USDC}`,
+              to: DEPOSIT,
+              from: SENDER,
+              amount: 50_000_000n,
+              source: 'log:0',
+            },
+          ],
+        },
+      });
+    });
+
+    it('marks transaction unfinalized when confirmations have not yet been reached', async () => {
+      const { pool } = await openJsonPool(ETH, {
+        eth_getTransactionReceipt: {
+          result: { transactionHash: TX_HASH, blockNumber: '0x64', status: '0x1', logs: [] },
+        },
+        eth_getTransactionByHash: { result: null },
+        eth_blockNumber: { result: '0x67' }, // 103 < 100 + 6
+      });
+
+      const result = await getTransaction(ETH, TX_HASH, {
+        registry,
+        getPool: () => pool,
+        confirmations: 6,
+      });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { status: 'succeeded', finalized: false, blockNumber: 100n },
+      });
+    });
+
+    it('reports reverted transactions as failed with no transfers', async () => {
+      const { pool } = await openJsonPool(ETH, {
+        eth_getTransactionReceipt: {
+          result: { transactionHash: TX_HASH, blockNumber: '0x64', status: '0x0', logs: [] },
+        },
+        eth_getTransactionByHash: { result: null },
+        eth_blockNumber: { result: '0x70' },
+      });
+
+      const result = await getTransaction(ETH, TX_HASH, {
+        registry,
+        getPool: () => pool,
+        confirmations: 6,
+      });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { status: 'failed', transfers: [] },
+      });
+    });
+
+    it('returns not_found with current headBlock when receipt is absent', async () => {
+      const { pool } = await openJsonPool(ETH, {
+        eth_getTransactionReceipt: { result: null },
+        eth_blockNumber: { result: '0xc8' }, // 200
+      });
+
+      const result = await getTransaction(ETH, TX_HASH, {
+        registry,
+        getPool: () => pool,
+        confirmations: 6,
+      });
+
+      expect(result).toEqual({ status: 'not_found', headBlock: 200n });
+    });
+  });
+
+  describe('Solana (solana)', () => {
+    const SIG = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d1234567890abcdef';
+    const SOL_DEPOSIT = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
+    const SOL_SENDER = '11111111111111111111111111111111';
+    const MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
+
+    it('extracts SOL and SPL balance credits and reads finalized commitment status', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 300,
+            transaction: {
+              message: {
+                accountKeys: [{ pubkey: SOL_SENDER }, { pubkey: SOL_DEPOSIT }],
+              },
+            },
+            meta: {
+              err: null,
+              preBalances: [5_000_000, 0],
+              postBalances: [3_995_000, 1_000_000],
+              preTokenBalances: [],
+              postTokenBalances: [
+                {
+                  accountIndex: 1,
+                  mint: MINT,
+                  owner: SOL_DEPOSIT,
+                  programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+                  uiTokenAmount: { amount: '25000000' },
+                },
+              ],
+            },
+          },
+        },
+        getSignatureStatuses: {
+          result: { value: [{ slot: 300, confirmationStatus: 'finalized', err: null }] },
+        },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toEqual({
+        status: 'found',
+        transaction: {
+          network: SOL,
+          txHash: SIG,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 300n,
+          transfers: [
+            {
+              asset: `${SOL}/slip44:501`,
+              to: SOL_DEPOSIT,
+              from: SOL_SENDER,
+              amount: 1_000_000n,
+              source: 'balance',
+            },
+            {
+              asset: `${SOL}/token:${MINT}`,
+              to: SOL_DEPOSIT,
+              from: SOL_SENDER,
+              amount: 25_000_000n,
+              source: 'token-balance',
+            },
+          ],
+        },
+      });
+    });
+
+    it('returns not_found with current slot when signature is absent', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: { result: null },
+        getSlot: { result: 420 },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toEqual({ status: 'not_found', headBlock: 420n });
+    });
+
+    it('uses /token:<mint> for Token-2022 and resolves v0 loadedAddresses', async () => {
+      const ALT_DEPOSIT = '3Bxs4h24hyamTj9cjR2p8y4qW1i2mG2iW3Bxs4h24hya';
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 310,
+            transaction: { message: { accountKeys: [{ pubkey: SOL_SENDER }] } },
+            meta: {
+              err: null,
+              loadedAddresses: { writable: [ALT_DEPOSIT], readonly: [] },
+              preBalances: [5_000_000, 0],
+              postBalances: [3_995_000, 1_000_000],
+              preTokenBalances: [],
+              postTokenBalances: [
+                {
+                  accountIndex: 1,
+                  mint: MINT,
+                  owner: ALT_DEPOSIT,
+                  programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+                  uiTokenAmount: { amount: '12000000' },
+                },
+              ],
+            },
+          },
+        },
+        getSignatureStatuses: {
+          result: { value: [{ slot: 310, confirmationStatus: 'finalized', err: null }] },
+        },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toEqual({
+        status: 'found',
+        transaction: {
+          network: SOL,
+          txHash: SIG,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 310n,
+          transfers: [
+            {
+              asset: `${SOL}/slip44:501`,
+              to: ALT_DEPOSIT,
+              from: SOL_SENDER,
+              amount: 1_000_000n,
+              source: 'balance',
+            },
+            {
+              asset: `${SOL}/token:${MINT}`,
+              to: ALT_DEPOSIT,
+              from: SOL_SENDER,
+              amount: 12_000_000n,
+              source: 'token-balance',
+            },
+          ],
+        },
+      });
+    });
+  });
+
+  describe('Sui (sui over gRPC)', () => {
+    const DIGEST = '9fW6q8jK3n2mP4r5t6v7w8x9y0z1A2B3C4D5E6F7G8H9';
+    const SUI_OWNER = `0x${'11'.repeat(32)}`;
+    const SUI_SENDER = `0x${'22'.repeat(32)}`;
+
+    it('reads transaction status, checkpoint finality, and balance changes over gRPC', async () => {
+      const server = await startGrpcServer();
+      grpcServers.push(server);
+      server.handle = (stream, headers) => {
+        onGrpcMessage(stream, () => {
+          if (headers[':path'] === '/sui.rpc.v2.LedgerService/GetTransaction') {
+            const payload = GrpcTypes.GetTransactionResponse.toBinary({
+              transaction: {
+                digest: DIGEST,
+                checkpoint: 88n,
+                signatures: [],
+                transaction: { sender: SUI_SENDER },
+                effects: {
+                  status: { success: true },
+                  dependencies: [],
+                  changedObjects: [],
+                  unchangedConsensusObjects: [],
+                  unchangedLoadedRuntimeObjects: [],
+                },
+                balanceChanges: [
+                  { address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '500000000' },
+                ],
+              },
+            });
+            startResponse(stream);
+            stream.write(grpcFrame(payload));
+            finishResponse(stream, 0);
+          }
+        });
+      };
+
+      const pool = new RpcProviderPool({
+        network: SUI,
+        providers: [providerAt(server.url, { transport: 'grpc' })],
+      });
+      const result = await getTransaction(SUI, DIGEST, { registry, getPool: () => pool });
+
+      expect(result).toEqual({
+        status: 'found',
+        transaction: {
+          network: SUI,
+          txHash: DIGEST,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 88n,
+          transfers: [
+            {
+              asset: `${SUI}/slip44:784`,
+              to: SUI_OWNER,
+              from: SUI_SENDER,
+              amount: 500_000_000n,
+              source: 'balance',
+            },
+          ],
+        },
+      });
+    });
+
+    it('returns not_found with current checkpoint height on gRPC NOT_FOUND', async () => {
+      const server = await startGrpcServer();
+      grpcServers.push(server);
+      server.handle = (stream, headers) => {
+        onGrpcMessage(stream, () => {
+          if (headers[':path'] === '/sui.rpc.v2.LedgerService/GetTransaction') {
+            startResponse(stream);
+            finishResponse(stream, 5, 'transaction not found');
+            return;
+          }
+          if (headers[':path'] === '/sui.rpc.v2.LedgerService/GetServiceInfo') {
+            const payload = GrpcTypes.GetServiceInfoResponse.toBinary({ checkpointHeight: 150n });
+            startResponse(stream);
+            stream.write(grpcFrame(payload));
+            finishResponse(stream, 0);
+          }
+        });
+      };
+
+      const pool = new RpcProviderPool({
+        network: SUI,
+        providers: [providerAt(server.url, { transport: 'grpc' })],
+      });
+      const result = await getTransaction(SUI, DIGEST, { registry, getPool: () => pool });
+
+      expect(result).toEqual({ status: 'not_found', headBlock: 150n });
+    });
+
+    it('falls back to a second gRPC provider when the primary lags with NOT_FOUND', async () => {
+      const lagging = await startGrpcServer();
+      const caughtUp = await startGrpcServer();
+      grpcServers.push(lagging, caughtUp);
+
+      lagging.handle = (stream) => {
+        onGrpcMessage(stream, () => {
+          startResponse(stream);
+          finishResponse(stream, 5, 'transaction not found');
+        });
+      };
+      caughtUp.handle = (stream, headers) => {
+        onGrpcMessage(stream, () => {
+          if (headers[':path'] === '/sui.rpc.v2.LedgerService/GetTransaction') {
+            const payload = GrpcTypes.GetTransactionResponse.toBinary({
+              transaction: {
+                digest: DIGEST,
+                checkpoint: 90n,
+                signatures: [],
+                transaction: { sender: SUI_SENDER },
+                effects: {
+                  status: { success: true },
+                  dependencies: [],
+                  changedObjects: [],
+                  unchangedConsensusObjects: [],
+                  unchangedLoadedRuntimeObjects: [],
+                },
+                balanceChanges: [
+                  { address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '250000000' },
+                ],
+              },
+            });
+            startResponse(stream);
+            stream.write(grpcFrame(payload));
+            finishResponse(stream, 0);
+          }
+        });
+      };
+
+      const pool = new RpcProviderPool({
+        network: SUI,
+        providers: [
+          providerAt(lagging.url, { name: 'lagging', transport: 'grpc' }),
+          providerAt(caughtUp.url, { name: 'caught-up', transport: 'grpc' }),
+        ],
+      });
+      const result = await getTransaction(SUI, DIGEST, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { txHash: DIGEST, blockNumber: 90n, finalized: true },
+      });
+    });
+  });
+
+  it('returns unavailable cleanly for unknown networks or missing pools', async () => {
+    expect(await getTransaction('eip155:999999', TX_HASH, { registry, getPool: () => undefined }))
+      .toMatchObject({ status: 'unavailable' });
+    expect(await getTransaction(ETH, TX_HASH, { registry, getPool: () => undefined }))
+      .toMatchObject({ status: 'unavailable' });
+  });
+});

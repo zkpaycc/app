@@ -8,6 +8,7 @@ export function createEvmAdapter({
   network: id,
   pool,
   registry,
+  confirmations,
 }: MonitorFamilyInput): FamilyAdapter {
   const network = new EvmNetwork(id, registry);
   const canTrace = pool.providers.some(({ capabilities }) => capabilities.trace);
@@ -15,7 +16,7 @@ export function createEvmAdapter({
     family: 'eip155',
     network: id,
     scanner: new EvmScanner(network, pool),
-    finality: new EvmFinality(id, pool, registry),
+    finality: new EvmFinality(id, pool, registry, confirmations),
     ...(canTrace ? { tracer: new EvmTracer(network, pool) } : {}),
   };
 }

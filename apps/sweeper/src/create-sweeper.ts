@@ -19,6 +19,7 @@ export interface CreateSweeperOptions {
   readonly registry: RegistryClient;
   readonly pool: RpcProviderPool;
   readonly signing: SigningService;
+  readonly confirmations?: number | undefined;
   readonly margin: number;
   readonly pollMs: number;
   readonly batchSize?: number | undefined;
@@ -41,7 +42,14 @@ export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSwee
   const store = new SweepStore(dataSource, network, logger);
   const economics = new SweepEconomics({ network, registry, redis, margin, prices, logger });
   const anchors = deployedAnchors(registry, network);
-  const adapter = family.createAdapter({ network, pool, registry, signing, logger });
+  const adapter = family.createAdapter({
+    network,
+    pool,
+    registry,
+    signing,
+    confirmations: options.confirmations,
+    logger,
+  });
   const engine = new SweepEngine({
     network,
     adapter,

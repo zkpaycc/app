@@ -4,10 +4,13 @@ import { SignatureError } from './courier.js';
 import type { DueReceiver } from './delivery-store.js';
 import { LANES, paceOf, type Lane, type SigningBudget } from './lanes.js';
 
-/** Every turn that starts within this time has a place, so slow receivers cannot take them all. */
-const LONGEST_TURN_MS = 15_000;
+/**
+ * Covers worst-case single turn (4s on-chain verify + 3s KMS sign + 5s HTTP timeout = 12s) so slow
+ * receivers cannot exhaust worker concurrency slots or trigger false stall lock renewals.
+ */
+const LONGEST_TURN_MS = 12_000;
 const PAUSE_WITHOUT_SIGNATURES_MS = 5_000;
-const LOCK_MS = 10_000;
+const LOCK_MS = 15_000;
 
 interface Turn {
   readonly receiver: string;

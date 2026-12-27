@@ -20,7 +20,7 @@ const API_ENV = {
   JWT_SECRET: 'b'.repeat(48),
   IP_HASH_PEPPER: 'c'.repeat(64),
 };
-const RELAY_ENV = { ...STORES, NODE_ENV: 'production', SIGNER_BACKEND: 'kms' };
+const RELAY_ENV = { ...STORES, ...NODES, NODE_ENV: 'production', SIGNER_BACKEND: 'kms' };
 const LOCAL_WEBHOOKS = { NODE_ENV: 'development', ALLOW_LOCAL_WEBHOOKS: 'true' };
 
 describe('the configuration of a process', () => {
@@ -47,6 +47,7 @@ describe('the configuration of a process', () => {
     ['api', parseApiConfig],
     ['monitor', parseMonitorConfig],
     ['sweeper', parseSweeperConfig],
+    ['relay', parseRelayConfig],
   ])('refuses to run the %s in production without a list of nodes', (_, parse) => {
     const env = { ...API_ENV, SIGNER_BACKEND: 'kms' };
 

@@ -35,10 +35,11 @@ import {
 import { sendDuring } from '../../../../test/concurrent-writers.js';
 import type { JsonRpcAnswer, JsonRpcTestServer } from '../../../../test/json-rpc-server.js';
 import { insertPayment } from '../../../../test/payments.js';
+import { startWebhookReceiver, type WebhookReceiver } from '../../../../test/webhook-receiver.js';
 
 const OTHER_WALLET = `0x${'22'.repeat(20)}`;
 const SOLANA_WALLET = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
-const HOOK = 'http://127.0.0.1:45555/hook';
+const DEAD_HOOK = 'http://127.0.0.1:45555/hook';
 
 interface Registered {
   readonly id: string;
@@ -285,22 +286,81 @@ describe('registering a payment id', () => {
   });
 
   describe('webhook_url', () => {
+    let receiver: WebhookReceiver;
+
+    beforeEach(async () => {
+      receiver = await startWebhookReceiver();
+    });
+
+    afterEach(async () => {
+      await receiver.close();
+    });
+
     const endpoints = (): Promise<WebhookEndpointEntity[]> =>
       api.dataSource
         .getRepository(WebhookEndpointEntity)
         .findBy({ paymentDigest: Buffer.from(minted.digest, 'hex') });
 
-    it('takes the events of a payment without an account', async () => {
-      await register({ webhook_url: HOOK });
+    it('takes the events of a payment without an account once the URL responds', async () => {
+      await register({ webhook_url: receiver.url });
 
-      expect(await endpoints()).toMatchObject([{ url: HOOK, merchantId: null, status: 'active' }]);
+      expect(await endpoints()).toMatchObject([
+        { url: receiver.url, merchantId: null, status: 'active' },
+      ]);
+      expect(receiver.received[0]?.headers['x-zkpay-probe']).toBe('1');
     });
+
+    it('accepts a signature-verifying receiver that answers 401 to the unsigned probe', async () => {
+      receiver.answerWith(401);
+
+      await register({ webhook_url: receiver.url });
+
+      expect(await endpoints()).toMatchObject([
+        { url: receiver.url, merchantId: null, status: 'active' },
+      ]);
+    });
+
+    it.each([
+      ['500', 500],
+      ['404', 404],
+      ['405', 405],
+      ['302 redirect', 302],
+    ])('refuses an inline URL that answers %s on registration', async (_label, status) => {
+      receiver.answerWith(status);
+
+      expect(await refusalOf(send({ webhook_url: receiver.url }), 422)).toMatchObject({
+        code: 'endpoint_unreachable',
+        param: 'webhook_url',
+      });
+      expect(await stored()).toBeNull();
+    });
+
+    it('refuses an inline URL whose port is closed or unreachable', async () => {
+      expect(await refusalOf(send({ webhook_url: DEAD_HOOK }), 422)).toMatchObject({
+        code: 'endpoint_unreachable',
+        param: 'webhook_url',
+      });
+      expect(await stored()).toBeNull();
+    });
+
+    it('refuses an inline URL that hangs past 5 seconds', async () => {
+      receiver.answerWith(null);
+      const startedAt = performance.now();
+
+      expect(await refusalOf(send({ webhook_url: receiver.url }), 422)).toMatchObject({
+        code: 'endpoint_unreachable',
+        param: 'webhook_url',
+      });
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(4_800);
+      expect(performance.now() - startedAt).toBeLessThan(7_000);
+      expect(await stored()).toBeNull();
+    }, 15_000);
 
     it.each<[string, () => Caller]>([
       ['a key', () => merchant.testKey],
       ['a sign-in', () => merchant.owner],
     ])('is refused with %s, which has webhook endpoints instead', async (_name, caller) => {
-      expect(await refusalOf(send({ webhook_url: HOOK }, caller()), 422)).toMatchObject({
+      expect(await refusalOf(send({ webhook_url: receiver.url }, caller()), 422)).toMatchObject({
         code: 'webhook_url_requires_endpoint',
         param: 'webhook_url',
       });
@@ -310,7 +370,7 @@ describe('registering a payment id', () => {
     it('counts only for the request that creates the payment', async () => {
       await register();
 
-      const { warnings } = await repeat({ webhook_url: HOOK });
+      const { warnings } = await repeat({ webhook_url: receiver.url });
 
       expect(warnings).toMatchObject([{ code: 'fields_ignored' }]);
       expect(warnings[0]?.message).toContain('webhook_url');

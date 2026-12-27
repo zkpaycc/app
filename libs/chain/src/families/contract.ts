@@ -1,6 +1,16 @@
 import type { Network, RegistryClient } from '@zkpay/registry';
 import type { RpcProviderPool } from '../provider-pool.js';
 import type { ProviderEntry, ProviderTransport } from '../rpc-config.js';
+import type { GetTransactionResult } from '../transaction.js';
+
+export interface GetTransactionContext {
+  readonly network: Network;
+  readonly txHash: string;
+  readonly pool: RpcProviderPool;
+  readonly registry: RegistryClient;
+  readonly confirmations?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
 
 export interface SolanaSignInInput {
   readonly domain: string;
@@ -92,6 +102,8 @@ export interface ChainFamilyDriver {
   readonly family: string;
   readonly auth: FamilyAuthDriver;
   createReader(pool: RpcProviderPool): unknown;
+  /** Pure generic lookup of one transaction by hash/digest on this family. */
+  getTransaction(ctx: GetTransactionContext): Promise<GetTransactionResult>;
   /** Whether a provider says that it serves another chain. False when it cannot be asked. */
   servesOtherNetwork(
     provider: ProviderEntry,

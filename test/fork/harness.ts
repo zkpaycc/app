@@ -116,7 +116,20 @@ export class EvmForkHarness {
 
   async startRelay(): Promise<void> {
     const { dataSource, redis } = this;
-    this.relay = await startRelay({ dataSource, redis, signing: this.running.signing });
+    const registryProvider = Object.assign(new RegistryProvider(), {
+      client: this.running.registry,
+    });
+    this.relay = await startRelay({
+      dataSource,
+      redis,
+      registry: registryProvider,
+      signing: this.running.signing,
+      env: {
+        RPC_CONFIG_JSON: rpcConfigOf(
+          Object.fromEntries(this.chains.map((chain) => [chain.network, [providerOf(chain)]])),
+        ),
+      },
+    });
   }
 
   async stopRelay(): Promise<void> {

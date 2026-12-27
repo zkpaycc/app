@@ -10,7 +10,7 @@ import type { AnyFamilyAdapter, DecodedId } from '@zkpay/core';
 import { assertOwnMode } from '../../common/refusals.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
 import type { PaymentRequest } from '../../schemas/create-payment.js';
-import { assertWebhookUrlAllowed } from '../../webhooks/webhook-url.js';
+import { assertWebhookUrlReachable } from '../../webhooks/webhook-url.js';
 import { blameFor } from '../blame.js';
 import type { Registrant } from '../registrant.js';
 import type { PaymentWarning } from '../warnings.js';
@@ -61,7 +61,9 @@ export async function checkNewPayment(
 
   const deposit = await adapter.deriveDeposit(decoded, anchor);
   assertSameDeposit(source, deposit.raw, adapter);
-  if (webhookUrl !== undefined) await assertWebhookUrlAllowed(webhookUrl, 'webhook_url', runtime);
+  if (webhookUrl !== undefined) {
+    await assertWebhookUrlReachable(webhookUrl, 'webhook_url', runtime);
+  }
 
   const [sweepThreshold, toleranceBps] = await Promise.all([
     readSweepThreshold(runtime.redis, asset, logger),

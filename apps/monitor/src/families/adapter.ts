@@ -142,6 +142,7 @@ export interface MonitorFamilyInput {
   readonly network: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
+  readonly confirmations?: number | undefined;
 }
 
 // Source keys are part of a transfer's identity in the database, so their format is frozen.

@@ -14,10 +14,11 @@ export class EvmFinality implements FinalityProver {
     private readonly network: string,
     private readonly pool: RpcProviderPool,
     private readonly registry: RegistryClient,
+    private readonly confirmations?: number,
   ) {}
 
   async readFinalChain(atLeast: bigint, known: HeaderLookup): Promise<FinalChain> {
-    const { tag, depth } = finalityOf(this.registry, this.network);
+    const { tag, depth } = finalityOf(this.registry, this.network, this.confirmations);
     const head = await this.pool.jsonRpc(
       'eth_getBlockByNumber',
       [tag, false],

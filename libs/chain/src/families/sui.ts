@@ -3,11 +3,13 @@ import type { ChainFamilyDriver } from './contract.js';
 import { readSuiChainId } from './sui-grpc.js';
 import { createPoolSuiReader, isGraphqlProvider, isGraphqlUrl, needsNoKey } from './sui-reader.js';
 import { suiAuth } from './sui-sign-in.js';
+import { getSuiTransaction } from './sui-transaction.js';
 
 export const suiChainFamily: ChainFamilyDriver = {
   family: 'sui',
   auth: suiAuth,
   createReader: createPoolSuiReader,
+  getTransaction: getSuiTransaction,
 
   async servesOtherNetwork(provider, { networkRef }, signal) {
     const chainId = isGraphqlProvider(provider)

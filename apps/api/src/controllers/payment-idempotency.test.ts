@@ -13,6 +13,7 @@ import {
 } from '../../../../test/api.js';
 import { sendDuring } from '../../../../test/concurrent-writers.js';
 import { arrivalAt, recordTransfers } from '../../../../test/payments.js';
+import { startWebhookReceiver } from '../../../../test/webhook-receiver.js';
 
 const PRICE = { network: 'base-sepolia', asset: 'USDC', amount: '25000000' };
 const TERMS = { ...PRICE, destination: WALLET };
@@ -87,10 +88,15 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
   });
 
   it('does not say that a webhook_url had no effect when it is the one in use', async () => {
-    const withHook = { ...TERMS, webhook_url: 'http://127.0.0.1:45555/hook' };
-    await create(api.anonymous, withHook);
+    const receiver = await startWebhookReceiver();
+    try {
+      const withHook = { ...TERMS, webhook_url: receiver.url };
+      await create(api.anonymous, withHook);
 
-    expect(await bodyOf(send(api.anonymous, withHook), 200)).toMatchObject({ warnings: [] });
+      expect(await bodyOf(send(api.anonymous, withHook), 200)).toMatchObject({ warnings: [] });
+    } finally {
+      await receiver.close();
+    }
   });
 
   it('is used up by a payment that existed before, too', async () => {

@@ -19,7 +19,7 @@ import {
 } from '@solana/kit';
 import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/sdk/solana';
 import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/solana/sweep';
-import type { DueBalance } from '../../core/adapter.js';
+import type { TransferItem as DueBalance } from '../../core/adapter.js';
 import type { ComputeBudget } from './solana-fees.js';
 
 const TOKEN_ASSET = '/token:';

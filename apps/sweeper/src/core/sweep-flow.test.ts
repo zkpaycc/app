@@ -16,9 +16,9 @@ import {
 import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
 import type {
   AdapterCapabilities,
-  BlockchainSweepAdapter,
-  PreparedBalance,
+  PreparedItem,
   SignedTx,
+  TxAdapter,
 } from './adapter.js';
 import { SweepEconomics } from './economics.js';
 import { SweepEngine } from './sweep-engine.js';
@@ -70,7 +70,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
   }
 
   function startSweeper(
-    adapter: BlockchainSweepAdapter,
+    adapter: TxAdapter,
     overrides: Partial<{
       pollMs: number;
       batchSize: number;
@@ -125,7 +125,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     const submittedNonces: bigint[] = [];
     const batchSizes: number[] = [];
 
-    const adapter: BlockchainSweepAdapter = {
+    const adapter: TxAdapter = {
       family: 'eip155',
       network: NETWORK,
       capabilities: {
@@ -136,19 +136,19 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         supportsCancel: true,
         synchronousFinality: false,
       },
-      getOperatorAddress: () => Promise.resolve(WALLET),
-      readContext: () => Promise.resolve({ spendableNative: 10n ** 18n }),
-      inspectBalance: (balance) =>
+      getSignerAddress: () => Promise.resolve(WALLET),
+      getAccountState: () => Promise.resolve({ spendableNative: 10n ** 18n }),
+      simulate: (item) =>
         Promise.resolve({
           kind: 'ready',
           prepared: {
-            balance,
+            item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 10n,
             maxFeeNative: 100n,
           },
         }),
-      buildAndSign: (items: readonly PreparedBalance[]): Promise<SignedTx> => {
+      buildAndSign: (items: readonly PreparedItem[]): Promise<SignedTx> => {
         const nonce = nextNonce;
         nextNonce += 1n;
         submittedNonces.push(nonce);
@@ -168,7 +168,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         activeBroadcasts -= 1;
         return { kind: 'accepted' };
       },
-      checkInFlight: ([tx]) =>
+      getTransactionStatus: ([tx]) =>
         Promise.resolve({
           kind: 'mined',
           outcome: { txHash: tx?.txHash ?? '', succeeded: true },
@@ -213,24 +213,24 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       synchronousFinality: true,
     };
 
-    const adapter: BlockchainSweepAdapter = {
+    const adapter: TxAdapter = {
       family: 'eip155',
       network: NETWORK,
       capabilities,
-      getOperatorAddress: () => Promise.resolve(WALLET),
-      readContext: () => Promise.resolve({ spendableNative: 10n ** 18n }),
-      inspectBalance: (balance) =>
+      getSignerAddress: () => Promise.resolve(WALLET),
+      getAccountState: () => Promise.resolve({ spendableNative: 10n ** 18n }),
+      simulate: (item) =>
         Promise.resolve({
           kind: 'ready',
           prepared: {
-            balance,
+            item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 10n,
             maxFeeNative: 100n,
           },
         }),
-      buildAndSign: (items: readonly PreparedBalance[]) => {
-        if (items.some(({ balance }) => balance.digest.equals(poisoned.digest))) {
+      buildAndSign: (items: readonly PreparedItem[]) => {
+        if (items.some(({ item }) => item.digest.equals(poisoned.digest))) {
           poisonedAttempts += 1;
           return Promise.reject(new Error('transient RPC failure on batch 0'));
         }
@@ -244,21 +244,12 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       },
       broadcast: (_raw, txHash) =>
         Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } }),
-      checkInFlight: ([tx]) =>
+      getTransactionStatus: ([tx]) =>
         Promise.resolve({ kind: 'mined', outcome: { txHash: tx?.txHash ?? '', succeeded: true } }),
     };
 
     // Batch 0 fails with systemic error so BullMQ retries it 5 times; batches 1 & 2 succeed immediately!
-    vi.spyOn(adapter, 'readContext').mockImplementation((_wallet, _caps, _count, balances) => {
-      if (balances.some((b) => b.digest.equals(poisoned.digest))) {
-        poisonedAttempts += 1;
-        return Promise.reject(new Error('transient RPC failure on batch 0'));
-      }
-      return Promise.resolve({ spendableNative: 10n ** 18n });
-    });
-
-    // Override planRun's readContext call (when all 6 are passed) so planning succeeds and only child batch 0 fails
-    vi.spyOn(adapter, 'readContext').mockImplementation((_wallet, _caps, _count, balances) => {
+    vi.spyOn(adapter, 'getAccountState').mockImplementation((_wallet, _caps, _count, balances) => {
       if (balances.length === 2 && balances.some((b) => b.digest.equals(poisoned.digest))) {
         poisonedAttempts += 1;
         return Promise.reject(new Error('All RPC providers failed'));
@@ -304,7 +295,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       return BigInt(settled) * 100n;
     };
 
-    const adapter: BlockchainSweepAdapter = {
+    const adapter: TxAdapter = {
       family: 'solana',
       network: NETWORK,
       capabilities: {
@@ -315,15 +306,15 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         supportsCancel: false,
         synchronousFinality: true,
       },
-      getOperatorAddress: () => Promise.resolve(WALLET),
-      readContext: async (_wallet, inFlightFeeCaps) => ({
+      getSignerAddress: () => Promise.resolve(WALLET),
+      getAccountState: async (_wallet, inFlightFeeCaps) => ({
         spendableNative: initialBalance - (await settledCount()) - inFlightFeeCaps,
       }),
-      inspectBalance: (balance) =>
+      simulate: (item) =>
         Promise.resolve({
           kind: 'ready',
           prepared: {
-            balance,
+            item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 100n,
             maxFeeNative: 100n,
@@ -344,7 +335,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         activeBroadcasts -= 1;
         return { kind: 'finalized', outcome: { txHash, succeeded: true } };
       },
-      checkInFlight: ([tx]) =>
+      getTransactionStatus: ([tx]) =>
         Promise.resolve({ kind: 'mined', outcome: { txHash: tx?.txHash ?? '', succeeded: true } }),
     };
 
@@ -384,7 +375,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
 
     type MockSuiCtx = { readonly spendableNative: bigint; readonly holdsConsolidation?: boolean };
 
-    const adapter: BlockchainSweepAdapter<PreparedBalance, MockSuiCtx> = {
+    const adapter: TxAdapter<PreparedItem, MockSuiCtx> = {
       family: 'sui',
       network: NETWORK,
       capabilities: {
@@ -395,8 +386,8 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         supportsCancel: false,
         synchronousFinality: true,
       },
-      getOperatorAddress: () => Promise.resolve(WALLET),
-      readContext: async (_wallet, inFlightFeeCaps, inFlightCount) => {
+      getSignerAddress: () => Promise.resolve(WALLET),
+      getAccountState: async (_wallet, inFlightFeeCaps, inFlightCount) => {
         while (consolidationInFlight !== null) {
           await consolidationInFlight;
         }
@@ -422,14 +413,14 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
           spendableNative: addressBalance - inFlightFeeCaps,
         };
       },
-      releaseContext: (ctx) => {
+      releaseAccountState: (ctx) => {
         if (ctx.holdsConsolidation) endConsolidation?.();
       },
-      inspectBalance: (balance) =>
+      simulate: (item) =>
         Promise.resolve({
           kind: 'ready',
           prepared: {
-            balance,
+            item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 100n,
             maxFeeNative: 100n,
@@ -461,7 +452,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         }
         return { kind: 'finalized', outcome: { txHash, succeeded: true } };
       },
-      checkInFlight: ([tx]) =>
+      getTransactionStatus: ([tx]) =>
         Promise.resolve({ kind: 'mined', outcome: { txHash: tx?.txHash ?? '', succeeded: true } }),
     };
 
