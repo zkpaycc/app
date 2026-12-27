@@ -8,15 +8,15 @@ import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { verifyWebhook } from '@zkpay/sdk/webhooks';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eventually } from '../../../test/eventually.js';
-import { openEmptyDatabase } from '../../../test/stores.js';
-import { startWebhookReceiver, type WebhookReceiver } from '../../../test/webhook-receiver.js';
+import { eventually } from '../../../../test/eventually.js';
+import { openEmptyDatabase } from '../../../../test/stores.js';
+import { startWebhookReceiver, type WebhookReceiver } from '../../../../test/webhook-receiver.js';
 import {
   insertDelivery,
   insertEndpoint,
   insertEvent,
   readDelivery,
-} from '../../../test/webhooks.js';
+} from '../../../../test/webhooks.js';
 import { Courier, SignatureError } from './courier.js';
 
 const SIGNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';

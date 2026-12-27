@@ -2,17 +2,19 @@
 
 A new chain of a family we already have is data: a registry entry and its RPC providers. A new family is one adapter in each of five packages. The code outside those adapters names no chain, checks no family name and does not know whether a chain is read over JSON-RPC or gRPC.
 
+For the architectural rules behind this separation — pure generic blockchain contracts, non-stuttering naming, and keeping business logic free of chain SDKs across every service — see [docs/generic-chain-adapters.md](generic-chain-adapters.md).
+
 ## Where a family plugs in
 
 | Package | Interface | List to add it to | What it covers |
 | --- | --- | --- | --- |
 | `libs/domain` | `BackendFamilySpec` | `FAMILY_SPECS` | Address and hash formats, destination checks. No network or database access. |
-| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | A reader for the API, wallet sign-in, and whether a provider serves the right chain |
+| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | Generic transaction reader (`getTransaction`), API reader, wallet sign-in, and whether a provider serves the right chain |
 | `apps/monitor` | `MonitorFamilyFactory` | `MONITOR_FAMILIES` | Reads blocks and tells which ones are final |
 | `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signs sweeps, with limits on what it signs |
-| `apps/sweeper` | `SweeperFamilyFactory` | `SWEEPER_FAMILIES` | Builds, sends and follows sweeps |
+| `apps/sweeper` | `AdapterFactory` (`TxAdapter`) | `ADAPTER_FACTORIES` | Pure generic transaction simulation, building/signing, broadcast, and status checks |
 
-Signing is a package of its own because `apps/api` and `apps/monitor` must never hold a key. ESLint refuses the import there.
+`apps/relay` needs **no** family adapter: it verifies outgoing payment webhooks purely through `@app/chain`'s generic `getTransaction()` interface (enforced by `zkpay/relay-no-chain-sdks`). Signing is a package of its own because `apps/api` and `apps/monitor` must never hold a key. ESLint refuses the import there.
 
 ## RPC providers
 
@@ -72,10 +74,13 @@ A family can also list facts that the registry states and the chain can change (
 ## Adding a chain to a family
 
 1. Add the network, its scheme deployment and its assets to `spec/registry`, and install the new `@zkpay/registry`. To try it first, point `REGISTRY_OVERRIDE_PATH` at a snapshot file. Production refuses that variable.
-2. Add its providers to `terraform/live/rpc-config.json`, or to the file at `RPC_CONFIG_PATH`:
+2. Add its providers (and optional confirmation depth override) to `terraform/live/rpc-config.json`, or to the file at `RPC_CONFIG_PATH`:
 
    ```json
    {
+     "confirmations": {
+       "eip155:480": 15
+     },
      "networks": {
        "eip155:480": [
          {
@@ -95,24 +100,26 @@ A family can also list facts that the registry states and the chain can change (
    }
    ```
 
-   `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A live stream only uses a provider that names its transport. `auth` names the environment variable that holds the key as `<header>: <key>`, and Terraform creates a secret for each one. All `capabilities` are optional: `trace` when the provider can trace blocks, `"blockReceipts": false` when an EVM provider cannot give all receipts of a block at once, `maxBatchSize` and `rateLimitRps` for its limits, and any flag of the family's own.
+   `confirmations` is optional per network; when present, `finalityOf(registry, network, confirmations)` applies that exact numeric confirmation depth consistently across `monitor`, `sweeper`, and `relay` (otherwise it uses the finality policy from `@zkpay/registry`). `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A live stream only uses a provider that names its transport. `auth` names the environment variable that holds the key as `<header>: <key>`, and Terraform creates a secret for each one. All `capabilities` are optional: `trace` when the provider can trace blocks, `"blockReceipts": false` when an EVM provider cannot give all receipts of a block at once, `maxBatchSize` and `rateLimitRps` for its limits, and any flag of the family's own.
 3. Restart `api`, `monitor` and `worker`. They serve every network with a scheme deployment that is `active` or `issuance-closed`, and do not start while one of those has no provider.
 
 ## Adding a family
 
 1. Publish the family's adapter in `@zkpay/sdk` as `@zkpay/sdk/<name>` and install that version.
 2. Add `<name>` to `BACKEND_FAMILIES` in `libs/domain/src/families/contract.ts`. `pnpm typecheck` now fails at each of the five lists until it has an entry for the family.
-3. Write the five adapters in `families/<name>.ts` of each package (`executors/<name>.ts` in the sweeper).
+3. Write the five adapters in `families/<name>.ts` of each package (`adapters/<name>/` in the sweeper).
 4. Test them, and run `pnpm openapi:generate`.
 
 `test/invented-family.ts` is the smallest complete example. It invents a chain that lives in memory and writes all five adapters for it.
 
 ## What keeps the core free of chains
 
-ESLint refuses these outside `families/` and `executors/`:
+ESLint refuses these outside `families/` and `adapters/`:
 
 - an import from a chain's own entry, such as `@zkpay/sdk/evm` (`zkpay/family-sdk-in-its-adapter`)
 - a comparison with a family name, or with a prefix such as `eip155:` or `/erc20:` (`zkpay/family-names-in-adapters`)
+- any chain SDK import in `apps/relay` (`zkpay/relay-no-chain-sdks`) or `apps/sweeper/src/core/` (`zkpay/sweeper-core-no-chain-sdks`)
+- any database, BullMQ, or core business import inside `apps/sweeper/src/adapters/` (`zkpay/sweeper-adapters-no-business-logic`)
 
 A CAIP-2 id written into production code is refused everywhere but in the examples of the API reference (`zkpay/networks-from-the-registry`).
 

@@ -6,6 +6,8 @@ import type { CheckedResolution } from './webhook-url.js';
 export interface ConnectionLimits {
   readonly connectMs: number;
   readonly keepIdleMs: number;
+  readonly maxSockets?: number;
+  readonly maxTotalSockets?: number;
 }
 
 export interface PinnedRequest {
@@ -25,7 +27,12 @@ export class PinnedConnections {
   private readonly https: https.Agent;
 
   constructor(private readonly limits: ConnectionLimits) {
-    const options = { keepAlive: true, timeout: limits.keepIdleMs };
+    const options = {
+      keepAlive: true,
+      timeout: limits.keepIdleMs,
+      ...(limits.maxSockets !== undefined && { maxSockets: limits.maxSockets }),
+      ...(limits.maxTotalSockets !== undefined && { maxTotalSockets: limits.maxTotalSockets }),
+    };
     this.http = new http.Agent(options);
     this.https = new https.Agent(options);
   }

@@ -6,7 +6,6 @@ import {
   SigningService,
   type KeyBackend,
 } from '@app/signing';
-import type { Hex } from 'viem';
 
 export function createRelaySigningService(
   config: RelayConfig,
@@ -30,7 +29,7 @@ export function createRelaySigningService(
   const secp256k1Keys = Object.fromEntries(
     config.localWebhookPrivateKeys.map((key, index) => [
       `local-webhook-${String(index)}`,
-      (key.startsWith('0x') ? key : `0x${key}`) as Hex,
+      (key.startsWith('0x') ? key : `0x${key}`) as `0x${string}`,
     ]),
   );
   return new SigningService({

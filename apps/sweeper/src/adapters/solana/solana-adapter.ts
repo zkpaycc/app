@@ -3,18 +3,18 @@ import { address, type Address, type BlockhashLifetimeConstraint } from '@solana
 import { encodeId } from '@zkpay/core';
 import { parseSolanaLogLines } from '@zkpay/sdk/solana';
 import type {
+  AccountState,
   AdapterCapabilities,
-  BlockchainSweepAdapter,
+  AdapterOptions,
   BroadcastOutcome,
-  ClaimedBalance,
-  DueBalance,
-  InFlightRecord,
-  InFlightStatus,
-  InspectOutcome,
-  PreparedBalance,
+  ItemRef,
+  PreparedItem,
   SignedTx,
-  SweepAdapterOptions,
-  SweepContext,
+  SimulationOutcome,
+  TrackedTx,
+  TransferItem,
+  TxAdapter,
+  TxStatus,
 } from '../../core/adapter.js';
 import { cannotPay } from '../../core/error-policy.js';
 import { SolanaChain } from './solana-chain.js';
@@ -52,21 +52,21 @@ const SOLANA_CAPABILITIES: AdapterCapabilities = {
 /** Short TTL so 16 parallel workers share 1 blockhash & mint read per second without staleness. */
 const CONTEXT_CACHE_TTL_MS = 1_000;
 
-export interface SolanaContext extends SweepContext {
+export interface SolanaContext extends AccountState {
   readonly wallet: Address;
   readonly parties: SweepParties;
   readonly lifetime: BlockhashLifetimeConstraint;
   readonly mints: ReadonlyMap<Address, SolanaAccount>;
 }
 
-export interface SolanaPreparedBalance extends PreparedBalance {
+export interface SolanaPreparedBalance extends PreparedItem {
   readonly call: SweepCall;
   readonly budget: ComputeBudget;
   readonly feeCap: bigint;
 }
 
 export class SolanaSweepAdapter
-  implements BlockchainSweepAdapter<SolanaPreparedBalance, SolanaContext>
+  implements TxAdapter<SolanaPreparedBalance, SolanaContext>
 {
   readonly family = 'solana';
   readonly network: string;
@@ -80,7 +80,7 @@ export class SolanaSweepAdapter
   private fundsInFlight = new Map<string, Promise<bigint>>();
   private cachedMints = new Map<Address, { account: SolanaAccount | undefined; expiresAtMs: number }>();
 
-  constructor(private readonly options: SweepAdapterOptions) {
+  constructor(private readonly options: AdapterOptions) {
     const { network, registry, pool } = options;
     this.network = network;
     const deployment = registry.getSchemeDeployment(network, 'solana/1');
@@ -90,15 +90,15 @@ export class SolanaSweepAdapter
     this.chain = new SolanaChain(pool);
   }
 
-  getOperatorAddress(): Promise<string> {
+  getSignerAddress(): Promise<string> {
     return this.options.signing.getAddress(solanaSigningDriver);
   }
 
-  async readContext(
+  async getAccountState(
     walletStr: string,
     inFlightFeeCaps: bigint,
     _inFlightCount: number,
-    balances: readonly DueBalance[],
+    balances: readonly TransferItem[],
   ): Promise<SolanaContext> {
     const wallet = address(walletStr);
     const mintAddresses = [...new Set(balances.map(mintOf).filter((mint) => mint !== null))];
@@ -174,10 +174,10 @@ export class SolanaSweepAdapter
     return result;
   }
 
-  async inspectBalance(
-    balance: DueBalance,
+  async simulate(
+    balance: TransferItem,
     context: SolanaContext,
-  ): Promise<InspectOutcome<SolanaPreparedBalance>> {
+  ): Promise<SimulationOutcome<SolanaPreparedBalance>> {
     const mint = mintOf(balance);
     if (mint === null) {
       return this.tryOut(sweepCoin(balance, context.parties), balance, context);
@@ -194,9 +194,9 @@ export class SolanaSweepAdapter
     items: readonly SolanaPreparedBalance[],
     context: SolanaContext,
   ): Promise<SignedTx> {
-    const [item] = items;
-    if (item === undefined) throw new Error('Solana sweep requires exactly one prepared balance');
-    const { balance, call, budget, feeCap } = item;
+    const [prepared] = items;
+    if (prepared === undefined) throw new Error('Solana sweep requires exactly one prepared item');
+    const { item: balance, call, budget, feeCap } = prepared;
     // Compile with the freshest blockhash/lifetime read inside signGate.
     const transaction = compileSweep(call, {
       wallet: context.wallet,
@@ -225,10 +225,10 @@ export class SolanaSweepAdapter
     return { kind: 'unclear', reason: result.reason };
   }
 
-  async checkInFlight(
-    versions: readonly InFlightRecord[],
-    _claimedBalances: readonly ClaimedBalance[],
-  ): Promise<InFlightStatus> {
+  async getTransactionStatus(
+    versions: readonly TrackedTx[],
+    _claimedBalances: readonly ItemRef[],
+  ): Promise<TxStatus> {
     const tx = versions[0];
     if (tx === undefined) return { kind: 'expired', reason: EXPIRED, isLifetimeExpiry: true };
 
@@ -257,9 +257,9 @@ export class SolanaSweepAdapter
 
   private async tryOut(
     call: SweepCall,
-    balance: DueBalance,
+    balance: TransferItem,
     { wallet, lifetime }: SolanaContext,
-  ): Promise<InspectOutcome<SolanaPreparedBalance>> {
+  ): Promise<SimulationOutcome<SolanaPreparedBalance>> {
     const { asset, lastError } = balance;
     const simulation = await this.chain.simulate(
       compileSweep(call, { wallet, lifetime, budget: TRIAL_BUDGET }),
@@ -284,7 +284,7 @@ export class SolanaSweepAdapter
     return {
       kind: 'ready',
       prepared: {
-        balance,
+        item: balance,
         call,
         budget,
         feeCap,

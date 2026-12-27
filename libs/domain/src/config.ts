@@ -83,6 +83,9 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   KMS_WEBHOOK_KEY_NAMES: z.string().default(''),
   RELAY_SIGNATURES_PER_SECOND: z.coerce.number().int().min(2).max(1000).default(30),
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
+  RELAY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(20),
+  RELAY_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1000).max(10000).default(5000),
+  RELAY_VERIFY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(10000).default(4000),
   ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
   REALTIME_PUSH_URL: z.url().optional(),
   REALTIME_PUSH_AUTH_MODE: z.enum(['gcp_oidc', 'none']).default('none'),
@@ -240,6 +243,7 @@ export function parseSweeperConfig(env: Environment): SweeperConfig {
 
 export function parseRelayConfig(env: Environment): RelayConfig {
   const parsed = parseEnv(RelayEnvSchema, env);
+  assertListOfNodesInProduction(parsed);
   assertKmsSignerInProduction(parsed);
   assertPublicWebhooksInProduction(parsed);
   assertFixedProbePortInProduction(parsed);

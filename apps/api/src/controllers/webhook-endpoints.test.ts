@@ -262,22 +262,26 @@ describe('webhook endpoints', () => {
     });
   });
 
-  it('go on waiting for a URL that has not answered after five seconds', async () => {
+  it('rejects a URL that does not answer within five seconds and leaves no dangling state', async () => {
     const { id } = await addActive({ url: 'https://hooks.example.com/zkpay' });
     receiver.answerWith(null);
 
     const [created, changed] = await Promise.all([
-      bodyOf<ShownEndpoint>(create(), 202),
-      bodyOf<ShownEndpoint>(change(id, { url: receiver.url }), 202),
+      refusalOf(create(), 422),
+      refusalOf(change(id, { url: receiver.url }), 422),
     ]);
 
-    expect(created).toMatchObject({ url: receiver.url, status: 'verifying' });
-    expect(changed).toMatchObject({
-      url: 'https://hooks.example.com/zkpay',
-      pending_url: receiver.url,
-      status: 'active',
-    });
-  });
+    expect(created.code).toBe('endpoint_unreachable');
+    expect(changed.code).toBe('endpoint_unreachable');
+    expect(await list()).toMatchObject([
+      {
+        id,
+        url: 'https://hooks.example.com/zkpay',
+        pending_url: null,
+        status: 'active',
+      },
+    ]);
+  }, 15_000);
 
   describe('deleting one', () => {
     it('ends what is still to be sent to it', async () => {

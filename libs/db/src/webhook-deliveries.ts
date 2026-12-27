@@ -50,7 +50,7 @@ export async function openDeliveries(
     `INSERT INTO webhook_deliveries
        (event_seq, endpoint_id, type, livemode, receiver, ping_url, gives_up_at)
      SELECT e.seq, "endpointId", e.type, e.livemode, receiver, "pingUrl",
-            now() + interval '72 hours'
+            now() + interval '12 hours'
      FROM jsonb_to_recordset($1::jsonb)
             AS opened ("eventSeq" bigint, "endpointId" uuid, receiver text, "pingUrl" text)
      JOIN events e ON e.seq = "eventSeq"

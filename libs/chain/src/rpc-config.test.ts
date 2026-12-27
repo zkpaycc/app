@@ -36,6 +36,21 @@ const jsonWith = (...providers: object[]): string =>
   JSON.stringify({ networks: { [DEVNET]: providers } });
 
 describe('resolveProviders', () => {
+  it('reads per-network confirmation overrides alongside providers', () => {
+    const json = JSON.stringify({
+      confirmations: { [BASE_SEPOLIA]: 15 },
+      networks: { [BASE_SEPOLIA]: [NODE] },
+    });
+
+    expect(resolve({ RPC_CONFIG_JSON: json }, [BASE_SEPOLIA])).toEqual([
+      {
+        network: networkOf(BASE_SEPOLIA),
+        providers: [{ ...NODE, capabilities: { trace: false } }],
+        confirmations: 15,
+      },
+    ]);
+  });
+
   it('reads the providers from the variable', () => {
     expect(resolve({ RPC_CONFIG_JSON: jsonWith(NODE) })).toEqual([
       { network: networkOf(DEVNET), providers: [{ ...NODE, capabilities: { trace: false } }] },

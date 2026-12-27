@@ -1,4 +1,5 @@
 import {
+  clearPendingEndpointUrl,
   deleteOwnerEndpoint,
   deleteUnverifiedEndpoint,
   insertMerchantAction,
@@ -21,9 +22,7 @@ import {
   Patch,
   Post,
   Req,
-  Res,
 } from '@nestjs/common';
-import type { Response } from 'express';
 import type { z } from 'zod';
 import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
 import { ActionSignatureHeaders, CurrentScope, Owner } from '../auth/decorators.js';
@@ -46,8 +45,6 @@ import { waitForPing } from '../webhooks/ping.js';
 import { showEndpoint } from '../webhooks/show.js';
 import { assertWebhookUrlAllowed } from '../webhooks/webhook-url.js';
 
-const NO_ANSWER_YET = 'The URL has not answered the ping yet. Read the endpoint again to see if it did';
-
 @ApiTags('Webhooks')
 @Controller('v2/webhook-endpoints')
 export class WebhookEndpointsController {
@@ -58,14 +55,13 @@ export class WebhookEndpointsController {
 
   @Owner('owner')
   @Post()
+  @HttpCode(201)
   @ApiOperation({
-    summary: 'Register a webhook endpoint. zkpay verifies it with a signed webhook.ping',
+    summary: 'Register a webhook endpoint. zkpay verifies it with a signed webhook.ping within 5s',
   })
   @ApiResponse({ status: 201, type: WebhookEndpointDto })
-  @ApiResponse({ status: 202, type: WebhookEndpointDto, description: NO_ANSWER_YET })
   async createEndpoint(
     @Req() req: ZkpayRequest,
-    @Res({ passthrough: true }) res: Response,
     @CurrentScope() scope: OwnerScope,
     @Body({ schema: createWebhookEndpointBody })
     { url, types }: z.output<typeof createWebhookEndpointBody>,
@@ -82,13 +78,12 @@ export class WebhookEndpointsController {
       return openPing(manager, endpoint, url);
     });
     const status = await waitForPing(ping, this.runtime);
-    if (status === 'failed') {
+    if (status !== 'delivered') {
       await this.runtime.dataSource.transaction((manager) =>
         deleteUnverifiedEndpoint(manager, scope, ping.endpointId),
       );
       throw endpointUnreachable();
     }
-    res.status(status === 'delivered' ? 201 : 202);
     return showEndpoint(await findEndpoint(ping.endpointId, scope, this.runtime));
   }
 
@@ -105,10 +100,8 @@ export class WebhookEndpointsController {
   @Patch(':id')
   @ApiOperation({ summary: 'Change the URL or the event types of an endpoint' })
   @ApiResponse({ status: 200, type: WebhookEndpointDto })
-  @ApiResponse({ status: 202, type: WebhookEndpointDto, description: NO_ANSWER_YET })
   async changeEndpoint(
     @Req() req: ZkpayRequest,
-    @Res({ passthrough: true }) res: Response,
     @CurrentScope() scope: OwnerScope,
     @Param('id', { schema: uuid }) id: string,
     @Body({ schema: changeWebhookEndpointBody })
@@ -128,9 +121,15 @@ export class WebhookEndpointsController {
       const isUrlNew = url !== undefined && endpoint.pendingUrl === url;
       return isUrlNew ? openPing(manager, endpoint, url) : null;
     });
-    const status = ping === null ? 'delivered' : await waitForPing(ping, this.runtime);
-    if (status === 'failed') throw endpointUnreachable();
-    res.status(status === 'delivered' ? 200 : 202);
+    if (ping !== null && url !== undefined) {
+      const status = await waitForPing(ping, this.runtime);
+      if (status !== 'delivered') {
+        await this.runtime.dataSource.transaction((manager) =>
+          clearPendingEndpointUrl(manager, scope, id, url),
+        );
+        throw endpointUnreachable();
+      }
+    }
     return showEndpoint(await findEndpoint(id, scope, this.runtime));
   }
 

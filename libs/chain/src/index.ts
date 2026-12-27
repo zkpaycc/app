@@ -15,3 +15,4 @@ export * from './reaches-height.js';
 export * from './registry.js';
 export * from './rpc-config.js';
 export * from './rpc-errors.js';
+export * from './transaction.js';

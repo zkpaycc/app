@@ -8,6 +8,8 @@ import {
   type RpcProviderPool,
 } from '@app/chain';
 import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@app/domain';
+import { SsrfSafeClient } from '@app/http';
+import type { OnApplicationShutdown } from '@nestjs/common';
 import type { RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -38,11 +40,12 @@ const COUNT_CALL = `
   if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
   return { calls, redis.call('TTL', KEYS[1]) }`;
 
-export class ApiRuntimeService {
+export class ApiRuntimeService implements OnApplicationShutdown {
   readonly config: ApiConfig;
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryProvider;
+  readonly webhookProbeClient: SsrfSafeClient;
   shuttingDown = false;
   private readonly pools = new Map<string, RpcProviderPool>();
   private readonly readers = new Map<string, unknown>();
@@ -53,6 +56,10 @@ export class ApiRuntimeService {
     this.dataSource = options.dataSource;
     this.redis = options.redis;
     this.registry = options.registry;
+    this.webhookProbeClient = new SsrfSafeClient({
+      allowLocalhost: this.config.ALLOW_LOCAL_WEBHOOKS,
+      limits: { totalMs: 5_000 },
+    });
 
     assertListed(this.config.issuanceClosedNetworks, this.registry.client);
     const logger = createLogger('api');
@@ -67,6 +74,10 @@ export class ApiRuntimeService {
       this.pools.set(network.caip2, pool);
       this.readers.set(network.caip2, CHAIN_FAMILIES.get(network.family)?.createReader(pool));
     }
+  }
+
+  onApplicationShutdown(): void {
+    this.webhookProbeClient.close();
   }
 
   getReader(caip2: string): unknown {

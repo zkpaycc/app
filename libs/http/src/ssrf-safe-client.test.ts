@@ -176,13 +176,52 @@ describe('SsrfSafeClient', () => {
       expect(sentBytes).toBeLessThan(10_000_000);
     });
 
-    it('takes the status as the answer when the rest of it never comes', async () => {
+    it('gives up with timeout when response headers arrive but the body stalls', async () => {
       open({ limits: { totalMs: 200 } });
       answer = (_request, response) => {
         response.writeHead(200).write('partial');
       };
 
-      expect(await post()).toEqual({ statusCode: 200 });
+      await expect(post()).rejects.toMatchObject({ code: 'timeout' });
+    });
+
+    it('bounds DNS resolution and HTTP delivery under one unified totalMs budget', async () => {
+      const slowResolver = vi.fn(
+        (_host: string, signal?: AbortSignal): Promise<DnsRecord[]> =>
+          new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+              resolve([{ address: '8.8.8.8', family: 4 }]);
+            }, 500);
+            signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                reject(new Error('dns aborted'));
+              },
+              { once: true },
+            );
+          }),
+      );
+      open({ resolver: slowResolver, limits: { totalMs: 120 } });
+      const startedAt = performance.now();
+
+      await expect(
+        client.post({ ...MESSAGE, url: 'https://slow-dns.example.com/hook' }),
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(performance.now() - startedAt).toBeLessThan(400);
+    });
+
+    it('probes reachability with x-zkpay-probe header under the same SSRF and timeout guards', async () => {
+      const seenHeaders: unknown[] = [];
+      answer = (request, response) => {
+        seenHeaders.push(request.headers['x-zkpay-probe']);
+        response.writeHead(401).end();
+      };
+
+      expect(
+        await client.probe(`http://127.0.0.1:${String(portOf(server))}/hook`),
+      ).toEqual({ statusCode: 401 });
+      expect(seenHeaders).toEqual(['1']);
     });
 
     it('gives up on a receiver that stays silent', async () => {

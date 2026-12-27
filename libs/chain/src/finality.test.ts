@@ -22,6 +22,22 @@ describe('finalityOf', () => {
     expect(finalityUnder({ kind: 'depth', value: 15 })).toEqual({ tag: 'latest', depth: 15n });
   });
 
+  it('supports commitment and checkpoint finality kinds', () => {
+    expect(finalityUnder({ kind: 'commitment', value: 'finalized' })).toEqual({
+      tag: 'finalized',
+      depth: 0n,
+    });
+    expect(finalityUnder({ kind: 'checkpoint', value: null })).toEqual({
+      tag: 'checkpoint',
+      depth: 0n,
+    });
+  });
+
+  it('prefers an explicit confirmations override over the registry tag', () => {
+    const registry = createRegistryClient(getSnapshot());
+    expect(finalityOf(registry, NETWORK, 6)).toEqual({ tag: 'latest', depth: 6n });
+  });
+
   it.each([
     { kind: 'unknown', value: null },
     { kind: 'tag', value: 1 },

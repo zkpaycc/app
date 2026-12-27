@@ -1,32 +1,32 @@
 import { withTimeLimit, type StructuredLogger } from '@app/domain';
 import type {
-  BlockchainSweepAdapter,
-  DueBalance,
-  PreparedBalance,
-  SweepContext,
-  SweepFailure,
+  AccountState,
+  ItemFailure,
+  PreparedItem,
+  TransferItem,
+  TxAdapter,
 } from './adapter.js';
 import type { SweepEconomics } from './economics.js';
 
 const INSPECTION_CONCURRENCY = 8;
 const LONGEST_LOOK_MS = 10_000;
-/** Overall inspection budget per run so slow balances never delay ready ones (`SWP-18`). */
+/** Overall inspection budget per run so slow items never delay ready ones (`SWP-18`). */
 const LONGEST_INSPECTION_MS = 15_000;
 
-export interface InspectionResult<P extends PreparedBalance> {
+export interface InspectionResult<P extends PreparedItem> {
   readonly ready: readonly P[];
-  readonly failures: readonly SweepFailure[];
-  readonly postponed: readonly DueBalance[];
-  /** Balances not yet started when the overall deadline elapsed; they remain due immediately. */
-  readonly unstarted: readonly DueBalance[];
+  readonly failures: readonly ItemFailure[];
+  readonly postponed: readonly TransferItem[];
+  /** Items not yet started when the overall deadline elapsed; they remain due immediately. */
+  readonly unstarted: readonly TransferItem[];
 }
 
 export interface InspectBalancesOptions<
-  P extends PreparedBalance,
-  C extends SweepContext,
+  P extends PreparedItem,
+  S extends AccountState,
 > {
   readonly network: string;
-  readonly adapter: Pick<BlockchainSweepAdapter<P, C>, 'inspectBalance'>;
+  readonly adapter: Pick<TxAdapter<P, S>, 'simulate'>;
   readonly economics: Pick<SweepEconomics, 'coversCost'>;
   readonly logger: StructuredLogger;
   readonly concurrency?: number;
@@ -35,17 +35,17 @@ export interface InspectBalancesOptions<
 }
 
 /**
- * Inspects due balances concurrently with a per-balance limit and an overall pass deadline.
- * A balance that fails or times out affects only itself; balances not yet started when the
+ * Inspects due balances concurrently with a per-item limit and an overall pass deadline.
+ * An item that fails or times out affects only itself; items not yet started when the
  * deadline arrives stay due without being postponed.
  */
 export async function inspectBalances<
-  P extends PreparedBalance,
-  C extends SweepContext,
+  P extends PreparedItem,
+  S extends AccountState,
 >(
-  balances: readonly DueBalance[],
-  context: C,
-  options: InspectBalancesOptions<P, C>,
+  balances: readonly TransferItem[],
+  context: S,
+  options: InspectBalancesOptions<P, S>,
 ): Promise<InspectionResult<P>> {
   const {
     network,
@@ -64,7 +64,7 @@ export async function inspectBalances<
   const deadline = performance.now() + totalTimeoutMs;
   const outcomes = new Array<
     | { readonly kind: 'ready'; readonly prepared: P }
-    | { readonly kind: 'failed'; readonly failure: SweepFailure }
+    | { readonly kind: 'failed'; readonly failure: ItemFailure }
     | { readonly kind: 'postponed' }
     | { readonly kind: 'unstarted' }
   >(balances.length).fill({ kind: 'unstarted' });
@@ -94,9 +94,9 @@ export async function inspectBalances<
   );
 
   const ready: P[] = [];
-  const failures: SweepFailure[] = [];
-  const postponed: DueBalance[] = [];
-  const unstarted: DueBalance[] = [];
+  const failures: ItemFailure[] = [];
+  const postponed: TransferItem[] = [];
+  const unstarted: TransferItem[] = [];
 
   for (let i = 0; i < balances.length; i += 1) {
     const balance = balances[i];
@@ -111,23 +111,23 @@ export async function inspectBalances<
   return { ready, failures, postponed, unstarted };
 }
 
-async function inspectOne<P extends PreparedBalance, C extends SweepContext>(
-  balance: DueBalance,
-  context: C,
+async function inspectOne<P extends PreparedItem, S extends AccountState>(
+  balance: TransferItem,
+  context: S,
   budgetMs: number,
   {
     network,
     adapter,
     economics,
     logger,
-  }: Pick<InspectBalancesOptions<P, C>, 'network' | 'adapter' | 'economics' | 'logger'>,
+  }: Pick<InspectBalancesOptions<P, S>, 'network' | 'adapter' | 'economics' | 'logger'>,
 ): Promise<
   | { readonly kind: 'ready'; readonly prepared: P }
-  | { readonly kind: 'failed'; readonly failure: SweepFailure }
+  | { readonly kind: 'failed'; readonly failure: ItemFailure }
   | { readonly kind: 'postponed' }
 > {
   try {
-    const found = await withTimeLimit(budgetMs, () => adapter.inspectBalance(balance, context));
+    const found = await withTimeLimit(budgetMs, () => adapter.simulate(balance, context));
     if (found.kind === 'failed') {
       return { kind: 'failed', failure: { digest: balance.digest, asset: balance.asset, reason: found.reason } };
     }

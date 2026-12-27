@@ -10,12 +10,12 @@ import {
 import type { StructuredLogger } from '@app/domain';
 import { In, MoreThanOrEqual, type DataSource, type EntityManager } from 'typeorm';
 import type {
-  BalanceKey,
-  ClaimedBalance,
-  DueBalance,
-  InFlightRecord,
+  ItemFailure as SweepFailure,
+  ItemKey as BalanceKey,
+  ItemRef as ClaimedBalance,
   MinedOutcome,
-  SweepFailure,
+  TrackedTx as InFlightRecord,
+  TransferItem as DueBalance,
 } from './adapter.js';
 
 export type { BalanceKey, ClaimedBalance, DueBalance, SweepFailure };

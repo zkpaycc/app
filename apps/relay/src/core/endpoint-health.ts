@@ -1,17 +1,25 @@
-import { closeDeliveries, unwrapReturningRows } from '@app/db';
 import type { EntityManager } from 'typeorm';
 
-/** Without the URL of a payment, as nobody could turn it on again. Only a ping activates one. */
-const IN_USE = `merchant_id IS NOT NULL AND deleted_at IS NULL AND status IN ('active', 'failing')`;
+/** Applies to both registered endpoints and inline payment URLs that have not been deleted/disabled. */
+const IN_USE = `deleted_at IS NULL AND status IN ('active', 'failing')`;
 
+/** Any 2xx immediately heals a failing endpoint back to `active` and clears `failing_since`. */
 export async function recordSuccess(manager: EntityManager, endpointId: string): Promise<void> {
   await manager.query(
     `UPDATE webhook_endpoints SET status = 'active', failing_since = NULL, updated_at = now()
-     WHERE id = $1 AND ${IN_USE} AND failing_since IS NOT NULL`,
+     WHERE id = $1 AND ${IN_USE} AND (failing_since IS NOT NULL OR status = 'failing')`,
     [endpointId],
   );
 }
 
+/**
+ * First failure sets `failing_since = now()` (isolating both registered endpoints and inline URLs
+ * into the `failing` lane immediately).
+ *
+ * Once a delivery exhausts its retries (`isGivenUp`) or failures have persisted for 1 hour, the
+ * endpoint enters degraded `status = 'failing'` (subsequent events get 1 immediate try with 0
+ * retries, and self-heal back to `active` on the first 2xx).
+ */
 export async function recordFailure(
   manager: EntityManager,
   endpointId: string,
@@ -25,10 +33,9 @@ export async function recordFailure(
   await manager.query(
     `UPDATE webhook_endpoints SET status = 'failing', updated_at = now()
      WHERE id = $1 AND ${IN_USE} AND status = 'active'
-       AND failing_since <= now() - interval '24 hours'`,
-    [endpointId],
+       AND ($2::boolean OR failing_since <= now() - interval '1 hour')`,
+    [endpointId, isGivenUp],
   );
-  if (isGivenUp) await disableAfterAWeek(manager, endpointId);
 }
 
 export async function recordPingSuccess(
@@ -55,16 +62,4 @@ export async function recordPingFailure(
      WHERE id = $1 AND pending_url = $2 AND deleted_at IS NULL`,
     [endpointId, url],
   );
-}
-
-async function disableAfterAWeek(manager: EntityManager, endpointId: string): Promise<void> {
-  const disabled = unwrapReturningRows(
-    await manager.query(
-      `UPDATE webhook_endpoints SET status = 'disabled', disabled_at = now(), updated_at = now()
-       WHERE id = $1 AND ${IN_USE} AND failing_since <= now() - interval '7 days'
-       RETURNING id`,
-      [endpointId],
-    ),
-  );
-  if (disabled.length > 0) await closeDeliveries(manager, [endpointId]);
 }

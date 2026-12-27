@@ -57,6 +57,7 @@ export class VerifiedWebhookReceiver {
 
   private async receive(request: IncomingMessage): Promise<number> {
     const body = await buffer(request);
+    if (request.headers['x-zkpay-probe'] === '1') return 204;
     const destinations = [...this.destinations.values()];
     try {
       const { event } = await verifyWebhook(body, request.headers, {

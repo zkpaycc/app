@@ -36,7 +36,10 @@ const NetworkProvidersSchema = z
     error: 'Two providers have the same name',
   });
 
+const ConfirmationsSchema = z.record(z.string(), z.number().int().positive()).optional();
+
 const RpcConfigFileSchema = z.object({
+  confirmations: ConfirmationsSchema,
   networks: z
     .record(z.string(), NetworkProvidersSchema)
     .refine((networks) => Object.keys(networks).length > 0, { error: 'Name at least one network' }),
@@ -49,6 +52,8 @@ export type RpcConfigFile = z.infer<typeof RpcConfigFileSchema>;
 export interface NetworkProviders {
   readonly network: Network;
   readonly providers: readonly ProviderEntry[];
+  /** Optional confirmation-depth override from `rpc-config.json`. */
+  readonly confirmations?: number | undefined;
 }
 
 type RpcConfigSource = Pick<WorkerConfig, 'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH'>;
@@ -67,7 +72,12 @@ export function resolveProviders(
     const providers = listed.map((provider) => withAuthHeader(provider, caip2, providerAuth));
     const problem = CHAIN_FAMILIES.get(family)?.findConfigProblem?.(providers);
     if (problem !== undefined) throw new Error(`Config error: ${caip2} ${problem}`);
-    return { network, providers };
+    const confirmations = config?.confirmations?.[caip2];
+    return {
+      network,
+      providers,
+      ...(confirmations !== undefined && { confirmations }),
+    };
   });
 }
 

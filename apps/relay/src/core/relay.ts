@@ -14,8 +14,11 @@ const PAUSE = { pauseMs: 100 };
 const LONGEST_SHARE_OF_DISPATCHING = 0.1;
 const PASSES_AHEAD = 2;
 const LONGEST_WAIT_MS = 10_000;
-/** The process ends after 8 seconds, and what is cut off has to be given back before that. */
-const CUT_OFF_AFTER_MS = 6_000;
+/**
+ * Graceful drain window on SIGTERM before cutting off hanging webhooks (must stay below the 5s
+ * HTTP timeout so cut-off deliveries are cleanly returned for immediate pickup by another relay).
+ */
+const CUT_OFF_AFTER_MS = 3_000;
 
 export interface RelayOptions extends CourierOptions {
   readonly databaseUrl: string;

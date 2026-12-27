@@ -2,24 +2,24 @@ import { suiSigningDriver } from '@app/signing';
 import { encodeId } from '@zkpay/core';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import type {
+  AccountState,
   AdapterCapabilities,
-  BlockchainSweepAdapter,
+  AdapterOptions,
   BroadcastOutcome,
-  ClaimedBalance,
-  DueBalance,
-  InFlightRecord,
-  InFlightStatus,
-  InspectOutcome,
+  ItemRef,
   MinedOutcome,
-  PreparedBalance,
+  PreparedItem,
   SignedTx,
-  SweepAdapterOptions,
-  SweepContext,
+  SimulationOutcome,
+  TrackedTx,
+  TransferItem,
+  TxAdapter,
+  TxStatus,
 } from '../../core/adapter.js';
 import { cannotPay } from '../../core/error-policy.js';
 import { SuiChain, type Execution } from './sui-chain.js';
 import { SuiPreconditionError } from './sui-nodes.js';
-import { coinTypeOf, type Coin } from './sui-package.js';
+import { coinTypeOf, sumSwept, type Coin } from './sui-package.js';
 import { buildSweep, encodeSigned, type SweepTerms } from './sui-transaction.js';
 
 /** The chain takes no more coins for the gas of a transaction. */
@@ -41,13 +41,13 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
 /** Short TTL so 16 parallel workers share 1 GetEpoch call per second without epoch staleness. */
 const EPOCH_CACHE_TTL_MS = 1_000;
 
-export interface SuiContext extends SweepContext {
+export interface SuiContext extends AccountState {
   readonly terms: SweepTerms;
   /** Internal adapter flag indicating this context holds the single-flight coin-consolidation lock. */
   readonly holdsConsolidation?: boolean;
 }
 
-export interface SuiPreparedBalance extends PreparedBalance {
+export interface SuiPreparedBalance extends PreparedItem {
   readonly depositCoins: readonly Coin[];
   readonly feeCap: bigint;
 }
@@ -56,12 +56,13 @@ function trialBudgetAt(gasPrice: bigint): bigint {
   return TRIAL_COMPUTE_UNITS * gasPrice + TRIAL_STORAGE_COST;
 }
 
-export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalance, SuiContext> {
+export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext> {
   readonly family = 'sui';
   readonly network: string;
   readonly capabilities = SUI_CAPABILITIES;
 
   private readonly chain: SuiChain;
+  private readonly packageId: string;
   /** Gas coin `${objectId}:${version}` keys already spent by this process, preventing reuse on lagging RPC nodes. */
   private readonly spentGasCoins = new Set<string>();
   /** Coin-funded tx hashes that should wait for fullnode balance indexing before releasing consolidation. */
@@ -73,17 +74,18 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
   private epochInFlight: Promise<{ readonly epoch: bigint; readonly gasPrice: bigint }> | null = null;
   private fundsInFlight = new Map<string, Promise<{ readonly coins: bigint; readonly balance: bigint }>>();
 
-  constructor(private readonly options: SweepAdapterOptions) {
+  constructor(private readonly options: AdapterOptions) {
     const { network, registry, pool } = options;
     this.network = network;
     const { packageId, anchor } = registry.getSchemeDeployment(network, 'sui/1') ?? {};
     if (packageId === undefined || anchor === undefined) {
       throw new Error(`No package is known for ${network}`);
     }
+    this.packageId = packageId;
     this.chain = new SuiChain(pool, { packageId, registryId: anchor });
   }
 
-  getOperatorAddress(): Promise<string> {
+  getSignerAddress(): Promise<string> {
     return this.options.signing.getAddress(suiSigningDriver);
   }
 
@@ -97,7 +99,7 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
    *   await `consolidationInFlight` (~250ms) and immediately fan out in parallel from the freshly
    *   populated address balance — zero equivocation, zero failed BullMQ retries.
    */
-  async readContext(
+  async getAccountState(
     wallet: string,
     inFlightFeeCaps: bigint,
     inFlightCount: number,
@@ -122,7 +124,7 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
     if (funds.coins > funds.balance && inFlightCount === 0) {
       // Another worker may have claimed consolidation while we were reading funds; re-check!
       if (this.isConsolidating()) {
-        return this.readContext(wallet, inFlightFeeCaps, inFlightCount);
+        return this.getAccountState(wallet, inFlightFeeCaps, inFlightCount);
       }
       this.beginConsolidation();
       holdsConsolidation = true;
@@ -156,11 +158,11 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
         gasCoins,
       },
       spendableNative,
-      ...(holdsConsolidation && { holdsConsolidation: true, singleSweepOnly: true }),
+      ...(holdsConsolidation && { holdsConsolidation: true, singleTxOnly: true }),
     };
   }
 
-  releaseContext(context: SuiContext): void {
+  releaseAccountState(context: SuiContext): void {
     if (context.holdsConsolidation) {
       this.endConsolidation();
     }
@@ -219,21 +221,22 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
     return pending;
   }
 
-  async inspectBalance(
-    balance: DueBalance,
+  async simulate(
+    balance: TransferItem,
     { terms }: SuiContext,
-  ): Promise<InspectOutcome<SuiPreparedBalance>> {
+  ): Promise<SimulationOutcome<SuiPreparedBalance>> {
     const { asset, depositAddress } = balance;
     const coins = await this.chain.listCoins(depositAddress, coinTypeOf(asset), MOST_COINS);
     const buildWith = (budget: bigint): Promise<Uint8Array> =>
       buildSweep(balance, coins, budget, terms);
 
     const trial = await this.chain.simulate(await buildWith(trialBudgetAt(terms.gasPrice)));
-    const { error, gasUsed, rebate, merchantAmount, feeAmount } = trial;
+    const { error, gasUsed, rebate, events } = trial;
     if (error !== null) {
       return { kind: 'failed', reason: `The sweep would fail: ${error}` };
     }
 
+    const { merchantAmount, feeAmount } = sumSwept(events, this.packageId);
     const amount = merchantAmount + feeAmount;
     const cost = gasUsed > rebate ? gasUsed - rebate : 0n;
     if (feeAmount === 0n && amount > 0n) {
@@ -243,7 +246,7 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
     return {
       kind: 'ready',
       prepared: {
-        balance,
+        item: balance,
         depositCoins: coins,
         feeCap,
         onChainAmount: amount,
@@ -257,9 +260,9 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
     items: readonly SuiPreparedBalance[],
     { terms }: SuiContext,
   ): Promise<SignedTx> {
-    const [item] = items;
-    if (item === undefined) throw new Error('Sui sweep requires exactly one prepared balance');
-    const { balance, depositCoins, feeCap } = item;
+    const [prepared] = items;
+    if (prepared === undefined) throw new Error('Sui sweep requires exactly one prepared item');
+    const { item: balance, depositCoins, feeCap } = prepared;
     // Rebuild from fresh `terms` inside signGate so post-consolidation sweeps use address balance
     // rather than stale pre-signGate gas coin objects.
     const transaction = await buildSweep(balance, depositCoins, feeCap, terms);
@@ -339,10 +342,10 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
     }
   }
 
-  async checkInFlight(
-    versions: readonly InFlightRecord[],
-    _claimedBalances: readonly ClaimedBalance[],
-  ): Promise<InFlightStatus> {
+  async getTransactionStatus(
+    versions: readonly TrackedTx[],
+    _claimedBalances: readonly ItemRef[],
+  ): Promise<TxStatus> {
     const tx = versions[0];
     if (tx === undefined) return { kind: 'expired', reason: 'Missing transaction record' };
 

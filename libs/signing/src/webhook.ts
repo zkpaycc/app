@@ -1,6 +1,11 @@
 import { EVENT_ID } from '@app/domain';
-import { hashTypedData, hexToBytes, type Hex } from 'viem';
+import { hashTypedData, hexToBytes, keccak256, type Hex } from 'viem';
 import { SigningPolicyError } from './policy-error.js';
+
+/** Keccak-256 hash of raw webhook body bytes for EIP-712 signing. */
+export function hashWebhookBody(body: Uint8Array): Hex {
+  return keccak256(body);
+}
 
 const WEBHOOK_BODY_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const WEBHOOK_SIGN_CLOCK_SKEW_SECONDS = 60;

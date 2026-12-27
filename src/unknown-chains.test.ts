@@ -1,6 +1,7 @@
 import { parseWorkerConfig } from '@app/domain';
 import { MonitorModule } from '@app/monitor';
 import { startWorkerProcess } from '@app/process-host';
+import { RelayModule } from '@app/relay';
 import { SweeperModule } from '@app/sweeper';
 import { getSnapshot } from '@zkpay/registry';
 import { schemeConstants } from '@zkpay/sdk/evm';
@@ -22,6 +23,7 @@ import {
 } from '../test/invented-family.js';
 import { providerAt, rpcConfigOf } from '../test/provider-at.js';
 import { withNetworks, withOpenNetworks, type NetworkRecords } from '../test/registry.js';
+import { startWebhookReceiver, type WebhookReceiver } from '../test/webhook-receiver.js';
 
 const CHAIN_ID = 777_777;
 const EVM_NETWORK = `eip155:${String(CHAIN_ID)}`;
@@ -70,8 +72,10 @@ describe('chains that this code has never seen', () => {
   let anvil: Anvil;
   let payer: Address;
   let api: TestApi;
+  let receiver: WebhookReceiver;
 
   beforeAll(async () => {
+    receiver = resources.adopt(await startWebhookReceiver(), (started) => started.close());
     anvil = await startAnvil(resources, '--chain-id', String(CHAIN_ID));
     [payer] = (await anvil.client.getAddresses()) as [Address];
     await anvil.client.sendTransaction({
@@ -108,10 +112,12 @@ describe('chains that this code has never seen', () => {
       REDIS_URL,
       REGISTRY_OVERRIDE_PATH,
       SWEEPER_POLL_MS: '500',
+      ALLOW_LOCAL_WEBHOOKS: 'true',
       LOCAL_EVM_PRIVATE_KEY: OPERATOR_KEY,
       LOCAL_INVENTED_PRIVATE_KEY: OPERATOR_KEY,
+      LOCAL_WEBHOOK_PRIVATE_KEYS: OPERATOR_KEY,
     };
-    for (const module of [new MonitorModule(env), new SweeperModule(env)]) {
+    for (const module of [new MonitorModule(env), new SweeperModule(env), new RelayModule(env)]) {
       const started = await startWorkerProcess(parseWorkerConfig(env), [module]);
       resources.defer(() => started.shutdown());
     }
@@ -149,7 +155,10 @@ describe('chains that this code has never seen', () => {
 
   it.concurrent('serves a chain of a new family after an adapter in each package', async () => {
     const id = mintInventedId(50_000n);
-    const payment = await bodyOf<Payment>(api.anonymous.post('/v2/payments', { id }), 201);
+    const payment = await bodyOf<Payment>(
+      api.anonymous.post('/v2/payments', { id, webhook_url: receiver.url }),
+      201,
+    );
     expect(payment).toMatchObject({
       network: INVENTED_NETWORK,
       asset: INVENTED_COIN,
@@ -163,6 +172,14 @@ describe('chains that this code has never seen', () => {
       settlements: [
         { merchant_amount: '49750', fee_amount: '250', swept_by: inventedAddressOf(OPERATOR) },
       ],
+    });
+    await eventually(() => {
+      const types = receiver.received
+        .filter(({ headers }) => headers['x-zkpay-probe'] !== '1')
+        .map(({ body }) => JSON.parse(body.toString()) as { type: string; data: { payment?: { id: string } } })
+        .filter(({ data }) => data.payment?.id === id)
+        .map(({ type }) => type);
+      expect(types).toContain('payment.confirmed');
     });
   });
 

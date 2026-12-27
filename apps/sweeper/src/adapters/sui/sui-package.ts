@@ -2,7 +2,7 @@ import { bcs } from '@mysten/sui/bcs';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import type { Transaction } from '@mysten/sui/transactions';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress, schemeConstants } from '@zkpay/sdk/sui';
-import type { DueBalance } from '../../core/adapter.js';
+import type { TransferItem as DueBalance } from '../../core/adapter.js';
 
 const COIN_ASSET = '/coin:';
 

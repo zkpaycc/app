@@ -4,14 +4,13 @@ import type { SigningService } from '@app/signing';
 import type { RegistryClient } from '@zkpay/registry';
 
 /**
- * Pure leaf contract between chain-agnostic sweeping business logic (`core/`)
- * and blockchain-specific mechanics (`adapters/`).
+ * Pure leaf contract between chain-agnostic orchestration (`core/`) and blockchain-specific
+ * execution mechanics (`adapters/`).
  *
- * Adapters MUST NOT import `@app/db`, `bullmq`, `SweepStore`, `SweepEconomics`,
- * `SweepLease`, `SweepEngine`, or `SweepFlow`.
+ * Adapters MUST NOT import `@app/db`, `bullmq`, or core orchestration modules.
  */
 
-export interface DueBalance {
+export interface TransferItem {
   readonly digest: Buffer;
   readonly asset: string;
   readonly threshold: bigint;
@@ -23,16 +22,16 @@ export interface DueBalance {
   readonly maxBatchSize: number | null;
 }
 
-export type BalanceKey = Pick<DueBalance, 'digest' | 'asset'>;
+export type ItemKey = Pick<TransferItem, 'digest' | 'asset'>;
 
-export interface SweepFailure extends BalanceKey {
+export interface ItemFailure extends ItemKey {
   readonly reason: string;
 }
 
-export type ClaimedBalance = BalanceKey & Pick<DueBalance, 'depositAddress'>;
+export type ItemRef = ItemKey & Pick<TransferItem, 'depositAddress'>;
 
-/** Plain read-only view of an in-flight transaction row so adapters never depend on TypeORM. */
-export interface InFlightRecord {
+/** Plain read-only view of a tracked transaction so adapters never depend on TypeORM. */
+export interface TrackedTx {
   readonly id: string;
   readonly network: string;
   readonly signerAddress: string;
@@ -50,11 +49,11 @@ export interface InFlightRecord {
 }
 
 export interface AdapterCapabilities {
-  /** Maximum balances packed into one on-chain transaction (20 for EVM/TON/TRON; 1 for Solana/Sui). */
+  /** Maximum items packed into one on-chain transaction (20 for EVM/TON/TRON; 1 for Solana/Sui). */
   readonly maxBatchSize: number;
   /** Optional weight ceiling per batch (e.g. 10_000_000n gas on EVM). */
   readonly maxBatchWeight?: bigint;
-  /** Maximum concurrent batch submission jobs for this network (1 on nonce chains; 8 on Solana/Sui). */
+  /** Maximum concurrent batch submission jobs for this network (1 on nonce chains; 16 on Solana/Sui). */
   readonly workerConcurrency: number;
   /** 'nonce': sequential per-sender nonce; 'expiry': blockhash/epoch validity window. */
   readonly accountModel: 'nonce' | 'expiry';
@@ -66,33 +65,33 @@ export interface AdapterCapabilities {
   readonly synchronousFinality: boolean;
 }
 
-export interface SweepContext {
-  /** Native-coin balance the operator wallet may spend (after any chain reserve and in-flight fee caps). */
+export interface AccountState {
+  /** Native-coin balance the signer may spend (after any chain reserve and pending fee caps). */
   readonly spendableNative: bigint;
   /** If set, chain's latest nonce fell below a mined nonce and transactions from here on must be reopened. */
   readonly reorgFromNonce?: bigint;
   /**
-   * Optional hint for single-pass deterministic callers (`runPassOnce`) that only one sweep should
-   * run in the current pass (e.g. Sui consolidating owned gas coins into address balance).
+   * Optional hint for single-pass deterministic callers (`runPassOnce`) that only one transaction
+   * should run in the current pass (e.g. Sui consolidating owned gas coins into address balance).
    */
-  readonly singleSweepOnly?: boolean;
+  readonly singleTxOnly?: boolean;
 }
 
-export interface PreparedBalance {
-  readonly balance: DueBalance;
-  /** Live on-chain sweepable amount in asset smallest units. */
+export interface PreparedItem {
+  readonly item: TransferItem;
+  /** Live on-chain transferable amount in asset smallest units. */
   readonly onChainAmount: bigint;
-  /** Estimated native-coin cost of sweeping this balance alone (used for economics margin check). */
+  /** Estimated native-coin cost of executing this item alone (used for economics margin check). */
   readonly estimatedCostNative: bigint;
-  /** Worst-case native-coin fee cap for this balance (used for wallet affordability check). */
+  /** Worst-case native-coin fee cap for this item (used for signer affordability check). */
   readonly maxFeeNative: bigint;
   /** Optional packing weight (e.g. EVM gasLimit for this item). */
   readonly batchWeight?: bigint;
 }
 
-export type InspectOutcome<P extends PreparedBalance = PreparedBalance> =
+export type SimulationOutcome<P extends PreparedItem = PreparedItem> =
   | { readonly kind: 'ready'; readonly prepared: P }
-  /** Already swept or below threshold on-chain — postpone without counting a failure. */
+  /** Already empty or below threshold on-chain — postpone without counting a failure. */
   | { readonly kind: 'skip'; readonly reason?: string }
   /** Simulation reverted, token/account frozen, or destination refused payout — count a failure. */
   | { readonly kind: 'failed'; readonly reason: string }
@@ -112,8 +111,8 @@ export interface MinedOutcome {
   readonly txHash: string;
   readonly succeeded: boolean;
   readonly revertReason?: string;
-  /** Balances inside an otherwise succeeded batch that failed individually (e.g. EVM SweepFailed/PayoutDeferred). */
-  readonly itemFailures?: readonly SweepFailure[];
+  /** Items inside an otherwise succeeded batch that failed individually. */
+  readonly itemFailures?: readonly ItemFailure[];
 }
 
 export type RefusalCategory =
@@ -131,7 +130,7 @@ export type BroadcastOutcome =
   | { readonly kind: 'refused'; readonly reason: string; readonly category: RefusalCategory }
   | { readonly kind: 'unclear'; readonly reason: string };
 
-export type InFlightStatus =
+export type TxStatus =
   | { readonly kind: 'pending'; readonly shouldResend: boolean }
   | { readonly kind: 'mined'; readonly outcome: MinedOutcome }
   | { readonly kind: 'expired'; readonly reason: string; readonly isLifetimeExpiry?: boolean }
@@ -152,56 +151,56 @@ export type CancelOutcome =
   | { readonly kind: 'cannot_cancel'; readonly reason: string };
 
 /**
- * Pure chain adapter for one network.
+ * Pure chain execution adapter for one network.
  * Decides nothing about DB state, schedules, economics thresholds, retries, or giving up.
  */
-export interface BlockchainSweepAdapter<
-  Prepared extends PreparedBalance = PreparedBalance,
-  Context extends SweepContext = SweepContext,
+export interface TxAdapter<
+  Prepared extends PreparedItem = PreparedItem,
+  State extends AccountState = AccountState,
 > {
   readonly family: string;
   readonly network: string;
   readonly capabilities: AdapterCapabilities;
 
-  getOperatorAddress(): Promise<string>;
+  getSignerAddress(): Promise<string>;
 
   /**
-   * Reads chain/wallet state before inspecting or submitting balances.
-   * `inFlightFeeCaps` is the sum of `fee_cap` across all currently in-flight txs of `wallet`.
-   * `inFlightCount` is the number of currently in-flight txs of `wallet`.
+   * Reads chain/signer state before simulating or submitting transactions.
+   * `pendingFeeCaps` is the sum of `fee_cap` across all currently pending txs of `signer`.
+   * `pendingCount` is the number of currently pending txs of `signer`.
    */
-  readContext(
-    wallet: string,
-    inFlightFeeCaps: bigint,
-    inFlightCount: number,
-    balances: readonly DueBalance[],
-  ): Promise<Context>;
+  getAccountState(
+    signer: string,
+    pendingFeeCaps: bigint,
+    pendingCount: number,
+    items: readonly TransferItem[],
+  ): Promise<State>;
 
-  /** Reads live balance and simulates sweeping ONE balance on-chain. */
-  inspectBalance(balance: DueBalance, context: Context): Promise<InspectOutcome<Prepared>>;
+  /** Reads live balance and simulates executing ONE item on-chain. */
+  simulate(item: TransferItem, state: State): Promise<SimulationOutcome<Prepared>>;
 
-  /** Builds and signs a transaction for 1..N prepared balances (already checked for economics). */
-  buildAndSign(items: readonly Prepared[], context: Context): Promise<SignedTx>;
+  /** Builds and signs a transaction for 1..N prepared items. */
+  buildAndSign(items: readonly Prepared[], state: State): Promise<SignedTx>;
 
   /** Single broadcast across all configured RPC providers. Never retries internally. */
   broadcast(rawTx: Buffer, txHash: string): Promise<BroadcastOutcome>;
 
-  /** Checks on-chain state of one logical in-flight transaction (and any replacement versions). */
-  checkInFlight(
-    versions: readonly InFlightRecord[],
-    claimedBalances: readonly ClaimedBalance[],
-    wallet: string,
-  ): Promise<InFlightStatus>;
+  /** Checks on-chain status of one logical tracked transaction (and any replacement versions). */
+  getTransactionStatus(
+    versions: readonly TrackedTx[],
+    items: readonly ItemRef[],
+    signer: string,
+  ): Promise<TxStatus>;
 
-  /** Optional hook to release any adapter-held resource (e.g. Sui coin-consolidation lock) if submission aborts before broadcast. */
-  releaseContext?(context: Context): void;
+  /** Optional hook to release any adapter-held resource if submission aborts before broadcast. */
+  releaseAccountState?(state: State): void;
 
   /** Optional (when `supportsReplacement` is true): builds & signs a fee-bumped replacement. */
   buildReplacement?(
-    versions: readonly InFlightRecord[],
-    paymentIds: readonly Buffer[],
+    versions: readonly TrackedTx[],
+    itemIds: readonly Buffer[],
     options: {
-      readonly wallet: string;
+      readonly signer: string;
       readonly force: boolean;
       readonly bumpStep: number;
       readonly behindFeeCaps: bigint;
@@ -211,9 +210,9 @@ export interface BlockchainSweepAdapter<
 
   /** Optional (when `supportsCancel` is true): builds & signs a 21k-gas 0-value self-cancel. */
   buildCancel?(
-    versions: readonly InFlightRecord[],
+    versions: readonly TrackedTx[],
     options: {
-      readonly wallet: string;
+      readonly signer: string;
       readonly bumpStep: number;
       readonly behindFeeCaps: bigint;
       readonly canSign?: () => boolean;
@@ -221,15 +220,16 @@ export interface BlockchainSweepAdapter<
   ): Promise<CancelOutcome>;
 }
 
-export interface SweepAdapterOptions {
+export interface AdapterOptions {
   readonly network: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
   readonly signing: SigningService;
+  readonly confirmations?: number | undefined;
   readonly logger: StructuredLogger;
 }
 
-export interface SweepAdapterFactory {
+export interface AdapterFactory {
   readonly family: string;
-  createAdapter(options: SweepAdapterOptions): BlockchainSweepAdapter;
+  createAdapter(options: AdapterOptions): TxAdapter;
 }

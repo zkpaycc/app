@@ -4,7 +4,7 @@ import type { SuiClientTypes } from '@mysten/sui/client';
 import { schemeConstants } from '@zkpay/sdk/sui';
 import type { BroadcastResult } from '../broadcast.js';
 import { SuiNodes, SuiNotFoundError } from './sui-nodes.js';
-import { sumSwept, type Coin, type SharedObject, type SuiContract } from './sui-package.js';
+import type { Coin, SharedObject, SuiContract } from './sui-package.js';
 import { decodeSigned } from './sui-transaction.js';
 
 const EXECUTION = { effects: true, events: true } as const;
@@ -14,8 +14,7 @@ export interface Execution {
   /** Before the rebate is taken off. */
   readonly gasUsed: bigint;
   readonly rebate: bigint;
-  readonly merchantAmount: bigint;
-  readonly feeAmount: bigint;
+  readonly events: readonly SuiClientTypes.Event[];
 }
 
 type ExecutionResult =
@@ -130,7 +129,7 @@ export class SuiChain {
       error: status.error && cleanForeignText(status.error.message),
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),
-      ...sumSwept(events, this.ids.packageId),
+      events,
     };
   }
 }

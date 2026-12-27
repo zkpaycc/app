@@ -104,9 +104,15 @@ describe('the lint rules', () => {
       `import '../../core/sweep-engine.js';`,
     ],
     [
+      'the relay imports a chain SDK',
+      'zkpay/relay-no-chain-sdks',
+      'apps/relay/src/core/courier.ts',
+      `import 'viem';`,
+    ],
+    [
       'the relay needs the sweeper',
       'zkpay/sweeper-and-relay-apart',
-      'apps/relay/src/relay.ts',
+      'apps/relay/src/core/relay.ts',
       `import '@app/sweeper';`,
     ],
     [
@@ -266,8 +272,14 @@ describe('the lint rules', () => {
       'a sweeper adapter imports its chain SDK and the pure adapter contract',
       'apps/sweeper/src/adapters/evm/evm-adapter.ts',
       `import 'viem';
-       import type { BlockchainSweepAdapter } from '../../core/adapter.js';
-       export type Check = BlockchainSweepAdapter;`,
+       import type { TxAdapter } from '../../core/adapter.js';
+       export type Check = TxAdapter;`,
+    ],
+    [
+      'the relay queries blockchain data through @app/chain generic adapters',
+      'apps/relay/src/core/event-verifier.ts',
+      `import type { TransactionReader } from '@app/chain';
+       export type Check = TransactionReader;`,
     ],
   ])('let in code in which %s', async (_use, file, code) => {
     expect(await listBrokenRules(file, code)).toEqual([]);

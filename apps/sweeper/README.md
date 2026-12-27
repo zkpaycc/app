@@ -7,7 +7,7 @@ Chain-agnostic sweep orchestrator paired with pure per-family blockchain adapter
 ```
 apps/sweeper/src/
   core/                    # 100% chain-agnostic business logic (zero chain SDKs)
-    adapter.ts             # Leaf contract: BlockchainSweepAdapter + AdapterCapabilities
+    adapter.ts             # Leaf contract: TxAdapter + AdapterCapabilities (zero business terms)
     sweep-store.ts         # Postgres source of truth: fair 80/20 due selection, claims, bisection
     inspection.ts          # Bounded parallel simulation (SWP-18: 15s pass limit, 10s/item)
     batch-planner.ts       # Weight/size batch packing + bisection isolation
@@ -28,7 +28,7 @@ apps/sweeper/src/
     sui/                   # sui/1: batch 1, concurrency 16, SIP-58 address balance + single-flight coin consolidation
 ```
 
-Boundaries are enforced by ESLint (`zkpay/sweeper-core-no-chain-sdks` and `zkpay/sweeper-adapters-no-business-logic`).
+Boundaries are enforced by ESLint (`zkpay/sweeper-core-no-chain-sdks` and `zkpay/sweeper-adapters-no-business-logic`). See [docs/generic-chain-adapters.md](../../docs/generic-chain-adapters.md) for the overarching Generic Chain Adapter standard.
 
 ## Generic vs. Family-Specific Responsibilities
 
@@ -45,7 +45,7 @@ Boundaries are enforced by ESLint (`zkpay/sweeper-core-no-chain-sdks` and `zkpay
 
 Adding a new chain requires **zero changes to `core/`**:
 
-1. Create `apps/sweeper/src/adapters/<family>/` implementing `BlockchainSweepAdapter` from `../../core/adapter.js` and declare its `AdapterCapabilities`:
+1. Create `apps/sweeper/src/adapters/<family>/` implementing `TxAdapter` from `../../core/adapter.js` and declare its `AdapterCapabilities`:
    - `maxBatchSize` (e.g., `20` for EVM/TRON/TON, `1` for Solana/Sui/NEAR)
    - `workerConcurrency` (`1` for sequential-nonce accounts; `16` for parallel expiry/address-balance chains)
    - `accountModel` (`'nonce'` or `'expiry'`)

@@ -3,9 +3,9 @@ import { createRedisClient } from '@app/db';
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eventually } from '../../../test/eventually.js';
-import { REDIS_URL } from '../../../test/stores.js';
-import { UnreliableNetwork } from '../../../test/unreliable-network.js';
+import { eventually } from '../../../../test/eventually.js';
+import { REDIS_URL } from '../../../../test/stores.js';
+import { UnreliableNetwork } from '../../../../test/unreliable-network.js';
 import { SignatureError } from './courier.js';
 import { LaneQueue, type LaneQueueOptions } from './lane-queue.js';
 
@@ -159,7 +159,8 @@ describe('LaneQueue', () => {
     });
 
     it('wants to choose from more receivers than can have a turn', () => {
-      const turnsUnderWay = 6 * 3;
+      // LONGEST_TURN_MS = 12_000 over 5_000ms window with max 6 => ceil(6 * 12000 / 5000) = 15
+      const turnsUnderWay = Math.ceil((6 * 12_000) / 5_000);
 
       expect(open(slow).mostReceivers).toBe(turnsUnderWay + 6);
     });

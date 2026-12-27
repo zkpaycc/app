@@ -2,12 +2,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { OperatorTxEntity } from '@app/db';
 import type { StructuredLogger } from '@app/domain';
 import type {
-  BalanceKey,
-  BlockchainSweepAdapter,
+  AccountState,
   BroadcastOutcome,
-  DueBalance,
-  PreparedBalance,
-  SweepContext,
+  ItemKey,
+  PreparedItem,
+  TransferItem,
+  TxAdapter,
 } from './adapter.js';
 import { planBatches } from './batch-planner.js';
 import type { SweepEconomics } from './economics.js';
@@ -40,7 +40,7 @@ export type SubmitOutcome =
 
 export interface SubmitterOptions {
   readonly network: string;
-  readonly adapter: BlockchainSweepAdapter;
+  readonly adapter: TxAdapter;
   readonly store: SweepStore;
   readonly economics: SweepEconomics;
   readonly anchors: readonly Buffer[];
@@ -74,7 +74,7 @@ export class BatchSubmitter {
    */
   async submitKeys(
     wallet: string,
-    keys: readonly BalanceKey[],
+    keys: readonly ItemKey[],
     canSign: CanSign,
     signal?: AbortSignal,
   ): Promise<SubmitOutcome> {
@@ -86,12 +86,12 @@ export class BatchSubmitter {
     }
 
     const load = await store.readInFlightLoad(wallet);
-    const context = await adapter.readContext(wallet, load.feeCaps, load.count, balances);
+    const context = await adapter.getAccountState(wallet, load.feeCaps, load.count, balances);
     let contextReleased = false;
     const releaseContext = (): void => {
       if (contextReleased) return;
       contextReleased = true;
-      adapter.releaseContext?.(context);
+      adapter.releaseAccountState?.(context);
     };
 
     try {
@@ -128,7 +128,7 @@ export class BatchSubmitter {
         maxBatchWeight: adapter.capabilities.maxBatchWeight,
       });
       if (overflow.length > 0) {
-        await store.moveToBack(overflow.flat().map(({ balance }) => balance));
+        await store.moveToBack(overflow.flat().map(({ item }) => item));
       }
       if (first === undefined) {
         releaseContext();
@@ -155,12 +155,12 @@ export class BatchSubmitter {
    */
   async submitPrepared(
     wallet: string,
-    items: readonly PreparedBalance[],
-    context: SweepContext,
+    items: readonly PreparedItem[],
+    context: AccountState,
     canSign: CanSign,
   ): Promise<void> {
     const { adapter, store } = this.options;
-    const balances = items.map(({ balance }) => balance);
+    const balances = items.map(({ item }) => item);
     const batchCost = items.reduce((sum, item) => sum + item.maxFeeNative, 0n);
     if (batchCost > context.spendableNative) throw cannotPay(wallet);
     if (!canSign()) return;
@@ -192,7 +192,7 @@ export class BatchSubmitter {
   }
 
   async handlePerBatchFailure(
-    balances: readonly DueBalance[],
+    balances: readonly TransferItem[],
     error: unknown,
   ): Promise<BatchExecutionResult | null> {
     const { store, logger, network } = this.options;
@@ -225,14 +225,14 @@ export class BatchSubmitter {
 
   private async signPersistAndBroadcast(
     wallet: string,
-    items: readonly PreparedBalance[],
-    context: SweepContext,
+    items: readonly PreparedItem[],
+    context: AccountState,
     canSign: CanSign,
     releaseContext: () => void,
     signal?: AbortSignal,
   ): Promise<SubmitOutcome> {
     const { adapter, store, logger, network } = this.options;
-    const balances = items.map(({ balance }) => balance);
+    const balances = items.map(({ item }) => item);
     const batchCost = items.reduce((sum, item) => sum + item.maxFeeNative, 0n);
 
     if (!canSign() || signal?.aborted) {
@@ -247,17 +247,17 @@ export class BatchSubmitter {
         wallet,
         batchCost,
         context.spendableNative,
-        context.singleSweepOnly === true
+        context.singleTxOnly === true
           ? undefined
           : async () => {
               const freshLoad = await store.readInFlightLoad(wallet);
-              const freshCtx = await adapter.readContext(
+              const freshCtx = await adapter.getAccountState(
                 wallet,
                 freshLoad.feeCaps,
                 freshLoad.count,
                 balances,
               );
-              adapter.releaseContext?.(freshCtx);
+              adapter.releaseAccountState?.(freshCtx);
               return freshCtx.spendableNative;
             },
       );
@@ -309,7 +309,7 @@ export class BatchSubmitter {
       // Broadcast (adapter owns any chain-specific release such as Sui coin consolidation inside broadcast)
       const outcome = await this.broadcastAndApply(stored, balances, /* allowControlledResend */ true);
       releaseContext();
-      if (context.singleSweepOnly === true) {
+      if (context.singleTxOnly === true) {
         // After coin consolidation moves funds into address balance, refresh budget for parallel siblings
         this.budget.invalidate();
       }
@@ -326,7 +326,7 @@ export class BatchSubmitter {
 
   private async broadcastAndApply(
     stored: OperatorTxEntity,
-    balances: readonly BalanceKey[],
+    balances: readonly ItemKey[],
     allowControlledResend: boolean,
   ): Promise<SubmitOutcome> {
     const { adapter, store, logger, network } = this.options;
@@ -379,7 +379,7 @@ export class BatchSubmitter {
       return { kind: 'done', result: { status: 'quarantined' } };
     }
     if (outcome.category === 'precondition_failed') {
-      const verified = await adapter.checkInFlight(
+      const verified = await adapter.getTransactionStatus(
         [stored],
         await store.listClaimed([stored]),
         stored.signerAddress,

@@ -99,3 +99,18 @@ export async function deleteUnverifiedEndpoint(
 ): Promise<void> {
   await deleteOwnerEndpoint(manager, scope, id, { status: 'verifying' });
 }
+
+/** Clears a pending URL whose registration ping failed or timed out, and closes its ping delivery. */
+export async function clearPendingEndpointUrl(
+  manager: EntityManager,
+  { merchantId }: OwnerScope,
+  id: string,
+  url: string,
+): Promise<void> {
+  await manager.query(
+    `UPDATE webhook_endpoints SET pending_url = NULL, updated_at = now()
+     WHERE id = $1 AND merchant_id = $2 AND pending_url = $3 AND deleted_at IS NULL`,
+    [id, merchantId, url],
+  );
+  await closeDeliveries(manager, [pingReceiverOf(id)]);
+}

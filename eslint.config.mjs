@@ -60,6 +60,12 @@ const OUR_RULES = {
     ],
     message: 'Sweeper core business logic is chain-agnostic; keep chain SDKs and adapters under adapters/.',
   },
+  'relay-no-chain-sdks': {
+    files: ['apps/relay/src/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [importOf(/^(?:viem|@solana\/kit|@mysten\/sui)(?:\/|$)/)],
+    message: 'Relay is chain-agnostic; query blockchain data through @app/chain generic adapters.',
+  },
   'sweeper-adapters-no-business-logic': {
     files: ['apps/sweeper/src/adapters/**/*.ts'],
     ignores: [TESTS],
