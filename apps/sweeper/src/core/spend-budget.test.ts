@@ -43,4 +43,31 @@ describe('SpendBudget', () => {
     second.persisted();
     await expect(budget.reserve(WALLET, 100n, 100n)).rejects.toThrow(InsufficientFundsError);
   });
+
+  it('never double-credits when persisted() runs during readFreshSpendable() or after invalidate()', async () => {
+    const budget = new SpendBudget(5_000);
+    let dbInFlight = 0n;
+    const onChain = 200n;
+
+    const r1 = await budget.reserve(WALLET, 100n, onChain);
+    const r2 = await budget.reserve(WALLET, 100n, onChain);
+
+    // Caller 3 arrives with stale pre-gate initialSpendable=200n after invalidate();
+    // while readFreshSpendable() is mid-flight, r1 commits to DB and calls persisted().
+    budget.invalidate();
+    const staleRead = vi.fn(async () => {
+      const snapshotBeforeR1Commit = onChain - dbInFlight; // 200n (r1 not in DB yet!)
+      dbInFlight += 100n;
+      r1.persisted(); // pendingPersist drops from 200n -> 100n mid-read!
+      await Promise.resolve();
+      return snapshotBeforeR1Commit;
+    });
+
+    await expect(budget.reserve(WALLET, 100n, onChain, staleRead)).rejects.toThrow(
+      InsufficientFundsError,
+    );
+    dbInFlight += 100n;
+    r2.persisted();
+    expect(dbInFlight).toBe(200n);
+  });
 });

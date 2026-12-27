@@ -1,16 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { repeat, type StructuredLogger } from '@app/domain';
-import { FlowProducer, Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
+import { FlowProducer, Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { BalanceKey } from './adapter.js';
 import type { SweepEconomics } from './economics.js';
-import { errorMessageOf } from './error-policy.js';
-import {
-  UnrecoverableBatchError,
-  type BatchExecutionResult,
-  type CanSign,
-  type SweepEngine,
-} from './sweep-engine.js';
+import type { BatchExecutionResult, CanSign, SweepEngine } from './sweep-engine.js';
 import type { SweepLease } from './sweep-lease.js';
 import type { SweepStore } from './sweep-store.js';
 
@@ -70,7 +64,7 @@ export interface NetworkSweeperOptions {
  * - Parent `run` job tracks all child batch jobs (`ignoreDependencyOnFailure: true`) and
  *   immediately triggers a follow-up tick when a busy backlog remains in Postgres.
  * - Child `batch` jobs execute on a dedicated per-network worker whose concurrency comes from
- *   `adapter.capabilities.workerConcurrency` (1 for EVM sequential nonces; 8 for Solana/Sui),
+ *   `adapter.capabilities.workerConcurrency` (1 for EVM sequential nonces; 16 for Solana/Sui),
  *   retrying up to `maxBatchAttempts` (5) times before giving up cleanly so a failing batch
  *   can never block subsequent batches.
  */
@@ -159,16 +153,6 @@ export class NetworkSweeper {
         attempt: job.attemptsMade,
         error,
       });
-      const exhausted =
-        job.attemptsMade >= (job.opts.attempts ?? this.maxBatchAttempts) ||
-        error instanceof UnrecoverableError;
-      if (exhausted) {
-        void this.options.engine
-          .handleBatchExhausted(deserializeKeys(job.data.keys), error)
-          .catch((recordError: unknown) => {
-            logger.warn('sweeper_batch_exhausted_record_failed', { network, error: recordError });
-          });
-      }
     });
 
     this.leaseLoop = this.keepLease();
@@ -300,7 +284,7 @@ export class NetworkSweeper {
   private async handleBatchJob(
     job: Job<BatchChildData, BatchExecutionResult>,
   ): Promise<BatchExecutionResult> {
-    const { lease, engine } = this.options;
+    const { lease, engine, logger, network } = this.options;
     if (!lease.isHeld && !(await lease.renew())) {
       return { status: 'skipped' };
     }
@@ -310,8 +294,14 @@ export class NetworkSweeper {
         signal: this.stopping.signal,
       });
     } catch (error) {
-      if (error instanceof UnrecoverableBatchError) {
-        throw new UnrecoverableError(errorMessageOf(error));
+      // BullMQ increments attemptsMade after the processor throws, so attemptsMade + 1 is this attempt.
+      // Await handleBatchExhausted before throwing so Postgres backoff commits before the parent run wakes up!
+      if (job.attemptsMade + 1 >= (job.opts.attempts ?? this.maxBatchAttempts)) {
+        await engine
+          .handleBatchExhausted(deserializeKeys(job.data.keys), error)
+          .catch((recordError: unknown) => {
+            logger.warn('sweeper_batch_exhausted_record_failed', { network, error: recordError });
+          });
       }
       throw error;
     }

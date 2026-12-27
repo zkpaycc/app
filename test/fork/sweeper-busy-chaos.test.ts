@@ -278,8 +278,8 @@ describe.each(resolveSelectedForkProfiles())(
       expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
     }, 90_000);
 
-    it('recovers from transient unanswered broadcast via controlled resend and moves on after a permanently failing batch', async () => {
-      const destinations = Array.from({ length: 40 }, newWallet);
+    it('recovers immediately from a transient unanswered broadcast via controlled resend with zero failed BullMQ jobs', async () => {
+      const destinations = Array.from({ length: 20 }, newWallet);
       await receiveMany(destinations);
 
       // Simulate a 1-shot unanswered RPC transport glitch on the very first broadcast -> controlled resend recovers immediately!

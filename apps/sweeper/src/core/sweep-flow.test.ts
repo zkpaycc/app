@@ -294,7 +294,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     expect(poisonedBal.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
   });
 
-  it('runs Solana/Sui expiry-chain child jobs in parallel (workerConcurrency=8) while respecting spendable reserve via signGate', async () => {
+  it('runs Solana/Sui expiry-chain child jobs in parallel (workerConcurrency=16) while respecting spendable reserve via SpendBudget', async () => {
     await pay(16);
     let activeBroadcasts = 0;
     let peakConcurrency = 0;
@@ -309,7 +309,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       network: NETWORK,
       capabilities: {
         maxBatchSize: 1,
-        workerConcurrency: 8,
+        workerConcurrency: 16,
         accountModel: 'expiry',
         supportsReplacement: false,
         supportsCancel: false,
@@ -389,7 +389,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       network: NETWORK,
       capabilities: {
         maxBatchSize: 1,
-        workerConcurrency: 8,
+        workerConcurrency: 16,
         accountModel: 'expiry',
         supportsReplacement: false,
         supportsCancel: false,

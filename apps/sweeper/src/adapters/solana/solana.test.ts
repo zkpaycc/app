@@ -75,7 +75,7 @@ const USDC = assetOf('USDC');
 const usdc = mintOf(USDC);
 const newer = mintOf(NEWER_TOKEN);
 
-describe('SolanaSweepExecutor', () => {
+describe('SolanaSweepAdapter', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let vm: SolanaVm;

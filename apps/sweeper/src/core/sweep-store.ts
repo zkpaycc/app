@@ -20,7 +20,6 @@ import type {
 
 export type { BalanceKey, ClaimedBalance, DueBalance, SweepFailure };
 
-const RETRY_REFUSED_AFTER_SECONDS = 60;
 /** After as long as the balance has waited so far, from a minute to a day. */
 const LOOK_AGAIN = `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '1 day')`;
 /** A mined sweep is final by then on every network, and recorded if it moved money. */
@@ -600,22 +599,6 @@ export class SweepStore {
   /** The first of them is the first at the back. */
   async moveToBack(balances: readonly BalanceKey[]): Promise<void> {
     await this.reschedule(balances, `now() + balance.position * interval '1 microsecond'`);
-  }
-
-  /** Compat helper used by existing store tests and broadcast recording. */
-  async recordReception(
-    transaction: InFlightRecord,
-    result:
-      | { readonly reception: 'accepted'; readonly answer?: unknown }
-      | { readonly reception: 'refused' | 'unclear'; readonly reason: string },
-  ): Promise<void> {
-    if (result.reception === 'refused') {
-      await this.expire([transaction], result.reason, RETRY_REFUSED_AFTER_SECONDS);
-    } else if (result.reception === 'unclear') {
-      this.log('warn', 'sweep_not_accepted', transaction, { reason: result.reason });
-    } else {
-      await this.recordBroadcast(transaction);
-    }
   }
 
   /** What a payment shows does not depend on when its balances are looked at next. */

@@ -13,10 +13,6 @@ export type { BatchExecutionResult } from './submitter.js';
 
 const DEFAULT_RUN_LIMIT = 200;
 
-export class UnrecoverableBatchError extends Error {
-  override readonly name = 'UnrecoverableBatchError';
-}
-
 export interface SweepEngineOptions {
   readonly network: string;
   readonly adapter: BlockchainSweepAdapter;

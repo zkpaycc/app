@@ -277,7 +277,7 @@ describe('SweepStore', () => {
       });
 
       it('replaces the earlier one after that expired', async () => {
-        await store.recordReception(earlier, { reception: 'accepted', answer: '' });
+        await store.recordBroadcast(earlier);
         await store.expire([earlier], 'expired');
 
         expect(await store.reserve(again, await listDue())).toMatchObject({
@@ -359,7 +359,7 @@ describe('SweepStore', () => {
     });
   });
 
-  describe('recording how the nodes took a transaction', () => {
+  describe('recording broadcast acceptance and expiry', () => {
     let operatorTx: OperatorTxEntity;
 
     beforeEach(async () => {
@@ -368,7 +368,7 @@ describe('SweepStore', () => {
     });
 
     it('remembers when it was accepted', async () => {
-      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+      await store.recordBroadcast(operatorTx);
 
       const [sent] = await store.listInFlight();
       expect(sent).toMatchObject({ status: 'broadcast' });
@@ -376,26 +376,17 @@ describe('SweepStore', () => {
     });
 
     it('keeps the time of the first when it is accepted again', async () => {
-      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+      await store.recordBroadcast(operatorTx);
       const broadcastAt = new Date('2026-01-01T00:00:00Z');
       await dataSource.getRepository(OperatorTxEntity).update({ id: operatorTx.id }, { broadcastAt });
 
-      await store.recordReception(operatorTx, { reception: 'accepted', answer: '' });
+      await store.recordBroadcast(operatorTx);
 
       expect(await store.listInFlight()).toMatchObject([{ broadcastAt }]);
     });
 
-    it('waits while it is unclear, and says why', async () => {
-      await store.recordReception(operatorTx, { reception: 'unclear', reason: 'timed out' });
-
-      expect(await store.listInFlight()).toEqual([operatorTx]);
-      expect(logs).toContainEqual(
-        expect.objectContaining({ message: 'sweep_not_accepted', reason: 'timed out' }),
-      );
-    });
-
     it('sweeps the balances with another one a minute after it was refused', async () => {
-      await store.recordReception(operatorTx, { reception: 'refused', reason: 'no funds' });
+      await store.expire([operatorTx], 'no funds', 60);
 
       expect(await store.listInFlight()).toEqual([]);
       expect(await listBalances()).toEqual([
@@ -578,7 +569,7 @@ describe('SweepStore', () => {
         await store.reserve(sign({ nonce: '7' }), []),
         await store.reserve(sign({ nonce: '10' }), []),
       ];
-      await store.recordReception(first, { reception: 'accepted', answer: '' });
+      await store.recordBroadcast(first);
       const second = await store.reserveReplacement(sign({ nonce: '7' }), first);
       await store.settle([kept], { txHash: kept.txHash });
       await store.settle([first, second], { txHash: second.txHash });

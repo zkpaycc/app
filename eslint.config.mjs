@@ -12,7 +12,6 @@ const FAMILY_ADAPTERS = [
   'libs/*/src/families/**/*.ts',
   'apps/*/src/families/**/*.ts',
   'apps/*/src/adapters/**/*.ts',
-  'apps/*/src/executors/**/*.ts',
 ];
 
 const importOf = (name) =>

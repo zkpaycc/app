@@ -318,7 +318,6 @@ export class BatchSubmitter {
       reservation?.abort();
       releaseContext();
       if (error instanceof Error && error.name === 'InsufficientFundsError') {
-        this.budget.invalidate();
         logger.warn('sweeper_wallet_low', { network, wallet, required: batchCost.toString(10) });
       }
       throw error;
@@ -394,15 +393,11 @@ export class BatchSubmitter {
     }
 
     // tx_rejected / replacement_underpriced: bisect multi-item batch or back off single-item
-    if (balances.length > 1) {
-      await store.expireForBisection([stored], outcome.reason);
-      return { kind: 'done', result: { status: 'bisected' } };
-    }
-    if (adapter.capabilities.synchronousFinality) {
+    if (adapter.capabilities.synchronousFinality && balances.length === 1) {
       await store.expireWithBackoff([stored], outcome.reason);
-      return { kind: 'done', result: { status: 'bisected' } };
+    } else {
+      await store.expireForBisection([stored], outcome.reason);
     }
-    await store.expireForBisection([stored], outcome.reason);
     return { kind: 'done', result: { status: 'bisected' } };
   }
 

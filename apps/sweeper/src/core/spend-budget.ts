@@ -31,6 +31,7 @@ export class SpendBudget {
     available: bigint;
     observedAtMs: number;
   } | null = null;
+  private initialized = false;
   private pendingPersist = 0n;
 
   constructor(private readonly ttlMs = DEFAULT_CACHE_TTL_MS) {}
@@ -48,13 +49,32 @@ export class SpendBudget {
         this.cached.wallet === wallet &&
         now - this.cached.observedAtMs < this.ttlMs;
 
+      let refreshed = false;
       if (!cacheHit) {
-        const fresh = initialSpendable - this.pendingPersist;
-        this.cached = { wallet, available: fresh > 0n ? fresh : 0n, observedAtMs: now };
+        if (this.initialized && readFreshSpendable !== undefined) {
+          // Always re-read inside the gate after cold start/invalidation so a stale pre-gate
+          // `initialSpendable` can never miss reservations that already persisted to Postgres.
+          // Snapshot `pendingPersist` BEFORE awaiting so a concurrent `persisted()` during the
+          // read can never double-credit funds (strictly conservative, zero overspend).
+          const pendingBefore = this.pendingPersist;
+          const fresh = (await readFreshSpendable()) - pendingBefore;
+          this.cached = { wallet, available: fresh > 0n ? fresh : 0n, observedAtMs: Date.now() };
+          refreshed = true;
+        } else {
+          const fresh = initialSpendable - this.pendingPersist;
+          this.cached = { wallet, available: fresh > 0n ? fresh : 0n, observedAtMs: now };
+        }
+        this.initialized = true;
       }
 
-      if (this.cached !== null && this.cached.available < requiredNative && readFreshSpendable !== undefined) {
-        const fresh = (await readFreshSpendable()) - this.pendingPersist;
+      if (
+        !refreshed &&
+        this.cached !== null &&
+        this.cached.available < requiredNative &&
+        readFreshSpendable !== undefined
+      ) {
+        const pendingBefore = this.pendingPersist;
+        const fresh = (await readFreshSpendable()) - pendingBefore;
         this.cached = { wallet, available: fresh > 0n ? fresh : 0n, observedAtMs: Date.now() };
       }
 
