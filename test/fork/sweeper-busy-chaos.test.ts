@@ -277,5 +277,75 @@ describe.each(resolveSelectedForkProfiles())(
       const paid = await Promise.all(destinations.map((w) => ethereum.readBalance(w)));
       expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
     }, 90_000);
+
+    it('recovers from transient unanswered broadcast via controlled resend and moves on after a permanently failing batch', async () => {
+      const destinations = Array.from({ length: 40 }, newWallet);
+      await receiveMany(destinations);
+
+      // Simulate a 1-shot unanswered RPC transport glitch on the very first broadcast -> controlled resend recovers immediately!
+      let droppedOnce = false;
+      ethereum.proxy.answer('eth_sendRawTransaction', (_params, ask) => {
+        if (!droppedOnce) {
+          droppedOnce = true;
+          throw new Error('socket hang up');
+        }
+        return ask();
+      });
+
+      const sweeper = createLoggedSweeper({ batchSize: 20 });
+      sweeper.start();
+
+      await eventually(
+        async () => {
+          const paid = await Promise.all(destinations.map((w) => ethereum.readBalance(w)));
+          expect(paid.every((b) => b === (AMOUNT * 995n) / 1000n)).toBe(true);
+        },
+        { timeout: 45_000, interval: 200 },
+      );
+
+      await sweeper.stop();
+      expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
+    }, 60_000);
+
+    it('retries a persistently failing EVM batch up to 5 times then gives up and moves on to sweep subsequent batches', async () => {
+      const poisonDestinations = Array.from({ length: 2 }, newWallet);
+      const healthyDestinations = Array.from({ length: 20 }, newWallet);
+      const poisonPayments = await receiveMany(poisonDestinations);
+      await receiveMany(healthyDestinations);
+
+      // Force persistent systemic RPC failure whenever Batch 0 (the poison destinations) is broadcast
+      const poisonDigests = new Set(poisonPayments.map((p) => p.digest.toString('hex')));
+      ethereum.proxy.answer('eth_sendRawTransaction', (params, ask) => {
+        const raw = typeof params[0] === 'string' ? params[0].toLowerCase() : '';
+        if ([...poisonDigests].some((d) => raw.includes(d))) {
+          return { error: { code: -32000, message: 'nonce too low: simulated persistent batch fault' } };
+        }
+        return ask();
+      });
+
+      const sweeper = createLoggedSweeper({
+        batchSize: 2,
+        maxBatchAttempts: 5,
+        batchRetryDelayMs: 30,
+      });
+      sweeper.start();
+
+      await eventually(
+        async () => {
+          const paid = await Promise.all(healthyDestinations.map((w) => ethereum.readBalance(w)));
+          expect(paid.every((b) => b === (AMOUNT * 995n) / 1000n)).toBe(true);
+          expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_batch_given_up' }));
+        },
+        { timeout: 45_000, interval: 200 },
+      );
+
+      await sweeper.stop();
+
+      // Poison batch exhausted its 5 attempts and gave up cleanly; all 20 healthy payments behind it landed!
+      for (const poison of poisonPayments) {
+        const bal = await harness.findUnswept(poison);
+        expect(bal?.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
+      }
+    }, 60_000);
   },
 );

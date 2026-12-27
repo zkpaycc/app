@@ -407,4 +407,62 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
       .findOneByOrFail({ digest: payment.digest, asset: USDC });
     expect(bal.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
   });
+
+  it('bounds followTxToTerminal via watchTimeoutMs so a permanently pending tx never hangs a worker', async () => {
+    const payment = await pay();
+    const adapter = makeAdapter({
+      broadcast: vi.fn().mockResolvedValue({ kind: 'accepted' }),
+      checkInFlight: vi.fn().mockResolvedValue({ kind: 'pending', shouldResend: false }),
+    });
+    const engine = makeEngine(adapter, { inFlightPollMs: 15, watchTimeoutMs: 60 });
+
+    const result = await engine.executeBatch([{ digest: payment.digest, asset: USDC }], () => true, {
+      followToTerminal: true,
+    });
+
+    expect(result.status).toBe('pending');
+    expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_watch_timeout_reached' }));
+  });
+
+  it('keeps tx in flight on nonce_ahead instead of falsely bisecting, and backs off permanent refusals', async () => {
+    const p1 = await pay();
+    const p2 = await pay();
+    const adapter = makeAdapter({
+      broadcast: vi
+        .fn()
+        .mockResolvedValueOnce({
+          kind: 'refused',
+          reason: 'nonce too high',
+          category: 'nonce_ahead',
+        })
+        .mockResolvedValueOnce({
+          kind: 'refused',
+          reason: 'invalid transaction v, r, s',
+          category: 'permanent',
+        }),
+    });
+    const engine = makeEngine(adapter);
+
+    const ahead = await engine.executeBatch(
+      [
+        { digest: p1.digest, asset: USDC },
+        { digest: p2.digest, asset: USDC },
+      ],
+      () => true,
+    );
+    expect(ahead.status).toBe('pending');
+    const rowsAfterAhead = await dataSource.getRepository(UnsweptBalanceEntity).find();
+    expect(rowsAfterAhead.every((r) => r.maxBatchSize === null)).toBe(true);
+
+    // Clear first tx and verify permanent refusal backs off without bisecting
+    await dataSource.query('UPDATE unswept_balances SET operator_tx_id = NULL');
+    await dataSource.query('DELETE FROM operator_txs');
+
+    const permanent = await engine.executeBatch([{ digest: p1.digest, asset: USDC }], () => true);
+    expect(permanent.status).toBe('quarantined');
+    const p1Bal = await dataSource
+      .getRepository(UnsweptBalanceEntity)
+      .findOneByOrFail({ digest: p1.digest, asset: USDC });
+    expect(p1Bal.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
+  });
 });

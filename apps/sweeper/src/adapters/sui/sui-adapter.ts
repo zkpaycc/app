@@ -31,15 +31,20 @@ const TRIAL_STORAGE_COST = 50_000_000n;
 
 const SUI_CAPABILITIES: AdapterCapabilities = {
   maxBatchSize: 1,
-  workerConcurrency: 8,
+  workerConcurrency: 16,
   accountModel: 'expiry',
   supportsReplacement: false,
   supportsCancel: false,
   synchronousFinality: true,
 };
 
+/** Short TTL so 16 parallel workers share 1 GetEpoch call per second without epoch staleness. */
+const EPOCH_CACHE_TTL_MS = 1_000;
+
 export interface SuiContext extends SweepContext {
   readonly terms: SweepTerms;
+  /** Internal adapter flag indicating this context holds the single-flight coin-consolidation lock. */
+  readonly holdsConsolidation?: boolean;
 }
 
 export interface SuiPreparedBalance extends PreparedBalance {
@@ -59,8 +64,14 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
   private readonly chain: SuiChain;
   /** Gas coin `${objectId}:${version}` keys already spent by this process, preventing reuse on lagging RPC nodes. */
   private readonly spentGasCoins = new Set<string>();
-  /** Coin-funded tx hashes that should wait for fullnode balance indexing before releasing `signGate`. */
+  /** Coin-funded tx hashes that should wait for fullnode balance indexing before releasing consolidation. */
   private readonly pendingConsolidations = new Map<string, { readonly wallet: string; readonly spentKeys: readonly string[] }>();
+  /** Single-flight promise while one worker consolidates owned `Coin<SUI>` into SIP-58 address balance. */
+  private consolidationInFlight: Promise<void> | null = null;
+  private releaseConsolidation: (() => void) | null = null;
+  private cachedEpoch: { value: { readonly epoch: bigint; readonly gasPrice: bigint }; expiresAtMs: number } | null = null;
+  private epochInFlight: Promise<{ readonly epoch: bigint; readonly gasPrice: bigint }> | null = null;
+  private fundsInFlight = new Map<string, Promise<{ readonly coins: bigint; readonly balance: bigint }>>();
 
   constructor(private readonly options: SweepAdapterOptions) {
     const { network, registry, pool } = options;
@@ -77,36 +88,64 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
   }
 
   /**
-   * Address balance (SIP-58) pays for 8 parallel sweeps safely with zero object locking.
-   * When SUI arrives as owned `Coin<SUI>` objects, sets `exclusiveBroadcast = true` so
-   * `SweepEngine` runs exactly ONE coin-funded sweep exclusively to move all remaining coins
-   * into the address balance without risking 24-hour owned-object equivocation!
+   * Sui parallel gas strategy (SIP-58 Address Balance + single-flight coin consolidation):
+   * - Normal path: gas comes from the operator's SIP-58 address balance (`gasPayment = []`),
+   *   enabling 16 concurrent sweep workers with zero owned-object locking and zero gas-coin pool DB.
+   * - Top-up path (1 or a few `Coin<SUI>` objects with many pending payments): exactly ONE worker
+   *   acquires `consolidationInFlight`, pays with up to 256 `Coin<SUI>` objects, and atomically moves
+   *   all remaining SUI into the address balance via `0x2::coin::send_funds`. Sibling workers simply
+   *   await `consolidationInFlight` (~250ms) and immediately fan out in parallel from the freshly
+   *   populated address balance — zero equivocation, zero failed BullMQ retries.
    */
   async readContext(
     wallet: string,
     inFlightFeeCaps: bigint,
     inFlightCount: number,
   ): Promise<SuiContext> {
-    const { coins, balance } = await this.chain.readFunds(wallet);
-    let gasCoins: readonly Coin[] = [];
-    let spendableNative: bigint;
-    let exclusiveBroadcast = false;
-
-    if (coins > balance && inFlightCount === 0) {
-      const listed = await this.chain.listCoins(wallet, SUI_NATIVE_COIN_TYPE, MOST_GAS_COINS);
-      gasCoins = listed.filter(
-        (coin) => !this.spentGasCoins.has(`${coin.objectId}:${coin.version}`),
-      );
-      spendableNative = gasCoins.reduce((sum, coin) => sum + coin.balance, 0n);
-      exclusiveBroadcast = gasCoins.length > 0;
-    } else {
-      spendableNative = balance - inFlightFeeCaps;
+    // If a sibling worker is currently consolidating owned Coin<SUI> into SIP-58 address balance,
+    // wait for it cleanly (~250ms) instead of failing with insufficient address balance!
+    while (this.consolidationInFlight !== null) {
+      await this.consolidationInFlight;
     }
 
-    const deployment = await this.chain.readDeployment();
-    const epochInfo = await this.chain.readEpoch();
-    if (spendableNative < trialBudgetAt(epochInfo.gasPrice)) {
-      throw cannotPay(wallet);
+    // Read funds first so a 429'd provider backs off immediately before subsequent cached reads.
+    const funds = await this.readFundsCoalesced(wallet);
+    const [deployment, epochInfo] = await Promise.all([
+      this.chain.readDeployment(),
+      this.readEpochCached(),
+    ]);
+
+    let gasCoins: readonly Coin[] = [];
+    let spendableNative: bigint;
+    let holdsConsolidation = false;
+
+    if (funds.coins > funds.balance && inFlightCount === 0) {
+      // Another worker may have claimed consolidation while we were reading funds; re-check!
+      if (this.isConsolidating()) {
+        return this.readContext(wallet, inFlightFeeCaps, inFlightCount);
+      }
+      this.beginConsolidation();
+      holdsConsolidation = true;
+      try {
+        const listed = await this.chain.listCoins(wallet, SUI_NATIVE_COIN_TYPE, MOST_GAS_COINS);
+        gasCoins = listed.filter(
+          (coin) => !this.spentGasCoins.has(`${coin.objectId}:${coin.version}`),
+        );
+        spendableNative = gasCoins.reduce((sum, coin) => sum + coin.balance, 0n);
+        if (gasCoins.length === 0 || spendableNative < trialBudgetAt(epochInfo.gasPrice)) {
+          this.endConsolidation();
+          holdsConsolidation = false;
+          throw cannotPay(wallet);
+        }
+      } catch (error) {
+        this.endConsolidation();
+        throw error;
+      }
+    } else {
+      spendableNative = funds.balance - inFlightFeeCaps;
+      if (spendableNative < trialBudgetAt(epochInfo.gasPrice)) {
+        throw cannotPay(wallet);
+      }
     }
 
     return {
@@ -117,8 +156,67 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
         gasCoins,
       },
       spendableNative,
-      exclusiveBroadcast,
+      ...(holdsConsolidation && { holdsConsolidation: true, singleSweepOnly: true }),
     };
+  }
+
+  releaseContext(context: SuiContext): void {
+    if (context.holdsConsolidation) {
+      this.endConsolidation();
+    }
+  }
+
+  private isConsolidating(): boolean {
+    return this.consolidationInFlight !== null;
+  }
+
+  private beginConsolidation(): void {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.consolidationInFlight = promise;
+    this.releaseConsolidation = () => {
+      if (this.consolidationInFlight === promise) {
+        this.consolidationInFlight = null;
+        this.releaseConsolidation = null;
+      }
+      release();
+    };
+  }
+
+  private endConsolidation(): void {
+    this.releaseConsolidation?.();
+  }
+
+  private readFundsCoalesced(
+    wallet: string,
+  ): Promise<{ readonly coins: bigint; readonly balance: bigint }> {
+    const existing = this.fundsInFlight.get(wallet);
+    if (existing !== undefined) return existing;
+    const pending = this.chain.readFunds(wallet).finally(() => {
+      if (this.fundsInFlight.get(wallet) === pending) this.fundsInFlight.delete(wallet);
+    });
+    this.fundsInFlight.set(wallet, pending);
+    return pending;
+  }
+
+  private async readEpochCached(): Promise<{ readonly epoch: bigint; readonly gasPrice: bigint }> {
+    if (this.cachedEpoch !== null && Date.now() < this.cachedEpoch.expiresAtMs) {
+      return this.cachedEpoch.value;
+    }
+    if (this.epochInFlight !== null) return this.epochInFlight;
+    const pending = this.chain
+      .readEpoch()
+      .then((value) => {
+        this.cachedEpoch = { value, expiresAtMs: Date.now() + EPOCH_CACHE_TTL_MS };
+        return value;
+      })
+      .finally(() => {
+        if (this.epochInFlight === pending) this.epochInFlight = null;
+      });
+    this.epochInFlight = pending;
+    return pending;
   }
 
   async inspectBalance(
@@ -194,12 +292,11 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
   }
 
   async broadcast(rawTx: Buffer, txHash: string): Promise<BroadcastOutcome> {
-    const result = await this.chain.send(rawTx);
     const consolidation = this.pendingConsolidations.get(txHash);
-    this.pendingConsolidations.delete(txHash);
-
+    const result = await this.chain.send(rawTx);
     if (result.reception === 'accepted') {
-      if (consolidation !== undefined) {
+      this.pendingConsolidations.delete(txHash);
+      if (consolidation !== undefined && result.answer.error === null) {
         await this.waitForConsolidationIndexed(consolidation.wallet, consolidation.spentKeys);
       }
       return { kind: 'finalized', outcome: toMinedOutcome(txHash, result.answer) };
@@ -207,6 +304,7 @@ export class SuiSweepAdapter implements BlockchainSweepAdapter<SuiPreparedBalanc
     if (result.reception === 'unclear') {
       return { kind: 'unclear', reason: result.reason };
     }
+    this.pendingConsolidations.delete(txHash);
     const isPrecondition = result.errors.some((err) => err instanceof SuiPreconditionError);
     return {
       kind: 'refused',

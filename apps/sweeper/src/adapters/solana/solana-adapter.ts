@@ -42,12 +42,15 @@ const TRIAL_BUDGET: ComputeBudget = { units: MOST_COMPUTE_UNITS, price: 0n };
 
 const SOLANA_CAPABILITIES: AdapterCapabilities = {
   maxBatchSize: 1,
-  workerConcurrency: 8,
+  workerConcurrency: 16,
   accountModel: 'expiry',
   supportsReplacement: false,
   supportsCancel: false,
   synchronousFinality: false,
 };
+
+/** Short TTL so 16 parallel workers share 1 blockhash & mint read per second without staleness. */
+const CONTEXT_CACHE_TTL_MS = 1_000;
 
 export interface SolanaContext extends SweepContext {
   readonly wallet: Address;
@@ -72,6 +75,10 @@ export class SolanaSweepAdapter
   private readonly chain: SolanaChain;
   private readonly program: Address;
   private readonly treasury: Address;
+  private cachedLifetime: { value: BlockhashLifetimeConstraint; expiresAtMs: number } | null = null;
+  private lifetimeInFlight: Promise<BlockhashLifetimeConstraint> | null = null;
+  private fundsInFlight = new Map<string, Promise<bigint>>();
+  private cachedMints = new Map<Address, { account: SolanaAccount | undefined; expiresAtMs: number }>();
 
   constructor(private readonly options: SweepAdapterOptions) {
     const { network, registry, pool } = options;
@@ -94,13 +101,15 @@ export class SolanaSweepAdapter
     balances: readonly DueBalance[],
   ): Promise<SolanaContext> {
     const wallet = address(walletStr);
-    const funds = await this.chain.readFunds(wallet);
+    const mintAddresses = [...new Set(balances.map(mintOf).filter((mint) => mint !== null))];
+    const [funds, lifetime, mints] = await Promise.all([
+      this.readFundsCoalesced(wallet),
+      this.readLifetimeCached(),
+      this.readMintsCached(mintAddresses),
+    ]);
     const spendableNative = funds - inFlightFeeCaps - RESERVE_LAMPORTS;
     if (spendableNative <= 0n) throw cannotPay(wallet);
 
-    const lifetime = await this.chain.readLifetime();
-    const mintAddresses = [...new Set(balances.map(mintOf).filter((mint) => mint !== null))];
-    const mints = await this.chain.readAccounts(mintAddresses);
     return {
       wallet,
       parties: { program: this.program, treasury: this.treasury, wallet },
@@ -108,6 +117,61 @@ export class SolanaSweepAdapter
       mints,
       spendableNative,
     };
+  }
+
+  private readFundsCoalesced(wallet: Address): Promise<bigint> {
+    const existing = this.fundsInFlight.get(wallet);
+    if (existing !== undefined) return existing;
+    const pending = this.chain.readFunds(wallet).finally(() => {
+      if (this.fundsInFlight.get(wallet) === pending) this.fundsInFlight.delete(wallet);
+    });
+    this.fundsInFlight.set(wallet, pending);
+    return pending;
+  }
+
+  private async readLifetimeCached(): Promise<BlockhashLifetimeConstraint> {
+    if (this.cachedLifetime !== null && Date.now() < this.cachedLifetime.expiresAtMs) {
+      return this.cachedLifetime.value;
+    }
+    if (this.lifetimeInFlight !== null) return this.lifetimeInFlight;
+    const pending = this.chain
+      .readLifetime()
+      .then((value) => {
+        this.cachedLifetime = { value, expiresAtMs: Date.now() + CONTEXT_CACHE_TTL_MS };
+        return value;
+      })
+      .finally(() => {
+        if (this.lifetimeInFlight === pending) this.lifetimeInFlight = null;
+      });
+    this.lifetimeInFlight = pending;
+    return pending;
+  }
+
+  private async readMintsCached(
+    mintAddresses: readonly Address[],
+  ): Promise<Map<Address, SolanaAccount>> {
+    const result = new Map<Address, SolanaAccount>();
+    if (mintAddresses.length === 0) return result;
+    const now = Date.now();
+    const missing: Address[] = [];
+    for (const mint of mintAddresses) {
+      const hit = this.cachedMints.get(mint);
+      if (hit !== undefined && now < hit.expiresAtMs) {
+        if (hit.account !== undefined) result.set(mint, hit.account);
+      } else {
+        missing.push(mint);
+      }
+    }
+    if (missing.length > 0) {
+      const fresh = await this.chain.readAccounts(missing);
+      const expiresAtMs = Date.now() + CONTEXT_CACHE_TTL_MS;
+      for (const mint of missing) {
+        const account = fresh.get(mint);
+        this.cachedMints.set(mint, { account, expiresAtMs });
+        if (account !== undefined) result.set(mint, account);
+      }
+    }
+    return result;
   }
 
   async inspectBalance(
@@ -172,6 +236,8 @@ export class SolanaSweepAdapter
     const status = statuses.get(tx.txHash);
     if (status === undefined) {
       if (height > BigInt(tx.validUntil ?? 0)) {
+        // Invalidate cached blockhash so the urgent retry immediately pulls a fresh lifetime.
+        this.cachedLifetime = null;
         return { kind: 'expired', reason: EXPIRED, isLifetimeExpiry: true };
       }
       return { kind: 'pending', shouldResend: true };

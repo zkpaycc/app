@@ -371,7 +371,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     expect(txs).toHaveLength(10);
   });
 
-  it('serializes Sui coin-object gas consolidation via exclusiveBroadcast=true then runs remaining sweeps in parallel', async () => {
+  it('coordinates adapter-internal Sui single-flight coin consolidation via releaseContext then runs remaining sweeps in parallel with zero failed jobs', async () => {
     await pay(10);
     let coinsInWallet = 5_000n;
     let addressBalance = 0n;
@@ -379,8 +379,12 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     let maxCoinSweepConcurrency = 0;
     let parallelPeak = 0;
     let activeParallel = 0;
+    let consolidationInFlight: Promise<void> | null = null;
+    let endConsolidation: (() => void) | null = null;
 
-    const adapter: BlockchainSweepAdapter = {
+    type MockSuiCtx = { readonly spendableNative: bigint; readonly holdsConsolidation?: boolean };
+
+    const adapter: BlockchainSweepAdapter<PreparedBalance, MockSuiCtx> = {
       family: 'sui',
       network: NETWORK,
       capabilities: {
@@ -392,17 +396,34 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         synchronousFinality: true,
       },
       getOperatorAddress: () => Promise.resolve(WALLET),
-      readContext: (_wallet, inFlightFeeCaps, inFlightCount) => {
-        if (coinsInWallet > addressBalance && inFlightCount === 0) {
-          return Promise.resolve({
-            spendableNative: coinsInWallet,
-            exclusiveBroadcast: true,
-          });
+      readContext: async (_wallet, inFlightFeeCaps, inFlightCount) => {
+        while (consolidationInFlight !== null) {
+          await consolidationInFlight;
         }
-        return Promise.resolve({
+        if (coinsInWallet > addressBalance && inFlightCount === 0) {
+          let release!: () => void;
+          const promise = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          consolidationInFlight = promise;
+          endConsolidation = () => {
+            if (consolidationInFlight === promise) {
+              consolidationInFlight = null;
+              endConsolidation = null;
+            }
+            release();
+          };
+          return {
+            spendableNative: coinsInWallet,
+            holdsConsolidation: true,
+          };
+        }
+        return {
           spendableNative: addressBalance - inFlightFeeCaps,
-          exclusiveBroadcast: false,
-        });
+        };
+      },
+      releaseContext: (ctx) => {
+        if (ctx.holdsConsolidation) endConsolidation?.();
       },
       inspectBalance: (balance) =>
         Promise.resolve({
@@ -418,7 +439,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         Promise.resolve({
           signerAddress: WALLET,
           nonce: null,
-          rawTx: Buffer.from(ctx.exclusiveBroadcast ? 'coin-gas' : 'balance-gas'),
+          rawTx: Buffer.from(ctx.holdsConsolidation ? 'coin-gas' : 'balance-gas'),
           txHash: `0x${randomBytes(32).toString('hex')}`,
           feeCap: 100n,
         }),
@@ -428,7 +449,6 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
           coinSweepConcurrency += 1;
           maxCoinSweepConcurrency = Math.max(maxCoinSweepConcurrency, coinSweepConcurrency);
           await new Promise((r) => setTimeout(r, 40));
-          // Consolidates remaining coins into addressBalance!
           addressBalance += coinsInWallet - 100n;
           coinsInWallet = 0n;
           coinSweepConcurrency -= 1;
@@ -461,9 +481,10 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       { timeout: 15_000 },
     );
 
-    // Exactly 1 exclusive coin-gas sweep ran (zero equivocation), then remaining 9 ran in parallel!
+    // Exactly 1 coin-gas sweep ran (zero equivocation, zero failed retries), then remaining 9 ran in parallel!
     expect(maxCoinSweepConcurrency).toBe(1);
     expect(parallelPeak).toBeGreaterThan(1);
     expect(coinsInWallet).toBe(0n);
+    expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
   });
 });

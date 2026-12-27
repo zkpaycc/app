@@ -175,6 +175,7 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
     const result = await this.chain.send(toHex(rawTx), txHash);
     if (result.reception === 'accepted') return { kind: 'accepted' };
     if (result.reception === 'unclear') return { kind: 'unclear', reason: result.reason };
+    if (/already known/i.test(result.reason)) return { kind: 'accepted' };
     return {
       kind: 'refused',
       reason: result.reason,
@@ -409,11 +410,24 @@ export class EvmSweepAdapter implements BlockchainSweepAdapter<EvmPreparedBalanc
   }
 }
 
+/**
+ * Classifies EVM node broadcast refusals (aligned with Geth/Erigon/Reth error semantics & BAS):
+ * - `nonce_stale`: nonce already consumed on-chain -> expire & re-read nonce.
+ * - `nonce_ahead`: predecessor not yet visible on this RPC -> keep in flight, do not bisect.
+ * - `replacement_underpriced`: fee bump too low -> escalate bump step.
+ * - `insufficient_funds`: operator wallet gas float exhausted -> systemic alert.
+ * - `permanent`: malformed signature/RLP/sender -> never retry.
+ * - `tx_rejected`: policy/gas/size limit -> bisect multi-item batches to isolate poison items.
+ */
 function classifyEvmRefusal(reason: string): RefusalCategory {
-  if (/nonce too low|already known|nonce has already been used/i.test(reason)) return 'nonce_stale';
+  if (/nonce too low|nonce has already been used|nonce expired/i.test(reason)) return 'nonce_stale';
+  if (/nonce too high/i.test(reason)) return 'nonce_ahead';
   if (/insufficient funds|exceeds balance/i.test(reason)) return 'insufficient_funds';
-  if (/replacement transaction underpriced|fee too low to replace/i.test(reason)) {
+  if (/replacement transaction underpriced|fee too low to replace|tx bumped/i.test(reason)) {
     return 'replacement_underpriced';
+  }
+  if (/invalid sender|invalid transaction v, r, s|rlp:|negative value/i.test(reason)) {
+    return 'permanent';
   }
   return 'tx_rejected';
 }

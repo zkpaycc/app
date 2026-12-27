@@ -66,7 +66,7 @@ const OUR_RULES = {
     ignores: [TESTS],
     refuses: [
       importOf(/^(?:@app\/db|bullmq)(?:\/|$)/),
-      importOf(/^\.\.\/\.\.\/core\/(?:sweep-store|sweep-lease|sweep-engine|sweep-flow|economics|batch-planner|inspection)\.js$/),
+      importOf(/^\.\.\/\.\.\/core\/(?:sweep-store|sweep-lease|sweep-engine|sweep-flow|reconciler|submitter|spend-budget|economics|batch-planner|inspection)\.js$/),
     ],
     message: 'Sweeper adapters talk to the chain only; keep DB, BullMQ, economics, and retry logic in core/.',
   },

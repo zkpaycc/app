@@ -647,28 +647,32 @@ describe('SolanaSweepExecutor', () => {
   });
 
   describe('busy parallel BullMQ & chaos simulations', () => {
-    it('drains 50 mixed SOL/USDC payments in parallel (concurrency=8) through real BullMQ workers', async () => {
+    it('sustains >= 10 TPS draining 100 mixed SOL/USDC payments in parallel (concurrency=16) through real BullMQ workers', async () => {
       const solPayments: PaymentEntity[] = [];
       const usdcPayments: PaymentEntity[] = [];
-      for (let i = 0; i < 25; i += 1) {
+      for (let i = 0; i < 50; i += 1) {
         solPayments.push(await pay(SOL, 10_000_000n));
         usdcPayments.push(await pay(USDC, 2_000_000n));
       }
 
       const flowSweeper = createSweeper({ pollMs: 60_000, inFlightPollMs: 50, batchRetryDelayMs: 25 });
+      const startedAt = performance.now();
       flowSweeper.start();
       try {
         await eventually(
           async () => {
             const txs = await listTransactions();
-            expect(txs).toHaveLength(50);
+            expect(txs).toHaveLength(100);
             expect(txs.every((t) => t.status === 'included')).toBe(true);
           },
-          { timeout: 45_000, interval: 150 },
+          { timeout: 45_000, interval: 100 },
         );
       } finally {
         await flowSweeper.stop();
       }
+      const elapsedSec = (performance.now() - startedAt) / 1_000;
+      const tps = 100 / elapsedSec;
+      expect(tps).toBeGreaterThanOrEqual(10);
 
       for (const payment of solPayments) {
         expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);

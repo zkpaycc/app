@@ -680,32 +680,38 @@ describe('SuiSweepExecutor', () => {
         expect(BigInt(tx?.validUntil ?? '0')).toBeGreaterThanOrEqual(currentEpoch + 1n);
       });
 
-      it('consolidates coin-object gas exclusively then drains 24 payments in parallel (concurrency=8) with zero equivocation', async () => {
-        await useWallet({ coins: [3n * ONE_SUI, ONE_SUI] });
-        const payments = await pay(...Array.from({ length: 24 }, () => ({ coins: [ONE_SUI] })));
+      it('starts from a single Coin<SUI> gas object, consolidates into SIP-58 address balance with zero failed jobs, and sustains >= 10 TPS across 60 pending payments', async () => {
+        await useWallet({ coins: [10n * ONE_SUI] });
+        const payments = await pay(...Array.from({ length: 60 }, () => ({ coins: [ONE_SUI] })));
 
         const flowSweeper = createSweeper({
           pollMs: 60_000,
-          inFlightPollMs: 250,
+          inFlightPollMs: 200,
           batchRetryDelayMs: 100,
         });
+        const startedAt = performance.now();
         flowSweeper.start();
         try {
           await eventually(
             async () => {
               const txs = await listTransactions();
-              expect(txs).toHaveLength(24);
+              expect(txs).toHaveLength(60);
               expect(txs.every((t) => t.status === 'included')).toBe(true);
             },
-            { timeout: 60_000, interval: 250 },
+            { timeout: 60_000, interval: 100 },
           );
         } finally {
           await flowSweeper.stop();
         }
+        const elapsedSec = (performance.now() - startedAt) / 1_000;
+        const tps = 60 / elapsedSec;
+        expect(tps).toBeGreaterThanOrEqual(10);
 
+        // Zero equivocation AND zero failed BullMQ jobs (siblings waited on single-flight consolidation!)
+        expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
         const { inCoins, inBalance } = await sui.readBalance(wallet);
         expect(inCoins).toBe(0n);
-        expect(inBalance).toBeGreaterThan(3n * ONE_SUI);
+        expect(inBalance).toBeGreaterThan(9n * ONE_SUI);
         await eventually(
           async () => {
             expect(await Promise.all(payments.map((p) => readReceived(p)))).toEqual(

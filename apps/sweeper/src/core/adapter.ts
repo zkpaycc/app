@@ -72,10 +72,10 @@ export interface SweepContext {
   /** If set, chain's latest nonce fell below a mined nonce and transactions from here on must be reopened. */
   readonly reorgFromNonce?: bigint;
   /**
-   * When true, `SweepEngine` holds the per-network sign gate exclusively through broadcast until
-   * settled (e.g. Sui consolidating owned gas coins into address balance so no two txs share a coin).
+   * Optional hint for single-pass deterministic callers (`runPassOnce`) that only one sweep should
+   * run in the current pass (e.g. Sui consolidating owned gas coins into address balance).
    */
-  readonly exclusiveBroadcast?: boolean;
+  readonly singleSweepOnly?: boolean;
 }
 
 export interface PreparedBalance {
@@ -118,9 +118,11 @@ export interface MinedOutcome {
 
 export type RefusalCategory =
   | 'nonce_stale'
+  | 'nonce_ahead'
   | 'insufficient_funds'
   | 'replacement_underpriced'
   | 'precondition_failed'
+  | 'permanent'
   | 'tx_rejected';
 
 export type BroadcastOutcome =
@@ -190,6 +192,9 @@ export interface BlockchainSweepAdapter<
     claimedBalances: readonly ClaimedBalance[],
     wallet: string,
   ): Promise<InFlightStatus>;
+
+  /** Optional hook to release any adapter-held resource (e.g. Sui coin-consolidation lock) if submission aborts before broadcast. */
+  releaseContext?(context: Context): void;
 
   /** Optional (when `supportsReplacement` is true): builds & signs a fee-bumped replacement. */
   buildReplacement?(
