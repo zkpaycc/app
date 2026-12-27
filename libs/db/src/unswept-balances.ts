@@ -161,7 +161,7 @@ async function startOver(
   await manager.query(
     `UPDATE unswept_balances AS b
      SET waiting_since = now(), attempts = 0, next_attempt_at = now(), last_error = NULL,
-         mined_tx_id = NULL
+         max_batch_size = NULL, mined_tx_id = NULL
      FROM unnest($1::bytea[], $2::text[]) AS balance (digest, asset)
      WHERE b.digest = balance.digest AND b.asset = balance.asset`,
     keysOf(balances),

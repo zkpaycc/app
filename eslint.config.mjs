@@ -11,6 +11,7 @@ const TESTS = '**/*.test.ts';
 const FAMILY_ADAPTERS = [
   'libs/*/src/families/**/*.ts',
   'apps/*/src/families/**/*.ts',
+  'apps/*/src/adapters/**/*.ts',
   'apps/*/src/executors/**/*.ts',
 ];
 
@@ -50,6 +51,24 @@ const OUR_RULES = {
     ignores: [TESTS],
     refuses: [importOf(/^@app\/(?:sweeper|relay)$/)],
     message: 'The sweeper and the relay can run in one process or in two.',
+  },
+  'sweeper-core-no-chain-sdks': {
+    files: ['apps/sweeper/src/core/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [
+      importOf(/^(?:viem|@solana\/kit|@mysten\/sui)(?:\/|$)/),
+      importOf(/^\.\.\/adapters\//),
+    ],
+    message: 'Sweeper core business logic is chain-agnostic; keep chain SDKs and adapters under adapters/.',
+  },
+  'sweeper-adapters-no-business-logic': {
+    files: ['apps/sweeper/src/adapters/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [
+      importOf(/^(?:@app\/db|bullmq)(?:\/|$)/),
+      importOf(/^\.\.\/\.\.\/core\/(?:sweep-store|sweep-lease|sweep-engine|sweep-flow|economics|batch-planner|inspection)\.js$/),
+    ],
+    message: 'Sweeper adapters talk to the chain only; keep DB, BullMQ, economics, and retry logic in core/.',
   },
   'family-sdk-in-its-adapter': {
     files: ['{apps,libs}/**/*.ts'],

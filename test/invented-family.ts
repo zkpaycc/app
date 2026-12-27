@@ -7,7 +7,7 @@ import {
 } from '@app/domain';
 import { MONITOR_FAMILIES, type BlockHeader, type MonitorFamilyFactory } from '@app/monitor';
 import { SIGNING_FAMILIES, type SigningFamilyDriver } from '@app/signing';
-import { SWEEPER_FAMILIES, type SweeperFamilyFactory } from '@app/sweeper';
+import { SWEEPER_FAMILIES, type SweepAdapterFactory } from '@app/sweeper';
 import {
   AddressError,
   CORE_TERM_TAGS,
@@ -304,17 +304,55 @@ const signingDriver: SigningFamilyDriver<string, SignedSweep> = {
   },
 };
 
-function sweeperOf(chain: InventedChain): SweeperFamilyFactory {
+function sweeperOf(chain: InventedChain): SweepAdapterFactory {
   return {
     family: FAMILY,
-    createExecutor: ({ signing }) => ({
-      trackInFlight: () => Promise.resolve(1),
-      async sweep(balances) {
-        for (const { depositAddress } of balances) {
-          if (chain.balanceOf(depositAddress) === 0n) continue;
-          chain.sweep(await signing.signSweep(signingDriver, depositAddress));
-        }
+    createAdapter: ({ network, signing }) => ({
+      family: FAMILY,
+      network,
+      capabilities: {
+        maxBatchSize: 1,
+        workerConcurrency: 1,
+        accountModel: 'expiry',
+        supportsReplacement: false,
+        supportsCancel: false,
+        synchronousFinality: true,
       },
+      getOperatorAddress: () => signing.getAddress(signingDriver),
+      readContext: () => Promise.resolve({ spendableNative: 10n ** 18n }),
+      inspectBalance: (balance) => {
+        const amount = chain.balanceOf(balance.depositAddress);
+        if (amount < balance.threshold) return Promise.resolve({ kind: 'skip' });
+        return Promise.resolve({
+          kind: 'ready',
+          prepared: {
+            balance,
+            onChainAmount: amount,
+            estimatedCostNative: 0n,
+            maxFeeNative: 0n,
+          },
+        });
+      },
+      async buildAndSign([item]) {
+        if (item === undefined) throw new Error('Expected one balance');
+        const signed = await signing.signSweep(signingDriver, item.balance.depositAddress);
+        return {
+          signerAddress: signed.signer,
+          rawTx: Buffer.from(JSON.stringify(signed)),
+          txHash: `sweep:${item.balance.depositAddress}:${String(chain.height + 1n)}`,
+          feeCap: 0n,
+        };
+      },
+      broadcast(rawTx, txHash) {
+        const signed = JSON.parse(rawTx.toString('utf8')) as SignedSweep;
+        chain.sweep(signed);
+        return Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } });
+      },
+      checkInFlight: ([tx]) =>
+        Promise.resolve({
+          kind: 'mined',
+          outcome: { txHash: tx?.txHash ?? '', succeeded: true },
+        }),
     }),
   };
 }

@@ -241,7 +241,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         network        text          NOT NULL,
         signer_address text          NOT NULL,
         nonce          numeric(20,0),
-        purpose        text          NOT NULL CHECK (purpose IN ('sweep', 'evacuate')),
+        purpose        text          NOT NULL CHECK (purpose IN ('sweep', 'evacuate', 'cancel')),
         raw_tx         bytea         NOT NULL,
         tx_hash        text          NOT NULL,
         fee_cap        numeric(78,0) NOT NULL,
@@ -293,6 +293,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         attempts        integer     NOT NULL DEFAULT 0,
         next_attempt_at timestamptz DEFAULT now(),
         last_error      text,
+        max_batch_size  integer     CHECK (max_batch_size IS NULL OR max_batch_size >= 1),
         operator_tx_id  uuid        REFERENCES operator_txs(id),
         mined_tx_id     uuid        REFERENCES operator_txs(id),
         PRIMARY KEY (digest, asset)
@@ -301,7 +302,7 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE INDEX unswept_balances_sweepable
         ON unswept_balances (asset, amount)
-        INCLUDE (digest, next_attempt_at, waiting_since)
+        INCLUDE (digest, next_attempt_at, waiting_since, attempts, max_batch_size)
         WHERE operator_tx_id IS NULL AND next_attempt_at IS NOT NULL
     `);
     await queryRunner.query(`

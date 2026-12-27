@@ -271,3 +271,66 @@ describe('emptying the operator wallet', () => {
     ).rejects.toMatchObject({ code });
   });
 });
+
+describe('cancelling a stuck EVM nonce', () => {
+  const replaces = {
+    network: NETWORK,
+    signerAddress: OPERATOR,
+    status: 'broadcast',
+    nonce: 7n,
+    gas: GAS,
+    maxFeePerGas: 20n * GWEI,
+    maxPriorityFeePerGas: GWEI,
+  };
+  const cancelRequest = {
+    network: NETWORK,
+    nonce: 7n,
+    maxFeePerGas: (20n * GWEI * 1125n) / 1000n,
+    maxPriorityFeePerGas: (GWEI * 1125n) / 1000n,
+    replaces,
+  };
+
+  it.each(['broadcast', 'signed'])('signs a 0-value 21k self-transfer replacing a %s tx', async (status) => {
+    const signed = await service.signCancel({
+      ...cancelRequest,
+      replaces: { ...replaces, status },
+    });
+    const serializedTransaction = signed.rawTxHex as `0x02${string}`;
+
+    expect(await recoverTransactionAddress({ serializedTransaction })).toBe(OPERATOR);
+    const parsed = parseTransaction(serializedTransaction);
+    expect(parsed).toMatchObject({
+      chainId: 84532,
+      to: OPERATOR.toLowerCase(),
+      nonce: 7,
+      gas: 21_000n,
+      maxFeePerGas: cancelRequest.maxFeePerGas,
+      maxPriorityFeePerGas: cancelRequest.maxPriorityFeePerGas,
+    });
+    expect(parsed.value ?? 0n).toBe(0n);
+    expect(parsed.data ?? '0x').toBe('0x');
+  });
+
+  it('adds zero cost to the daily cap when cheaper than the stuck sweep it replaces', async () => {
+    await expect(createService(0n).signCancel(cancelRequest)).resolves.toBeDefined();
+  });
+
+  it.each<[string, Partial<typeof cancelRequest>, string]>([
+    ['raises the fee too little', { maxFeePerGas: 22n * GWEI }, 'replace_bump_too_small'],
+    ['raises the tip too little', { maxPriorityFeePerGas: GWEI }, 'replace_bump_too_small'],
+    ['offers more than our highest fee', { maxFeePerGas: 500n * GWEI + 1n }, 'fee_cap_exceeded'],
+    ['has another nonce', { nonce: 8n }, 'replace_nonce_mismatch'],
+    [
+      'replaces an included tx',
+      { replaces: { ...replaces, status: 'included' } },
+      'replace_not_broadcast',
+    ],
+    [
+      'replaces another network',
+      { replaces: { ...replaces, network: 'eip155:1' } },
+      'replace_mismatch',
+    ],
+  ])('refuses a cancel that %s', async (_, change, code) => {
+    await expect(service.signCancel({ ...cancelRequest, ...change })).rejects.toMatchObject({ code });
+  });
+});

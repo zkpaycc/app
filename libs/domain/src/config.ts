@@ -72,7 +72,9 @@ const SweeperEnvSchema = WorkerEnvSchema.extend({
   SWEEPER_DAILY_GAS_FEE_CAPS_JSON: OptionalNonEmptyString,
   SIGNER_EVACUATE_TO: OptionalNonEmptyString,
   SWEEPER_MARGIN: z.coerce.number().min(1.0).max(10.0).default(1.5),
-  SWEEPER_POLL_MS: z.coerce.number().int().min(500).max(60000).default(5000),
+  SWEEPER_POLL_MS: z.coerce.number().int().min(500).max(3_600_000).default(300_000),
+  SWEEPER_BATCH_SIZE: z.coerce.number().int().min(1).max(50).default(20),
+  SWEEPER_BATCH_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
 });
 
 const RelayEnvSchema = WorkerEnvSchema.extend({
