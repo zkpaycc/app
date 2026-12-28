@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { findWeakWorkflows } from './check-workflows.ts';
 import { THIS_REPO, repoWith } from './test-repo.ts';
 
@@ -117,5 +120,24 @@ describe('the check of the GitHub workflows', () => {
     expect(findWeakWorkflows(repoWith({ [file]: content }))).toEqual([
       { file: CI, message: `has to run "${AUDIT}"` },
     ]);
+  });
+
+  it('shards the tests job contiguously and gates verify on every split job', () => {
+    const doc = parse(fs.readFileSync(path.join(THIS_REPO, CI), 'utf8')) as {
+      readonly jobs: {
+        readonly tests: {
+          readonly strategy: { readonly matrix: { readonly shard: readonly number[] } };
+          readonly steps: readonly { readonly run?: string }[];
+        };
+        readonly verify: { readonly needs: readonly string[] };
+      };
+    };
+    const shards = doc.jobs.tests.strategy.matrix.shard;
+    const expected = Array.from({ length: shards.length }, (_, index) => index + 1);
+    expect(shards).toEqual(expected);
+
+    const shardStep = doc.jobs.tests.steps.find((step) => step.run?.includes('--shard='));
+    expect(shardStep?.run).toContain(`--shard=\${{ matrix.shard }}/${String(shards.length)}`);
+    expect(doc.jobs.verify.needs).toEqual(['security', 'lint', 'build-and-types', 'tests']);
   });
 });
