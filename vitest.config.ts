@@ -10,7 +10,7 @@ const UNIT_TESTS = [
 ];
 
 export default defineConfig({
-  resolve: base.resolve,
+  ...(base.resolve !== undefined ? { resolve: base.resolve } : {}),
   ssr: { resolve: { conditions: ['openapi', 'module', 'node', 'development|production'] } },
   test: {
     exclude: ['**/node_modules/**', '**/dist/**'],
