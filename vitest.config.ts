@@ -30,7 +30,7 @@ export default defineConfig({
         test: {
           name: 'integration',
           fileParallelism: false,
-          globalSetup: './test/containers.ts',
+          ...(base.test?.globalSetup !== undefined ? { globalSetup: base.test.globalSetup } : {}),
           include: [
             'libs/*/src/**/*.test.ts',
             'apps/*/src/**/*.test.ts',

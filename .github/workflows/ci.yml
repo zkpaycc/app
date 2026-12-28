@@ -207,6 +207,9 @@ jobs:
     name: Sweeps on a local Sui network (mainnet-v1.86.1)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      SUI_VERSION: mainnet-v1.86.1
+      SUI_SHA256: 9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0
     steps:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
@@ -216,17 +219,15 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ~/.local/bin/sui
-          key: ${{ runner.os }}-sui-mainnet-v1.86.1-9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0
+          key: ${{ runner.os }}-${{ runner.arch }}-sui-${{ env.SUI_VERSION }}-${{ env.SUI_SHA256 }}
 
       - name: Install the Sui CLI mainnet-v1.86.1
         if: steps.sui-cache.outputs.cache-hit != 'true'
-        env:
-          SUI_SHA256: 9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0
         run: |
           mkdir -p "$HOME/.local/bin" /tmp/sui-bin
           curl -fsSL -o /tmp/sui-bin/sui.tgz \
-            https://github.com/MystenLabs/sui/releases/download/mainnet-v1.86.1/sui-mainnet-v1.86.1-ubuntu-x86_64.tgz
-          echo "$SUI_SHA256  /tmp/sui-bin/sui.tgz" | sha256sum -c -
+            "https://github.com/MystenLabs/sui/releases/download/${SUI_VERSION}/sui-${SUI_VERSION}-ubuntu-x86_64.tgz"
+          echo "${SUI_SHA256}  /tmp/sui-bin/sui.tgz" | sha256sum -c -
           tar -xzf /tmp/sui-bin/sui.tgz -C /tmp/sui-bin
           find /tmp/sui-bin -type f -name sui -exec install -m 0755 {} "$HOME/.local/bin/sui" \;
 

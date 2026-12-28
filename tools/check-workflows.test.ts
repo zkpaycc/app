@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import vitestConfig from '../vitest.config.ts';
 import { findWeakWorkflows } from './check-workflows.ts';
 import { THIS_REPO, repoWith } from './test-repo.ts';
 
@@ -145,5 +146,32 @@ describe('the check of the GitHub workflows', () => {
     const shardStep = doc.jobs.tests.steps.find((step) => step.run?.includes('--shard='));
     expect(shardStep?.run).toContain(`--project=integration --shard=\${{ matrix.shard }}/${String(shards.length)}`);
     expect(doc.jobs.verify.needs).toEqual(['security', 'lint', 'build-and-types', 'tests']);
+  });
+
+  it('defines disjoint unit and integration projects in vitest.config.ts', () => {
+    interface ProjectConfig {
+      readonly test?: {
+        readonly name?: string;
+        readonly globalSetup?: string | readonly string[];
+        readonly include?: readonly string[];
+        readonly exclude?: readonly string[];
+      };
+    }
+    const projects = (vitestConfig as { readonly test?: { readonly projects?: readonly ProjectConfig[] } })
+      .test?.projects;
+    expect(projects).toBeDefined();
+    const list = projects ?? [];
+    expect(list.map((project) => project.test?.name)).toEqual(['unit', 'integration']);
+
+    const [unit, integration] = list;
+    expect(unit?.test?.globalSetup).toBeUndefined();
+    expect(integration?.test?.globalSetup).toBeDefined();
+
+    const unitInclude = unit?.test?.include ?? [];
+    const integrationExclude = integration?.test?.exclude ?? [];
+    expect(unitInclude.length).toBeGreaterThan(0);
+    for (const pattern of unitInclude) {
+      expect(integrationExclude, pattern).toContain(pattern);
+    }
   });
 });
