@@ -1,4 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import vitestConfig from '../vitest.config.ts';
 import { findWeakWorkflows } from './check-workflows.ts';
 import { THIS_REPO, repoWith } from './test-repo.ts';
 
@@ -117,5 +121,57 @@ describe('the check of the GitHub workflows', () => {
     expect(findWeakWorkflows(repoWith({ [file]: content }))).toEqual([
       { file: CI, message: `has to run "${AUDIT}"` },
     ]);
+  });
+
+  it('runs unit tests separately, shards integration tests contiguously, and gates verify on every split job', () => {
+    const doc = parse(fs.readFileSync(path.join(THIS_REPO, CI), 'utf8')) as {
+      readonly jobs: {
+        readonly 'build-and-types': {
+          readonly steps: readonly { readonly run?: string }[];
+        };
+        readonly tests: {
+          readonly strategy: { readonly matrix: { readonly shard: readonly number[] } };
+          readonly steps: readonly { readonly run?: string }[];
+        };
+        readonly verify: { readonly needs: readonly string[] };
+      };
+    };
+    const shards = doc.jobs.tests.strategy.matrix.shard;
+    const expected = Array.from({ length: shards.length }, (_, index) => index + 1);
+    expect(shards).toEqual(expected);
+
+    const unitStep = doc.jobs['build-and-types'].steps.find((step) => step.run?.includes('--project=unit'));
+    expect(unitStep).toBeDefined();
+
+    const shardStep = doc.jobs.tests.steps.find((step) => step.run?.includes('--shard='));
+    expect(shardStep?.run).toContain(`--project=integration --shard=\${{ matrix.shard }}/${String(shards.length)}`);
+    expect(doc.jobs.verify.needs).toEqual(['security', 'lint', 'build-and-types', 'tests']);
+  });
+
+  it('defines disjoint unit and integration projects in vitest.config.ts', () => {
+    interface ProjectConfig {
+      readonly test?: {
+        readonly name?: string;
+        readonly globalSetup?: string | readonly string[];
+        readonly include?: readonly string[];
+        readonly exclude?: readonly string[];
+      };
+    }
+    const projects = (vitestConfig as { readonly test?: { readonly projects?: readonly ProjectConfig[] } })
+      .test?.projects;
+    expect(projects).toBeDefined();
+    const list = projects ?? [];
+    expect(list.map((project) => project.test?.name)).toEqual(['unit', 'integration']);
+
+    const [unit, integration] = list;
+    expect(unit?.test?.globalSetup).toBeUndefined();
+    expect(integration?.test?.globalSetup).toBeDefined();
+
+    const unitInclude = unit?.test?.include ?? [];
+    const integrationExclude = integration?.test?.exclude ?? [];
+    expect(unitInclude.length).toBeGreaterThan(0);
+    for (const pattern of unitInclude) {
+      expect(integrationExclude, pattern).toContain(pattern);
+    }
   });
 });
