@@ -12,7 +12,7 @@ import { createLogger, parseApiConfig } from '@app/domain';
 import { ChainMonitor, createEvmAdapter } from '@app/monitor';
 import type { RelayModule } from '@app/relay';
 import {
-  LocalDevKeyBackend,
+  LocalKms,
   SigningService,
   type SigningServiceOptions,
 } from '@app/signing';
@@ -185,11 +185,15 @@ export class EvmForkHarness {
     return { id, destination, digest: Buffer.from(digest, 'hex'), depositAddress };
   }
 
-  createMonitor(firstBlock: bigint, chain = this.ethereum): ChainMonitor {
+  createMonitor(
+    firstBlock: bigint,
+    chain = this.ethereum,
+    confirmations?: number,
+  ): ChainMonitor {
     const { network } = chain;
     const { registry } = this.running;
     return new ChainMonitor({
-      adapter: createEvmAdapter({ network, pool: createPool(chain), registry }),
+      adapter: createEvmAdapter({ network, pool: createPool(chain), registry, confirmations }),
       dataSource: this.dataSource,
       redis: this.redis,
       registry,
@@ -276,7 +280,7 @@ export class EvmForkHarness {
 
 function signingOptionsWith(registry: RegistryClient): SigningServiceOptions {
   return {
-    backend: new LocalDevKeyBackend({ secp256k1Keys: { operator: operatorKey }, nodeEnv: 'test' }),
+    kms: new LocalKms({ secp256k1Keys: { operator: operatorKey }, nodeEnv: 'test' }),
     registry,
     familyKeyIds: { eip155: 'operator' },
     webhookKeyIds: ['operator'],

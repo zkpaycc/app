@@ -31,6 +31,7 @@ catalog:
   jsonwebtoken: 9.0.3
   knip: 6.58.0
   litesvm: 1.6.4
+  lru-cache: 11.6.4
   pg: 8.23.1
   reflect-metadata: 0.2.2
   rxjs: 7.8.2

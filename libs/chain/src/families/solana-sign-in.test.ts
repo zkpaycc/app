@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { describe, expect, it } from 'vitest';
 import { RegistryProvider } from '../registry.js';
-import { buildSolanaSignInText } from './solana-sign-in.js';
+import { buildSolanaSignInText, type SolanaSignInInput } from './solana-sign-in.js';
 import { solanaChainFamily } from './solana.js';
 
 const MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
@@ -47,7 +47,9 @@ describe('signing in with a Solana wallet', () => {
     });
   }
 
-  const text = buildSolanaSignInText(responseExtra?.input ?? expect.unreachable());
+  const text = buildSolanaSignInText(
+    (responseExtra?.['input'] as SolanaSignInInput | undefined) ?? expect.unreachable(),
+  );
   const signedBy = (key: KeyObject, signed = text): Record<string, unknown> => ({
     signed_message: base64(signed),
     signature: signWith(key, signed),

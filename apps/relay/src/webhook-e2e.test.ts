@@ -673,5 +673,40 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       await relay?.stop();
       relay = undefined;
     }, 30_000);
+
+    it('reuses the finalized transaction LRUCache across multiple webhook events for the same tx', async () => {
+      const receiver = await openReceiver();
+      await insertEndpoint(api.dataSource, { merchantId: merchant.id, url: receiver.url });
+      await api.dataSource.query('UPDATE events SET fanned_out_at = now() WHERE fanned_out_at IS NULL');
+      await bootRelay();
+
+      const txHash = `0x${'77'.repeat(32)}`;
+      const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
+
+      await enqueuePaymentEvent('payment.confirmed', txHash, {
+        digest: payment.digest,
+        depositAddress: payment.depositAddress,
+      });
+      await eventually(() => {
+        expect(receiver.received).toHaveLength(1);
+      });
+      const receiptCallsAfterFirst = rpc.requests.filter(
+        ({ method }) => method === 'eth_getTransactionReceipt',
+      ).length;
+      expect(receiptCallsAfterFirst).toBe(1);
+
+      await enqueuePaymentEvent('payment.confirmed', txHash, {
+        digest: payment.digest,
+        depositAddress: payment.depositAddress,
+      });
+      await eventually(() => {
+        expect(receiver.received).toHaveLength(2);
+      });
+      const receiptCallsAfterSecond = rpc.requests.filter(
+        ({ method }) => method === 'eth_getTransactionReceipt',
+      ).length;
+      expect(receiptCallsAfterSecond).toBe(1);
+    });
   });
 });

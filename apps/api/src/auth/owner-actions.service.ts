@@ -1,9 +1,8 @@
 import { getOwnerMerchant, type SignedAction } from '@app/db';
 import { API_ERROR_CODES, ApiDomainError, formatUtcSeconds } from '@app/domain';
 import { Inject, Injectable } from '@nestjs/common';
-import { generateSiweNonce } from 'viem/siwe';
 import type { ZkpayRequest } from '../common/http.types.js';
-import { keepOnce, takeOnce } from '../common/one-time.js';
+import { generateChallengeNonce, keepOnce, takeOnce } from '../common/one-time.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import type { ActionParams } from './actions/action.js';
 import { canonicalizeParams } from './actions/canonical-params.js';
@@ -43,7 +42,7 @@ export class OwnerActionsService {
     const described = await OWNER_ACTIONS[action].describe(params, scope, this.runtime);
     const merchant = await getOwnerMerchant(this.runtime.dataSource.manager, scope);
 
-    const nonce = generateSiweNonce();
+    const nonce = generateChallengeNonce();
     const issuedAt = new Date();
     const text = buildSigningText({ ...described, merchant, origin, nonce, issuedAt });
     const challenge: StoredChallenge = {

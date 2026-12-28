@@ -33,7 +33,7 @@ import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DailyGasCap,
-  LocalDevKeyBackend,
+  LocalKms,
   SigningService,
   solanaSigningDriver,
   type SolanaSweepRequest,
@@ -66,13 +66,13 @@ interface Sweep {
 }
 
 describe('signing a Solana sweep', () => {
-  const backend = new LocalDevKeyBackend({
+  const kms = new LocalKms({
     ed25519Seeds: { ours: randomBytes(32) },
     nodeEnv: 'test',
   });
   const createSigning = (leftToday = DAILY_LIMIT): SigningService =>
     new SigningService({
-      backend,
+      kms,
       registry,
       familyKeyIds: { solana: 'ours' },
       dailyGasCap: new DailyGasCap({

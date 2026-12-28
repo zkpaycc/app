@@ -13,7 +13,13 @@ export const suiAuth: FamilyAuthDriver = {
     const address = canonicalAccountAddress(FAMILY, context.address);
     const text = buildSignInText(address, context);
     return {
-      stored: { family: FAMILY, origin: context.origin, issuedAtMs: context.nowMs, address, text },
+      stored: {
+        family: FAMILY,
+        origin: context.origin,
+        issuedAtMs: context.nowMs,
+        address,
+        challenge: { text },
+      },
       responseExtra: { text },
     };
   },
@@ -22,8 +28,9 @@ export const suiAuth: FamilyAuthDriver = {
 
   async verifySignIn(context) {
     const { signature } = context.body;
-    const { address, text } = context.stored;
-    if (typeof signature !== 'string' || address === undefined || text === undefined) {
+    const { address, challenge } = context.stored;
+    const text = challenge?.['text'];
+    if (typeof signature !== 'string' || address === undefined || typeof text !== 'string') {
       throw signInFailed();
     }
     if (!(await isSigned(text, signature, address))) throw signInFailed();

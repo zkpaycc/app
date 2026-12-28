@@ -1,15 +1,14 @@
 import type {
+  BlockAdapter,
+  BlockData,
   BlockHeader,
   BlockId,
   BlockScanner,
   BlockStreamer,
   BlockTracer,
-  FamilyAdapter,
   FinalChain,
   FinalityProver,
-  PaymentLookup,
-  ScannedBlock,
-} from '../apps/monitor/src/families/adapter.js';
+} from '@app/monitor';
 
 export interface ScriptedTransfer {
   readonly txHash: string;
@@ -28,7 +27,7 @@ interface ScriptedBlock {
 }
 
 /** A chain with scripted blocks, and switches for the ways its nodes fall short. */
-export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProver {
+export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver {
   readonly scanner = this;
   readonly finality = this;
   readonly family = 'eip155';
@@ -103,24 +102,24 @@ export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProve
     this.isClosed = true;
   }
 
-  async readBlock(number: bigint, payments: PaymentLookup, hash?: string): Promise<ScannedBlock> {
+  async readBlock(number: bigint, hash?: string): Promise<BlockData> {
     this.reads.push(number);
     const { header, transfers } = await this.find(number, hash);
     const shown = transfers.filter(({ isTraced }) => isTraced !== true);
-    return { ...(await scan(header, shown, payments)), needsTrace: this.needsTraces };
+    return { ...toBlockData(header, shown), needsTrace: this.needsTraces };
   }
 
   /** The block as a stream sends it, also while no node answers. */
-  async streamed(number: bigint, payments: PaymentLookup): Promise<ScannedBlock> {
+  streamed(number: bigint): BlockData {
     const block = this.blocks.get(number);
     if (block === undefined) throw new RangeError(`There is no block ${number.toString(10)}`);
     const { header, transfers } = block;
-    const mayMissPayments = this.incomplete.has(number);
-    const sent = mayMissPayments ? transfers.slice(0, -1) : transfers;
-    return { ...(await scan(header, sent, payments)), mayMissPayments };
+    const incomplete = this.incomplete.has(number);
+    const sent = incomplete ? transfers.slice(0, -1) : transfers;
+    return { ...toBlockData(header, sent), incomplete };
   }
 
-  async traceBlock({ number, hash }: BlockId, payments: PaymentLookup): Promise<ScannedBlock> {
+  async traceBlock({ number, hash }: BlockId): Promise<BlockData> {
     const { header, transfers } = await this.answer(() => {
       const found = this.blocks.get(number);
       if (found?.header.hash !== hash || this.untraceable.has(number)) {
@@ -129,7 +128,7 @@ export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProve
       return found;
     });
     const traced = transfers.filter(({ isTraced }) => isTraced === true);
-    return scan(header, traced, payments);
+    return toBlockData(header, traced);
   }
 
   private find(number: bigint, hash?: string): Promise<ScriptedBlock> {
@@ -152,29 +151,28 @@ export class ScriptedChain implements FamilyAdapter, BlockScanner, FinalityProve
   }
 }
 
-async function scan(
-  header: BlockHeader,
-  transfers: readonly ScriptedTransfer[],
-  payments: PaymentLookup,
-): Promise<ScannedBlock> {
-  const watched = await payments.byAddress(transfers.map(({ to }) => to));
-  const matched = transfers.flatMap(({ to, txHash, asset, amount, isSweep = false }) => {
-    const payment = watched.get(to);
-    return payment === undefined
-      ? []
-      : [{ txHash, asset, amount, isSweep, source: 'log:0', payment }];
-  });
+function toBlockData(header: BlockHeader, transfers: readonly ScriptedTransfer[]): BlockData {
   return {
     header,
-    candidates: matched
-      .filter(({ isSweep }) => !isSweep)
-      .map((transfer) => ({ ...transfer, method: 'log' })),
-    sweepFacts: matched
-      .filter(({ isSweep }) => isSweep)
-      .map(({ amount, ...transfer }) => ({
-        ...transfer,
-        kind: 'swept',
-        merchantAmount: amount,
+    transfers: transfers
+      .filter(({ isSweep }) => isSweep !== true)
+      .map(({ txHash, to, asset, amount }) => ({
+        txHash,
+        source: 'log:0',
+        to,
+        asset,
+        amount,
+        method: 'log',
+      })),
+    settlements: transfers
+      .filter(({ isSweep }) => isSweep === true)
+      .map(({ txHash, to, asset, amount }) => ({
+        txHash,
+        source: 'log:0',
+        address: to,
+        asset,
+        kind: 'settled',
+        payoutAmount: amount,
         feeAmount: 0n,
         feeTo: 'destination',
       })),

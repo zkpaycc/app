@@ -1,10 +1,9 @@
 import { CHAIN_FAMILIES, type ChainFamilyDriver, type StoredSignInNonce } from '@app/chain';
 import { API_ERROR_CODES, ApiDomainError, BACKEND_FAMILIES, formatUtcSeconds } from '@app/domain';
 import { Inject, Injectable } from '@nestjs/common';
-import { generateSiweNonce } from 'viem/siwe';
 import type { SessionAuth } from '../common/http.types.js';
 import { invalidRequest } from '../common/input.js';
-import { keepOnce, takeOnce } from '../common/one-time.js';
+import { generateChallengeNonce, keepOnce, takeOnce } from '../common/one-time.js';
 import { failClosed } from '../common/refusals.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { revokedSessionKey, signSessionToken } from './session-token.js';
@@ -25,7 +24,7 @@ export class SignInService {
     const { auth } = requireFamily(asked.family);
     const { config, registry, redis } = this.runtime;
     const origin = parseOrigin(asked.origin, config.NODE_ENV);
-    const nonce = generateSiweNonce();
+    const nonce = generateChallengeNonce();
     const now = new Date();
     const { stored, responseExtra } = auth.issueSignInChallenge({
       nonce,

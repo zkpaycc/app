@@ -3,7 +3,7 @@ import {
   type DeliveryKey,
   type EventEntity,
 } from '@app/db';
-import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import { LocalKms, SigningService } from '@app/signing';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { verifyWebhook } from '@zkpay/sdk/webhooks';
 import type { DataSource } from 'typeorm';
@@ -38,7 +38,7 @@ describe('Courier', () => {
   beforeEach(async () => {
     receiver = await startWebhookReceiver();
     signing = new SigningService({
-      backend: new LocalDevKeyBackend({ secp256k1Keys: { a: SIGNER_KEY }, nodeEnv: 'test' }),
+      kms: new LocalKms({ secp256k1Keys: { a: SIGNER_KEY }, nodeEnv: 'test' }),
       registry: createRegistryClient(getSnapshot()),
       webhookKeyIds: ['a'],
     });

@@ -1,3 +1,4 @@
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { digest as digestOf, type DecodedId } from '@zkpay/core';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
@@ -11,6 +12,7 @@ import {
   type Hex,
   type TransactionSerializableEIP1559,
 } from 'viem';
+import { publicKeyToAddress } from 'viem/accounts';
 import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
 import type { FamilyKeyContext, FamilySigningContext, SigningFamilyDriver } from './contract.js';
@@ -63,7 +65,9 @@ type SweepTarget = Readonly<Record<'destination' | 'digest', Hex>>;
 export const eip155SigningDriver: SigningFamilyDriver<
   Eip155SweepRequest,
   SignedEip155Tx,
-  Address
+  Address,
+  Eip155CancelRequest,
+  Eip155EvacuationRequest
 > = {
   family: 'eip155',
   keyEnv: {
@@ -74,19 +78,27 @@ export const eip155SigningDriver: SigningFamilyDriver<
   },
 
   async getAddress(ctx): Promise<Address> {
-    return ctx.backend.getSecp256k1Address(ctx.keyId);
+    return addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
   },
 
   async signSweep(ctx, request): Promise<SignedEip155Tx> {
     const { network, maxFeePerGas, replaces } = request;
-    const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
+    const signerAddress = addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
     assertSweepsOnly(request, ctx.registry);
     assertFee(maxFeePerGas);
     if (replaces !== undefined) assertReplaces(replaces, request, signerAddress);
     await ctx.takeFromDailyCap(network, signerAddress, addedCostOf(request));
     return signTransaction(ctx, request, signerAddress);
   },
+
+  signCancel: signEip155Cancel,
+  signEvacuate: signEip155Evacuation,
 };
+
+function addressOf(compressedPublicKey: Uint8Array): Address {
+  const uncompressed = secp256k1.Point.fromBytes(compressedPublicKey).toBytes(false);
+  return publicKeyToAddress(bytesToHex(uncompressed));
+}
 
 /** Of a transaction and its replacement only one is mined, so the second adds only the difference. */
 function addedCostOf({ gas, maxFeePerGas, replaces }: Eip155SweepRequest): bigint {
@@ -207,11 +219,11 @@ function raisedByAnEighth(price: bigint): bigint {
  * Replaces a stuck same-nonce transaction with a 0-value 21k-gas self-transfer so the nonce
  * cannot wedge subsequent sweeps. Only adds cost above the replaced transaction's fee cap.
  */
-export async function signEip155Cancel(
+async function signEip155Cancel(
   ctx: FamilySigningContext,
   request: Eip155CancelRequest,
 ): Promise<SignedEip155Tx> {
-  const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
+  const signerAddress = addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
   assertFee(request.maxFeePerGas);
   assertReplaces(request.replaces, request, signerAddress, ['broadcast', 'signed']);
   const cost = CANCEL_GAS * request.maxFeePerGas;
@@ -235,14 +247,14 @@ export async function signEip155Cancel(
 }
 
 /** The daily cap does not hold it back, as a rescue cannot wait for tomorrow. */
-export async function signEip155Evacuation(
+async function signEip155Evacuation(
   ctx: FamilyKeyContext,
   request: Eip155EvacuationRequest,
   evacuateTo: string | undefined,
 ): Promise<SignedEip155Tx> {
   assertEvacuates(request, evacuateTo);
   assertFee(request.maxFeePerGas);
-  const signerAddress = await ctx.backend.getSecp256k1Address(ctx.keyId);
+  const signerAddress = addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
   return signTransaction(ctx, { ...request, data: '0x' }, signerAddress);
 }
 
@@ -268,7 +280,7 @@ function assertEvacuates(
 }
 
 async function signTransaction(
-  { backend, keyId }: FamilyKeyContext,
+  { kms, keyId }: FamilyKeyContext,
   request: Omit<Eip155SweepRequest, 'paymentIds' | 'replaces'>,
   signerAddress: Address,
 ): Promise<SignedEip155Tx> {
@@ -284,7 +296,7 @@ async function signTransaction(
     maxPriorityFeePerGas: request.maxPriorityFeePerGas,
   };
   const unsignedHex = serializeTransaction(transaction);
-  const { r, s, recovery } = await backend.signSecp256k1Digest(
+  const { r, s, recovery } = await kms.signSecp256k1Digest(
     keyId,
     keccak256(unsignedHex, 'bytes'),
   );

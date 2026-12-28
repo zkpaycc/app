@@ -25,7 +25,7 @@ describe('signing in with a Sui wallet', () => {
     nodeEnv: 'production',
     registry,
   });
-  const text = responseExtra?.text ?? expect.unreachable();
+  const text = (responseExtra?.['text'] as string | undefined) ?? expect.unreachable();
 
   function signIn(body: Record<string, unknown>, nodeEnv = 'production') {
     return auth.verifySignIn({

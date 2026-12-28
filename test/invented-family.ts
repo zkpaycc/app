@@ -5,8 +5,8 @@ import {
   FAMILY_SPECS,
   type BackendFamilySpec,
 } from '@app/domain';
-import { MONITOR_FAMILIES, type BlockHeader, type MonitorFamilyFactory } from '@app/monitor';
-import { SIGNING_FAMILIES, type SigningFamilyDriver } from '@app/signing';
+import { MONITOR_FAMILIES, type BlockAdapterFactory, type BlockHeader } from '@app/monitor';
+import { SIGNING_FAMILIES, eip155SigningDriver, type SigningFamilyDriver } from '@app/signing';
 import { SWEEPER_FAMILIES, type AdapterFactory } from '@app/sweeper';
 import {
   AddressError,
@@ -17,7 +17,14 @@ import {
   type AnyFamilyAdapter,
 } from '@zkpay/core';
 import { issueVerifiedAnchor } from '@zkpay/core/adapter-internal';
-import { hexToBytes, keccak256, numberToBytes, stringToHex, verifyMessage, type Hex } from 'viem';
+import {
+  hexToBytes,
+  keccak256,
+  numberToBytes,
+  stringToHex,
+  verifyMessage,
+  type Hex,
+} from 'viem';
 import type { NetworkRecords } from './registry.js';
 
 export const INVENTED_NETWORK = 'invented:1';
@@ -242,12 +249,19 @@ function chainDriverOf(chain: InventedChain): ChainFamilyDriver {
       const wallet = spec.canonicalAccountAddress(address);
       const text = `${wallet} signs in to ${origin} with ${nonce}`;
       return {
-        stored: { family: FAMILY, origin, issuedAtMs: nowMs, address: wallet, text },
+        stored: {
+          family: FAMILY,
+          origin,
+          issuedAtMs: nowMs,
+          address: wallet,
+          challenge: { text },
+        },
         responseExtra: { text },
       };
     },
     extractSignInNonce: ({ nonce }) => String(nonce),
-    async verifySignIn({ stored: { address = '', text = '' }, body: { signature } }) {
+    async verifySignIn({ stored: { address = '', challenge }, body: { signature } }) {
+      const text = typeof challenge?.['text'] === 'string' ? challenge['text'] : '';
       if (!(await isSignedBy(address, text, String(signature)))) {
         throw new ApiDomainError(401, API_ERROR_CODES.siweInvalid, 'Sign-in failed.');
       }
@@ -272,7 +286,7 @@ function isSignedBy(wallet: string, message: string, signature: string): Promise
   });
 }
 
-function monitorOf(chain: InventedChain): MonitorFamilyFactory {
+function monitorOf(chain: InventedChain): BlockAdapterFactory {
   return {
     family: FAMILY,
     createAdapter: ({ network }) => ({
@@ -287,24 +301,40 @@ function monitorOf(chain: InventedChain): MonitorFamilyFactory {
       },
       scanner: {
         tip: () => Promise.resolve(chain.height),
-        async readBlock(height, payments) {
+        readBlock(height) {
           const transaction = chain.transactionIn(height);
           const header = headerOf(height, transaction);
-          const deposit = transaction?.deposit ?? '';
-          const payment = (await payments.byAddress([deposit])).get(deposit);
-          if (transaction === undefined || payment === undefined) {
-            return { header, candidates: [], sweepFacts: [] };
+          if (transaction === undefined) {
+            return Promise.resolve({ header, transfers: [], settlements: [] });
           }
-          const { hash: txHash, amount, signer } = transaction;
-          const found = { txHash, source: 'tx', payment, asset: INVENTED_COIN };
+          const { hash: txHash, deposit, amount, signer } = transaction;
           if (signer === undefined) {
-            const arrival = { ...found, amount, method: 'block' };
-            return { header, candidates: [arrival], sweepFacts: [] };
+            return Promise.resolve({
+              header,
+              transfers: [
+                { txHash, source: 'tx', to: deposit, asset: INVENTED_COIN, amount, method: 'block' },
+              ],
+              settlements: [],
+            });
           }
           const feeAmount = amount / 200n;
-          const merchantAmount = amount - feeAmount;
-          const sweep = { ...found, merchantAmount, feeAmount, sweptBy: signer };
-          return { header, candidates: [], sweepFacts: [{ ...sweep, kind: 'swept' }] };
+          const payoutAmount = amount - feeAmount;
+          return Promise.resolve({
+            header,
+            transfers: [],
+            settlements: [
+              {
+                txHash,
+                source: 'tx',
+                address: deposit,
+                asset: INVENTED_COIN,
+                kind: 'settled',
+                payoutAmount,
+                feeAmount,
+                executor: signer,
+              },
+            ],
+          });
         },
       },
     }),
@@ -333,13 +363,13 @@ const signingDriver: SigningFamilyDriver<string, SignedSweep> = {
     localEnvVar: 'LOCAL_INVENTED_PRIVATE_KEY',
     localKeyId: 'local-invented',
   },
-  async getAddress({ backend, keyId }) {
-    return inventedAddressOf(await backend.getSecp256k1Address(keyId));
+  async getAddress(ctx) {
+    return inventedAddressOf(await eip155SigningDriver.getAddress(ctx));
   },
-  async signSweep({ backend, keyId }, deposit) {
+  async signSweep(ctx, deposit) {
     const hash = hexToBytes(keccak256(stringToHex(deposit)));
-    const { address } = await backend.signSecp256k1Digest(keyId, hash);
-    return { deposit, signer: inventedAddressOf(address) };
+    await ctx.kms.signSecp256k1Digest(ctx.keyId, hash);
+    return { deposit, signer: inventedAddressOf(await eip155SigningDriver.getAddress(ctx)) };
   },
 };
 

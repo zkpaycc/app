@@ -344,19 +344,22 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
     }
 
     try {
-      const { signerAddress, rawTxHex, txHash } = await this.options.signing.signCancel({
-        network: this.network,
-        nonce,
-        ...cancelOffer,
-        replaces: {
-          ...offer,
+      const { signerAddress, rawTxHex, txHash } = await this.options.signing.signCancel(
+        eip155SigningDriver,
+        {
           network: this.network,
-          signerAddress: signer,
           nonce,
-          gas,
-          status: latest.status,
+          ...cancelOffer,
+          replaces: {
+            ...offer,
+            network: this.network,
+            signerAddress: signer,
+            nonce,
+            gas,
+            status: latest.status,
+          },
         },
-      });
+      );
       return {
         kind: 'signed',
         tx: {

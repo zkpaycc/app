@@ -1,15 +1,14 @@
 import type { SweeperConfig } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
-import type { Hex } from 'viem';
 import { DailyGasCap, type DailyGasCapOptions } from './daily-gas-cap.js';
 import { SIGNING_FAMILIES } from './families/index.js';
-import { CloudKmsKeyBackend, LocalDevKeyBackend, type KeyBackend } from './kms.js';
+import { GcpKms, LocalKms, type Kms } from './kms.js';
 import { SigningService } from './signing-service.js';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 interface FamilyKeys {
-  readonly backend: KeyBackend;
+  readonly kms: Kms;
   readonly familyKeyIds: Readonly<Record<string, string>>;
 }
 
@@ -37,23 +36,23 @@ function nameKmsKeys(env: Env): FamilyKeys {
     const name = env[keyEnv.kmsEnvVar]?.trim() ?? '';
     return name === '' ? [] : [[family, name] as const];
   });
-  return { backend: new CloudKmsKeyBackend(), familyKeyIds: Object.fromEntries(keys) };
+  return { kms: new GcpKms(), familyKeyIds: Object.fromEntries(keys) };
 }
 
 function readLocalKeys(env: Env, nodeEnv: string): FamilyKeys {
   const familyKeyIds: Record<string, string> = {};
-  const secp256k1Keys: Record<string, Hex> = {};
+  const secp256k1Keys: Record<string, string> = {};
   const ed25519Seeds: Record<string, Uint8Array> = {};
   for (const { family, keyEnv } of SIGNING_FAMILIES.all()) {
     const { localEnvVar, localKeyId, curve } = keyEnv;
     const key = env[localEnvVar]?.trim() ?? '';
     if (key === '') continue;
     familyKeyIds[family] = localKeyId;
-    if (curve === 'secp256k1') secp256k1Keys[localKeyId] = `0x${key.replace(/^0x/, '')}`;
+    if (curve === 'secp256k1') secp256k1Keys[localKeyId] = key.replace(/^0x/, '');
     else ed25519Seeds[localKeyId] = parseKeypair(key, localEnvVar);
   }
   return {
-    backend: new LocalDevKeyBackend({ secp256k1Keys, ed25519Seeds, nodeEnv }),
+    kms: new LocalKms({ secp256k1Keys, ed25519Seeds, nodeEnv }),
     familyKeyIds,
   };
 }

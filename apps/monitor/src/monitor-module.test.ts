@@ -17,7 +17,7 @@ import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
 import { withNetworks, withOpenNetworks, writeRegistry } from '../../../test/registry.js';
 import { DATABASE_URL, REDIS_URL } from '../../../test/stores.js';
 import { openTemporaryFolder } from '../../../test/temporary-folder.js';
-import { ChainMonitor } from './chain-monitor.js';
+import { ChainMonitor } from './core/chain-monitor.js';
 import { MonitorModule } from './monitor-module.js';
 
 const SEPOLIA = 'eip155:11155111';

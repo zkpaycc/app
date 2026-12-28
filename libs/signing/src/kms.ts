@@ -3,14 +3,12 @@ import { KeyManagementServiceClient } from '@google-cloud/kms';
 import type { ECDSASignature } from '@noble/curves/abstract/weierstrass.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
-import { bytesToHex, type Address, type Hex } from 'viem';
-import { publicKeyToAddress } from 'viem/accounts';
 
 export interface Secp256k1SignatureResult {
   readonly r: Uint8Array; // 32 bytes
   readonly s: Uint8Array; // 32 bytes (strictly low-s: s <= n/2)
   readonly recovery: 0 | 1;
-  readonly address: Address;
+  readonly publicKey: Uint8Array; // 33-byte compressed secp256k1 public key
 }
 
 export interface Ed25519SignatureResult {
@@ -18,13 +16,9 @@ export interface Ed25519SignatureResult {
   readonly publicKey: Uint8Array; // 32 bytes
 }
 
-interface Secp256k1PublicKey {
-  readonly address: Address;
-  readonly compressed: Uint8Array;
-}
-
-interface LocalSecp256k1Key extends Secp256k1PublicKey {
+interface LocalSecp256k1Key {
   readonly privateKey: Uint8Array;
+  readonly publicKey: Uint8Array; // 33-byte compressed
 }
 
 interface LocalEd25519Key {
@@ -32,8 +26,8 @@ interface LocalEd25519Key {
   readonly publicKey: Uint8Array;
 }
 
-export interface KeyBackend {
-  getSecp256k1Address(keyId: string): Promise<Address>;
+/** Curve-level Key Management Service interface (GCP Cloud KMS, AWS KMS, Vault, or local dev). */
+export interface Kms {
   getSecp256k1PublicKey(keyId: string): Promise<Uint8Array>;
   signSecp256k1Digest(keyId: string, digest32: Uint8Array): Promise<Secp256k1SignatureResult>;
   getEd25519PublicKey(keyId: string): Promise<Uint8Array>;
@@ -57,17 +51,20 @@ function lowerS(signature: ECDSASignature): ECDSASignature {
 function describeSignature(
   signature: ECDSASignature,
   digest32: Uint8Array,
-  address: Address,
+  publicKey: Uint8Array,
 ): Secp256k1SignatureResult {
+  const expected = Buffer.from(publicKey);
   const recovery = ([0, 1] as const).find((candidate) => {
-    const publicKey = signature.addRecoveryBit(candidate).recoverPublicKey(digest32);
-    return publicKeyToAddress(`0x${publicKey.toHex(false)}`) === address;
+    const recovered = signature.addRecoveryBit(candidate).recoverPublicKey(digest32).toBytes(true);
+    return expected.equals(recovered);
   });
   if (recovery === undefined) {
-    throw new Error(`The signature did not match key address ${address}`);
+    throw new Error(
+      `The signature did not match secp256k1 public key 0x${expected.toString('hex')}`,
+    );
   }
   const bytes = signature.toBytes('compact');
-  return { r: bytes.slice(0, 32), s: bytes.slice(32), recovery, address };
+  return { r: bytes.slice(0, 32), s: bytes.slice(32), recovery, publicKey };
 }
 
 /** The bytes of a public key are the last ones of its SPKI form. */
@@ -80,11 +77,8 @@ function readRawPublicKey(pem: string, length: 32 | 65): Uint8Array {
   return Uint8Array.from(raw);
 }
 
-function describeSecp256k1Key(uncompressed: Uint8Array): Secp256k1PublicKey {
-  return {
-    address: publicKeyToAddress(bytesToHex(uncompressed)),
-    compressed: secp256k1.Point.fromBytes(uncompressed).toBytes(true),
-  };
+function compressSecp256k1PublicKey(uncompressed: Uint8Array): Uint8Array {
+  return secp256k1.Point.fromBytes(uncompressed).toBytes(true);
 }
 
 function assertDigest(digest32: Uint8Array): void {
@@ -93,18 +87,18 @@ function assertDigest(digest32: Uint8Array): void {
   }
 }
 
-export class CloudKmsKeyBackend implements KeyBackend {
-  private readonly secp256k1Keys = new Map<string, Secp256k1PublicKey>();
+export class GcpKms implements Kms {
+  private readonly secp256k1Keys = new Map<string, Uint8Array>();
   private readonly ed25519Keys = new Map<string, Uint8Array>();
 
   constructor(private readonly client = new KeyManagementServiceClient()) {}
 
-  async getSecp256k1Address(keyName: string): Promise<Address> {
-    return (await this.readSecp256k1Key(keyName)).address;
-  }
-
   async getSecp256k1PublicKey(keyName: string): Promise<Uint8Array> {
-    return (await this.readSecp256k1Key(keyName)).compressed;
+    const known = this.secp256k1Keys.get(keyName);
+    if (known !== undefined) return known;
+    const publicKey = compressSecp256k1PublicKey(await this.requestPublicKey(keyName, 65));
+    this.secp256k1Keys.set(keyName, publicKey);
+    return publicKey;
   }
 
   /** KMS calls the digest a SHA-256 one, but signs any 32 bytes. */
@@ -113,9 +107,9 @@ export class CloudKmsKeyBackend implements KeyBackend {
     digest32: Uint8Array,
   ): Promise<Secp256k1SignatureResult> {
     assertDigest(digest32);
-    const { address } = await this.readSecp256k1Key(keyName);
+    const publicKey = await this.getSecp256k1PublicKey(keyName);
     const der = await this.requestSignature({ name: keyName, digest: { sha256: digest32 } });
-    return describeSignature(lowerS(parseDer(der)), digest32, address);
+    return describeSignature(lowerS(parseDer(der)), digest32, publicKey);
   }
 
   async getEd25519PublicKey(keyName: string): Promise<Uint8Array> {
@@ -133,14 +127,6 @@ export class CloudKmsKeyBackend implements KeyBackend {
       throw new Error(`Unexpected Ed25519 signature length: ${String(signature.length)}`);
     }
     return { signature, publicKey };
-  }
-
-  private async readSecp256k1Key(keyName: string): Promise<Secp256k1PublicKey> {
-    const known = this.secp256k1Keys.get(keyName);
-    if (known !== undefined) return known;
-    const key = describeSecp256k1Key(await this.requestPublicKey(keyName, 65));
-    this.secp256k1Keys.set(keyName, key);
-    return key;
   }
 
   private async requestPublicKey(name: string, length: 32 | 65): Promise<Uint8Array> {
@@ -166,19 +152,19 @@ export class CloudKmsKeyBackend implements KeyBackend {
   }
 }
 
-export interface LocalDevKeyConfig {
-  readonly secp256k1Keys?: Readonly<Record<string, Hex>>;
+export interface LocalKmsConfig {
+  readonly secp256k1Keys?: Readonly<Record<string, string>>;
   readonly ed25519Seeds?: Readonly<Record<string, Uint8Array>>;
   readonly nodeEnv: string;
 }
 
-export class LocalDevKeyBackend implements KeyBackend {
+export class LocalKms implements Kms {
   private readonly secp256k1Keys: ReadonlyMap<string, LocalSecp256k1Key>;
   private readonly ed25519Keys: ReadonlyMap<string, LocalEd25519Key>;
 
-  constructor({ nodeEnv, secp256k1Keys = {}, ed25519Seeds = {} }: LocalDevKeyConfig) {
+  constructor({ nodeEnv, secp256k1Keys = {}, ed25519Seeds = {} }: LocalKmsConfig) {
     if (nodeEnv === 'production') {
-      throw new Error('LocalDevKeyBackend is strictly forbidden when NODE_ENV=production');
+      throw new Error('LocalKms is strictly forbidden when NODE_ENV=production');
     }
     this.secp256k1Keys = new Map(
       Object.entries(secp256k1Keys).map(([id, key]) => [id, parseSecp256k1Key(id, key)]),
@@ -188,12 +174,8 @@ export class LocalDevKeyBackend implements KeyBackend {
     );
   }
 
-  async getSecp256k1Address(keyId: string): Promise<Address> {
-    return (await findKey(this.secp256k1Keys, keyId, 'secp256k1')).address;
-  }
-
   async getSecp256k1PublicKey(keyId: string): Promise<Uint8Array> {
-    return (await findKey(this.secp256k1Keys, keyId, 'secp256k1')).compressed;
+    return (await findKey(this.secp256k1Keys, keyId, 'secp256k1')).publicKey;
   }
 
   async signSecp256k1Digest(
@@ -201,9 +183,9 @@ export class LocalDevKeyBackend implements KeyBackend {
     digest32: Uint8Array,
   ): Promise<Secp256k1SignatureResult> {
     assertDigest(digest32);
-    const { privateKey, address } = await findKey(this.secp256k1Keys, keyId, 'secp256k1');
+    const { privateKey, publicKey } = await findKey(this.secp256k1Keys, keyId, 'secp256k1');
     const signature = secp256k1.sign(digest32, privateKey, { prehash: false });
-    return describeSignature(secp256k1.Signature.fromBytes(signature), digest32, address);
+    return describeSignature(secp256k1.Signature.fromBytes(signature), digest32, publicKey);
   }
 
   async getEd25519PublicKey(keyId: string): Promise<Uint8Array> {
@@ -216,13 +198,13 @@ export class LocalDevKeyBackend implements KeyBackend {
   }
 }
 
-function parseSecp256k1Key(id: string, key: Hex): LocalSecp256k1Key {
+function parseSecp256k1Key(id: string, key: string): LocalSecp256k1Key {
   const digits = key.replace(/^0x/, '');
   const privateKey = Uint8Array.from(Buffer.from(digits, 'hex'));
-  if (digits.length !== 64 || !secp256k1.utils.isValidSecretKey(privateKey)) {
+  if (!/^[0-9a-fA-F]{64}$/.test(digits) || !secp256k1.utils.isValidSecretKey(privateKey)) {
     throw new RangeError(`Invalid secp256k1 private key hex for key "${id}"`);
   }
-  return { privateKey, ...describeSecp256k1Key(secp256k1.getPublicKey(privateKey, false)) };
+  return { privateKey, publicKey: secp256k1.getPublicKey(privateKey, true) };
 }
 
 function parseEd25519Key(id: string, seedOrPair: Uint8Array): LocalEd25519Key {

@@ -1,5 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { failClosed } from './refusals.js';
+
+/** Generates a 128-bit alphanumeric nonce valid for SIWE (EIP-4361), SIWS, Sui, and action challenges. */
+export function generateChallengeNonce(): string {
+  return randomBytes(16).toString('hex');
+}
 
 export async function keepOnce(
   redis: Redis,

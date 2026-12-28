@@ -51,6 +51,40 @@ const OUR_RULES = {
     refuses: [importOf(/^@app\/(?:sweeper|relay)$/)],
     message: 'The sweeper and the relay can run in one process or in two.',
   },
+  'api-no-chain-sdks': {
+    files: ['apps/api/src/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [importOf(/^(?:viem|@solana\/kit|@mysten\/sui)(?:\/|$)/)],
+    message: 'API business logic is chain-agnostic; interact with blockchains through @app/chain.',
+  },
+  'monitor-core-no-chain-sdks': {
+    files: ['apps/monitor/src/core/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [
+      importOf(/^(?:viem|@solana\/kit|@mysten\/sui)(?:\/|$)/),
+      importOf(/^\.\.\/adapters\//),
+    ],
+    message: 'Monitor core business logic is chain-agnostic; keep chain SDKs and adapters under adapters/.',
+  },
+  'monitor-adapters-no-business-logic': {
+    files: ['apps/monitor/src/adapters/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [
+      importOf(/^(?:@app\/db|bullmq)(?:\/|$)/),
+      importOf(/^\.\.\/\.\.\/core\/(?!adapter\.js$)/),
+    ],
+    message: 'Monitor adapters talk to the chain only; keep DB, BullMQ, matching, and payment logic in core/.',
+  },
+  'signing-core-no-chain-sdks': {
+    files: [
+      'libs/signing/src/{signing-service,kms,sweeper-keys,daily-gas-cap,payment-ids,policy-error}.ts',
+    ],
+    refuses: [
+      importOf(/^(?:viem|@solana\/kit|@mysten\/sui)(?:\/|$)/),
+      importOf(/^\.\/families\/(?!contract\.js$|index\.js$)/),
+    ],
+    message: 'Signing core and KMS are chain-agnostic; keep chain SDKs and family signing logic under families/.',
+  },
   'sweeper-core-no-chain-sdks': {
     files: ['apps/sweeper/src/core/**/*.ts'],
     ignores: [TESTS],

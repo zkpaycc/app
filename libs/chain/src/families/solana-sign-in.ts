@@ -1,8 +1,19 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { canonicalAccountAddress } from '@app/domain';
 import { parseSolanaAddress } from '@zkpay/sdk/solana';
-import type { FamilyAuthDriver, SolanaSignInInput } from './contract.js';
+import type { FamilyAuthDriver } from './contract.js';
 import { addressRequired, nonceOf, signInFailed, signInNetwork } from './sign-in.js';
+
+export interface SolanaSignInInput {
+  readonly domain: string;
+  readonly address: string;
+  readonly statement: string;
+  readonly uri: string;
+  readonly version: string;
+  readonly chainId: string;
+  readonly nonce: string;
+  readonly issuedAt: string;
+}
 
 const FAMILY = 'solana';
 /** What goes before the bytes of an Ed25519 key in the format of RFC 8410. */
@@ -23,7 +34,13 @@ export const solanaAuth: FamilyAuthDriver = {
       issuedAt: issuedAtIso,
     };
     return {
-      stored: { family: FAMILY, origin, issuedAtMs: nowMs, address: canonicalAddress, input },
+      stored: {
+        family: FAMILY,
+        origin,
+        issuedAtMs: nowMs,
+        address: canonicalAddress,
+        challenge: { input },
+      },
       responseExtra: { input },
     };
   },
@@ -32,7 +49,7 @@ export const solanaAuth: FamilyAuthDriver = {
 
   verifySignIn(context) {
     const { signed_message: signedMessage, signature } = context.body;
-    const { input } = context.stored;
+    const input = readSolanaSignInInput(context.stored.challenge?.['input']);
     if (typeof signedMessage !== 'string' || typeof signature !== 'string') throw signInFailed();
     if (input === undefined) throw signInFailed();
     const text = buildSolanaSignInText(input);
@@ -71,4 +88,21 @@ function isSigned(text: string, signature: string, address: string): boolean {
   } catch {
     return false;
   }
+}
+
+function readSolanaSignInInput(value: unknown): SolanaSignInInput | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const candidate = value as Record<string, unknown>;
+  const fields = [
+    'domain',
+    'address',
+    'statement',
+    'uri',
+    'version',
+    'chainId',
+    'nonce',
+    'issuedAt',
+  ] as const;
+  if (!fields.every((field) => typeof candidate[field] === 'string')) return undefined;
+  return candidate as unknown as SolanaSignInInput;
 }

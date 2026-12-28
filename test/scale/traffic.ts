@@ -2,8 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { PaymentEntity } from '@app/db';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import type { DataSource } from 'typeorm';
-import { BlockStore } from '../../apps/monitor/src/block-store.js';
-import type { ScannedBlock } from '../../apps/monitor/src/families/adapter.js';
+import { BlockStore, type MatchedBlock } from '@app/monitor';
 import { NETWORK, paymentOf } from '../payments.js';
 import { AMOUNT, BIGGEST_MERCHANT, FEE } from './history.js';
 
@@ -23,7 +22,7 @@ export function registerPayments(dataSource: DataSource, count: number): Promise
   return dataSource.manager.save(payments, { chunk: 500 });
 }
 
-export function blockThatPays(payments: readonly PaymentEntity[]): ScannedBlock {
+export function blockThatPays(payments: readonly PaymentEntity[]): MatchedBlock {
   return {
     ...emptyBlock(),
     candidates: payments.map((payment) => ({
@@ -37,7 +36,7 @@ export function blockThatPays(payments: readonly PaymentEntity[]): ScannedBlock 
   };
 }
 
-export function blockThatSweeps(payments: readonly PaymentEntity[]): ScannedBlock {
+export function blockThatSweeps(payments: readonly PaymentEntity[]): MatchedBlock {
   const txHash = randomHash();
   return {
     ...emptyBlock(),
@@ -54,7 +53,7 @@ export function blockThatSweeps(payments: readonly PaymentEntity[]): ScannedBloc
   };
 }
 
-export async function saveAndConfirm(dataSource: DataSource, block: ScannedBlock): Promise<void> {
+export async function saveAndConfirm(dataSource: DataSource, block: MatchedBlock): Promise<void> {
   const store = new BlockStore({
     network: NETWORK,
     dataSource,
@@ -64,7 +63,7 @@ export async function saveAndConfirm(dataSource: DataSource, block: ScannedBlock
   await store.confirm(block.header);
 }
 
-function emptyBlock(): ScannedBlock {
+function emptyBlock(): MatchedBlock {
   height += 1n;
   return {
     header: {

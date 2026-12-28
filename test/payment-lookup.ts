@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { PaymentLookup, WatchedPayment } from '../apps/monitor/src/families/adapter.js';
+import type { PaymentLookup, WatchedPayment } from '@app/monitor';
 
 export function watchedPayment(
   network: string,

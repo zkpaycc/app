@@ -9,14 +9,14 @@ import {
 import { parseMonitorConfig, type MonitorConfig } from '@app/domain';
 import { stopAll, type ModuleContext, type ProcessModule } from '@app/process-host';
 import type { Network, RegistryClient } from '@zkpay/registry';
-import { ChainMonitor } from './chain-monitor.js';
-import { watchChains } from './chain-watch.js';
-import type { MonitorFamilyInput } from './families/adapter.js';
-import { MONITOR_FAMILIES, type MonitorFamilyFactory } from './families/index.js';
-import { storeWatchList } from './watch-list.js';
+import { MONITOR_FAMILIES } from './adapters/registry.js';
+import type { BlockAdapterFactory, BlockAdapterOptions } from './core/adapter.js';
+import { ChainMonitor } from './core/chain-monitor.js';
+import { watchChains } from './core/chain-watch.js';
+import { storeWatchList } from './core/watch-list.js';
 
-interface WatchedNetwork extends MonitorFamilyInput {
-  readonly family: MonitorFamilyFactory;
+interface WatchedNetwork extends BlockAdapterOptions {
+  readonly family: BlockAdapterFactory;
 }
 
 export class MonitorModule implements ProcessModule {

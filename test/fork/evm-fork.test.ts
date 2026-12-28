@@ -629,4 +629,36 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
     expect(webhookReceiver.eventsOf(payment.id).filter(({ type }) => type === 'payment.confirmed')).toEqual([]);
   });
+
+  it('waits for configured confirmations depth override before confirming a payment', async () => {
+    await monitor.stop();
+    const firstBlock = await ethereum.nextBlockNumber();
+    monitor = harness.createMonitor(firstBlock, ethereum, 2);
+
+    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+
+    await monitor.runOnce();
+    expect(await harness.readPayment(payment)).toMatchObject({
+      status: 'seen',
+      receivedPending: '100000000',
+      receivedConfirmed: '0',
+    });
+
+    // Only 1 confirmation deep -> must remain seen
+    await ethereum.mineBlock();
+    await monitor.runOnce();
+    expect(await harness.readPayment(payment)).toMatchObject({
+      status: 'seen',
+      receivedConfirmed: '0',
+    });
+
+    // 2 confirmations deep -> now confirmed & paid
+    await ethereum.mineBlock();
+    await monitor.runOnce();
+    expect(await harness.readPayment(payment)).toMatchObject({
+      status: 'paid',
+      receivedConfirmed: '100000000',
+    });
+  });
 });

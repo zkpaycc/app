@@ -9,7 +9,7 @@ import { bytesToHex } from 'viem';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DailyGasCap,
-  LocalDevKeyBackend,
+  LocalKms,
   SigningService,
   suiSigningDriver,
   type SuiSweepRequest,
@@ -42,7 +42,7 @@ describe('signing a Sui sweep', () => {
   const wallet = keypair.toSuiAddress();
   const createSigning = (leftToday = DAILY_LIMIT): SigningService =>
     new SigningService({
-      backend: new LocalDevKeyBackend({
+      kms: new LocalKms({
         secp256k1Keys: { ours: bytesToHex(key) },
         nodeEnv: 'test',
       }),

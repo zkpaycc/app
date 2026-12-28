@@ -12,33 +12,17 @@ export interface GetTransactionContext {
   readonly signal?: AbortSignal | undefined;
 }
 
-export interface SolanaSignInInput {
-  readonly domain: string;
-  readonly address: string;
-  readonly statement: string;
-  readonly uri: string;
-  readonly version: string;
-  readonly chainId: string;
-  readonly nonce: string;
-  readonly issuedAt: string;
-}
-
 export interface StoredSignInNonce {
   readonly family: string;
   readonly origin: string;
   readonly issuedAtMs: number;
   readonly address?: string;
-  readonly input?: SolanaSignInInput;
-  readonly text?: string;
-  readonly extra?: Readonly<Record<string, unknown>>;
+  readonly challenge?: Readonly<Record<string, unknown>>;
 }
 
 export interface IssuedSignInChallenge {
   readonly stored: StoredSignInNonce;
-  readonly responseExtra?: {
-    readonly input?: SolanaSignInInput;
-    readonly text?: string;
-  };
+  readonly responseExtra?: Readonly<Record<string, unknown>>;
 }
 
 export interface SignInChallengeContext {
@@ -111,6 +95,6 @@ export interface ChainFamilyDriver {
     signal: AbortSignal,
   ): Promise<boolean>;
   inferPublicRpcTransport?(url: string): ProviderTransport;
-  /** Says what the providers of a network lack to serve payments. */
+  /** Says what the providers of a network lack to serve this network. */
   findConfigProblem?(providers: readonly ProviderEntry[]): string | undefined;
 }

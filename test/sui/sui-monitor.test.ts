@@ -1,5 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { RpcProviderPool } from '@app/chain';
+import { PaymentEntity } from '@app/db';
+import { createLogger } from '@app/domain';
+import {
+  BlockProcessor,
+  ChainMonitor,
+  createSuiAdapter,
+  type BlockAdapter,
+  type MatchedBlock,
+} from '@app/monitor';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import { Transaction } from '@mysten/sui/transactions';
 import { decodeId, encodeId } from '@zkpay/core';
@@ -7,12 +16,12 @@ import { createRegistryClient } from '@zkpay/registry';
 import { anchorFromRegistry } from '@zkpay/sdk/mint';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
 import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/sdk/sui/sweep';
+import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { FamilyAdapter, ScannedBlock } from '../../apps/monitor/src/families/adapter.js';
-import { createSuiAdapter } from '../../apps/monitor/src/families/sui.js';
 import { lookupOf, watchedPayment } from '../payment-lookup.js';
-import { mintPayment } from '../payments.js';
+import { insertPayment, mintPayment } from '../payments.js';
 import { providerAt } from '../provider-at.js';
+import { REDIS_URL, openEmptyDatabase } from '../stores.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import { TestCoin } from './test-coin.js';
 
@@ -24,7 +33,7 @@ describe('the Sui monitor on a real network', () => {
   const resources = new AsyncDisposableStack();
   let sui: SuiNetwork;
   let coin: TestCoin;
-  let adapter: FamilyAdapter;
+  let adapter: BlockAdapter;
 
   beforeAll(async () => {
     sui = await SuiNetwork.start(resources);
@@ -84,7 +93,7 @@ describe('the Sui monitor on a real network', () => {
     transaction: Transaction,
     payments: readonly Payment[],
     change: () => Promise<unknown> = () => Promise.resolve(),
-  ): Promise<ScannedBlock> {
+  ): Promise<MatchedBlock> {
     const bytes = await transaction.build({ client: sui.client });
     await change();
     const result = await sui.client.core.signAndExecuteTransaction({
@@ -98,7 +107,11 @@ describe('the Sui monitor on a real network', () => {
       readMask: { paths: ['checkpoint'] },
     });
     const watched = payments.map(({ depositAddress }) => watchedPayment(NETWORK, depositAddress));
-    return adapter.scanner.readBlock(response.transaction?.checkpoint ?? 0n, lookupOf(...watched));
+    const processor = new BlockProcessor({
+      payments: lookupOf(...watched),
+      logger: createLogger('test', { sink: () => undefined }),
+    });
+    return processor.match(await adapter.scanner.readBlock(response.transaction?.checkpoint ?? 0n));
   }
 
   it('credits payments next to a sweep, also one as large as the sweep', async () => {
@@ -154,5 +167,69 @@ describe('the Sui monitor on a real network', () => {
     const { sweepFacts } = await readAfter(sweep, [payment], () => coin.pause());
 
     expect(sweepFacts).toMatchObject([{ kind: 'deferred', asset: coin.asset.id }]);
+  });
+
+  it('tracks a real Sui payment from detection to paid and forwarded through ChainMonitor', async () => {
+    const dataSource = await openEmptyDatabase();
+    const redis = new Redis(REDIS_URL);
+    await redis.flushdb();
+    const registry = createRegistryClient(sui.snapshot);
+    const pool = new RpcProviderPool({
+      network: NETWORK,
+      providers: [providerAt(sui.url, { transport: 'grpc' })],
+    });
+    const payment = await mintPayment(
+      sui.nativeCoin,
+      formatSuiAddress(randomBytes(32)),
+      sui.snapshot,
+    );
+    await insertPayment(dataSource, {
+      ...payment,
+      kind: 'single',
+      amount: '5000',
+    });
+
+    const firstCheckpoint = await adapter.scanner.tip(0n);
+    await sui.pay({
+      to: payment.depositAddress as string,
+      coins: [5_000n],
+    });
+
+    const monitor = new ChainMonitor({
+      adapter: createSuiAdapter({ network: NETWORK, pool, registry }),
+      dataSource,
+      redis,
+      registry,
+      firstBlock: firstCheckpoint,
+      logger: createLogger('test', { sink: () => undefined }),
+    });
+    try {
+      await monitor.runOnce();
+      expect(
+        await dataSource
+          .getRepository(PaymentEntity)
+          .findOneByOrFail({ digest: payment.digest as Buffer }),
+      ).toMatchObject({ status: 'paid', receivedConfirmed: '5000', settlementStatus: 'none' });
+
+      const sweepTx = await sweepOf(payment as Payment);
+      const sweepBytes = await sweepTx.build({ client: sui.client });
+      const sweepResult = await sui.client.core.signAndExecuteTransaction({
+        signer: stranger,
+        transaction: sweepBytes,
+      });
+      const sweepDigest = (sweepResult.Transaction ?? sweepResult.FailedTransaction).digest;
+      await sui.waitFor(sweepDigest);
+
+      await monitor.runOnce();
+      expect(
+        await dataSource
+          .getRepository(PaymentEntity)
+          .findOneByOrFail({ digest: payment.digest as Buffer }),
+      ).toMatchObject({ status: 'paid', settlementStatus: 'forwarded' });
+    } finally {
+      await monitor.stop();
+      await redis.quit();
+      await dataSource.destroy();
+    }
   });
 });

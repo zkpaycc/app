@@ -1,7 +1,7 @@
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import type { Address, Hex } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalDevKeyBackend, SigningService, type WebhookSignFields } from './index.js';
+import { LocalKms, SigningService, type WebhookSignFields } from './index.js';
 
 // Account 0 of Anvil, which signs the example in docs/05-backend/webhooks.md.
 const KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -10,7 +10,7 @@ const NOW = 1_767_176_551;
 
 describe('signing a webhook', () => {
   const service = new SigningService({
-    backend: new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { webhook: KEY } }),
+    kms: new LocalKms({ nodeEnv: 'test', secp256k1Keys: { webhook: KEY } }),
     registry: createRegistryClient(getSnapshot()),
     webhookKeyIds: ['webhook'],
   });

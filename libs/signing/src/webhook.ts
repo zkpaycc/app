@@ -1,5 +1,16 @@
 import { EVENT_ID } from '@app/domain';
-import { hashTypedData, hexToBytes, keccak256, type Hex } from 'viem';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import {
+  bytesToHex,
+  hashTypedData,
+  hexToBytes,
+  keccak256,
+  serializeSignature,
+  type Address,
+  type Hex,
+} from 'viem';
+import { publicKeyToAddress } from 'viem/accounts';
+import type { Kms } from './kms.js';
 import { SigningPolicyError } from './policy-error.js';
 
 /** Keccak-256 hash of raw webhook body bytes for EIP-712 signing. */
@@ -29,6 +40,11 @@ export interface WebhookSignFields {
   readonly bodyHash: Hex;
 }
 
+export interface SignedWebhookEntry {
+  readonly signer: Address;
+  readonly signature: Hex;
+}
+
 /** Takes the fields, never a digest, so that a webhook key can sign nothing but webhooks. */
 export function computeWebhookDigest(fields: WebhookSignFields): Uint8Array {
   const { id, timestamp, bodyHash } = fields;
@@ -53,4 +69,24 @@ export function computeWebhookDigest(fields: WebhookSignFields): Uint8Array {
       message: { id, timestamp, bodyHash },
     }),
   );
+}
+
+export async function signWebhookEntry(
+  kms: Kms,
+  keyId: string,
+  digest32: Uint8Array,
+): Promise<SignedWebhookEntry> {
+  const { r, s, recovery, publicKey } = await kms.signSecp256k1Digest(keyId, digest32);
+  const uncompressed = secp256k1.Point.fromBytes(publicKey).toBytes(false);
+  const signer = publicKeyToAddress(bytesToHex(uncompressed));
+  const signature = serializeSignature({
+    r: bytesToHex(r),
+    s: bytesToHex(s),
+    yParity: recovery,
+  });
+  return { signer, signature };
+}
+
+export function formatWebhookSignatureHeader(entries: readonly SignedWebhookEntry[]): string {
+  return entries.map((e) => `eip712v1,${e.signer},${e.signature}`).join(' ');
 }

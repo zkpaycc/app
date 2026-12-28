@@ -8,7 +8,7 @@ import {
   wakeRelay,
 } from '@app/db';
 import type { RelayModule } from '@app/relay';
-import { LocalDevKeyBackend, SigningService } from '@app/signing';
+import { LocalKms, SigningService } from '@app/signing';
 import type { Redis } from 'ioredis';
 import { IsNull, type DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -300,7 +300,7 @@ describe('RelayModule', () => {
     it('says when webhooks cannot be signed, and keeps them', async () => {
       const [event] = await announce(await addEndpoint());
       const signing = new SigningService({
-        backend: new LocalDevKeyBackend({ secp256k1Keys: {}, nodeEnv: 'test' }),
+        kms: new LocalKms({ secp256k1Keys: {}, nodeEnv: 'test' }),
         registry: new RegistryProvider().client,
         webhookKeyIds: ['gone'],
       });

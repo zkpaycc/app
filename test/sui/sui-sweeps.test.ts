@@ -7,7 +7,7 @@ import {
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
-import { LocalDevKeyBackend, SigningService, suiSigningDriver } from '@app/signing';
+import { LocalKms, SigningService, suiSigningDriver } from '@app/signing';
 import {
   DualSourcePriceReader,
   createNetworkSweeper,
@@ -87,7 +87,7 @@ describe('SuiSweepExecutor', () => {
 
   async function useWallet(money: Omit<Money, 'to'>): Promise<void> {
     signing = new SigningService({
-      backend: new LocalDevKeyBackend({
+      kms: new LocalKms({
         secp256k1Keys: { ours: toHex(randomBytes(32)) },
         nodeEnv: 'test',
       }),

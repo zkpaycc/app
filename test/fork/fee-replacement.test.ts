@@ -1,5 +1,5 @@
 import type { OperatorTxEntity } from '@app/db';
-import { DailyGasCap, LocalDevKeyBackend } from '@app/signing';
+import { DailyGasCap, LocalKms, eip155SigningDriver } from '@app/signing';
 import type { NetworkSweeper } from '@app/sweeper';
 import { numberToHex, parseGwei, parseTransaction, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
@@ -287,8 +287,8 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     it('when another key signs by now, which does not wait for it', async () => {
       const key = generatePrivateKey();
       await ethereum.rpc('anvil_setBalance', [privateKeyToAddress(key), numberToHex(10n ** 20n)]);
-      const backend = new LocalDevKeyBackend({ secp256k1Keys: { operator: key }, nodeEnv: 'test' });
-      sweeper = harness.createSweeper({ signing: harness.createSigning({ backend }) });
+      const kms = new LocalKms({ secp256k1Keys: { operator: key }, nodeEnv: 'test' });
+      sweeper = harness.createSweeper({ signing: harness.createSigning({ kms }) });
       await setNextTry(next, 'now()');
 
       await raiseFee();
@@ -309,5 +309,40 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     await sweeper.runPassOnce();
 
     expect(await listOutcomes()).toEqual([[forward.txHash, 'included']]);
+  });
+
+  it('evacuates operator ETH to the configured rescue address via SigningService.signEvacuate', async () => {
+    const rescue = privateKeyToAddress(generatePrivateKey());
+    const signing = harness.createSigning({ evacuateTo: rescue });
+    const nonce = BigInt(
+      await ethereum.rpc<string>('eth_getTransactionCount', [
+        FORK_TEST_ACCOUNTS.operatorAddress,
+        'latest',
+      ]),
+    );
+    const evacuateValue = 1_000_000_000_000_000n; // 0.001 ETH
+    const gas = BigInt(
+      await ethereum.rpc<string>('eth_estimateGas', [
+        {
+          from: FORK_TEST_ACCOUNTS.operatorAddress,
+          to: rescue,
+          value: numberToHex(evacuateValue),
+        },
+      ]),
+    );
+
+    const signed = await signing.signEvacuate(eip155SigningDriver, {
+      network: ethereum.network,
+      to: rescue,
+      value: evacuateValue,
+      nonce,
+      gas,
+      maxFeePerGas: parseGwei('50'),
+      maxPriorityFeePerGas: TIP,
+    });
+    await ethereum.rpc('eth_sendRawTransaction', [signed.rawTxHex]);
+    await ethereum.mineBlock();
+
+    expect(await ethereum.readBalance(rescue)).toBe(evacuateValue);
   });
 });

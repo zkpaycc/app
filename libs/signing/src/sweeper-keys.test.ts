@@ -53,7 +53,7 @@ describe('createSweeperSigningService', () => {
   }
 
   function evacuate(service: SigningService): Promise<{ readonly signerAddress: string }> {
-    return service.signEvacuate({
+    return service.signEvacuate(eip155SigningDriver, {
       network: NETWORK,
       to: OTHER_WALLET,
       value: 1n,

@@ -1,6 +1,6 @@
 import { PaymentEntity, createAppDataSource } from '@app/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ScannedBlock } from '../../apps/monitor/src/families/adapter.js';
+import type { MatchedBlock } from '@app/monitor';
 import { DATABASE_URL } from '../stores.js';
 import { DONATIONS } from './history.js';
 import {
@@ -27,7 +27,7 @@ describe('the monitor after a year of payments', () => {
     { count: 2_000, iterations: 5, limit: 10_000 },
   ])('records a block that pays $count payments', async ({ count, iterations, limit }, { bench }) => {
     let payments: PaymentEntity[] = [];
-    let block: ScannedBlock;
+    let block: MatchedBlock;
     const { latency } = await bench(
       `block with ${String(count)} payments`,
       {
@@ -63,7 +63,7 @@ describe('the monitor after a year of payments', () => {
   });
 
   it('records a block that sweeps 200 payments', async ({ bench }) => {
-    let block: ScannedBlock;
+    let block: MatchedBlock;
     const { latency } = await bench(
       'block with 200 sweeps',
       {

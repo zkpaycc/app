@@ -14,7 +14,7 @@ import {
   type Hex,
 } from 'viem';
 import { describe, expect, it } from 'vitest';
-import { DailyGasCap, LocalDevKeyBackend, SigningService } from '../index.js';
+import { DailyGasCap, LocalKms, SigningService } from '../index.js';
 import { eip155SigningDriver, type Eip155SweepRequest } from './eip155.js';
 
 const NETWORK = 'eip155:84532';
@@ -79,7 +79,7 @@ const request: Eip155SweepRequest = {
 
 function createService(leftToday = DAILY_CAP): SigningService {
   return new SigningService({
-    backend: new LocalDevKeyBackend({ nodeEnv: 'test', secp256k1Keys: { evm: OPERATOR_KEY } }),
+    kms: new LocalKms({ nodeEnv: 'test', secp256k1Keys: { evm: OPERATOR_KEY } }),
     registry: createRegistryClient(getSnapshot()),
     familyKeyIds: { eip155: 'evm' },
     dailyGasCap: new DailyGasCap({
@@ -247,7 +247,7 @@ describe('emptying the operator wallet', () => {
   };
 
   it('signs a plain transfer to the address that was set up for it', async () => {
-    const { rawTxHex } = await service.signEvacuate(evacuation);
+    const { rawTxHex } = await service.signEvacuate(eip155SigningDriver, evacuation);
 
     expect(parseTransaction(rawTxHex)).toMatchObject({
       chainId: 84532,
@@ -258,7 +258,7 @@ describe('emptying the operator wallet', () => {
   });
 
   it('is possible although the daily cap is used up', async () => {
-    await expect(createService(0n).signEvacuate(evacuation)).resolves.toBeDefined();
+    await expect(createService(0n).signEvacuate(eip155SigningDriver, evacuation)).resolves.toBeDefined();
   });
 
   it.each([
@@ -267,7 +267,7 @@ describe('emptying the operator wallet', () => {
     ['above our highest fee', { maxFeePerGas: 500n * GWEI + 1n }, 'fee_cap_exceeded'],
   ])('refuses a transfer %s', async (_, change, code) => {
     await expect(
-      service.signEvacuate({ ...evacuation, ...change }),
+      service.signEvacuate(eip155SigningDriver, { ...evacuation, ...change }),
     ).rejects.toMatchObject({ code });
   });
 });
@@ -291,7 +291,7 @@ describe('cancelling a stuck EVM nonce', () => {
   };
 
   it.each(['broadcast', 'signed'])('signs a 0-value 21k self-transfer replacing a %s tx', async (status) => {
-    const signed = await service.signCancel({
+    const signed = await service.signCancel(eip155SigningDriver, {
       ...cancelRequest,
       replaces: { ...replaces, status },
     });
@@ -312,7 +312,7 @@ describe('cancelling a stuck EVM nonce', () => {
   });
 
   it('adds zero cost to the daily cap when cheaper than the stuck sweep it replaces', async () => {
-    await expect(createService(0n).signCancel(cancelRequest)).resolves.toBeDefined();
+    await expect(createService(0n).signCancel(eip155SigningDriver, cancelRequest)).resolves.toBeDefined();
   });
 
   it.each<[string, Partial<typeof cancelRequest>, string]>([
@@ -331,6 +331,8 @@ describe('cancelling a stuck EVM nonce', () => {
       'replace_mismatch',
     ],
   ])('refuses a cancel that %s', async (_, change, code) => {
-    await expect(service.signCancel({ ...cancelRequest, ...change })).rejects.toMatchObject({ code });
+    await expect(
+      service.signCancel(eip155SigningDriver, { ...cancelRequest, ...change }),
+    ).rejects.toMatchObject({ code });
   });
 });
