@@ -231,6 +231,37 @@ describe('Solana monitor end-to-end', () => {
     });
   });
 
+  it('tracks direct atomic pay_native and pay_token straight to paid and forwarded with zero unswept balances', async () => {
+    const solPayment = await registerPayment(SOL, 2_000_000n);
+    const tokenPayment = await registerPayment(tokenAsset(usdc), 1_000_000n);
+    await vm.run(vm.payToken(vm.payerAddress, usdc, 2_000_000n));
+
+    const directTx = await vm.run([
+      vm.payNative(solPayment.deposit, 2_000_000n),
+      vm.payTokenDirect(tokenPayment.deposit, usdc, 1_000_000n),
+    ]);
+    chain.addBlock(100, [directTx]);
+    chain.finalizedSlot = 100;
+    const mon = startMonitor({ firstBlock: 100n });
+
+    await mon.runOnce();
+
+    expect(await readPayment(solPayment.digest)).toMatchObject({
+      status: 'paid',
+      receivedConfirmed: '2000000',
+      settlementStatus: 'forwarded',
+    });
+    expect(await readPayment(tokenPayment.digest)).toMatchObject({
+      status: 'paid',
+      receivedConfirmed: '1000000',
+      settlementStatus: 'forwarded',
+    });
+    const unswept = await dataSource.query<{ count: string }[]>(
+      'SELECT COUNT(*)::text AS count FROM unswept_balances',
+    );
+    expect(unswept[0]?.count).toBe('0');
+  });
+
   it('detects and confirms a streamed payment over Yellowstone gRPC', async () => {
     const { deposit, digest } = await registerPayment(SOL, 3_000_000n);
 

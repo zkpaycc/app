@@ -2,19 +2,19 @@
   "fileVersion": 1,
   "scheme": "eip155/1",
   "network": "eip155:97",
-  "anchor": "0xbcf93629b2617d5cc2c624fe33faf71ad27a4676",
-  "generatedFrom": "de0e68812a5faea5cc4226938636b52185121b4b+5747eaf28264",
+  "anchor": "0x42358db42e7968bfe6b98cf1dee48ee8d6c101f7",
+  "generatedFrom": "0cdd49a5cb27e5cd9927e2540103b025654673c5+bf686f1ebbc5",
   "cases": [
     {
       "name": "native-no-terms",
-      "id": "zkpay1qgqszqtpzj70jd3fkfsh6hxzccj0uvl67uddy7jxwc2tf34708sn64840eqckven9p5w5s0e7u97a3xh0fh4gvs2ld0s3pssr4ths3sg92h",
+      "id": "zkpay1qgqszqtpz3prtrd59euk30lxhxx0rhhy3m5ddsgp7u2tf34708sn64840eqckven9p5w5s0e7u97a3xh0fh4gvs2ld0s3pssr4ths823rs4",
       "network": "eip155:97",
-      "digest": "0x217e070f607ae6272cbfe003ba74380f48ddfe78e98b86881f17208c3d4dbe85",
+      "digest": "0x0d7af0f8339076b3edae3749749fcb0ebe8ff251387bb3c56cc5298ff0b63328",
       "destination": "0xb4c6be79e13d54f57e418b33332868ea41f9f70b",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0x9B4bbb821e9F83F27C4Ec0C780D5DA52744855C0",
+      "deposit": "0x82160446CA9E6d91eF089843b0c5a2006c6E24d8",
       "extras": {},
       "provedBy": [
         {
@@ -29,14 +29,14 @@
     },
     {
       "name": "erc20-amount",
-      "id": "zkpay1qgqszqtpzj70jd3fkfsh6hxzccj0uvl67uddy7jxwc2tf34708sn64840eqckven9p5w5s0e7u96puv3jpqn9p5jnjv5xl698x4ykqg54cfanzw6ctcda0l5vzkpz25r0jym4f7dqgpzwyghzzwqe",
+      "id": "zkpay1qgqszqtpz3prtrd59euk30lxhxx0rhhy3m5ddsgp7u2tf34708sn64840eqckven9p5w5s0e7u96puv3jpqn9p5jnjv5xl698x4ykqg54cfanzw6ctcda0l5vzkpz25r0jym4f7dqgpzwygj2pruc",
       "network": "eip155:97",
-      "digest": "0xcefb2aac420c76f4e0a578d397c984f3578a84bde98043a377d0aa8575decac1",
+      "digest": "0x8b8de91c79afef224a3fed9f34e06d2f5f0be7a615c8588521216c3d4111d17c",
       "destination": "0xb4c6be79e13d54f57e418b33332868ea41f9f70b",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0x615AE824d44807EEEe5e7CB3fDf69A701D227Df6",
+      "deposit": "0x26970194C13c6491A311047228f335f258268183",
       "extras": {},
       "provedBy": [
         {

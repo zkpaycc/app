@@ -186,6 +186,47 @@ describe('Sui monitor end-to-end', () => {
     });
   });
 
+  it('tracks a direct atomic pay transaction straight to paid and forwarded with zero unswept balances', async () => {
+    const { deposit, digest } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
+    const sweptBytes = SweptEvent.serialize({
+      registry: formatSuiAddress(REGISTRY),
+      deposit,
+      destination: formatSuiAddress(MERCHANT),
+      digest,
+      coinType: SUI_TYPE.slice(2),
+      merchantAmount: 2_487_500_000,
+      feeAmount: 12_500_000,
+    }).toBytes();
+    node.addCheckpoint(10n, {
+      transactions: [
+        {
+          digest: 'direct-pay-tx-10',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [],
+          events: {
+            events: [
+              { eventType: `${PACKAGE}::deposit::Swept`, contents: { value: sweptBytes } },
+            ],
+          },
+        },
+      ],
+    });
+
+    const mon = startMonitor({ firstBlock: 10n });
+    await mon.runOnce();
+
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'paid',
+      receivedConfirmed: '2500000000',
+      settlementStatus: 'forwarded',
+    });
+    const unswept = await dataSource.query<{ count: string }[]>(
+      'SELECT COUNT(*)::text AS count FROM unswept_balances',
+    );
+    expect(unswept[0]?.count).toBe('0');
+  });
+
   it('detects and confirms a streamed checkpoint over gRPC', async () => {
     const { deposit, digest } = await registerDeposit(SUI_ASSET, 1_000_000_000n);
     node.addCheckpoint(10n, {

@@ -2,19 +2,19 @@
   "fileVersion": 1,
   "scheme": "eip155/1",
   "network": "eip155:84532",
-  "anchor": "0xbcf93629b2617d5cc2c624fe33faf71ad27a4676",
-  "generatedFrom": "de0e68812a5faea5cc4226938636b52185121b4b+5747eaf28264",
+  "anchor": "0x42358db42e7968bfe6b98cf1dee48ee8d6c101f7",
+  "generatedFrom": "0cdd49a5cb27e5cd9927e2540103b025654673c5+bf686f1ebbc5",
   "cases": [
     {
       "name": "native-no-terms",
-      "id": "zkpay1qgqszqcpfg6pf08exc5myctatnpvvf87x0a0wxkj0fr8v9rd4n72sxxmrml5fu504senseew3qu5v6gsxcyhdwkajdsusmmk7hcdcpm7w7rfe9",
+      "id": "zkpay1qgqszqcpfg6pgs343k6zu7tghlntnr83mmjga6xkcyqlw9rd4n72sxxmrml5fu504senseew3qu5v6gsxcyhdwkajdsusmmk7hcdcpm7cncssq",
       "network": "eip155:84532",
-      "digest": "0x6fe8d9584f66ab2e27168dc678e1c45569ba7a65d86478c3ae2aea50264b102d",
+      "digest": "0x83d75ebd8060973d3e72ceb31e66e77a87f1c9703f4f3db02c9a8e8ea1eaf811",
       "destination": "0x6dacfca818db1eff44f28fac3338672e88394669",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0x894d8038eb276299FcFb1a75284f4AcaDdE01e5c",
+      "deposit": "0xd31CBF9Eda020ED56AC17b09799E707d61f89d68",
       "extras": {},
       "provedBy": [
         {
@@ -29,14 +29,14 @@
     },
     {
       "name": "erc20-amount",
-      "id": "zkpay1qgqszqcpfg6pf08exc5myctatnpvvf87x0a0wxkj0fr8v9rd4n72sxxmrml5fu504senseew3qu5v6t33tflvtqkqj2kncplsxcdg558qy2yyqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqyq38zyxz96as",
+      "id": "zkpay1qgqszqcpfg6pgs343k6zu7tghlntnr83mmjga6xkcyqlw9rd4n72sxxmrml5fu504senseew3qu5v6t33tflvtqkqj2kncplsxcdg558qy2yyqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqyq38zy3y5u8c",
       "network": "eip155:84532",
-      "digest": "0x68abc4d9d350fc03ba9e89c526f0c0af6ca3659120129e0907db9c9eeaa27e8f",
+      "digest": "0x7f1808b74e5dbd7ac2b914ef3bf3029fc0327e51b326295c8b10fa6c8f50386d",
       "destination": "0x6dacfca818db1eff44f28fac3338672e88394669",
       "anchorCheck": {
         "status": "verified"
       },
-      "deposit": "0x65bcab80A8C249736F8FE104538c69DcBAf3B212",
+      "deposit": "0xbfCfAc97bFb53d314dDEacbd903677E9af34B9Fc",
       "extras": {},
       "provedBy": [
         {

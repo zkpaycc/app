@@ -131,6 +131,69 @@ describe('Solana adapter', () => {
       ]);
     });
 
+    it('records direct pay_native and pay_token with unified credit and sweep evidence', async () => {
+      const tokenDeposit = await newDeposit();
+      watched = [deposit, tokenDeposit];
+      vm.fundWallet(tokenDeposit.destination);
+      const nativeTx = await vm.run([vm.payNative(deposit, 2_000_000n)]);
+      await vm.run(vm.payToken(vm.payerAddress, usdc, 5_000_000n));
+      const tokenTx = await vm.run([vm.payTokenDirect(tokenDeposit, usdc, 1_000_000n)]);
+      const { candidates, sweepFacts } = await scan(nativeTx, tokenTx);
+
+      expect(candidates).toMatchObject([
+        {
+          payment: { address: deposit.address },
+          asset: SOL,
+          amount: 2_000_000n,
+          method: 'delta',
+        },
+        {
+          payment: { address: tokenDeposit.address },
+          asset: tokenAsset(usdc),
+          amount: 1_000_000n,
+          method: 'delta',
+        },
+      ]);
+      expect(sweepFacts).toMatchObject([
+        {
+          kind: 'swept',
+          payment: { address: deposit.address },
+          asset: SOL,
+          merchantAmount: 1_990_000n,
+          feeAmount: 10_000n,
+          feeTo: 'treasury',
+        },
+        {
+          kind: 'swept',
+          payment: { address: tokenDeposit.address },
+          asset: tokenAsset(usdc),
+          merchantAmount: 995_000n,
+          feeAmount: 5_000n,
+          feeTo: 'treasury',
+        },
+      ]);
+    });
+
+    it('credits only the new direct payment when flushing prior balance in the same transaction', async () => {
+      await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
+      await vm.run(vm.payToken(deposit.address, usdc, 400_000n));
+      await vm.run(vm.payToken(vm.payerAddress, usdc, 2_000_000n));
+
+      const flushTx = await vm.run([
+        vm.sweepNative(deposit),
+        vm.payNative(deposit, 2_000_000n),
+        vm.sweepToken(deposit, usdc),
+        vm.payTokenDirect(deposit, usdc, 1_000_000n),
+      ]);
+      const { candidates, sweepFacts } = await scan(flushTx);
+
+      expect(candidates).toMatchObject([
+        { asset: SOL, amount: 2_000_000n },
+        { asset: tokenAsset(usdc), amount: 1_000_000n },
+      ]);
+      expect(sweepFacts).toHaveLength(4);
+    });
+
     it('ignores a forged sweep log', async () => {
       await vm.run(vm.payToken(deposit.address, usdc, 1_000_000n));
       const real = await vm.run([vm.sweepToken(deposit, usdc)]);
@@ -292,7 +355,7 @@ describe('Solana adapter', () => {
         ]),
       );
 
-      expect(summary(candidates)).toMatchObject([
+      expect(candidates).toMatchObject([
         { asset: SOL, amount: 2_000_000n },
         { asset: tokenAsset(usdc), amount: 1_000_000n },
       ]);

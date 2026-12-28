@@ -5,7 +5,11 @@ import {
   formatSolanaAddress,
   parseSolanaAddress,
 } from '@zkpay/sdk/solana';
-import { parseZkpayInstruction, type ParsedZkpayInstruction } from '@zkpay/sdk/solana/sweep';
+import {
+  ZkpayInstruction,
+  parseZkpayInstruction,
+  type ParsedZkpayInstruction,
+} from '@zkpay/sdk/solana/sweep';
 import {
   decompileTransactionMessage,
   getCompiledTransactionMessageDecoder,
@@ -124,8 +128,18 @@ function assertSweepsOnly(
 
 function parseSweep(call: Instruction): ParsedZkpayInstruction<string> {
   try {
-    return parseZkpayInstruction(call as Instruction & InstructionWithData<ReadonlyUint8Array>);
-  } catch {
+    const parsed = parseZkpayInstruction(
+      call as Instruction & InstructionWithData<ReadonlyUint8Array>,
+    );
+    if (
+      parsed.instructionType !== ZkpayInstruction.SweepNative &&
+      parsed.instructionType !== ZkpayInstruction.SweepToken
+    ) {
+      throw new SigningPolicyError('disallowed_solana_ix', 'Our program is asked for no sweep');
+    }
+    return parsed;
+  } catch (err) {
+    if (err instanceof SigningPolicyError) throw err;
     throw new SigningPolicyError('disallowed_solana_ix', 'Our program is asked for no sweep');
   }
 }

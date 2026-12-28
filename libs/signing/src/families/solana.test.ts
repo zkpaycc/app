@@ -199,6 +199,24 @@ describe('signing a Solana sweep', () => {
       expect(await outcomeOf({ message: encode([instruction]) })).toBe('disallowed_solana_ix');
     });
 
+    it('that calls pay_native (0x02) on our program', async () => {
+      const data = new Uint8Array(41);
+      data[0] = 2;
+      const { deposit, destination } = await mintSweep('SOL');
+      const instruction = {
+        programAddress,
+        accounts: [
+          { address: wallet, role: AccountRole.WRITABLE_SIGNER },
+          { address: deposit, role: AccountRole.READONLY },
+          { address: destination, role: AccountRole.WRITABLE },
+          { address: randomAddress(), role: AccountRole.WRITABLE },
+          { address: address(SYSTEM_PROGRAM_ID), role: AccountRole.READONLY },
+        ],
+        data,
+      };
+      expect(await outcomeOf({ message: encode([instruction]) })).toBe('disallowed_solana_ix');
+    });
+
     it('that sweeps a payment it does not name', async () => {
       const other = await mintSweep('SOL');
 

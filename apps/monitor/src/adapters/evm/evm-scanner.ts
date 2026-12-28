@@ -78,7 +78,7 @@ export class EvmScanner implements BlockScanner {
       ...(hasNativeLogs ? [] : this.listValueTransfers(transactions, receipts)),
     ];
     const settlements = logs.flatMap(({ log, ...place }): BlockSettlement[] => {
-      const sweep = readSweepLog(log);
+      const sweep = readSweepLog(log, this.network.factory);
       return sweep === null ? [] : [this.toSettlement({ ...place, sweep })];
     });
     return {
@@ -113,10 +113,17 @@ export class EvmScanner implements BlockScanner {
 
   private listLogTransfers(logs: readonly LocatedLog[]): BlockTransfer[] {
     return logs.flatMap(({ receipt, log, index }) => {
-      const transfer = readTransferLog(log);
+      const transfer = readTransferLog(log, this.network.factory);
       if (transfer === null) return [];
-      const { emitter, from, to, amount } = transfer;
+      const { emitter, from, to, amount, isReceived, asset } = transfer;
       const isNative = isNativeLog(log);
+      const resolvedAsset = isReceived
+        ? asset === null || asset === undefined
+          ? this.network.nativeAsset
+          : this.network.tokenAsset(asset)
+        : isNative
+          ? this.network.nativeAsset
+          : this.network.tokenAsset(emitter);
       return [
         {
           txHash: receipt.transactionHash.toLowerCase(),
@@ -124,7 +131,7 @@ export class EvmScanner implements BlockScanner {
           from: `${this.network.id}:${getAddress(from)}`,
           to,
           amount,
-          asset: isNative ? this.network.nativeAsset : this.network.tokenAsset(emitter),
+          asset: resolvedAsset,
           method: isNative ? 'eip7708' : 'log',
         },
       ];
