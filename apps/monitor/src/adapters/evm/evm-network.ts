@@ -1,8 +1,10 @@
 import { findNativeCoin } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
+import { schemeConstants } from '@zkpay/sdk/evm';
 
 export class EvmNetwork {
   readonly nativeAsset: string;
+  readonly factory: string;
   private readonly nativeLogsFrom: bigint | undefined;
 
   constructor(
@@ -12,6 +14,8 @@ export class EvmNetwork {
     const native = findNativeCoin(id, registry);
     if (native === undefined) throw new Error(`The registry has no native asset for ${id}`);
     this.nativeAsset = native.id;
+    const deployment = registry.getSchemeDeployment(id, 'eip155/1');
+    this.factory = (deployment?.anchor ?? schemeConstants().factory).toLowerCase();
     const capabilities: Readonly<Record<string, unknown>> =
       registry.getNetwork(id)?.capabilities ?? {};
     const height = capabilities['eip7708Logs'];

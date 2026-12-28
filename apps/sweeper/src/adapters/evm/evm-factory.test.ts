@@ -122,7 +122,7 @@ describe('listFailures', () => {
   });
 
   it('names the balance whose payout was refused', () => {
-    expect(failuresIn([payoutDeferred(bad.depositAddress, TOKEN)])).toEqual([
+    expect(failuresIn([payoutDeferred(FACTORY, bad.depositAddress, TOKEN)])).toEqual([
       { digest: bad.digest, asset: TOKEN_ID, reason: 'The destination refused the payout' },
     ]);
   });
@@ -141,7 +141,7 @@ describe('listFailures', () => {
     const stranger = getAddress(`0x${'66'.repeat(20)}`);
     const logs = [
       sweepFailed(stranger, 0, good.depositAddress, RAN_OUT_OF_GAS),
-      payoutDeferred(stranger, TOKEN),
+      payoutDeferred(stranger, bad.depositAddress, TOKEN),
     ];
     expect(failuresIn(logs)).toEqual([]);
   });
@@ -155,7 +155,7 @@ describe('listFailures', () => {
     });
     const logs = [
       sweepFailed(FACTORY, 0, good.depositAddress, RAN_OUT_OF_GAS),
-      payoutDeferred(bad.depositAddress, TOKEN),
+      payoutDeferred(FACTORY, bad.depositAddress, TOKEN),
     ];
 
     expect(listFailures(logs, { factory: FACTORY, data }, swept)).toEqual([
@@ -188,13 +188,13 @@ function sweepFailed(emitter: Address, index: number, deposit: Address, reason: 
   );
 }
 
-function payoutDeferred(emitter: Address, asset: Address): RpcLog {
+function payoutDeferred(emitter: Address, deposit: Address, asset: Address): RpcLog {
   return logOf(
     emitter,
     encodeEventTopics({
       abi: ZKPAY_DEPOSIT_FACTORY_ABI,
       eventName: 'PayoutDeferred',
-      args: { asset },
+      args: { deposit, asset },
     }),
     encodeAbiParameters([{ type: 'uint256' }], [1n]),
   );

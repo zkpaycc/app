@@ -4,6 +4,7 @@ import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   decodeSolanaPubkeyRaw,
+  deriveSolanaAta,
   deriveSolanaDepositPda,
 } from '@zkpay/sdk/solana';
 import {
@@ -16,8 +17,11 @@ import type { SolanaHolding } from './solana-account.js';
 
 const SWEEP_NATIVE = 0;
 const SWEEP_TOKEN = 1;
+const PAY_NATIVE = 2;
+const PAY_TOKEN = 3;
 const DIGEST_LENGTH = 32;
 const SWEEP_DATA_LENGTH = 1 + DIGEST_LENGTH;
+const PAY_DATA_LENGTH = 1 + DIGEST_LENGTH + 8;
 
 const SYSTEM_TRANSFER = 2;
 const SYSTEM_TRANSFER_LENGTH = 12;
@@ -79,6 +83,12 @@ type Deferral = Extract<SolanaSweep, { readonly kind: 'deferred' }>;
  * A call that found nothing to sweep is left out. A call that held funds back is reported as
  * `deferred`, unless a later call in the same transaction swept them.
  */
+interface SweepTarget {
+  readonly holding: SolanaHolding;
+  readonly sourceAccount: string;
+  readonly expectedAmount?: bigint;
+}
+
 export function readSolanaSweeps(
   tx: SolanaTransaction,
   programIds: ReadonlySet<string>,
@@ -106,28 +116,41 @@ export function readSolanaSweeps(
     const target = programIds.has(call.programId) ? readSweepTarget(call) : null;
     if (target === null) continue;
 
-    const asset = target.token === null ? 'lamports' : 'tokens';
+    const { holding } = target;
+    const asset = holding.token === null ? 'lamports' : 'tokens';
     const children = directChildren(calls, index);
     const [toMerchant, toTreasury] = transfersOut(target, children);
 
     if (toMerchant !== undefined) {
+      const feeAmount = toTreasury?.amount ?? 0n;
+      if (
+        target.expectedAmount !== undefined &&
+        toMerchant.amount + feeAmount !== target.expectedAmount
+      ) {
+        throw new Error(
+          `Solana direct payment for ${holding.deposit} moved ${String(toMerchant.amount + feeAmount)}, expected ${String(target.expectedAmount)}`,
+        );
+      }
       sweeps.push({
-        ...target,
+        ...holding,
         kind: 'swept',
         merchantAmount: toMerchant.amount,
-        feeAmount: toTreasury?.amount ?? 0n,
+        feeAmount,
       });
-      leastHeld[asset].set(target.account, 0n);
-      deferrals.delete(target.account);
+      if (target.expectedAmount === undefined) {
+        leastHeld[asset].set(holding.account, 0n);
+        deferrals.delete(holding.account);
+      }
       continue;
     }
 
-    const amountHeld = finalBalances[asset].get(target.account) ?? 0n;
+    if (target.expectedAmount !== undefined) continue;
+    const amountHeld = finalBalances[asset].get(holding.account) ?? 0n;
     const foundFunds =
-      (leastHeld[asset].get(target.account) ?? 0n) >= SMALLEST_SWEPT_BALANCE ||
+      (leastHeld[asset].get(holding.account) ?? 0n) >= SMALLEST_SWEPT_BALANCE ||
       preparedMerchantAccount(children);
     if (foundFunds && amountHeld >= SMALLEST_SWEPT_BALANCE) {
-      deferrals.set(target.account, { ...target, kind: 'deferred', amountHeld });
+      deferrals.set(holding.account, { ...holding, kind: 'deferred', amountHeld });
     }
   }
 
@@ -164,22 +187,61 @@ function directChildren(calls: readonly Call[], parentIndex: number): Call[] {
     .filter((call) => call.depth === parentDepth + 1);
 }
 
-function readSweepTarget(call: Call): SolanaHolding | null {
-  if (call.data?.length !== SWEEP_DATA_LENGTH) return null;
-  const digest = call.data.subarray(1);
-
-  if (call.data[0] === SWEEP_NATIVE) {
-    const [deposit, destination] = call.accounts;
-    if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
-    return { deposit, account: deposit, token: null };
-  }
-  if (call.data[0] === SWEEP_TOKEN) {
-    const [, deposit, account, mint, destination, , , program] = call.accounts;
-    if (account === undefined || mint === undefined || program === undefined) {
-      throw new Error('Solana token sweep does not list all of its accounts');
+function readSweepTarget(call: Call): SweepTarget | null {
+  const { data } = call;
+  if (data === null) return null;
+  const disc = data[0];
+  if (data.length === SWEEP_DATA_LENGTH) {
+    const digest = data.subarray(1);
+    if (disc === SWEEP_NATIVE) {
+      const [deposit, destination] = call.accounts;
+      if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
+      return { holding: { deposit, account: deposit, token: null }, sourceAccount: deposit };
     }
-    if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
-    return { deposit, account, token: { mint, program } };
+    if (disc === SWEEP_TOKEN) {
+      const [, deposit, account, mint, destination, , , program] = call.accounts;
+      if (account === undefined || mint === undefined || program === undefined) {
+        throw new Error('Solana token sweep does not list all of its accounts');
+      }
+      if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
+      return {
+        holding: { deposit, account, token: { mint, program } },
+        sourceAccount: account,
+      };
+    }
+    return null;
+  }
+  if (data.length === PAY_DATA_LENGTH) {
+    const digest = data.subarray(1, 1 + DIGEST_LENGTH);
+    const expectedAmount = dataView(data).getBigUint64(1 + DIGEST_LENGTH, true);
+    if (disc === PAY_NATIVE) {
+      const [payer, deposit, destination] = call.accounts;
+      if (payer === undefined || !isDepositOf(call.programId, deposit, destination, digest)) {
+        return null;
+      }
+      return {
+        holding: { deposit, account: deposit, token: null },
+        sourceAccount: payer,
+        expectedAmount,
+      };
+    }
+    if (disc === PAY_TOKEN) {
+      const [, deposit, payerTokenAccount, mint, destination, , , program] = call.accounts;
+      if (payerTokenAccount === undefined || mint === undefined || program === undefined) {
+        throw new Error('Solana token payment does not list all of its accounts');
+      }
+      if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
+      const depositAta = deriveSolanaAta(
+        decodeSolanaPubkeyRaw(deposit),
+        decodeSolanaPubkeyRaw(program),
+        decodeSolanaPubkeyRaw(mint),
+      ).address;
+      return {
+        holding: { deposit, account: depositAta, token: { mint, program } },
+        sourceAccount: payerTokenAccount,
+        expectedAmount,
+      };
+    }
   }
   return null;
 }
@@ -199,12 +261,11 @@ function isDepositOf(
   return derived.address === deposit;
 }
 
-/** The program pays the merchant first, then the treasury when it takes a fee. */
-function transfersOut(target: SolanaHolding, children: readonly Call[]): Transfer[] {
-  const readTransfer = target.token === null ? readSystemTransfer : readTokenTransfer;
+function transfersOut({ holding, sourceAccount }: SweepTarget, children: readonly Call[]): Transfer[] {
+  const readTransfer = holding.token === null ? readSystemTransfer : readTokenTransfer;
   const transfers = children.map(readTransfer).filter((transfer) => transfer !== null);
-  if (transfers.some(({ from }) => from !== target.account)) {
-    throw new Error(`Solana sweep of ${target.account} moved funds out of another account`);
+  if (transfers.some(({ from }) => from !== sourceAccount)) {
+    throw new Error(`Solana sweep of ${holding.account} moved funds out of another account`);
   }
   return transfers;
 }

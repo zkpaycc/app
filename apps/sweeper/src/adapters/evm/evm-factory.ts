@@ -94,9 +94,10 @@ export function listFailures(
     eventName: ['SweepFailed', 'PayoutDeferred'],
   });
   for (const { address, eventName, args } of events) {
+    if (!isAddressEqual(address, transaction.factory)) continue;
     if (eventName === 'PayoutDeferred') {
-      reasons.set(keyOf(address, args.asset), 'The destination refused the payout');
-    } else if (isAddressEqual(address, transaction.factory)) {
+      reasons.set(keyOf(args.deposit, args.asset), 'The destination refused the payout');
+    } else {
       reasons.set(keyOf(args.deposit, assets[Number(args.index)]), explain(args.reason));
     }
   }

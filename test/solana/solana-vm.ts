@@ -363,6 +363,48 @@ export class SolanaVm {
     };
   }
 
+  payNative(deposit: ZkpayDeposit, amount: bigint): Instruction {
+    return {
+      programAddress: this.programId,
+      accounts: [
+        signer(this.payer.address),
+        readonly(deposit.address),
+        writable(deposit.destination),
+        writable(this.treasury),
+        readonly(SYSTEM_PROGRAM),
+      ],
+      data: Buffer.concat([Buffer.from([2]), deposit.digest, u64(amount)]),
+    };
+  }
+
+  payTokenDirect(
+    deposit: ZkpayDeposit,
+    mint: Mint,
+    amount: bigint,
+    {
+      payerTokenAccount = this.tokenAccount(this.payer.address, mint),
+      extras = [],
+    }: { readonly payerTokenAccount?: Address; readonly extras?: readonly AccountMeta[] } = {},
+  ): Instruction {
+    return {
+      programAddress: this.programId,
+      accounts: [
+        signer(this.payer.address),
+        readonly(deposit.address),
+        writable(payerTokenAccount),
+        readonly(mint.address),
+        readonly(deposit.destination),
+        writable(this.tokenAccount(deposit.destination, mint)),
+        writable(this.tokenAccount(this.treasury, mint)),
+        readonly(mint.tokenProgram),
+        readonly(ATA_PROGRAM),
+        readonly(SYSTEM_PROGRAM),
+        ...extras,
+      ],
+      data: Buffer.concat([Buffer.from([3]), deposit.digest, u64(amount)]),
+    };
+  }
+
   /** Sweeps the associated token account of the deposit unless `account` names another one. */
   sweepToken(
     deposit: ZkpayDeposit,

@@ -98,27 +98,36 @@ export class SolanaRecordReader {
   }
 }
 
-/** An account gained what its balance grew by plus what the transaction swept out of it. */
-function* listCredits({ changes, sweeps }: SuccessfulTransaction): Generator<SolanaBalanceChange> {
-  for (const change of changes) {
-    const amount = change.amount + sweptOutOf(change.account, sweeps);
-    if (amount > 0n) yield { ...change, amount };
+function creditKey({ account, token }: SolanaBalanceChange): string {
+  return token === null ? `${account}:native` : `${account}:${token.program}:${token.mint}`;
+}
+
+function listCredits({ changes, sweeps }: SuccessfulTransaction): SolanaBalanceChange[] {
+  const totals = new Map<string, SolanaBalanceChange>();
+  const add = (entry: SolanaBalanceChange): void => {
+    const key = creditKey(entry);
+    const current = totals.get(key);
+    totals.set(key, {
+      ...entry,
+      amount: (current?.amount ?? 0n) + entry.amount,
+    });
+  };
+  for (const change of changes) add(change);
+  for (const sweep of sweeps) {
+    if (sweep.kind !== 'swept') continue;
+    add({
+      owner: sweep.deposit,
+      account: sweep.account,
+      token: sweep.token,
+      amount: sweep.merchantAmount + sweep.feeAmount,
+    });
   }
+  return [...totals.values()].filter(({ amount }) => amount > 0n);
 }
 
 function feePayerOf([feePayer]: readonly string[]): string {
   if (feePayer === undefined) throw new Error('Solana transaction has no fee payer');
   return feePayer;
-}
-
-function sweptOutOf(account: string, sweeps: readonly SolanaSweep[]): bigint {
-  return sweeps.reduce(
-    (total, sweep) =>
-      sweep.kind === 'swept' && sweep.account === account
-        ? total + sweep.merchantAmount + sweep.feeAmount
-        : total,
-    0n,
-  );
 }
 
 // Source keys are part of a transfer's identity in storage, so their format is frozen.

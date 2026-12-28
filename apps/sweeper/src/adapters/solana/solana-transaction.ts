@@ -16,6 +16,8 @@ import {
   type Address,
   type BlockhashLifetimeConstraint,
   type Instruction,
+  type Transaction,
+  type TransactionWithBlockhashLifetime,
 } from '@solana/kit';
 import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/sdk/solana';
 import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/solana/sweep';
@@ -36,7 +38,7 @@ export interface SweepCall {
   readonly opens: Address | null;
 }
 
-export type SweepTransaction = ReturnType<typeof compileSweep>;
+export type SweepTransaction = Transaction & TransactionWithBlockhashLifetime;
 
 export function mintOf({ asset }: DueBalance): Address | null {
   const start = asset.indexOf(TOKEN_ASSET);
@@ -97,7 +99,7 @@ export function compileSweep(
     readonly lifetime: BlockhashLifetimeConstraint;
     readonly budget: ComputeBudget;
   },
-) {
+): SweepTransaction {
   const { wallet, lifetime, budget } = options;
   return pipe(
     createTransactionMessage({ version: 0 }),

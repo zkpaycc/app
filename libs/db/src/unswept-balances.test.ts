@@ -76,6 +76,17 @@ describe('the balances that wait to be swept', () => {
     expect(await balances()).toEqual({});
   });
 
+  it('leaves zero rows when direct pay and settlement arrive in the same block', async () => {
+    await recordTransfers(
+      dataSource,
+      payment,
+      arrival({ amount: '1000', blockNumber: '1010' }),
+      sweep({ amount: '995', feeAmount: '5', blockNumber: '1010' }),
+    );
+
+    expect(await balances()).toEqual({});
+  });
+
   it('keep what a sweep left behind', async () => {
     await record(arrival({ amount: '130' }), sweep());
 

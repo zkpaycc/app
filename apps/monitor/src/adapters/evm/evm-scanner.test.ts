@@ -109,35 +109,71 @@ describe('EvmScanner.readBlock', () => {
     expect(nodes.servers[0]?.batchSizes).toEqual([2]);
   });
 
-  it('reads sweeps and held payouts as generic settlements keyed by contract address', async () => {
+  it('reads factory-emitted sweeps, held payouts, and direct Received events, ignoring spoofed emitters', async () => {
+    const FACTORY = registry.getSchemeDeployment(BASE, 'eip155/1')?.anchor ?? `0x${'55'.repeat(20)}`;
     const topicOf = (event: string): string => toEventSelector(event);
-    const swept = (address: string): RpcLog => ({
+    const received = (address: string, asset: string, amount: bigint): RpcLog => ({
       address,
       topics: [
-        topicOf('Swept(address,address,uint256,uint256,bool)'),
+        topicOf('Received(address,address,address,uint256)'),
+        pad(DEPOSIT as Hex),
+        pad(PAYER),
+        pad(asset as Hex),
+      ],
+      data: encodeAbiParameters([{ type: 'uint256' }], [amount]),
+    });
+    const swept = (address: string, depositAddr: string): RpcLog => ({
+      address,
+      topics: [
+        topicOf('Swept(address,address,address,bytes32,uint256,uint256,bool)'),
+        pad(depositAddr as Hex),
         pad(TOKEN as Hex),
         pad(PAYER),
       ],
       data: encodeAbiParameters(
-        [{ type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }],
-        [995n, 5n, true],
+        [{ type: 'bytes32' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }],
+        [`0x${'11'.repeat(32)}`, 995n, 5n, true],
       ),
     });
-    const deferred: RpcLog = {
-      address: DEPOSIT,
-      topics: [topicOf('PayoutDeferred(address,uint256)'), pad('0x00')],
+    const deferred = (address: string, depositAddr: string): RpcLog => ({
+      address,
+      topics: [
+        topicOf('PayoutDeferred(address,address,uint256)'),
+        pad(depositAddr as Hex),
+        pad(`0x${'00'.repeat(20)}`),
+      ],
       data: encodeAbiParameters([{ type: 'uint256' }], [9n]),
-    };
+    });
 
-    const { settlements } = await read([
-      nodeWith([{ hash: '0xa1', logs: [swept(PAYER), swept(DEPOSIT), deferred] }]),
+    const { transfers, settlements } = await read([
+      nodeWith([
+        {
+          hash: '0xa1',
+          logs: [
+            received(PAYER, `0x${'00'.repeat(20)}`, 1000n),
+            received(FACTORY, `0x${'00'.repeat(20)}`, 1000n),
+            swept(PAYER, DEPOSIT),
+            swept(FACTORY, DEPOSIT),
+            deferred(FACTORY, DEPOSIT),
+          ],
+        },
+      ]),
     ]);
 
+    expect(transfers).toMatchObject([
+      {
+        txHash: '0xa1',
+        source: 'log:1',
+        to: DEPOSIT,
+        amount: 1000n,
+        asset: NATIVE,
+        method: 'log',
+      },
+    ]);
     expect(settlements).toMatchObject([
-      { address: PAYER.toLowerCase(), source: 'log:0', kind: 'settled' },
       {
         address: DEPOSIT,
-        source: 'log:1',
+        source: 'log:3',
         kind: 'settled',
         asset: `${BASE}/erc20:${TOKEN}`,
         payoutAmount: 995n,
@@ -146,7 +182,7 @@ describe('EvmScanner.readBlock', () => {
       },
       {
         address: DEPOSIT,
-        source: 'log:2',
+        source: 'log:4',
         kind: 'deferred',
         asset: NATIVE,
         payoutAmount: 9n,
