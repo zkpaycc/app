@@ -99,6 +99,9 @@ jobs:
       - name: Check that migrations only add
         run: pnpm db:lint-migrations
 
+      - name: Run unit tests
+        run: pnpm exec vitest run --project=unit
+
       - name: Refuse changes to a migration that is already on the base branch
         if: github.event_name == 'pull_request'
         run: |
@@ -140,8 +143,8 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Run test shard ${{ matrix.shard }}/5
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/5
+      - name: Run integration test shard ${{ matrix.shard }}/5
+        run: pnpm exec vitest run --project=integration --shard=${{ matrix.shard }}/5
 
   verify:
     name: Build, lint, types and tests

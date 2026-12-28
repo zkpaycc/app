@@ -1,20 +1,44 @@
 name: Setup Node and pnpm
-description: Installs pnpm 12.30.1, Node from .nvmrc with pnpm cache, and frozen workspace dependencies.
+description: Installs pnpm 12.30.1 (cached), Node from .nvmrc with pnpm store cache, and frozen workspace dependencies.
+
+inputs:
+  cache-scope:
+    description: Cache namespace for the pnpm binary (use 'container' inside container jobs)
+    required: false
+    default: host
 
 runs:
   using: composite
   steps:
+    - name: Cache pnpm 12.30.1 binary
+      id: pnpm-bin
+      uses: actions/cache@v6.1.0
+      with:
+        path: |
+          ~/setup-pnpm
+          !~/setup-pnpm/node_modules/.bin/store
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-scope }}-pnpm-bin-12.30.1
+
     - name: Setup pnpm
+      if: steps.pnpm-bin.outputs.cache-hit != 'true'
       uses: pnpm/action-setup@v6.1.1
       with:
         version: 12.30.1
+
+    - name: Add cached pnpm to PATH
+      if: steps.pnpm-bin.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        echo "PNPM_HOME=$HOME/setup-pnpm/node_modules/.bin" >> "$GITHUB_ENV"
+        echo "$HOME/setup-pnpm/node_modules/.bin" >> "$GITHUB_PATH"
 
     - name: Setup Node 26
       uses: actions/setup-node@v7.2.0
       with:
         node-version-file: .nvmrc
         cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
 
     - name: Install dependencies
       shell: bash
-      run: pnpm install --frozen-lockfile
+      run: pnpm install --frozen-lockfile --prefer-offline

@@ -122,9 +122,12 @@ describe('the check of the GitHub workflows', () => {
     ]);
   });
 
-  it('shards the tests job contiguously and gates verify on every split job', () => {
+  it('runs unit tests separately, shards integration tests contiguously, and gates verify on every split job', () => {
     const doc = parse(fs.readFileSync(path.join(THIS_REPO, CI), 'utf8')) as {
       readonly jobs: {
+        readonly 'build-and-types': {
+          readonly steps: readonly { readonly run?: string }[];
+        };
         readonly tests: {
           readonly strategy: { readonly matrix: { readonly shard: readonly number[] } };
           readonly steps: readonly { readonly run?: string }[];
@@ -136,8 +139,11 @@ describe('the check of the GitHub workflows', () => {
     const expected = Array.from({ length: shards.length }, (_, index) => index + 1);
     expect(shards).toEqual(expected);
 
+    const unitStep = doc.jobs['build-and-types'].steps.find((step) => step.run?.includes('--project=unit'));
+    expect(unitStep).toBeDefined();
+
     const shardStep = doc.jobs.tests.steps.find((step) => step.run?.includes('--shard='));
-    expect(shardStep?.run).toContain(`--shard=\${{ matrix.shard }}/${String(shards.length)}`);
+    expect(shardStep?.run).toContain(`--project=integration --shard=\${{ matrix.shard }}/${String(shards.length)}`);
     expect(doc.jobs.verify.needs).toEqual(['security', 'lint', 'build-and-types', 'tests']);
   });
 });
