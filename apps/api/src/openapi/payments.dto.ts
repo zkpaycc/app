@@ -188,6 +188,15 @@ export class PaymentResponseDto extends PayerPaymentDto {
   @ApiProperty({ example: 'https://pay.zkpay.cc/p/zkpay1...', description: 'Send your customer here' })
   checkout_url!: string;
 
+  @ApiProperty({ type: String, nullable: true, example: 'https://shop.example/cart' })
+  cancel_url!: string | null;
+
+  @ApiProperty({ enum: ['detected', 'confirmed'], example: 'confirmed' })
+  return_on!: 'detected' | 'confirmed';
+
+  @ApiProperty({ example: 5 })
+  auto_redirect_seconds!: number;
+
   @ApiPropertyOptional({ type: PaymentOwnerBlockDto })
   owner?: PaymentOwnerBlockDto;
 

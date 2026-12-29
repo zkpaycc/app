@@ -47,6 +47,11 @@ export function warnOfIgnoredFields(
     ...(differs(request.metadata, payment.metadata) ? ['metadata'] : []),
     ...(scope !== null && differs(request.referenceId, payment.referenceId) ? ['reference_id'] : []),
     ...(differs(request.redirectUrl, payment.redirectUrl) ? ['redirect_url'] : []),
+    ...(differs(request.cancelUrl, payment.cancelUrl) ? ['cancel_url'] : []),
+    ...(differs(request.returnOn, payment.returnOn) ? ['return_on'] : []),
+    ...(differs(request.autoRedirectSeconds, payment.autoRedirectSeconds)
+      ? ['auto_redirect_seconds']
+      : []),
     ...(request.webhookUrl === undefined || isReplay ? [] : ['webhook_url']),
   ];
   if (ignored.length === 0) return [];

@@ -222,6 +222,7 @@
             "items": {
               "enum": [
                 "payment.seen",
+                "payment.dropped",
                 "payment.partial",
                 "payment.confirmed",
                 "payment.overpaid",
@@ -441,6 +442,7 @@
             "items": {
               "enum": [
                 "payment.seen",
+                "payment.dropped",
                 "payment.partial",
                 "payment.confirmed",
                 "payment.overpaid",
@@ -1057,6 +1059,17 @@
               "null"
             ]
           },
+          "auto_redirect_seconds": {
+            "example": 5,
+            "type": "number"
+          },
+          "cancel_url": {
+            "example": "https://shop.example/cart",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "checkout_url": {
             "description": "Send your customer here",
             "example": "https://pay.zkpay.cc/p/zkpay1...",
@@ -1171,6 +1184,14 @@
             "example": "7W301-Z651K",
             "type": "string"
           },
+          "return_on": {
+            "enum": [
+              "detected",
+              "confirmed"
+            ],
+            "example": "confirmed",
+            "type": "string"
+          },
           "scheme": {
             "example": "eip155/1",
             "type": "string"
@@ -1264,6 +1285,9 @@
           "created_at",
           "sequence",
           "checkout_url",
+          "cancel_url",
+          "return_on",
+          "auto_redirect_seconds",
           "asset_symbol",
           "asset_decimals",
           "merchant_amount",
@@ -1477,6 +1501,42 @@
       },
       "MerchantSettingsDto": {
         "properties": {
+          "auto_redirect_seconds": {
+            "description": "Seconds before checkout navigates back to `redirect_url`. 0 disables automatic redirect",
+            "example": 5,
+            "type": "number"
+          },
+          "default_cancel_url": {
+            "description": "Default https back link applied to new payments",
+            "example": "https://shop.example/cart",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_redirect_url": {
+            "description": "Default https return link applied to new payments",
+            "example": "https://shop.example/thanks",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fast_return_max_usd_cents": {
+            "description": "Maximum USDC or USDT amount in cents eligible for Fast Return when `fast_return_mode` is `stablecoins_up_to`",
+            "example": 5000,
+            "type": "number"
+          },
+          "fast_return_mode": {
+            "description": "Whether checkout lets a payer return once a full transfer is detected on chain, before confirmation",
+            "enum": [
+              "off",
+              "stablecoins_up_to",
+              "always"
+            ],
+            "example": "stablecoins_up_to",
+            "type": "string"
+          },
           "tolerance_bps": {
             "description": "How far below the asked amount still counts as paid, in hundredths of a percent",
             "example": 100,
@@ -1484,13 +1544,60 @@
           }
         },
         "required": [
-          "tolerance_bps"
+          "tolerance_bps",
+          "fast_return_mode",
+          "fast_return_max_usd_cents",
+          "auto_redirect_seconds",
+          "default_redirect_url",
+          "default_cancel_url"
         ],
         "type": "object"
       },
       "MerchantSettingsRequestDto": {
         "additionalProperties": false,
         "properties": {
+          "auto_redirect_seconds": {
+            "description": "Seconds before checkout navigates back to `redirect_url` after payment is complete or eligible for Fast Return. 0 disables automatic redirect",
+            "example": 5,
+            "maximum": 60,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "default_cancel_url": {
+            "description": "Default https back link applied to new payments when `cancel_url` is omitted",
+            "example": "https://shop.example/cart",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_redirect_url": {
+            "description": "Default https return link applied to new payments when `redirect_url` is omitted",
+            "example": "https://shop.example/thanks",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fast_return_max_usd_cents": {
+            "description": "Maximum USDC or USDT amount in cents eligible for Fast Return when `fast_return_mode` is `stablecoins_up_to`. 5000 is $50.00",
+            "example": 5000,
+            "maximum": 10000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fast_return_mode": {
+            "description": "Whether the checkout page lets a payer return to your website once a full transfer is detected on chain, before confirmation",
+            "enum": [
+              "off",
+              "stablecoins_up_to",
+              "always"
+            ],
+            "example": "stablecoins_up_to",
+            "type": "string"
+          },
           "tolerance_bps": {
             "description": "How far below the asked amount still counts as paid, in hundredths of a percent. 100 is 1%. It applies to payments created from now on",
             "example": 100,
@@ -1499,9 +1606,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "tolerance_bps"
-        ],
         "type": "object"
       },
       "OnboardedDestinationDto": {
@@ -2027,6 +2131,17 @@
             "example": "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "type": "string"
           },
+          "auto_redirect_seconds": {
+            "example": 5,
+            "type": "number"
+          },
+          "cancel_url": {
+            "example": "https://shop.example/cart",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "checkout_url": {
             "description": "Send your customer here",
             "example": "https://pay.zkpay.cc/p/zkpay1...",
@@ -2114,6 +2229,14 @@
           },
           "ref": {
             "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "return_on": {
+            "enum": [
+              "detected",
+              "confirmed"
+            ],
+            "example": "confirmed",
             "type": "string"
           },
           "scheme": {
@@ -2208,7 +2331,10 @@
           "redirect_url",
           "created_at",
           "sequence",
-          "checkout_url"
+          "checkout_url",
+          "cancel_url",
+          "return_on",
+          "auto_redirect_seconds"
         ],
         "type": "object"
       },
@@ -2253,11 +2379,12 @@
             "type": "string"
           },
           "type": {
-            "description": "Known values: `payment.seen`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`, `destination.changed`, `webhook.ping`",
+            "description": "Known values: `payment.seen`, `payment.dropped`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`, `destination.changed`, `webhook.ping`",
             "example": "payment.confirmed",
             "type": "string",
             "x-known-values": [
               "payment.seen",
+              "payment.dropped",
               "payment.partial",
               "payment.confirmed",
               "payment.overpaid",
@@ -2470,6 +2597,19 @@
             "minLength": 1,
             "type": "string"
           },
+          "auto_redirect_seconds": {
+            "description": "Seconds before checkout navigates back to `redirect_url`. 0 disables automatic redirect",
+            "example": 5,
+            "maximum": 60,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cancel_url": {
+            "description": "An https link back to your cart or website shown before payment (or http://localhost on testnets)",
+            "example": "https://shop.example/cart",
+            "maxLength": 2048,
+            "type": "string"
+          },
           "deposit_address": {
             "description": "Only with id: the payment address that your own code worked out for it. If ours is different, the payment is refused",
             "minLength": 1,
@@ -2516,7 +2656,7 @@
             "type": "string"
           },
           "redirect_url": {
-            "description": "An https link to your website. Once the payment is paid, the pay page links back to it",
+            "description": "An https link to your website (or http://localhost on testnets). Once ready to return, the pay page links back to it",
             "example": "https://shop.example/thanks",
             "maxLength": 2048,
             "type": "string"
@@ -2525,6 +2665,20 @@
             "description": "Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account",
             "maxLength": 128,
             "type": "string"
+          },
+          "return_on": {
+            "description": "When checkout lets the payer return: `detected` enables Fast Return on seen, `confirmed` waits for network confirmation",
+            "enum": [
+              "detected",
+              "confirmed"
+            ],
+            "example": "confirmed",
+            "type": "string"
+          },
+          "reuse_channel": {
+            "description": "For authenticated `per_customer` channel requests with `reference_id`: return an existing matching channel for your active destination instead of creating a new one",
+            "example": true,
+            "type": "boolean"
           },
           "webhook_url": {
             "description": "Where the events of this payment go if you send no token. With an API key or a sign-in it is refused, because your account has webhook endpoints instead",
@@ -4060,6 +4214,7 @@
             "schema": {
               "enum": [
                 "payment.seen",
+                "payment.dropped",
                 "payment.partial",
                 "payment.confirmed",
                 "payment.overpaid",
@@ -4728,7 +4883,7 @@
             "session": []
           }
         ],
-        "summary": "Read how far below the asked amount still counts as paid",
+        "summary": "Read checkout speed, default return links, and underpayment allowance",
         "tags": [
           "Account"
         ]
@@ -4793,7 +4948,7 @@
             ]
           }
         ],
-        "summary": "Change how far below the asked amount still counts as paid",
+        "summary": "Change checkout speed, default return links, or underpayment allowance",
         "tags": [
           "Account"
         ]
@@ -6120,6 +6275,49 @@
         ]
       }
     },
+    "payment.dropped": {
+      "post": {
+        "operationId": "WebhooksDocsController_paymentDropped",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookEnvelopeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Webhook acknowledged"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
+                }
+              }
+            },
+            "description": "Every error has this body. 429 and 503 also say when to try again",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, on 429 and 503",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A previously detected transfer was dropped by a reorg before confirmation",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
     "payment.forwarded": {
       "post": {
         "operationId": "WebhooksDocsController_paymentForwarded",
@@ -6287,7 +6485,7 @@
             }
           }
         },
-        "summary": "The first transfer was detected but is not confirmed yet",
+        "summary": "A transfer was detected but is not confirmed yet (once per payment on single payments, once per transfer on channels)",
         "tags": [
           "Webhooks"
         ]

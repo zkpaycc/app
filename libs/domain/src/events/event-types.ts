@@ -7,6 +7,7 @@ import type {
 /** The events a webhook endpoint can subscribe to. */
 export const KNOWN_EVENT_TYPES = [
   'payment.seen',
+  'payment.dropped',
   'payment.partial',
   'payment.confirmed',
   'payment.overpaid',

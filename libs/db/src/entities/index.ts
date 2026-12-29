@@ -3,6 +3,9 @@ import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn, VirtualColumn } 
 
 export type { DestinationChange };
 
+export type FastReturnMode = 'off' | 'stablecoins_up_to' | 'always';
+export type ReturnOnMode = 'detected' | 'confirmed';
+
 @Entity({ name: 'merchants' })
 export class MerchantEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -16,6 +19,21 @@ export class MerchantEntity {
 
   @Column({ name: 'tolerance_bps', type: 'integer', default: 0 })
   toleranceBps!: number;
+
+  @Column({ name: 'fast_return_mode', type: 'text', default: 'stablecoins_up_to' })
+  fastReturnMode!: FastReturnMode;
+
+  @Column({ name: 'fast_return_max_usd_cents', type: 'integer', default: 5_000 })
+  fastReturnMaxUsdCents!: number;
+
+  @Column({ name: 'auto_redirect_seconds', type: 'integer', default: 5 })
+  autoRedirectSeconds!: number;
+
+  @Column({ name: 'default_redirect_url', type: 'text', nullable: true })
+  defaultRedirectUrl!: string | null;
+
+  @Column({ name: 'default_cancel_url', type: 'text', nullable: true })
+  defaultCancelUrl!: string | null;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -262,6 +280,15 @@ export class PaymentEntity {
 
   @Column({ name: 'redirect_url', type: 'text', nullable: true })
   redirectUrl!: string | null;
+
+  @Column({ name: 'cancel_url', type: 'text', nullable: true })
+  cancelUrl!: string | null;
+
+  @Column({ name: 'return_on', type: 'text', default: 'confirmed' })
+  returnOn!: ReturnOnMode;
+
+  @Column({ name: 'auto_redirect_seconds', type: 'integer', default: 5 })
+  autoRedirectSeconds!: number;
 
   @Column({ type: 'text', default: 'waiting' })
   status!: string;

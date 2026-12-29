@@ -508,6 +508,31 @@ describe('EventVerifier', () => {
       expect(await anchorTx.verifier.verify(confirmed)).toEqual({ status: 'verified' });
       expect(await anchorTx.verifier.verify(forwarded)).toEqual({ status: 'verified' });
 
+      const droppedConfirmed = paymentEvent(
+        'payment.dropped',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'log:0',
+            asset: NATIVE_ETH,
+            amount: '100000000',
+            from: `${ETH}:${DEST}`,
+            status: 'dropped',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { asset: NATIVE_ETH },
+      );
+      expect(await anchorTx.verifier.verify(droppedConfirmed)).toEqual({
+        status: 'invalid',
+        reason: 'tx_confirmed_on_chain',
+      });
+      const notFoundVerifier = makeVerifier({ status: 'not_found', headBlock: 120n }).verifier;
+      expect(await notFoundVerifier.verify(droppedConfirmed)).toEqual({ status: 'verified' });
+
       const corruptedConfirmed = paymentEvent(
         'payment.confirmed',
         {

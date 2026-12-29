@@ -19,6 +19,12 @@ export interface LiveUpdatesOptions {
   readonly logger: StructuredLogger;
 }
 
+type LivePaymentView = PayerPaymentProjection & {
+  readonly cancel_url: string | null;
+  readonly return_on: 'detected' | 'confirmed';
+  readonly auto_redirect_seconds: number;
+};
+
 type PaymentEvent = HandedOutEvent & { readonly digest: Buffer };
 
 interface Waiting {
@@ -75,12 +81,22 @@ export class LiveUpdates {
 
   private async readViews(
     batch: readonly Waiting[],
-  ): Promise<ReadonlyMap<string, PayerPaymentProjection>> {
+  ): Promise<ReadonlyMap<string, LivePaymentView>> {
     const { manager } = this.options.dataSource;
     const digests = batch.map(({ event }) => event.digest);
     const payments = await manager.findBy(PaymentEntity, { digest: In(digests) });
     const viewed = await viewPayments(manager, payments);
-    return new Map(viewed.map(({ payment, view }) => [keyOf(payment), view]));
+    return new Map(
+      viewed.map(({ payment, view }) => [
+        keyOf(payment),
+        {
+          ...view,
+          cancel_url: payment.cancelUrl,
+          return_on: payment.returnOn,
+          auto_redirect_seconds: payment.autoRedirectSeconds,
+        },
+      ]),
+    );
   }
 
   private async buildHeaders(): Promise<Headers> {
@@ -93,7 +109,7 @@ export class LiveUpdates {
 
   private async tryOne(
     waiting: Waiting,
-    view: PayerPaymentProjection | undefined,
+    view: LivePaymentView | undefined,
     headers: Headers,
   ): Promise<unknown> {
     waiting.tries += 1;
@@ -109,7 +125,7 @@ export class LiveUpdates {
 
   private async push(
     { id, type }: PaymentEvent,
-    view: PayerPaymentProjection,
+    view: LivePaymentView,
     headers: Headers,
   ): Promise<void> {
     const response = await fetch(`${this.options.baseUrl}/internal/publish/${view.id}`, {

@@ -11,17 +11,32 @@ import { parseWallet } from '../destinations/wallet.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import type { PaymentTerms } from '../schemas/create-payment.js';
 
-export async function mintPaymentId(
+export interface ResolvedMintTerms {
+  readonly network: Network;
+  readonly asset: Asset;
+  readonly destination: Buffer;
+}
+
+export async function resolveMintTerms(
   terms: PaymentTerms,
   scope: OwnerScope | null,
   runtime: ApiRuntimeService,
-): Promise<string> {
+): Promise<ResolvedMintTerms> {
   const network = findNetwork(terms.network, runtime);
   const asset = findAsset(terms.asset, network, runtime);
   const destination =
     terms.destination === undefined
       ? await chooseOwnWallet(network, scope, runtime)
       : parseWalletOn(network, terms.destination, runtime);
+  return { network, asset, destination };
+}
+
+export async function mintPaymentId(
+  terms: PaymentTerms,
+  scope: OwnerScope | null,
+  runtime: ApiRuntimeService,
+): Promise<string> {
+  const { network, asset, destination } = await resolveMintTerms(terms, scope, runtime);
   try {
     const { id } = await mintId(
       {

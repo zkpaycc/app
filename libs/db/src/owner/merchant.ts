@@ -27,7 +27,18 @@ export async function getOwnerWalletOf(
 export async function updateOwnerMerchant(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  change: Partial<Pick<MerchantEntity, 'displayName' | 'toleranceBps'>>,
+  change: Partial<
+    Pick<
+      MerchantEntity,
+      | 'displayName'
+      | 'toleranceBps'
+      | 'fastReturnMode'
+      | 'fastReturnMaxUsdCents'
+      | 'autoRedirectSeconds'
+      | 'defaultRedirectUrl'
+      | 'defaultCancelUrl'
+    >
+  >,
 ): Promise<void> {
   await manager.update(MerchantEntity, { id: merchantId }, { ...change, updatedAt: () => 'now()' });
 }
@@ -38,4 +49,14 @@ export async function lockOwnerMerchant(
   { merchantId }: OwnerScope,
 ): Promise<void> {
   await manager.query('SELECT FROM merchants WHERE id = $1 FOR NO KEY UPDATE', [merchantId]);
+}
+
+export async function lockMerchantChannelKey(
+  manager: EntityManager,
+  merchantId: string,
+  referenceId: string,
+): Promise<void> {
+  await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `zkpay:channel:${merchantId}:${referenceId}`,
+  ]);
 }

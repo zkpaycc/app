@@ -61,6 +61,18 @@ export class EventVerifier {
     transfer: PayerTransferProjection,
     signal?: AbortSignal,
   ): Promise<EventVerificationResult> {
+    if (transfer.status === 'dropped') {
+      const result = await this.lookup(transfer.network, transfer.tx_hash, true, signal);
+      if (result.status === 'unavailable') return result;
+      if (
+        result.status === 'found' &&
+        result.transaction.finalized &&
+        result.transaction.status === 'succeeded'
+      ) {
+        return { status: 'invalid', reason: 'tx_confirmed_on_chain' };
+      }
+      return { status: 'verified' };
+    }
     const requireFinalized = transfer.status === 'confirmed';
     const expectedBlock = parseOptionalBigInt(transfer.block_number);
     const result = await this.lookup(transfer.network, transfer.tx_hash, requireFinalized, signal);

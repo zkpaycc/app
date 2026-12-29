@@ -12,10 +12,20 @@ import {
 export class WebhooksDocsController {
   @ApiWebhook('payment.seen')
   @Post('payment.seen')
-  @ApiOperation({ summary: 'The first transfer was detected but is not confirmed yet' })
+  @ApiOperation({
+    summary:
+      'A transfer was detected but is not confirmed yet (once per payment on single payments, once per transfer on channels)',
+  })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
   paymentSeen(@Body() _body: PaymentWebhookEnvelopeDto): void {}
+
+  @ApiWebhook('payment.dropped')
+  @Post('payment.dropped')
+  @ApiOperation({ summary: 'A previously detected transfer was dropped by a reorg before confirmation' })
+  @ApiBody({ type: PaymentWebhookEnvelopeDto })
+  @ApiResponse({ status: 204, description: 'Webhook acknowledged' })
+  paymentDropped(@Body() _body: PaymentWebhookEnvelopeDto): void {}
 
   @ApiWebhook('payment.partial')
   @Post('payment.partial')
