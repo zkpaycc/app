@@ -24,6 +24,7 @@ interface SolanaRpcTransaction {
   };
   readonly meta?: {
     readonly err: unknown;
+    readonly fee?: number;
     readonly preBalances?: readonly number[];
     readonly postBalances?: readonly number[];
     readonly preTokenBalances?: readonly SolanaTokenBalance[];
@@ -156,6 +157,7 @@ function extractSolanaTransfers(
   ];
   const transfers: TransactionTransfer[] = [];
 
+  const fee = BigInt(meta.fee ?? 0);
   const preBalances = meta.preBalances ?? [];
   const postBalances = meta.postBalances ?? [];
   for (let i = 0; i < Math.min(keys.length, preBalances.length, postBalances.length); i += 1) {
@@ -163,7 +165,9 @@ function extractSolanaTransfers(
     const pre = preBalances[i];
     const post = postBalances[i];
     if (account === undefined || pre === undefined || post === undefined) continue;
-    const delta = BigInt(post) - BigInt(pre);
+    // Account 0 is Solana's transaction fee payer; add back meta.fee so the reported transfer
+    // reflects gross native lamports credited during execution rather than net-of-fee balance.
+    const delta = BigInt(post) - BigInt(pre) + (i === 0 ? fee : 0n);
     if (delta > 0n) {
       transfers.push({
         asset: nativeAsset,

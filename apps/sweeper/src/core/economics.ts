@@ -1,11 +1,10 @@
 import { readSweepThreshold } from '@app/db';
-import type { StructuredLogger } from '@app/domain';
+import { PROTOCOL_FEE_BPS, splitProtocolFee, type StructuredLogger } from '@app/domain';
 import type { Asset, RegistryClient } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 
-const FEE_BPS = 50n;
 const BPS = 10_000n;
-const FEE_RATE = Number(FEE_BPS) / Number(BPS);
+const FEE_RATE = Number(PROTOCOL_FEE_BPS) / Number(BPS);
 const SMALLEST_SWEEP = 2n;
 const OLDEST_PRICE_MS = 10 * 60 * 1000;
 const LARGEST_PRICE_DIFFERENCE = 0.02;
@@ -76,7 +75,7 @@ export class SweepEconomics {
   async coversCost(assetId: string, amount: bigint, cost: bigint): Promise<boolean> {
     const { prices, margin } = this.options;
     if (prices === undefined) return true;
-    const fee = (amount * FEE_BPS + BPS - 1n) / BPS;
+    const { fee } = splitProtocolFee(amount);
     const [earned, spent] = await Promise.all([
       valueInUsd(prices, this.assets.get(assetId), fee),
       valueInUsd(

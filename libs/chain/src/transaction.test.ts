@@ -309,6 +309,118 @@ describe('getTransaction', () => {
         },
       });
     });
+
+    it('adds meta.fee back for account 0 so fee-payer receipts reflect gross SOL credited', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 320,
+            transaction: {
+              message: {
+                accountKeys: [{ pubkey: SOL_DEPOSIT }, { pubkey: SOL_SENDER }],
+              },
+            },
+            meta: {
+              err: null,
+              fee: 5_278,
+              preBalances: [1_000_000_000, 10_000_000],
+              postBalances: [1_009_944_722, 0],
+            },
+          },
+        },
+        getSignatureStatuses: {
+          result: { value: [{ slot: 320, confirmationStatus: 'finalized', err: null }] },
+        },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: {
+          transfers: [
+            {
+              asset: `${SOL}/slip44:501`,
+              to: SOL_DEPOSIT,
+              from: SOL_DEPOSIT,
+              amount: 9_950_000n,
+              source: 'balance',
+            },
+          ],
+        },
+      });
+    });
+
+    it('recovers a positive gross SOL credit when fee payer receives less than meta.fee', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 321,
+            transaction: {
+              message: {
+                accountKeys: [{ pubkey: SOL_DEPOSIT }, { pubkey: SOL_SENDER }],
+              },
+            },
+            meta: {
+              err: null,
+              fee: 5_000,
+              preBalances: [1_000_000, 10_000],
+              postBalances: [997_000, 8_000],
+            },
+          },
+        },
+        getSignatureStatuses: {
+          result: { value: [{ slot: 321, confirmationStatus: 'finalized', err: null }] },
+        },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: {
+          transfers: [
+            {
+              asset: `${SOL}/slip44:501`,
+              to: SOL_DEPOSIT,
+              amount: 2_000n,
+              source: 'balance',
+            },
+          ],
+        },
+      });
+    });
+
+    it('does not fabricate a positive credit when a normal sender only pays meta.fee', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 322,
+            transaction: {
+              message: {
+                accountKeys: [{ pubkey: SOL_SENDER }, { pubkey: SOL_DEPOSIT }],
+              },
+            },
+            meta: {
+              err: null,
+              fee: 5_000,
+              preBalances: [1_000_000, 0],
+              postBalances: [995_000, 0],
+            },
+          },
+        },
+        getSignatureStatuses: {
+          result: { value: [{ slot: 322, confirmationStatus: 'finalized', err: null }] },
+        },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { transfers: [] },
+      });
+    });
   });
 
   describe('Sui (sui over gRPC)', () => {
@@ -453,6 +565,97 @@ describe('getTransaction', () => {
       expect(result).toMatchObject({
         status: 'found',
         transaction: { txHash: DIGEST, blockNumber: 90n, finalized: true },
+      });
+    });
+
+    it.each([
+      {
+        name: 'adds netGas back for the gas owner receiving native SUI',
+        sender: SUI_OWNER,
+        gasOwner: SUI_OWNER,
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '993999746' }],
+        gasUsed: {
+          computationCost: 1_000_000n,
+          storageCost: 2_538_400n,
+          storageRebate: 2_538_146n,
+        },
+        expected: [{ asset: `${SUI}/slip44:784`, to: SUI_OWNER, from: SUI_OWNER, amount: 995_000_000n, source: 'balance' }],
+      },
+      {
+        name: 'uses gasPayment.owner for sponsored transactions',
+        sender: SUI_SENDER,
+        gasOwner: SUI_OWNER,
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '993999746' }],
+        gasUsed: {
+          computationCost: 1_000_000n,
+          storageCost: 2_538_400n,
+          storageRebate: 2_538_146n,
+        },
+        expected: [{ asset: `${SUI}/slip44:784`, to: SUI_OWNER, from: SUI_SENDER, amount: 995_000_000n, source: 'balance' }],
+      },
+      {
+        name: 'does not fabricate or inflate credit when storageRebate exceeds gas costs',
+        sender: SUI_OWNER,
+        gasOwner: SUI_OWNER,
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '500000' }],
+        gasUsed: {
+          computationCost: 1_000_000n,
+          storageCost: 1_000_000n,
+          storageRebate: 2_500_000n,
+        },
+        expected: [],
+      },
+      {
+        name: 'recovers positive gross SUI credit when raw balanceChange is negative due to gas',
+        sender: SUI_OWNER,
+        gasOwner: SUI_OWNER,
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '-400000' }],
+        gasUsed: {
+          computationCost: 1_000_000n,
+          storageCost: 0n,
+          storageRebate: 0n,
+        },
+        expected: [{ asset: `${SUI}/slip44:784`, to: SUI_OWNER, from: SUI_OWNER, amount: 600_000n, source: 'balance' }],
+      },
+    ])('$name', async ({ sender, gasOwner, balanceChanges, gasUsed, expected }) => {
+      const server = await startGrpcServer();
+      grpcServers.push(server);
+      server.handle = (stream, headers) => {
+        onGrpcMessage(stream, () => {
+          if (headers[':path'] === '/sui.rpc.v2.LedgerService/GetTransaction') {
+            const payload = GrpcTypes.GetTransactionResponse.toBinary({
+              transaction: {
+                digest: DIGEST,
+                checkpoint: 91n,
+                signatures: [],
+                transaction: { sender, gasPayment: { owner: gasOwner, objects: [] } },
+                effects: {
+                  status: { success: true },
+                  gasUsed,
+                  dependencies: [],
+                  changedObjects: [],
+                  unchangedConsensusObjects: [],
+                  unchangedLoadedRuntimeObjects: [],
+                },
+                balanceChanges,
+              },
+            });
+            startResponse(stream);
+            stream.write(grpcFrame(payload));
+            finishResponse(stream, 0);
+          }
+        });
+      };
+
+      const pool = new RpcProviderPool({
+        network: SUI,
+        providers: [providerAt(server.url, { transport: 'grpc' })],
+      });
+      const result = await getTransaction(SUI, DIGEST, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { transfers: expected },
       });
     });
   });
