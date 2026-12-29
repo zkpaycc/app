@@ -1,4 +1,5 @@
 import {
+  findActiveOwnerDestination,
   findOwnerDestination,
   getOwnerDestination,
   type DestinationEntity,
@@ -10,7 +11,6 @@ import { invalidRequest } from '../common/input.js';
 import { notFound } from '../common/refusals.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import type { destinationSet } from '../schemas/destinations.js';
-import { uuid } from '../schemas/text.js';
 import { parseWallet, type DestinationWallet, type WalletFields } from './wallet.js';
 
 export interface DestinationPlan {
@@ -24,17 +24,13 @@ export interface DestinationPlan {
 }
 
 export async function planDestinationSet(
-  { family, destination, replaces }: Pick<
-    z.output<typeof destinationSet>,
-    'family' | 'destination' | 'replaces'
-  >,
+  { family, destination }: Pick<z.output<typeof destinationSet>, 'family' | 'destination'>,
   scope: OwnerScope,
   runtime: ApiRuntimeService,
 ): Promise<DestinationPlan> {
   const wallet = parseWallet(family, destination, runtime);
   await assertNotActive(wallet, scope, runtime, 'destination');
-  const replaced =
-    replaces == null ? null : await findReplaced(family, replaces, scope, runtime);
+  const replaced = await findActiveOwnerDestination(runtime.dataSource.manager, scope, family);
   return {
     wallet,
     replaced,
@@ -52,9 +48,11 @@ export async function planFirstDestinations(
   );
   for (const [index, wallet] of wallets.entries()) {
     const field = fieldsOfFirst(index).address;
-    const isRepeated = wallets.slice(0, index).some((earlier) => isSameWallet(earlier, wallet));
-    if (isRepeated) throw invalidRequest(`${field} is in the list twice.`, field);
-    await assertNotActive(wallet, scope, runtime, field);
+    const isRepeated = wallets.slice(0, index).some((earlier) => earlier.family === wallet.family);
+    if (isRepeated) {
+      throw invalidRequest(`${field} repeats a network family already in the list.`, field);
+    }
+    await assertFamilyOpen(wallet, scope, runtime, field);
   }
   return wallets;
 }
@@ -102,12 +100,12 @@ export function alreadyRetired(): ApiDomainError {
   );
 }
 
-export function nothingToReplace(): ApiDomainError {
+export function activeChanged(param: string): ApiDomainError {
   return new ApiDomainError(
-    404,
-    API_ERROR_CODES.notFound,
-    'None of your active destinations has this address or id.',
-    { param: 'replaces' },
+    409,
+    API_ERROR_CODES.destinationAlreadyActive,
+    'Your active destination for this network family changed before this request finished. Try again.',
+    { param },
   );
 }
 
@@ -121,24 +119,12 @@ async function assertNotActive(
   if (known?.status === 'active') throw alreadyActive(param);
 }
 
-async function findReplaced(
-  family: string,
-  replaces: string,
+async function assertFamilyOpen(
+  wallet: DestinationWallet,
   scope: OwnerScope,
-  runtime: ApiRuntimeService,
-): Promise<DestinationEntity> {
-  const { manager } = runtime.dataSource;
-  const found = uuid.safeParse(replaces).success
-    ? await getOwnerDestination(manager, scope, replaces)
-    : await findOwnerDestination(
-        manager,
-        scope,
-        parseWallet(family, replaces, runtime, { family: 'family', address: 'replaces' }),
-      );
-  if (found?.family !== family || found.status !== 'active') throw nothingToReplace();
-  return found;
-}
-
-function isSameWallet(a: DestinationWallet, b: DestinationWallet): boolean {
-  return a.family === b.family && a.destination.equals(b.destination);
+  { dataSource }: ApiRuntimeService,
+  param: string,
+): Promise<void> {
+  const active = await findActiveOwnerDestination(dataSource.manager, scope, wallet.family);
+  if (active !== null) throw alreadyActive(param);
 }

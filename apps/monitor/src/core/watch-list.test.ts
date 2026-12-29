@@ -86,7 +86,7 @@ describe('storeWatchList', () => {
     };
     expect(payments).toMatchObject([
       { ...common, amount: '5', kind: 'single', depositAddress: priced.deposit.address },
-      { ...common, amount: null, kind: 'reusable', depositAddress: open.deposit.address },
+      { ...common, amount: null, kind: 'per_customer', depositAddress: open.deposit.address },
     ]);
   });
 

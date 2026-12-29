@@ -229,7 +229,7 @@ describe('the balances that wait to be swept', () => {
     const random = randomNumbers(20_261_225);
     const payments = await Promise.all(
       Array.from({ length: 60 }, () =>
-        insertPayment(dataSource, { kind: 'reusable', amount: null }),
+        insertPayment(dataSource, { kind: 'per_customer', amount: null }),
       ),
     );
     const rounds = payments.map((target) => {

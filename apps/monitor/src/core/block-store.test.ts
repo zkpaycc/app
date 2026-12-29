@@ -2,9 +2,7 @@ import { createHash } from 'node:crypto';
 import { RegistryProvider } from '@app/chain';
 import {
   MerchantEntity,
-  createOwnerScope,
-  listOwnerForwards,
-  type ForwardFilter,
+  TransferEntity,
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
@@ -188,23 +186,27 @@ describe('BlockStore', () => {
       ],
     });
 
-    const listForwardsTo = async (
-      { merchantId }: PaymentEntity,
-      filter: ForwardFilter = {},
-    ): Promise<Buffer[]> => {
-      const scope = createOwnerScope({ merchantId: merchantId ?? '', role: 'owner', via: 'session' });
-      const { rows } = await listOwnerForwards(dataSource.manager, scope, filter, { limit: 10 });
-      return rows.flatMap(({ payments }) => payments.map(({ digest }) => digest));
-    };
+    const readConfirmedSweep = async (
+      payment: PaymentEntity,
+    ): Promise<TransferEntity | null> =>
+      dataSource.getRepository(TransferEntity).findOneBy({
+        digest: payment.digest,
+        direction: 'sweep',
+        match: 'swept',
+        status: 'confirmed',
+      });
 
-    it('is a forward of the merchant once its block is final', async () => {
+    it('is confirmed for the merchant once its block is final', async () => {
       const payment = await insertForNewMerchant();
 
       await store.save(block(100n, 'old', sweepOf(payment)), at(1));
-      expect(await listForwardsTo(payment)).toEqual([]);
+      expect(await readConfirmedSweep(payment)).toBeNull();
 
       await store.confirm({ number: 100n, hash: 'old' });
-      expect(await listForwardsTo(payment)).toEqual([payment.digest]);
+      expect(await readConfirmedSweep(payment)).toMatchObject({
+        merchantId: payment.merchantId,
+        livemode: true,
+      });
     });
 
     it('has the mode of its payment', async () => {
@@ -213,8 +215,10 @@ describe('BlockStore', () => {
       await store.save(block(100n, 'old', sweepOf(payment)), at(1));
       await store.confirm({ number: 100n, hash: 'old' });
 
-      expect(await listForwardsTo(payment, { livemode: false })).toEqual([payment.digest]);
-      expect(await listForwardsTo(payment, { livemode: true })).toEqual([]);
+      expect(await readConfirmedSweep(payment)).toMatchObject({
+        merchantId: payment.merchantId,
+        livemode: false,
+      });
     });
 
     it('changes the merchant when its transaction sweeps another payment after a reorg', async () => {
@@ -224,8 +228,8 @@ describe('BlockStore', () => {
       await store.save(block(100n, 'new', sweepOf(after)), at(2));
       await store.confirm({ number: 100n, hash: 'new' });
 
-      expect(await listForwardsTo(before)).toEqual([]);
-      expect(await listForwardsTo(after)).toEqual([after.digest]);
+      expect(await readConfirmedSweep(before)).toBeNull();
+      expect(await readConfirmedSweep(after)).toMatchObject({ merchantId: after.merchantId });
     });
   });
 });

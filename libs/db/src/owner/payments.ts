@@ -41,7 +41,6 @@ export interface PaymentFilter {
 
 export interface PaymentDecision {
   readonly resolution: PaymentResolution | null;
-  readonly refundTxHash: string | null;
 }
 
 const PAYMENTS: GroupedRows = { table: 'payments', groups: ['status', 'asset', 'kind'] };
@@ -141,12 +140,12 @@ export async function decideOwnerPayment(
   manager: EntityManager,
   scope: OwnerScope,
   digest: Buffer,
-  { resolution, refundTxHash }: PaymentDecision,
+  { resolution }: PaymentDecision,
 ): Promise<PaymentEntity | null> {
   await manager
     .createQueryBuilder()
     .update(PaymentEntity)
-    .set({ resolution, refundTxHash, updatedAt: () => 'now()' })
+    .set({ resolution, updatedAt: () => 'now()' })
     .where('digest = :digest AND merchant_id = :merchantId AND livemode = ANY(:modes)', {
       digest,
       merchantId: scope.merchantId,

@@ -17,7 +17,6 @@ export const EXPORT_COLUMNS: Columns<ExportedPaymentDto> = {
   livemode: ({ livemode }) => livemode,
   reference_id: ({ owner }) => owner?.reference_id ?? null,
   resolution: ({ owner }) => owner?.resolution ?? null,
-  refund_tx_hash: ({ owner }) => owner?.refund_tx_hash ?? null,
   created_at: ({ created_at: time }) => time,
   digest: ({ digest }) => digest,
   kind: ({ kind }) => kind,

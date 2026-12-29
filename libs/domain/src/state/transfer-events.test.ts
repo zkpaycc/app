@@ -17,7 +17,7 @@ const single: PaymentTerms = {
   toleranceBps: 1_000,
   sweepThreshold: 20n,
 };
-const reusable: PaymentTerms = { ...single, kind: 'reusable', amount: null };
+const channel: PaymentTerms = { ...single, kind: 'per_customer', amount: null };
 
 function count(
   terms: PaymentTerms,
@@ -71,7 +71,7 @@ describe('the events of a transfer', () => {
   });
 
   it('confirm every arrival at an address that takes any amount', () => {
-    expect(typesOf(reusable, 500n, { amount: '1' })).toEqual(['payment.seen', 'payment.confirmed']);
+    expect(typesOf(channel, 500n, { amount: '1' })).toEqual(['payment.seen', 'payment.confirmed']);
   });
 
   it('are named so that each can be stored only once', () => {
@@ -85,7 +85,7 @@ describe('the events of a transfer', () => {
       `payment.confirmed:${DIGEST}`,
       `payment.overpaid:${DIGEST}:eip155:8453:0xaa:log:0`,
     ]);
-    expect(keysOf(reusable)).toEqual([
+    expect(keysOf(channel)).toEqual([
       `payment.seen:${DIGEST}`,
       `payment.confirmed:${DIGEST}:eip155:8453:0xaa:log:0`,
     ]);

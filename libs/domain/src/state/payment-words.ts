@@ -1,4 +1,4 @@
-export const PAYMENT_KINDS = ['single', 'reusable', 'per_customer'] as const;
+export const PAYMENT_KINDS = ['single', 'per_customer'] as const;
 
 export const AMOUNT_STATUSES = [
   'waiting',
@@ -28,7 +28,7 @@ export const PAYMENT_EXCEPTIONS = [
   'wrong_network',
 ] as const;
 
-export const PAYMENT_RESOLUTIONS = ['marked_paid', 'refunded', 'ignored'] as const;
+export const PAYMENT_RESOLUTIONS = ['marked_paid', 'ignored'] as const;
 
 export type AmountStatus = (typeof AMOUNT_STATUSES)[number];
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];

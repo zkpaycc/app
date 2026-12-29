@@ -19,7 +19,6 @@ import { sendDuring } from '../../../../test/concurrent-writers.js';
 
 const NEW_WALLET = `0x${'22'.repeat(20)}`;
 const UNKNOWN_WALLET = `0x${'33'.repeat(20)}`;
-const UNKNOWN_ID = '00000000-0000-4000-8000-00000000dead';
 const SOLANA_WALLET = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
 const USDC_ON_SEPOLIA = 'eip155:84532/erc20:0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 
@@ -51,7 +50,7 @@ describe('destinations', () => {
   });
 
   const pin = async (change: Body, { owner } = merchant) => {
-    const params = { family: 'eip155', replaces: null, ...change };
+    const params = { family: 'eip155', ...change };
     const signed = await owner.sign('destination.set', params);
     return owner.post('/v2/destinations', { ...params, ...signed });
   };
@@ -60,7 +59,7 @@ describe('destinations', () => {
   const pinAtOnce = async (changes: readonly Body[]): Promise<number[]> => {
     const signed = await Promise.all(
       changes.map(async (change) => {
-        const params = { family: 'eip155', replaces: null, ...change };
+        const params = { family: 'eip155', ...change };
         return { ...params, ...(await merchant.owner.sign('destination.set', params)) };
       }),
     );
@@ -90,7 +89,9 @@ describe('destinations', () => {
   };
 
   const listActive = async (team = merchant): Promise<string[]> =>
-    (await list('active', team)).map(({ destination }) => destination.slice(-42).toLowerCase());
+    (await list('active', team)).map(({ destination }) =>
+      destination.slice(destination.lastIndexOf(':') + 1).toLowerCase(),
+    );
 
   const readHistory = async () => {
     const { data } = await bodyOf<{ data: unknown[] }>(
@@ -151,6 +152,7 @@ describe('destinations', () => {
       signed_by: `eip155:8453:${address.toLowerCase()}`,
     });
     expect(newest?.signed_text).toContain(`New destination: ${NEW_WALLET}`);
+    expect(newest?.signed_text).toContain(`Replaces: ${WALLET}`);
     const signer = await recoverMessageAddress({
       message: newest?.signed_text ?? '',
       signature: newest?.owner_signature as Hex,
@@ -178,26 +180,36 @@ describe('destinations', () => {
 
   it.each<[change: string, make: () => PromiseLike<Response>, expected: () => Body]>([
     [
-      'added',
-      () => pin({ destination: NEW_WALLET }),
-      () => ({ action: 'add', old: null, new: `eip155:1:${NEW_WALLET}` }),
+      'added for a new family',
+      () => pin({ family: 'solana', destination: SOLANA_WALLET }),
+      () => ({
+        action: 'add',
+        family: 'solana',
+        old: null,
+        new: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${SOLANA_WALLET}`,
+      }),
     ],
     [
-      'replaced',
-      () => pin({ destination: NEW_WALLET, replaces: WALLET }),
-      () => ({ action: 'change', old: `eip155:1:${WALLET}`, new: `eip155:1:${NEW_WALLET}` }),
+      'replaced automatically',
+      () => pin({ destination: NEW_WALLET }),
+      () => ({
+        action: 'change',
+        family: 'eip155',
+        old: `eip155:1:${WALLET}`,
+        new: `eip155:1:${NEW_WALLET}`,
+      }),
     ],
     [
       'retired',
       () => retire(walletId),
-      () => ({ action: 'retire', old: `eip155:1:${WALLET}`, new: null }),
+      () => ({ action: 'retire', family: 'eip155', old: `eip155:1:${WALLET}`, new: null }),
     ],
   ])('leave an entry and an event when one is %s', async (_change, make, expected) => {
     const { change_id: id } = (await make()).body as { change_id: string };
 
     const [newest] = (await readHistory()).changes;
 
-    expect(newest).toMatchObject({ id, family: 'eip155', ...expected() });
+    expect(newest).toMatchObject({ id, ...expected() });
     const event = await api.dataSource
       .getRepository(EventEntity)
       .findOneByOrFail({ dedupeKey: `destination.changed:${id}` });
@@ -209,61 +221,43 @@ describe('destinations', () => {
   });
 
   describe('replacing one', () => {
-    it.each([
-      ['address', () => WALLET],
-      ['CAIP-10 id on any network of the family', () => `eip155:8453:${WALLET}`],
-      ['uuid', () => walletId],
-    ])('takes the old one by its %s', async (_form, nameOld) => {
-      expect((await pin({ destination: NEW_WALLET, replaces: nameOld() })).status).toBe(201);
+    it('replaces the active destination for the family automatically', async () => {
+      expect((await pin({ destination: NEW_WALLET })).status).toBe(201);
 
       expect(await listActive()).toEqual([NEW_WALLET]);
+      expect((await list('replaced')).map((destination) => destination.id)).toEqual([walletId]);
     });
 
-    it.each([
-      ['an address the merchant never used', () => UNKNOWN_WALLET],
-      ['an unknown uuid', () => UNKNOWN_ID],
-      ["another merchant's uuid", async () => (await api.openMerchant()).destinationIds[0]],
-      ['a wallet that is retired', () => retire(walletId).then(() => WALLET)],
-      [
-        'a wallet of another family',
-        async () => {
-          const added = await pin({ family: 'solana', destination: SOLANA_WALLET });
-          return (added.body as { id: string }).id;
-        },
-      ],
-    ])('is refused before the owner signs for %s', async (_case, nameOld) => {
+    it('rejects a caller-supplied replaces field', async () => {
       const refusal = await refusalOf(
         askToSign({
           action: 'destination.set',
           family: 'eip155',
           destination: NEW_WALLET,
-          replaces: await nameOld(),
+          replaces: WALLET,
         }),
-        404,
+        400,
       );
 
-      expect(refusal).toMatchObject({ code: 'not_found', param: 'params.replaces' });
+      expect(refusal).toMatchObject({ code: 'invalid_request' });
     });
 
     it('changes nothing when the old one was retired after the owner signed', async () => {
-      const params = { family: 'eip155', destination: NEW_WALLET, replaces: WALLET };
+      const params = { family: 'eip155', destination: NEW_WALLET };
       const signed = await merchant.owner.sign('destination.set', params);
       await retire(walletId);
       const before = await readHistory();
 
-      await bodyOf(merchant.owner.post('/v2/destinations', { ...params, ...signed }), 404);
+      await bodyOf(merchant.owner.post('/v2/destinations', { ...params, ...signed }), 403);
 
       expect(await readHistory()).toEqual(before);
       expect(await listActive()).toEqual([]);
     });
 
     it('lets only one wallet take over when two are to do it at the same time', async () => {
-      const changes = [NEW_WALLET, UNKNOWN_WALLET].map((destination) => ({
-        destination,
-        replaces: WALLET,
-      }));
+      const changes = [NEW_WALLET, UNKNOWN_WALLET].map((destination) => ({ destination }));
 
-      expect(await pinAtOnce(changes)).toEqual([201, 404]);
+      expect(await pinAtOnce(changes)).toEqual([201, 409]);
 
       expect(await listActive()).toHaveLength(1);
       expect((await readHistory()).changes).toHaveLength(2);
@@ -272,7 +266,7 @@ describe('destinations', () => {
     it('gives the payers of the old one no warning', async () => {
       const { id } = await createPayment();
 
-      await pin({ destination: NEW_WALLET, replaces: WALLET });
+      await pin({ destination: NEW_WALLET });
 
       expect((await list('replaced')).map((destination) => destination.id)).toEqual([walletId]);
       expect(await readRetiredAt(id)).toBeNull();
@@ -280,7 +274,7 @@ describe('destinations', () => {
 
     it('still lets the owner warn them later, by retiring the old one', async () => {
       const { id } = await createPayment();
-      await pin({ destination: NEW_WALLET, replaces: WALLET });
+      await pin({ destination: NEW_WALLET });
 
       expect((await retire(walletId)).status).toBe(200);
 
@@ -296,7 +290,6 @@ describe('destinations', () => {
           action: 'destination.set',
           family: 'eip155',
           destination: WALLET,
-          replaces: null,
         }),
         409,
       );
@@ -383,21 +376,21 @@ describe('destinations', () => {
       expect(await readRetiredAt(id)).toBe(retiredAt);
     });
 
-    it('lists the payments that can still be paid again', async () => {
-      await pin({ destination: NEW_WALLET });
+    it('lists the channel payments that can still be paid again', async () => {
       await createPayment({ amount: '10000000' });
-      await createPayment({ destination: NEW_WALLET });
-      const sticker = await createPayment({ reference_id: 'Counter 1' });
+      const channel = await createPayment({ reference_id: 'Counter 1' });
       const account = await createPayment({ kind: 'per_customer', reference_id: 'Customer 7' });
+      await pin({ destination: NEW_WALLET });
+      await createPayment({ destination: NEW_WALLET });
 
       const answer = await retire(walletId);
 
       expect(answer.body).toMatchObject({
-        reusable_payments: {
+        channel_payments: {
           total: 2,
           data: [
             { id: account.id, ref: account.ref, kind: 'per_customer', reference_id: 'Customer 7' },
-            { id: sticker.id, ref: sticker.ref, kind: 'reusable', reference_id: 'Counter 1' },
+            { id: channel.id, ref: channel.ref, kind: 'per_customer', reference_id: 'Counter 1' },
           ],
         },
       });
@@ -421,14 +414,14 @@ describe('destinations', () => {
       expect(await listActive(other)).toEqual([NEW_WALLET]);
     });
 
-    it('and adding another at the same time both last', async () => {
+    it('and setting another for a different family at the same time both last', async () => {
       const [retired, added] = await Promise.all([
         retire(walletId),
-        pin({ destination: NEW_WALLET }),
+        pin({ family: 'solana', destination: SOLANA_WALLET }),
       ]);
 
       expect([retired.status, added.status]).toEqual([200, 201]);
-      expect(await listActive()).toEqual([NEW_WALLET]);
+      expect(await listActive()).toEqual([SOLANA_WALLET.toLowerCase()]);
       expect((await readHistory()).changes).toHaveLength(3);
     });
   });

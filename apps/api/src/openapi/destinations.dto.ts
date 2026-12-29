@@ -79,14 +79,14 @@ export class PinnedDestinationDto {
   created_at!: string;
 }
 
-export class ReusablePaymentDto {
+export class ChannelPaymentDto {
   @ApiProperty({ example: 'zkpay1...' })
   id!: string;
 
   @ApiProperty({ example: '7W301-Z651K' })
   ref!: string;
 
-  @ApiProperty({ example: 'reusable' })
+  @ApiProperty({ example: 'per_customer' })
   kind!: string;
 
   @ApiProperty({ type: String, nullable: true, example: 'Counter 1' })
@@ -96,12 +96,12 @@ export class ReusablePaymentDto {
   created_at!: string;
 }
 
-export class ReusablePaymentsDto {
+export class ChannelPaymentsDto {
   @ApiProperty({ example: 1, description: 'How many there are. `data` has at most the newest 100' })
   total!: number;
 
-  @ApiProperty({ type: [ReusablePaymentDto], description: 'Newest first' })
-  data!: ReusablePaymentDto[];
+  @ApiProperty({ type: [ChannelPaymentDto], description: 'Newest first' })
+  data!: ChannelPaymentDto[];
 }
 
 export class RetiredDestinationDto {
@@ -124,9 +124,9 @@ export class RetiredDestinationDto {
   change_id!: string;
 
   @ApiProperty({
-    type: ReusablePaymentsDto,
+    type: ChannelPaymentsDto,
     description:
-      'Links and stickers that still send money to this wallet, because they can be paid many times. Take them down or replace them',
+      'Payment channels that still send money to this wallet, because they can be paid many times. Take them down or replace them',
   })
-  reusable_payments!: ReusablePaymentsDto;
+  channel_payments!: ChannelPaymentsDto;
 }

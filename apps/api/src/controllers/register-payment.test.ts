@@ -440,7 +440,7 @@ describe('registering a payment id', () => {
     });
 
     it.each<[string, Body, readonly string[]]>([
-      ['kind', { kind: 'reusable' }, ['kind']],
+      ['kind', { kind: 'per_customer' }, ['kind']],
       ['metadata', { metadata: { cart: '2' } }, ['metadata']],
       ['redirect_url', { redirect_url: 'https://shop.example/b' }, ['redirect_url']],
       ['reference_id', { reference_id: 'ORD-2' }, ['reference_id']],

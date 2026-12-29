@@ -51,7 +51,7 @@ export function paymentColumnsOf({ id, network, asset, adapter, deposit }: Resol
     depositBytes: Buffer.from(deposit.raw),
     depositAddress: deposit.address,
     watchAddress: canonicalWatchAddressForFamily(family, deposit.address),
-    kind: terms.amount === undefined ? 'reusable' : 'single',
+    kind: terms.amount === undefined ? 'per_customer' : 'single',
     livemode: !testnet,
   } satisfies Partial<PaymentEntity>;
 }

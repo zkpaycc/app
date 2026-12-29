@@ -362,7 +362,7 @@ describe('applyTransitions', () => {
     });
 
     it('confirms every arrival at an address that takes any amount', async () => {
-      payment = await insertPayment(dataSource, { kind: 'reusable', amount: null });
+      payment = await insertPayment(dataSource, { kind: 'per_customer', amount: null });
       await arrive({ amount: '40' });
       await arrive({ amount: '40' });
 

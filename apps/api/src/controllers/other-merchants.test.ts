@@ -59,8 +59,6 @@ describe('what an account can read', () => {
 
   it.each([
     '/v2/payments',
-    '/v2/forwards',
-    '/v2/forwards?format=csv',
     '/v2/exports',
     '/v2/exports?format=json',
     '/v2/merchants/me',

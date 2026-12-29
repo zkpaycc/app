@@ -7,7 +7,7 @@ import {
 import { z } from 'zod';
 import { pageCursor, placeTime } from '../common/page-cursor.js';
 import { cursorMeta, livemode, pageLimit, time } from './lists.js';
-import { oneLine, storableText } from './text.js';
+import { storableText } from './text.js';
 
 const DIGEST = /^\\x[0-9a-f]{64}$/;
 export const paymentCursor = pageCursor(
@@ -20,9 +20,9 @@ export const networkName = z.string().meta({
   example: 'base',
 });
 
-export const networkFilter = networkName.optional();
+const networkFilter = networkName.optional();
 
-export const assetFilter = z.string().optional().meta({
+const assetFilter = z.string().optional().meta({
   description: 'A symbol in any case, which means the asset on every network, or a CAIP-19 id',
   example: 'USDC',
 });
@@ -57,12 +57,5 @@ export const decisionBody = z
       type: ['string', 'null'],
       description: 'What you did, or `null` to take an earlier note back',
     }),
-    refund_tx_hash: oneLine(128).nullish().meta({
-      description: 'The transaction that paid the customer back. Only with `refunded`',
-    }),
   })
-  .refine(
-    ({ resolution, refund_tx_hash: hash }) => hash == null || resolution === 'refunded',
-    { path: ['refund_tx_hash'], error: 'goes only with the resolution "refunded"' },
-  )
   .meta({ id: 'ResolutionRequestDto' });

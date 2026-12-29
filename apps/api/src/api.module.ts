@@ -11,7 +11,6 @@ import { AuthController } from './controllers/auth.controller.js';
 import { DestinationsController } from './controllers/destinations.controller.js';
 import { EventsController } from './controllers/events.controller.js';
 import { ExportsController } from './controllers/exports.controller.js';
-import { ForwardsController } from './controllers/forwards.controller.js';
 import { HealthController } from './controllers/health.controller.js';
 import { MerchantsController } from './controllers/merchants.controller.js';
 import { PaymentsController } from './controllers/payments.controller.js';
@@ -34,7 +33,6 @@ export class ApiModule {
         TeamController,
         PaymentsController,
         TransfersController,
-        ForwardsController,
         ExportsController,
         WebhookEndpointsController,
         EventsController,

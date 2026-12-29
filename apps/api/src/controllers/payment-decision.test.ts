@@ -13,11 +13,9 @@ import {
 import { sendDuring } from '../../../../test/concurrent-writers.js';
 import { insertPayment } from '../../../../test/payments.js';
 
-const REFUND = `0x${'cd'.repeat(32)}`;
-
 interface Decided {
   readonly status: string;
-  readonly owner: { readonly resolution: string | null; readonly refund_tx_hash: string | null };
+  readonly owner: { readonly resolution: string | null };
 }
 
 describe('POST /v2/payments/{id}/resolution', () => {
@@ -45,29 +43,27 @@ describe('POST /v2/payments/{id}/resolution', () => {
     bodyOf<Decided>(send(decision, caller), 200);
 
   const readBack = async ({ digest } = payment): Promise<Partial<PaymentEntity>> => {
-    const { resolution, refundTxHash, status } = await api.dataSource
+    const { resolution, status } = await api.dataSource
       .getRepository(PaymentEntity)
       .findOneByOrFail({ digest });
-    return { resolution, refundTxHash, status };
+    return { resolution, status };
   };
 
   it.each([
-    [{ resolution: 'marked_paid' }, null],
-    [{ resolution: 'ignored', refund_tx_hash: null }, null],
-    [{ resolution: 'refunded' }, null],
-    [{ resolution: 'refunded', refund_tx_hash: REFUND }, REFUND],
-  ])('stores %j', async (decision, refundTxHash) => {
+    [{ resolution: 'marked_paid' }],
+    [{ resolution: 'ignored' }],
+  ])('stores %j', async (decision) => {
     const { owner } = await decide(decision);
 
-    expect(owner).toMatchObject({ resolution: decision.resolution, refund_tx_hash: refundTxHash });
-    expect(await readBack()).toMatchObject({ resolution: decision.resolution, refundTxHash });
+    expect(owner).toMatchObject({ resolution: decision.resolution });
+    expect(await readBack()).toMatchObject({ resolution: decision.resolution });
   });
 
   it.each([
-    ['marked_paid', { resolution: 'marked_paid', refundTxHash: null }],
-    [null, { resolution: null, refundTxHash: null }],
-  ])('replaces an earlier decision, its refund included, by %s', async (resolution, stored) => {
-    await decide({ resolution: 'refunded', refund_tx_hash: REFUND });
+    ['marked_paid', { resolution: 'marked_paid' }],
+    [null, { resolution: null }],
+  ])('replaces an earlier decision by %s', async (resolution, stored) => {
+    await decide({ resolution: 'ignored' });
 
     await decide({ resolution });
 
@@ -77,15 +73,12 @@ describe('POST /v2/payments/{id}/resolution', () => {
   it.each<[Body, string]>([
     [{}, 'resolution'],
     [{ resolution: 'lost' }, 'resolution'],
+    [{ resolution: 'refunded' }, 'resolution'],
     [{ resolution: true }, 'resolution'],
-    [{ resolution: 'refunded', refund_tx_hash: ' ' }, 'refund_tx_hash'],
-    [{ resolution: 'refunded', refund_tx_hash: 'x'.repeat(129) }, 'refund_tx_hash'],
-    [{ resolution: 'refunded', refund_tx_hash: 7 }, 'refund_tx_hash'],
-    [{ resolution: 'marked_paid', refund_tx_hash: REFUND }, 'refund_tx_hash'],
-    [{ resolution: 'refunded', refund_hash: REFUND }, 'refund_hash'],
+    [{ resolution: 'marked_paid', refund_tx_hash: `0x${'cd'.repeat(32)}` }, 'refund_tx_hash'],
   ])('refuses %j and changes nothing', async (decision, param) => {
     expect(await refusalOf(send(decision), 400)).toMatchObject({ code: 'invalid_request', param });
-    expect(await readBack()).toMatchObject({ resolution: null, refundTxHash: null });
+    expect(await readBack()).toMatchObject({ resolution: null });
   });
 
   it('can be sent with an API key of the same mode', async () => {

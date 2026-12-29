@@ -19,7 +19,7 @@ import {
 
 const SHOWN_USDC = 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const HEADER =
-  'id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,refund_tx_hash,created_at,digest,kind,asset_symbol,asset_decimals,payer_tx_hashes,forward_tx_hashes,merchant_amount,fee_amount,paid_at,forwarded_at';
+  'id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,created_at,digest,kind,asset_symbol,asset_decimals,payer_tx_hashes,forward_tx_hashes,merchant_amount,fee_amount,paid_at,forwarded_at';
 
 describe('GET /v2/exports', () => {
   let api: TestApi;
@@ -97,7 +97,6 @@ describe('GET /v2/exports', () => {
         livemode: 'true',
         reference_id: 'ORD-1',
         resolution: '',
-        refund_tx_hash: '',
         created_at: payment.createdAt.toISOString().replace(/\.\d+Z$/, 'Z'),
         digest: payment.digest.toString('hex'),
         kind: 'single',
@@ -133,7 +132,7 @@ describe('GET /v2/exports', () => {
   });
 
   it('adds up every forward of the asset of the payment, and no other asset', async () => {
-    const payment = await insert({ kind: 'reusable', amount: null });
+    const payment = await insert({ kind: 'per_customer', amount: null });
     await recordTransfers(
       api.dataSource,
       payment,
@@ -233,17 +232,14 @@ describe('GET /v2/exports', () => {
     });
   });
 
-  it('comes ten times a minute at most, together with files of forwards', async () => {
-    const forwards = '/v2/forwards?format=csv';
-    for (let i = 0; i < 5; i += 1) {
+  it('comes ten times a minute at most', async () => {
+    for (let i = 0; i < 10; i += 1) {
       await download();
-      expect((await merchant.owner.get(forwards)).status).toBe(200);
     }
 
-    for (const path of ['/v2/exports', forwards]) {
-      expect(await refusalOf(merchant.owner.get(path), 429)).toMatchObject({ code: 'rate_limited' });
-    }
-    expect((await merchant.owner.get('/v2/forwards')).status).toBe(200);
+    expect(await refusalOf(merchant.owner.get('/v2/exports'), 429)).toMatchObject({
+      code: 'rate_limited',
+    });
     await download('', (await api.openMerchant()).owner);
   });
 

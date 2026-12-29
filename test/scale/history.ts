@@ -87,7 +87,7 @@ async function writePayments(manager: EntityManager, start: number, count: numbe
 
 async function writeDonations(dataSource: DataSource, count: number): Promise<void> {
   const payment = dataSource.manager.create(PaymentEntity, {
-    ...paymentOf({ amount: null, kind: 'reusable', sweepThreshold: '1000000' }),
+    ...paymentOf({ amount: null, kind: 'per_customer', sweepThreshold: '1000000' }),
     merchantId: BIGGEST_MERCHANT,
     referenceId: DONATIONS,
     createdAt: new Date(Date.now() - YEAR_MS),

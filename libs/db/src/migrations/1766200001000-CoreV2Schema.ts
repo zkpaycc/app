@@ -101,6 +101,11 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         CONSTRAINT destinations_one_per_wallet UNIQUE (merchant_id, family, destination)
       )
     `);
+    await queryRunner.query(`
+      CREATE UNIQUE INDEX destinations_one_active_per_family
+        ON destinations (merchant_id, family)
+        WHERE status = 'active'
+    `);
 
     await queryRunner.query(`
       CREATE TABLE payments (
@@ -123,15 +128,14 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         deposit_address       text          NOT NULL,
         watch_address         text          NOT NULL,
         ref                   char(10)      NOT NULL,
-        kind                  text          NOT NULL CHECK (kind IN ('single', 'reusable', 'per_customer')),
+        kind                  text          NOT NULL CHECK (kind IN ('single', 'per_customer')),
         livemode              boolean       NOT NULL,
         merchant_id           uuid          REFERENCES merchants(id),
         registered_via        text          NOT NULL,
         registrant_ip_hash    bytea         CHECK (registrant_ip_hash IS NULL OR octet_length(registrant_ip_hash) = 32),
         tolerance_bps         integer       NOT NULL DEFAULT 0 CHECK (tolerance_bps BETWEEN 0 AND 1000),
         sweep_threshold       numeric(78,0) NOT NULL DEFAULT 0,
-        resolution            text          CHECK (resolution IS NULL OR resolution IN ('marked_paid', 'refunded', 'ignored')),
-        refund_tx_hash        text,
+        resolution            text          CHECK (resolution IS NULL OR resolution IN ('marked_paid', 'ignored')),
         metadata              jsonb         NOT NULL DEFAULT '{}'::jsonb,
         reference_id          text,
         redirect_url          text,
@@ -177,9 +181,9 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
           AND (cardinality(exceptions) > 0 OR amount_status = 'partial')
     `);
     await queryRunner.query(`
-      CREATE INDEX payments_reusable_by_destination
+      CREATE INDEX payments_channels_by_destination
         ON payments (merchant_id, destination, created_at DESC)
-        WHERE kind <> 'single' AND merchant_id IS NOT NULL
+        WHERE kind = 'per_customer' AND merchant_id IS NOT NULL
     `);
 
     await queryRunner.query(`
@@ -228,11 +232,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       CREATE INDEX transfers_unknown_asset
         ON transfers (deposit_bytes)
         WHERE match = 'unknown_asset'
-    `);
-    await queryRunner.query(`
-      CREATE INDEX transfers_forwards
-        ON transfers (merchant_id, livemode, asset, block_time DESC, tx_hash DESC)
-        WHERE match = 'swept' AND status = 'confirmed' AND merchant_id IS NOT NULL
     `);
 
     await queryRunner.query(`

@@ -74,7 +74,7 @@ const fields = z.strictObject({
   }),
   destination: optional(z.string().trim().min(1)).meta({
     description:
-      'The wallet that receives the money. Required without id if you send no token. With an API key or a sign-in it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network',
+      'The wallet that receives the money. Required without id if you send no token. With an API key or a sign-in it has to be your active wallet for the network, and you can leave it out',
   }),
   quote_expiry: optional(utcSeconds).meta({
     description: 'When the price stops being valid, in UTC',
@@ -87,7 +87,7 @@ const fields = z.strictObject({
   }),
   kind: optional(z.string().min(1)).meta({
     description:
-      '`single` is paid once and needs an amount. `reusable` and `per_customer` can be paid many times. Left out, it is `single` with an amount and `reusable` without one',
+      '`single` is paid once and needs an amount. `per_customer` can be paid many times. Left out, it is `single` with an amount and `per_customer` without one',
     example: 'single',
     enum: [...PAYMENT_KINDS],
   }),

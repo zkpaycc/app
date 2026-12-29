@@ -19,7 +19,7 @@ const TAGS = [
   ['Webhooks', 'Endpoints that receive signed events'],
   ['Events', 'What zkpay sent, and sending it again'],
   ['Reference', 'Networks, assets, decimals and this document'],
-  ['Forwards and exports', 'What reached your wallets, and files for your books'],
+  ['Exports', 'Files for your books'],
   ['Account', 'Merchant, destinations, API keys and team'],
   ['Sign-in', 'Wallet sign-in for the dashboard'],
   ['System', 'Health checks'],

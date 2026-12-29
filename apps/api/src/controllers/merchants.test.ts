@@ -195,9 +195,12 @@ describe('a merchant account', () => {
       return data.length;
     };
 
-    it('that pins its wallets and creates a key for each mode', async () => {
+    it('that pins its wallet per family and creates a key for each mode', async () => {
       const answer = await setUp({
-        destinations: walletsOf(WALLET, SECOND_WALLET),
+        destinations: [
+          { family: 'eip155', destination: WALLET },
+          { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+        ],
         create_starter_keys: true,
       });
 
@@ -205,7 +208,11 @@ describe('a merchant account', () => {
       expect(answer.body).toMatchObject({
         destinations: [
           { family: 'eip155', caip10: `eip155:1:${WALLET}`, status: 'active' },
-          { family: 'eip155', caip10: `eip155:1:${SECOND_WALLET}`, status: 'active' },
+          {
+            family: 'solana',
+            caip10: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m',
+            status: 'active',
+          },
         ],
         api_keys: [
           { name: 'Starter test key', test_mode: true },
@@ -218,7 +225,7 @@ describe('a merchant account', () => {
       );
       expect(changes.map(({ action, new: added }) => [action, added]).sort()).toEqual([
         ['add', `eip155:1:${WALLET}`],
-        ['add', `eip155:1:${SECOND_WALLET}`],
+        ['add', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m'],
       ]);
     });
 
@@ -240,7 +247,12 @@ describe('a merchant account', () => {
     });
 
     it('that pins every wallet or none', async () => {
-      const params = { destinations: walletsOf(SECOND_WALLET, WALLET) };
+      const params = {
+        destinations: [
+          { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+          { family: 'eip155', destination: WALLET },
+        ],
+      };
       const signed = await owner.sign('onboarding.setup', params);
       await setUp({ destinations: walletsOf(WALLET) });
 
@@ -259,16 +271,16 @@ describe('a merchant account', () => {
     it.each([
       ['no wallet', [], 400, 'params.destinations'],
       [
-        'the same wallet twice',
-        walletsOf(WALLET, `eip155:8453:${WALLET}`),
+        'two wallets for the same family',
+        walletsOf(WALLET, SECOND_WALLET),
         400,
         'params.destinations[1].destination',
       ],
       [
         'a wallet that cannot take the native coin',
-        walletsOf(WALLET, REFUSING_WALLET),
+        walletsOf(REFUSING_WALLET),
         422,
-        'params.destinations[1].destination',
+        'params.destinations[0].destination',
       ],
       [
         'something that is not an address',

@@ -1,5 +1,6 @@
 import {
   activateOwnerDestination,
+  findActiveOwnerDestination,
   recordDestinationChange,
   replaceOwnerDestination,
   retireOwnerDestination,
@@ -9,9 +10,9 @@ import {
 } from '@app/db';
 import type { EntityManager } from 'typeorm';
 import {
+  activeChanged,
   alreadyActive,
   alreadyRetired,
-  nothingToReplace,
   type DestinationPlan,
 } from './plan.js';
 import type { DestinationWallet } from './wallet.js';
@@ -29,9 +30,13 @@ export async function applyDestinationSet(
   { wallet, replaced }: DestinationPlan,
   signed: SignedAction,
 ): Promise<PinnedWallet> {
+  const current = await findActiveOwnerDestination(manager, scope, wallet.family);
+  if ((current?.id ?? null) !== (replaced?.id ?? null)) {
+    throw activeChanged('destination');
+  }
   const isReplaced =
     replaced === null || (await replaceOwnerDestination(manager, scope, replaced.id)) !== null;
-  if (!isReplaced) throw nothingToReplace();
+  if (!isReplaced) throw activeChanged('destination');
   return pinWallet(manager, scope, wallet, signed, {
     replacedCaip10: replaced?.caip10 ?? null,
     field: 'destination',

@@ -6,7 +6,6 @@ import { MerchantEntity, type PaymentEntity } from '../entities/index.js';
 import {
   createOwnerScope,
   getOwnerPaymentByDigest,
-  listOwnerForwards,
   listOwnerPayments,
   type OwnerScope,
 } from './index.js';
@@ -55,9 +54,6 @@ describe('what a merchant can read', () => {
 
     const payments = await listOwnerPayments(dataSource.manager, scope, {}, { limit: 10 });
     expect(payments.rows.map(({ digest }) => digest)).toEqual(visible);
-
-    const forwards = await listOwnerForwards(dataSource.manager, scope, {}, { limit: 10 });
-    expect(forwards.rows).toHaveLength(visible.length);
 
     for (const { digest } of [live, test, foreign]) {
       const payment = await getOwnerPaymentByDigest(dataSource.manager, scope, digest);
