@@ -14,7 +14,6 @@ export interface DatastoreReadiness {
   readonly checks: Readonly<Record<'postgres' | 'redis', { readonly ok: boolean }>>;
 }
 
-/** What went wrong is only logged, because anyone may read whether the API is ready. */
 export async function checkDatastores({
   dataSource,
   redis,

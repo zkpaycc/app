@@ -120,7 +120,6 @@ describe('SuiSweepExecutor', () => {
     });
   }
 
-  /** A sweeper only knows the coins that existed when it was created. */
   async function issueCoin(): Promise<TestCoin> {
     const coin = await TestCoin.issueOn(sui);
     sweeper = createSweeper();
@@ -667,7 +666,7 @@ describe('SuiSweepExecutor', () => {
       expect(new Set(statuses)).toEqual(new Set(['included']));
     });
 
-    describe('busy parallel BullMQ & chaos simulations', () => {
+    describe('many payments through the real queue', () => {
       it('persists validUntil (epoch + 1) on every Sui operator_txs row', async () => {
         const currentEpoch = await sui.readEpoch();
         await pay({ coins: [ONE_SUI] });
@@ -680,7 +679,7 @@ describe('SuiSweepExecutor', () => {
         expect(BigInt(tx?.validUntil ?? '0')).toBeGreaterThanOrEqual(currentEpoch + 1n);
       });
 
-      it('starts from a single Coin<SUI> gas object, consolidates into SIP-58 address balance with zero failed jobs, and sustains >= 10 TPS across 60 pending payments', async () => {
+      it('starts with one gas coin and sweeps 60 payments, at least 10 each second', async () => {
         await useWallet({ coins: [10n * ONE_SUI] });
         const payments = await pay(...Array.from({ length: 60 }, () => ({ coins: [ONE_SUI] })));
 
@@ -707,7 +706,6 @@ describe('SuiSweepExecutor', () => {
         const tps = 60 / elapsedSec;
         expect(tps).toBeGreaterThanOrEqual(10);
 
-        // Zero equivocation AND zero failed BullMQ jobs (siblings waited on single-flight consolidation!)
         expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
         const { inCoins, inBalance } = await sui.readBalance(wallet);
         expect(inCoins).toBe(0n);
@@ -722,7 +720,7 @@ describe('SuiSweepExecutor', () => {
         );
       }, 90_000);
 
-      it('isolates frozen/paused coins and verifies FAILED_PRECONDITION without blocking healthy sweeps under BullMQ', async () => {
+      it('sweeps the good payments next to frozen and paused coins', async () => {
         const paused = await issueCoin();
         const [frozenPayment, pausedPayment, ...healthy] = await pay(
           { coin, coins: [2_000_000n] },
@@ -732,7 +730,6 @@ describe('SuiSweepExecutor', () => {
         await paused.pause();
         await coin.freeze(destinationOf(frozenPayment));
 
-        // Inject a one-time FAILED_PRECONDITION on ExecuteTransaction -> adapter verifies via GetTransaction!
         let injectedPrecondition = false;
         proxy.handle = (method, pass) => {
           if (method === 'ExecuteTransaction' && !injectedPrecondition) {
@@ -756,7 +753,6 @@ describe('SuiSweepExecutor', () => {
           await eventually(
             async () => {
               const received = await Promise.all(healthy.map((p) => readReceived(p)));
-              // At least 9 healthy payments succeed immediately; the single precondition-failed tx backs off cleanly!
               expect(received.filter((amt) => amt === 995_000_000n).length).toBeGreaterThanOrEqual(
                 9,
               );
@@ -771,7 +767,7 @@ describe('SuiSweepExecutor', () => {
         expect((await readBalance(pausedPayment)).attempts).toBeGreaterThanOrEqual(1);
       }, 60_000);
 
-      it('recovers cleanly with zero lost or double-swept payments after a mid-run crash and Valkey FLUSHDB', async () => {
+      it('loses no payment and sweeps none twice after a crash that also empties Valkey', async () => {
         const payments = await pay(...Array.from({ length: 16 }, () => ({ coins: [ONE_SUI] })));
 
         const first = createSweeper({ leaseHolder: 'sui-before-crash', pollMs: 60_000 });
@@ -781,7 +777,6 @@ describe('SuiSweepExecutor', () => {
         }, { timeout: 20_000 });
         await first.stop();
 
-        // Wipe Valkey completely (simulates total BullMQ queue loss + crash)
         await redis.flushdb();
 
         const second = createSweeper({ leaseHolder: 'sui-after-crash', pollMs: 60_000 });

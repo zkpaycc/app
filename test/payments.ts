@@ -18,7 +18,6 @@ export { NETWORK, USDC };
 export const ETH = `${NETWORK}/slip44:60`;
 const { fields: SAMPLE_FIELDS } = decodePayload(GOLDEN_PAYMENT_ROW.idBytes);
 
-/** Registers a payment of 100 with a threshold of 20 and an id of its own. */
 export async function insertPayment(
   dataSource: DataSource,
   change: Partial<PaymentEntity> = {},
@@ -68,7 +67,6 @@ export async function mintPayment(
   return paymentColumnsOf({ id: decodeId(id), network, asset, adapter, deposit });
 }
 
-/** A final transfer of 100 to the payment's deposit. */
 export function arrivalAt(
   { digest, merchantId, livemode, network, depositBytes, asset }: PaymentEntity,
   change: Partial<TransferEntity> = {},
@@ -94,7 +92,6 @@ export function arrivalAt(
   };
 }
 
-/** A final sweep that forwarded 100, of which 1 is the fee. */
 export function sweepOf(
   payment: PaymentEntity,
   change: Partial<TransferEntity> = {},
@@ -109,7 +106,6 @@ export function sweepOf(
   });
 }
 
-/** A final sweep whose destination refused the 100. */
 export function refusalOf(
   payment: PaymentEntity,
   change: Partial<TransferEntity> = {},
@@ -134,7 +130,6 @@ export function operatorTxOf(
   };
 }
 
-/** Saves transfers of one payment and moves the payment on, as the monitor does for a block. */
 export async function recordTransfers(
   dataSource: DataSource,
   payment: PaymentEntity,

@@ -28,12 +28,8 @@ export type ProviderCall<T> = (provider: ProviderEntry, signal: AbortSignal) => 
 
 export interface ProviderContext {
   readonly network: string;
-  /** Asked before the first call to a provider, which is left out for good when it says yes. */
   readonly servesOtherNetwork?: ProviderCall<boolean>;
-  /**
-   * For a caller that is waited for itself: the time for one provider, our own wait for its turn
-   * included. Every kind of call has a limit without it.
-   */
+  /** The time for one provider, our own wait for its turn included. */
   readonly answerWithinMs?: number;
   readonly logger?: StructuredLogger;
 }
@@ -70,7 +66,6 @@ export class Provider {
     );
   }
 
-  /** How long a call would take from now on, the wait for its turn included. */
   expectedMs(methodClass: RpcMethodClass): number {
     return this.pace.waitMs + this.healthOf(methodClass).answerTimes.expectedMs;
   }
@@ -110,7 +105,6 @@ export class Provider {
     await open(this.entry);
   }
 
-  /** Leaves the provider at least half of the time that a caller gives. */
   private get longestWaitMs(): number {
     return (this.context.answerWithinMs ?? Infinity) / 2;
   }

@@ -22,7 +22,6 @@ export const FORK_CHAINS = {
   },
 } as const satisfies Record<string, ForkChain>;
 
-/** Accounts that every Anvil holds money for, with keys that are public. */
 export const FORK_TEST_ACCOUNTS = {
   operatorKey: '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
   operatorAddress: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',

@@ -16,7 +16,6 @@ export function watchedPayment(
   };
 }
 
-/** Knows the given payments, all of them registered long ago. */
 export function lookupOf(...payments: readonly WatchedPayment[]): PaymentLookup {
   return {
     byAddress(addresses) {

@@ -15,7 +15,6 @@ interface DepositRecord {
 type Credit = DepositRecord & { readonly amount: bigint };
 type Sweep = DepositRecord & SuiSweep;
 
-/** Turns a Sui checkpoint into pure generic `BlockData`. */
 export class SuiRecordReader {
   private readonly sweepReader: SuiSweepReader | undefined;
 
@@ -112,10 +111,7 @@ export class SuiRecordReader {
   }
 }
 
-/**
- * An address gained what its balance grew by plus what the transaction swept out of it. When both are
- * the same, the chain reports no change at all.
- */
+/** When a transaction sweeps out as much as came in, the chain reports no balance change at all. */
 function listCredits(tx: SuiTransaction, sweeps: readonly Sweep[]): Credit[] {
   const changes = [
     ...tx.balanceChanges.map(({ address, coinType, amount }) => ({
@@ -138,7 +134,7 @@ function listCredits(tx: SuiTransaction, sweeps: readonly Sweep[]): Credit[] {
   return [...gains.values()].filter(({ amount }) => amount > 0n);
 }
 
-// Source keys are part of a transfer's identity in storage, so their format is frozen.
+// Stored as part of a transfer's identity, so the format of these keys must never change.
 
 function buildSuiBalanceSource(address: string, coinType: string): string {
   return `bal:${address.toLowerCase()}:${hashOf(coinType)}`;
@@ -152,7 +148,6 @@ function buildSuiFailedSweepSource(address: string, coinType: string): string {
   return `failed:${address.toLowerCase()}:${hashOf(coinType)}`;
 }
 
-/** The type of a coin can be longer than the index of the keys takes. */
 function hashOf(coinType: string): string {
   return createHash('sha256').update(coinType).digest('hex');
 }

@@ -5,16 +5,13 @@ import { listEvmFacts } from './evm-facts.js';
 
 const BASE = 'eip155:8453';
 const SEPOLIA = 'eip155:11155111';
-/** EIP-7708 logs native transfers in the name of this address. */
 const SYSTEM_ADDRESS = '0xfffffffffffffffffffffffffffffffffffffffe';
-/** The block since which Sepolia writes a log for native transfers. */
 const FIRST_LOG_BLOCK = 11_856_337;
 const NICKS_PROXY = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 const NICKS_PROXY_RUNTIME =
   '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3';
 const TRANSFER_GAS = { result: '0x5208' };
 const TRANSFER_GAS_SINCE_EIP8037 = { result: '0x32a1f' };
-/** Some chains count what they pay to the chain below them as gas. */
 const TRANSFER_GAS_WITH_L1_FEE = { result: '0x186a0' };
 
 describe('the facts of an EVM chain', () => {
@@ -31,7 +28,6 @@ describe('the facts of an EVM chain', () => {
     return facts.find((fact) => fact.name === name)?.read();
   }
 
-  /** Answers with a log for each of the given blocks that a request covers. */
   const logsIn =
     (...blocks: number[]) =>
     ({ address, fromBlock, toBlock }: Record<'address' | 'fromBlock' | 'toBlock', string>) => ({

@@ -5,14 +5,12 @@ export interface SolanaTokenBalance {
   readonly amount: bigint;
 }
 
-/** Nodes can leave out the owner and the token program. */
 export interface SolanaOwnedTokenBalance extends SolanaTokenBalance {
   readonly mint: string;
   readonly owner?: string | undefined;
   readonly program?: string | undefined;
 }
 
-/** The balances before and after a transaction, in the order of its accounts. */
 export interface SolanaBalances<TokenBalance extends SolanaTokenBalance = SolanaTokenBalance> {
   /** Static keys, then the writable and the read-only keys loaded from lookup tables. */
   readonly accountKeys: readonly string[];
@@ -24,19 +22,14 @@ export interface SolanaBalances<TokenBalance extends SolanaTokenBalance = Solana
 
 export interface SolanaBalanceChange {
   readonly account: string;
-  /** The account itself for SOL. */
   readonly owner: string;
-  /** `null` for SOL. */
   readonly token: SolanaToken | null;
   readonly amount: bigint;
 }
 
 type AmountByAccount = Map<string, bigint>;
 
-/**
- * Lists what every account of a transaction gained or lost. Throws when a balance is missing, or
- * whose it is, because a payment in it would go unseen.
- */
+/** Throws when a balance or its owner is missing, because a payment in it would go unseen. */
 export function listBalanceChanges(
   balances: SolanaBalances<SolanaOwnedTokenBalance>,
 ): SolanaBalanceChange[] {

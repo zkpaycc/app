@@ -8,7 +8,6 @@ import type {
 } from '../../core/adapter.js';
 import { SuiRecordReader } from './sui-records.js';
 
-/** Follows Sui checkpoints, resolving finality via `finalityOf` (immediate checkpoint by default). */
 export function createSuiAdapter({
   network,
   pool,

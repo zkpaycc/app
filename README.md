@@ -1,33 +1,83 @@
-# `zkpaycc/app` (v2)
+# The backend of zkpay
 
 zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money.
 
-This is the backend: one image that runs as three processes, on Node 26 with NestJS, TypeORM, BullMQ, Postgres 18 and Valkey 9.1.
+This repo is the backend: the HTTP API, the processes that watch the chains, forward the money and send webhooks, and the Terraform they run on. It uses Node 26, NestJS, TypeORM, BullMQ, Postgres 18 and Valkey 9.1. The API reference is on [docs.zkpay.cc](https://docs.zkpay.cc).
+
+## Run it
+
+You need Node 26, pnpm, Docker and `anvil` of Foundry `v1.11.0`.
+
+```bash
+pnpm install
+pnpm build
+pnpm test
+```
+
+The tests start their own Postgres and Valkey in Docker. If `DATABASE_URL` and `REDIS_URL` are set, they use those instead, **and empty them**.
+
+`docker compose up -d --build` starts everything on your machine, with the API on port 3000. It reads the public nodes of every testnet that is open in `@zkpay/registry`. To run the processes yourself, start only the stores and create the tables:
+
+```bash
+docker compose up -d postgres redis
+DATABASE_URL=postgresql://zkpay:zkpay_dev_password@localhost:5432/zkpay pnpm db:migrate
+```
+
+The settings that each process needs are in `docker-compose.yml`.
+
+### Keys on your machine
+
+The worker signs with keys from the environment. Production refuses them and takes only Cloud KMS.
+
+| Variable | Signs |
+| --- | --- |
+| `LOCAL_EVM_PRIVATE_KEY`, `LOCAL_SOLANA_KEYPAIR_JSON`, `LOCAL_SUI_PRIVATE_KEY` | The transactions that forward money, for each network family |
+| `LOCAL_WEBHOOK_PRIVATE_KEYS` | Webhooks. Separate several keys with commas, the first one is the primary |
+
+A worker with a key missing keeps running but never reports ready. Compose sets only the webhook key, which is the first account of Anvil and known to everybody, so it sends webhooks and forwards nothing.
+
+### More tests
+
+| Command | What it does | Needs |
+| --- | --- | --- |
+| `pnpm test:fork` | Takes payments from the API to the webhook on two local Anvil chains, which stand in for Ethereum and Base | `anvil` |
+| `pnpm test:sui` | Forwards deposits on a Sui network that it starts on your machine | Sui CLI `mainnet-v1.86.1` |
+| `pnpm test:scale` | Measures reads and writes in a database of the live size with 200,000 payments, or as many as `SCALE_PAYMENTS` says. A database that you name keeps them for the next run | A few minutes |
+| `pnpm test:live` | Takes a recent transfer from each public testnet and checks that the monitor confirms it. CI leaves it out, because public nodes can be down | The internet |
+
+`pnpm lint` runs ESLint and the checks in `tools/`. After a change to a route or a description, run `pnpm build` and `pnpm openapi:generate`, and commit `apps/api/openapi.json`.
 
 ## What is where
 
-- `apps/api`: the HTTP API. People sign in with their wallet, servers with an API key (`zk_live_`, `zk_test_`).
-- `apps/monitor`: reads the chains, and stores the payments that arrive and the forwards that leave. A payment is confirmed once its block is final.
-- `apps/sweeper`: forwards what has arrived, with one transaction for many deposits where the chain allows it.
-- `apps/relay`: verifies payment events against on-chain truth via `@app/chain`'s generic `getTransaction()`, sends signed webhooks to merchants with isolated lanes and a 5s hard timeout, and pushes live updates to the Cloudflare Worker `apps/realtime` in the web repo. See [apps/relay/README.md](apps/relay/README.md).
-- `libs/domain`: the settings, what a payment is and how it moves from one state to the next, and what payers and webhooks see of it.
-- `libs/db`: the tables, `applyTransitions`, which is the only code that moves payments on, and the queries of the API. Those for the rows of a merchant take an `OwnerScope`.
-- `libs/chain`: the registry of networks and tokens, pure generic blockchain primitives (`getTransaction()`, `finalityOf()`), and the pool that asks one RPC provider after the other.
-- `libs/signing`: signs webhooks and sweeps with keys in Cloud KMS, and refuses every other transaction.
-- `libs/http`: an HTTP client that reaches no private address, and the server for `/livez` and `/readyz`.
-- `libs/process-host`: runs one or more modules as one process.
+| Folder | What it does |
+| --- | --- |
+| `apps/api` | The HTTP API. People sign in with their wallet, servers use an API key (`zk_live_`, `zk_test_`) |
+| `apps/monitor` | Reads the chains and stores the payments that arrive and the forwards that leave. When a payment counts as confirmed is set for each network in `@zkpay/registry` |
+| `apps/sweeper` | Forwards what has arrived, which the code calls a sweep. One transaction covers many deposits where the chain allows it |
+| `apps/relay` | Looks each payment up on the chain once more, then sends the signed webhook. It also pushes live updates to checkout pages, through the Worker `apps/realtime` in the `web` repo. See [its README](apps/relay/README.md) |
+| `libs/domain` | The settings, the states of a payment, and what payers and webhooks see of it |
+| `libs/db` | The tables and queries. Only `applyTransitions` changes the state of a payment, and queries for the rows of an account take an `OwnerScope` |
+| `libs/chain` | The networks and tokens, reading a transaction on any chain, and the pool that asks one RPC provider after the other |
+| `libs/signing` | Signs with keys in Cloud KMS: webhooks, sweeps, and the few transactions that cancel a sweep or empty the worker's own wallet. It refuses everything else |
+| `libs/http` | An HTTP client that reaches no private address, and the server for `/livez` and `/readyz` |
+| `libs/process-host` | Runs one or more modules as one process |
+| `terraform/` | The infrastructure, see [its README](terraform/README.md) |
 
-Only the worker can sign. The service accounts of `api` and `monitor` have no right to use a key, and ESLint refuses the import of `@app/signing` there. See [docs/generic-chain-adapters.md](docs/generic-chain-adapters.md) for the Generic Chain Adapter architecture and [docs/extending-chains-and-families.md](docs/extending-chains-and-families.md) for how to add a chain or family.
+Only the worker can sign. The service accounts of `api` and `monitor` have no right to use a key, and ESLint refuses the import of `@app/signing` there.
+
+Two guides explain the chain code: [where it goes](docs/generic-chain-adapters.md), and [how to add a chain or a family](docs/extending-chains-and-families.md).
 
 ## Processes
 
-`node dist/main.js <role>` picks what an image runs.
+One image runs as three processes. The arguments of `node dist/main.js` pick which one:
 
-| Process | Command | Contents |
-| --- | --- | --- |
-| `api` | `main.js api` | HTTP API |
-| `monitor` | `main.js monitor` | Chain followers |
-| `worker` | `main.js sweeper relay` | Sweeper and relay modules together |
+| Arguments | What runs |
+| --- | --- |
+| `api` | The HTTP API |
+| `monitor` | The monitor |
+| `sweeper relay` | The process `worker`, with the sweeper and the relay together. Each can also run alone |
+| `migrate` | Applies the migrations and exits |
+| `check-readiness` | Waits until `monitor`, `sweeper` and `relay` all report the expected image tag |
 
 ```mermaid
 flowchart LR
@@ -40,37 +90,13 @@ flowchart LR
   WRK --> DB
   WRK -- "sign" --> KMS["Cloud KMS"]
   API & MON & SWP & REL --> RPC["RPC providers"]
-  REL -- "live push" --> RT["zkpay-realtime<br/>Cloudflare"]
-  REL -- "webhooks" --> M["Merchant servers"]
+  REL -- "live updates" --> RT["zkpay-realtime<br/>Cloudflare"]
+  REL -- "webhooks" --> M["Webhook endpoints"]
 ```
-
-`sweeper` and `relay` are the only roles that may share a process. Each still writes its own Redis heartbeat, and `main.js sweeper` and `main.js relay` still run alone, so splitting the worker into two pools needs no application change. It takes a second pool in Terraform, and that pool added to `scripts/deploy-live.sh`, `rollout-and-verify.sh` and the Cloud Build config. `main.js migrate` applies migrations and exits. `main.js check-readiness` waits until `monitor`, `sweeper` and `relay` all report the expected image tag.
-
-For local signing, `LOCAL_EVM_PRIVATE_KEY`, `LOCAL_SOLANA_KEYPAIR_JSON` and `LOCAL_SUI_PRIVATE_KEY` are the sweeper's operator keys, and `LOCAL_WEBHOOK_PRIVATE_KEYS` (comma-separated, first one is primary) holds the relay's webhook keys. Without one the relay sends nothing and never reports ready, and neither does the sweeper while an open network has no key. Compose sets only the webhook key, the first account of Anvil, which everybody knows. Production accepts only Cloud KMS.
-
-## Quickstart
-
-```bash
-pnpm install
-pnpm build
-pnpm test
-```
-
-The tests start their own Postgres and Valkey through Testcontainers, so Docker has to be running. With `DATABASE_URL` and `REDIS_URL` they use yours, and empty them.
-
-| Command | What it does | Needs |
-| --- | --- | --- |
-| `pnpm test` | Tests every package | `anvil` of Foundry `v1.11.0` |
-| `pnpm test:fork` | Takes payments from the API to the webhook, on two local Anvil chains that stand in for Ethereum and Base | `anvil` of Foundry `v1.11.0` |
-| `pnpm test:sui` | Sweeps deposits on a Sui network that it starts on your machine | Sui CLI `mainnet-v1.86.1` |
-| `pnpm test:scale` | Measures reads and writes in a database of the live size that holds a year of payments. It writes 200,000 of them first, or `SCALE_PAYMENTS`, and a database that you name keeps them for the next run | A few minutes |
-| `pnpm test:live` | Takes a recent transfer from each public testnet and checks that the monitor confirms the payment. CI leaves it out, because public nodes can be down | Nothing |
-
-For a local stack, run `docker compose up -d postgres redis` and `pnpm db:migrate`. `docker compose up -d --build` starts the processes too, on the public nodes of every testnet that is open in `@zkpay/registry`.
 
 ## Deploy
 
-A push to `main` queues a Cloud Build that a maintainer approves in Google Cloud. It builds the image, runs the migrations, updates `api`, `monitor` and `worker`, and puts the previous `monitor` and `worker` images back if the new ones do not report ready. `pnpm rollback:live <tag>` goes back to an earlier version. Infrastructure and commands are in [terraform/README.md](terraform/README.md). The design and the reasons are in the `docs` repo (`02-architecture.md`, `09-operations.md`).
+A push to `main` queues a Cloud Build, which a maintainer approves in Google Cloud. It builds the image, runs the migrations and updates `monitor` and `worker`, then `api` once those two report ready. If they don't, their previous images come back and `api` stays as it was. `pnpm rollback:live <tag>` goes back to an earlier version. Read [terraform/README.md](terraform/README.md#planning-applying-and-rolling-back) first, because some versions cannot come back.
 
 ## License
 

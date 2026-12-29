@@ -1,4 +1,3 @@
-/// A coin whose issuer can freeze addresses and pause it.
 module test_coin::test_coin;
 
 use sui::coin_registry;

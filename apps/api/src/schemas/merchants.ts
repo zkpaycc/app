@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ACCOUNT, CHECKOUT, DESTINATION_WALLET, PAYMENT } from '../openapi/examples.dto.js';
 import { signedBy } from './actions.js';
 import { destinationSet } from './destinations.js';
 import { isLinkToWebsite } from './return-link.js';
@@ -8,8 +9,8 @@ const MAX_FIRST_WALLETS = 10;
 const MAX_URL_LENGTH = 2_048;
 
 const displayName = oneLine(120).meta({
-  description: 'The name of your business. Wallets show it when they sign a change',
-  example: 'Acme Ltd',
+  description: 'The name of your business, at most 120 characters. Wallets show it when they sign a change.',
+  example: ACCOUNT.display_name,
 });
 
 const defaultUrl = z
@@ -39,15 +40,15 @@ export const settingsBody = z
       .optional()
       .meta({
         description:
-          'How far below the asked amount still counts as paid, in hundredths of a percent. 100 is 1%. It applies to payments created from now on',
-        example: 100,
+          'How much less than the asked amount still counts as paid, in basis points, from 0 to 1000: 100 is 1%.',
+        example: PAYMENT.tolerance_bps,
       }),
     fast_return_mode: z
       .enum(['off', 'stablecoins_up_to', 'always'])
       .optional()
       .meta({
         description:
-          'Whether the checkout page lets a payer return to your website once a full transfer is detected on chain, before confirmation',
+          'Which new one-time payments let the payer return to your website before the transfer is confirmed. `off`: none. `stablecoins_up_to`: those in USDC or USDT up to `fast_return_max_usd_cents`. `always`: all of them. `return_on` on a payment takes precedence.',
         example: 'stablecoins_up_to',
       }),
     fast_return_max_usd_cents: z
@@ -57,7 +58,7 @@ export const settingsBody = z
       .optional()
       .meta({
         description:
-          'Maximum USDC or USDT amount in cents eligible for Fast Return when `fast_return_mode` is `stablecoins_up_to`. 5000 is $50.00',
+          'The largest USDC or USDT amount that `stablecoins_up_to` covers, in US cents: 5000 is $50.00.',
         example: 5_000,
       }),
     auto_redirect_seconds: z
@@ -67,16 +68,16 @@ export const settingsBody = z
       .optional()
       .meta({
         description:
-          'Seconds before checkout navigates back to `redirect_url` after payment is complete or eligible for Fast Return. 0 disables automatic redirect',
-        example: 5,
+          'How many seconds the checkout page waits before it sends the payer to `redirect_url`, from 0 to 60. 0 turns the automatic redirect off.',
+        example: CHECKOUT.auto_redirect_seconds,
       }),
     default_redirect_url: defaultUrl.optional().meta({
-      description: 'Default https return link applied to new payments when `redirect_url` is omitted',
-      example: 'https://shop.example/thanks',
+      description: 'The `redirect_url` of new payments that come without one: an https link to your website, or `null` for none.',
+      example: PAYMENT.redirect_url,
     }),
     default_cancel_url: defaultUrl.optional().meta({
-      description: 'Default https back link applied to new payments when `cancel_url` is omitted',
-      example: 'https://shop.example/cart',
+      description: 'The `cancel_url` of new payments that come without one: an https link to your website, or `null` for none.',
+      example: CHECKOUT.cancel_url,
     }),
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), {
@@ -88,9 +89,14 @@ export const onboardingSetup = z.strictObject({
   destinations: z
     .array(destinationSet.pick({ family: true, destination: true }))
     .min(1)
-    .max(MAX_FIRST_WALLETS),
+    .max(MAX_FIRST_WALLETS)
+    .meta({
+      description: 'Your wallets, at most one for each network family.',
+      example: [{ family: 'eip155', destination: DESTINATION_WALLET }],
+    }),
   create_starter_keys: z.boolean().default(false).meta({
-    description: 'Also create one test key and one live key, with every scope',
+    description: 'Send `true` to also create one test key and one live key, both with every scope.',
+    example: true,
   }),
 });
 

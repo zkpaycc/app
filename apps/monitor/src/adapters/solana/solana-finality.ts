@@ -3,7 +3,6 @@ import type { RegistryClient } from '@zkpay/registry';
 import type { FinalChain, FinalityProver } from '../../core/adapter.js';
 import type { SolanaBlockRpc, SolanaReadOptions } from './solana-rpc.js';
 
-/** How far above a skipped slot to look for the next block. */
 const SKIPPED_SLOT_LOOKAHEAD = 100;
 
 export class SolanaFinality implements FinalityProver {
@@ -33,7 +32,7 @@ export class SolanaFinality implements FinalityProver {
     }
   }
 
-  /** A node answers alike for a skipped slot and for a block it lacks; the next block's parent tells. */
+  /** Nodes answer alike for a skipped slot and a block they lack. The next block's parent tells. */
   private async readFinalHashFromNextBlock(
     slot: bigint,
     options: SolanaReadOptions,

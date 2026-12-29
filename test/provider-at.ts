@@ -9,7 +9,6 @@ export function providerAt(url: string, change: Partial<ProviderEntry> = {}): Pr
   };
 }
 
-/** What `RPC_CONFIG_JSON` holds. */
 export function rpcConfigOf(networks: Readonly<Record<string, readonly ProviderEntry[]>>): string {
   return JSON.stringify({ networks });
 }

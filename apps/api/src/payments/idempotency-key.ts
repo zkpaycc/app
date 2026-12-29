@@ -6,12 +6,8 @@ import { parseInput } from '../common/input.js';
 import { failClosed } from '../common/refusals.js';
 import { idempotencyKey } from '../schemas/create-payment.js';
 
-/**
- * Remembers which payment an `Idempotency-Key` stands for, and no answer. A repeated request reads
- * that payment again, so nothing has to be locked, and a refused request leaves the key free.
- */
 export interface IdempotencyKey {
-  /** The id of its payment, which may not be stored yet. `null` for a key that is still free. */
+  /** The payment with this id might not be stored yet. */
   read(): Promise<string | null>;
   claim(id: string): Promise<boolean>;
 }
@@ -57,7 +53,6 @@ export function idempotencyKeyOf(req: KeyedRequest, redis: Redis): IdempotencyKe
   };
 }
 
-/** One merchant uses the same key for something else in test and in live mode. */
 function ownerOf({ auth, clientIpHash }: KeyedRequest): string {
   switch (auth.kind) {
     case 'api_key':

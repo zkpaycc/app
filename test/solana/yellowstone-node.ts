@@ -22,7 +22,6 @@ export interface YellowstoneNode extends GrpcTestServer {
   readonly requests: readonly SubscribeRequestMessage[];
 }
 
-/** A Yellowstone gRPC server that sends the given slots of a scripted chain to every subscriber. */
 export async function startYellowstoneNode(
   chain: SolanaChain,
   slots: readonly number[],

@@ -18,7 +18,6 @@ const AssetPolicySchema = z.object({
 
 export type AssetPolicy = Readonly<z.infer<typeof AssetPolicySchema>>;
 
-/** Null while the registry has no figure yet. */
 export async function readSweepThreshold(
   redis: Redis,
   { network, id, sweepThreshold }: Asset,

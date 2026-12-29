@@ -33,18 +33,15 @@ export function canonicalTxHashForNetwork(network: string, txHash: string): stri
   return isCaseInsensitive ? txHash.toLowerCase() : txHash;
 }
 
-/** Gives an address the form in which `payments.watch_address` holds it. */
 export function canonicalWatchAddressForFamily(family: string, address: string): string {
   const isCaseInsensitive = FAMILY_SPECS.get(family)?.addressCaseInsensitive === true;
   return isCaseInsensitive ? address.toLowerCase() : address;
 }
 
-/** Takes an address, a CAIP-10 account or a CAIP-19 asset. */
 export function formatDisplayIdentifierForNetwork(network: string, value: string): string {
   return getFamilySpecForNetwork(network)?.formatDisplayIdentifier?.(value) ?? value;
 }
 
-/** Gives a CAIP-19 id the form in which rows hold it. */
 export function canonicalizeAssetFilter(asset: string): string {
   return getFamilySpecForNetwork(asset)?.canonicalizeAssetFilter?.(asset) ?? asset;
 }

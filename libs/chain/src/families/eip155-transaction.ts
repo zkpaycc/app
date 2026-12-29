@@ -32,7 +32,6 @@ interface RpcBlockHeader {
   readonly number: Hex;
 }
 
-/** Pure generic EVM transaction lookup — zero zkpay business logic. */
 export async function getEip155Transaction({
   network,
   txHash,

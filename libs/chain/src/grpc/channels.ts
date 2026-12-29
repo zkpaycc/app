@@ -8,10 +8,7 @@ import type { ProviderEntry } from '../rpc-config.js';
 import { RateLimitedError, parseRetryAfterMs } from '../rpc-errors.js';
 import { FrameReader, encodeFrame } from './frames.js';
 
-/**
- * How much a server may send ahead of what we have read. The HTTP/2 default of 64 KB caps a distant
- * server at a few hundred KB/s, too slow to replay a backlog.
- */
+/** The HTTP/2 default of 64 KB caps a distant server at a few hundred KB/s. */
 const RECEIVE_WINDOW_BYTES = 4 * 1024 * 1024;
 
 const STATUS_OK = 0;
@@ -30,23 +27,17 @@ export class GrpcStatusError extends Error {
 
 export interface GrpcStreamOptions {
   readonly signal: AbortSignal;
-  /** Called with one message at a time. The server is held back until it resolves. */
+  /** The server is held back until it resolves. */
   readonly onMessage: (message: Uint8Array) => Promise<void>;
-  /** Fails the stream when the server sends nothing for this long. */
   readonly silenceTimeoutMs?: number;
 }
 
 export interface GrpcStream {
   send(message: Uint8Array): void;
   end(): void;
-  /** Resolves when the server finishes or the caller aborts, and rejects on any failure. */
   readonly done: Promise<void>;
 }
 
-/**
- * gRPC over native HTTP/2, one connection per provider shared by all of its calls. It knows nothing
- * about the messages, so every family that speaks gRPC uses it with its own protobuf types.
- */
 export class GrpcChannels {
   private readonly sessions = new Map<ProviderEntry, ClientHttp2Session>();
 
@@ -80,7 +71,6 @@ export class GrpcChannels {
     return openCall(this.connect(provider), provider, path, options);
   }
 
-  /** Lets open calls finish; their own signal ends them early. */
   close(): void {
     for (const session of this.sessions.values()) session.close();
     this.sessions.clear();
@@ -107,7 +97,6 @@ export class GrpcChannels {
     return session;
   }
 
-  /** Lets the calls on this connection finish, and gives the next call a new one. */
   private retire(provider: ProviderEntry, session: ClientHttp2Session): void {
     if (this.sessions.get(provider) === session) this.sessions.delete(provider);
     session.close();

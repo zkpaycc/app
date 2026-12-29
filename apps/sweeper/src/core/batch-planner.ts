@@ -5,16 +5,6 @@ export interface BatchPlanOptions {
   readonly maxBatchWeight?: bigint | undefined;
 }
 
-/**
- * Groups prepared balances into ordered batches respecting:
- * 1. Global / adapter `maxBatchSize` (e.g. 20 on EVM, 1 on Solana/Sui),
- * 2. Optional `maxBatchWeight` (e.g. 10_000_000n gas on EVM),
- * 3. Per-balance `maxBatchSize` bisection caps (a balance with `maxBatchSize = 1` runs solo
- *    without shrinking healthy batches).
- *
- * A single item whose weight exceeds `maxBatchWeight` still gets its own 1-item batch (for
- * example an EVM contract sweep between 10M and EIP-7825's 16.77M gas).
- */
 export function planBatches<P extends PreparedItem>(
   items: readonly P[],
   { maxBatchSize, maxBatchWeight }: BatchPlanOptions,
@@ -44,7 +34,6 @@ export function planBatches<P extends PreparedItem>(
         continue;
       }
 
-      // Never let a solo-isolated item shrink an already-started multi-item batch.
       if (itemCap === 1) {
         deferred.push(item);
         continue;
@@ -62,7 +51,6 @@ export function planBatches<P extends PreparedItem>(
     }
 
     batches.push(batch);
-    // Smallest deferred items go next so multiple large sweeps never block small ones twice.
     remaining = deferred.toSorted((a, b) =>
       compareBigInt(a.batchWeight ?? 0n, b.batchWeight ?? 0n),
     );

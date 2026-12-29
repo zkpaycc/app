@@ -9,12 +9,10 @@ export type ActionParams = Readonly<Record<string, unknown>>;
 export interface ActionDescription {
   readonly title: string;
   readonly lines: readonly string[];
-  /** The route has to ask for exactly the same. */
   readonly params: ActionParams;
 }
 
 export interface OwnerAction {
-  /** Refuses what the route would refuse. */
   describe(
     params: unknown,
     scope: OwnerScope,
@@ -44,7 +42,6 @@ export function ownerAction<Schema extends z.ZodType>(
   };
 }
 
-/** The checks are shared with the routes, where the same field is not inside `params`. */
 function nameInsideParams(error: unknown): unknown {
   if (!(error instanceof ApiDomainError) || error.param === undefined) return error;
   const { status, code, message, param, details, retryAfterSeconds } = error;

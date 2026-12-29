@@ -20,7 +20,6 @@ const CONFIRM_INTERVAL_MS = 5_000;
 const MAX_RETRY_DELAY_MS = 30_000;
 const DRAIN_CHECK_MS = 10;
 const DEFAULT_REORG_WINDOW = 64;
-/** Every chain makes many blocks in this time. */
 const STANDSTILL_AFTER_MS = 5 * 60_000;
 
 export interface ChainMonitorOptions {
@@ -34,12 +33,6 @@ export interface ChainMonitorOptions {
   readonly retryDelayMs?: number;
 }
 
-/**
- * Watches one network. The feed queues new blocks, which are read several at once and stored with
- * their transfers as detected. A chain with a stream has them sent, and only those it left out are
- * read. What only their traces show is added later. A loop of its own confirms transfers once their
- * block is proven final. None of these waits for another.
- */
 export class ChainMonitor {
   private readonly logger: StructuredLogger;
   private readonly payments: WatchedPayments;
@@ -108,7 +101,6 @@ export class ChainMonitor {
     return this.reader.lastSavedAt >= since && this.confirmedAt >= since;
   }
 
-  /** Reads all new blocks once and confirms what is final, without a stream. */
   async runOnce(): Promise<void> {
     this.startReading();
     await this.feed.poll();
@@ -118,7 +110,6 @@ export class ChainMonitor {
     await this.confirmFinalBlocks();
   }
 
-  /** In the order in which a block passes them. */
   private get queues(): readonly (BlockQueue | BlockQueue<TracedBlock>)[] {
     return this.traces === undefined ? [this.blocks] : [this.blocks, this.traces];
   }
@@ -162,7 +153,6 @@ export class ChainMonitor {
     }
   }
 
-  /** A streamed block is stored right away. One that cannot be, or is not whole, gets read. */
   private async takeStreamed(block: BlockData): Promise<void> {
     const { number } = block.header;
     let mustBeRead = block.incomplete === true;

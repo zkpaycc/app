@@ -8,7 +8,6 @@ import { isCanonicalSolanaAccount, type SolanaToken } from './solana-account.js'
 import type { SolanaBalanceChange } from './solana-balances.js';
 import type { SolanaSweep } from './solana-sweeps.js';
 
-/** What records are read from, in the same form whether a block was fetched or streamed. */
 export interface SuccessfulTransaction {
   readonly txHash: string;
   readonly accountKeys: readonly string[];
@@ -20,7 +19,6 @@ type ReadTransaction = SuccessfulTransaction & {
   readonly credits: readonly SolanaBalanceChange[];
 };
 
-/** Turns the successful transactions of a Solana block into pure generic `BlockData`. */
 export class SolanaRecordReader {
   constructor(private readonly network: string) {}
 
@@ -130,13 +128,12 @@ function feePayerOf([feePayer]: readonly string[]): string {
   return feePayer;
 }
 
-// Source keys are part of a transfer's identity in storage, so their format is frozen.
+// Stored as part of a transfer's identity, so the format of these keys must never change.
 
 function buildSolanaBalanceSource(account: string): string {
   return `delta:${account}`;
 }
 
-/** `ordinal` tells apart several sweeps of one deposit in the same transaction. */
 function buildSolanaSweepSource(deposit: string, ordinal: number): string {
   return withOrdinal(`delta:${deposit}`, ordinal);
 }

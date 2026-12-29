@@ -10,14 +10,10 @@ import type { LiveUpdates } from './live-updates.js';
 
 const EVENTS_AT_ONCE = 500;
 const PAUSE = { pauseMs: 100 };
-/** Looking for what is due takes the database longer the more there is. */
 const LONGEST_SHARE_OF_DISPATCHING = 0.1;
 const PASSES_AHEAD = 2;
 const LONGEST_WAIT_MS = 10_000;
-/**
- * Graceful drain window on SIGTERM before cutting off hanging webhooks (must stay below the 5s
- * HTTP timeout so cut-off deliveries are cleanly returned for immediate pickup by another relay).
- */
+/** Below the HTTP timeout, so that a hanging webhook is given back instead of counted as failed. */
 const CUT_OFF_AFTER_MS = 3_000;
 
 export interface RelayOptions extends CourierOptions {
@@ -29,10 +25,6 @@ export interface RelayOptions extends CourierOptions {
   readonly logger: StructuredLogger;
 }
 
-/**
- * Postgres knows what is left to do, so any number of relays can run, and one goes on where another
- * stopped.
- */
 export class Relay {
   private readonly stopping = new AbortController();
   private readonly handOutSoon = new WakeUp(PAUSE);

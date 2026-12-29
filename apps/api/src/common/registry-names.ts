@@ -14,7 +14,6 @@ export function findNetwork(name: string, { registry }: ApiRuntimeService): Netw
   }
 }
 
-/** An id does not have to be listed, because unlisted tokens arrive too. */
 export function findAssetIds(
   name: string,
   network: string | undefined,

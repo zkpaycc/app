@@ -24,7 +24,6 @@ export function nonceOf({ nonce }: Readonly<Record<string, unknown>>): string {
   return nonce;
 }
 
-/** The network that a session belongs to when the signed message does not name one. */
 export function signInNetwork(
   family: string,
   { registry, nodeEnv }: VerifySignInContext,

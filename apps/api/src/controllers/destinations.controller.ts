@@ -8,8 +8,8 @@ import { formatPaymentRefWithHyphen, formatUtcSeconds } from '@app/domain';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import { encodeId } from '@zkpay/core';
 import type { z } from 'zod';
-import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
-import { CurrentScope, Owner } from '../auth/decorators.js';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorators';
+import { CurrentScope, Owner, OWNER_SIGNS } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { applyDestinationRetire, applyDestinationSet } from '../destinations/apply.js';
@@ -20,6 +20,7 @@ import {
   PinnedDestinationDto,
   RetiredDestinationDto,
 } from '../openapi/destinations.dto.js';
+import { DESTINATION } from '../openapi/examples.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import {
   listDestinationsQuery,
@@ -40,7 +41,11 @@ export class DestinationsController {
 
   @Owner('owner', 'staff')
   @Get()
-  @ApiOperation({ summary: 'List your destinations' })
+  @ApiOperation({
+    summary: 'List destinations',
+    description:
+      'Returns every wallet you signed for, with the text and the signature, so that you can check them yourself.',
+  })
   @ApiResponse({ status: 200, type: DestinationListDto })
   async listDestinations(
     @CurrentScope() scope: OwnerScope,
@@ -69,7 +74,11 @@ export class DestinationsController {
 
   @Owner('owner', 'staff')
   @Get('changes')
-  @ApiOperation({ summary: 'List every change to your destinations' })
+  @ApiOperation({
+    summary: 'List destination changes',
+    description:
+      'Returns every change to your destinations: the wallet that was added, replaced or retired, who signed it and when.',
+  })
   @ApiResponse({ status: 200, type: DestinationChangeListDto })
   async listDestinationChanges(
     @CurrentScope() scope: OwnerScope,
@@ -93,7 +102,9 @@ export class DestinationsController {
   @Post()
   @HttpCode(201)
   @ApiOperation({
-    summary: 'Add or replace a destination. The owner signs it, and it applies immediately',
+    summary: 'Set a destination',
+    description:
+      `Adds your wallet for a network family, or puts it in the place of the one that is there. It takes effect immediately for new payments. Payments you already created keep paying the wallet they were created with. ${OWNER_SIGNS}`,
   })
   @ApiResponse({ status: 201, type: PinnedDestinationDto })
   async setDestination(
@@ -124,13 +135,16 @@ export class DestinationsController {
   @Post(':id/retire')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Retire a destination immediately. Payments to it show destination_retired_at from then on',
+    summary: 'Retire a destination',
+    description:
+      `New payments can no longer go to this wallet, and the checkout page of existing ones shows a warning. Those still pay it, because a payment id cannot change, so the answer lists the payment channels to replace. ${OWNER_SIGNS}`,
   })
+  @ApiParam({ name: 'id', description: 'The id of the destination.' })
   @ApiResponse({ status: 200, type: RetiredDestinationDto })
   async retireDestination(
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
-    @Param('id', { schema: uuid }) id: string,
+    @Param('id', { schema: uuid.meta({ example: DESTINATION.id }) }) id: string,
     @Body({ schema: retireDestinationBody }) _signature: z.output<typeof retireDestinationBody>,
   ): Promise<RetiredDestinationDto> {
     const { dataSource } = this.runtime;

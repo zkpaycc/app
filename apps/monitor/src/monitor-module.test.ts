@@ -25,7 +25,6 @@ const BASE_SEPOLIA = 'eip155:84532';
 const registryOpenOn = (...networks: readonly string[]): Snapshot =>
   withOpenNetworks(getSnapshot(), networks);
 
-/** In tests the host itself logs only errors. */
 function withLog(module: ProcessModule, sink: (line: string) => void): ProcessModule {
   return {
     role: module.role,

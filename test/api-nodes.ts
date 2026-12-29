@@ -15,7 +15,6 @@ const SOLANA_RENT = 'SysvarRent111111111111111111111111111111111';
 
 type StateOverride = Readonly<Record<string, { readonly code?: string }>>;
 
-/** One node for each network. Solana and Sui have the contract that the testnets have. */
 export interface ApiNodes {
   readonly rpcConfig: string;
   readonly solana: JsonRpcTestServer;
@@ -50,7 +49,6 @@ export async function startApiNodes(): Promise<ApiNodes> {
   };
 }
 
-/** Every wallet takes the native coin but `REFUSING_WALLET`, and `UNREADABLE_WALLET` cannot be asked. */
 export function evmAnswers(network: string): JsonRpcTestServer['answers'] {
   return {
     eth_chainId: { result: numberToHex(Number(network.split(':')[1])) },

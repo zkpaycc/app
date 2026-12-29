@@ -413,15 +413,6 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
   }
 }
 
-/**
- * Classifies EVM node broadcast refusals (aligned with Geth/Erigon/Reth error semantics & BAS):
- * - `nonce_stale`: nonce already consumed on-chain -> expire & re-read nonce.
- * - `nonce_ahead`: predecessor not yet visible on this RPC -> keep in flight, do not bisect.
- * - `replacement_underpriced`: fee bump too low -> escalate bump step.
- * - `insufficient_funds`: operator wallet gas float exhausted -> systemic alert.
- * - `permanent`: malformed signature/RLP/sender -> never retry.
- * - `tx_rejected`: policy/gas/size limit -> bisect multi-item batches to isolate poison items.
- */
 function classifyEvmRefusal(reason: string): RefusalCategory {
   if (/nonce too low|nonce has already been used|nonce expired/i.test(reason)) return 'nonce_stale';
   if (/nonce too high/i.test(reason)) return 'nonce_ahead';

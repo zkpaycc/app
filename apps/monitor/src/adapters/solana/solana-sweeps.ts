@@ -27,18 +27,15 @@ const SYSTEM_TRANSFER = 2;
 const SYSTEM_TRANSFER_LENGTH = 12;
 const TOKEN_TRANSFER_CHECKED = 12;
 
-/** The program leaves smaller balances alone without holding them back. */
 const SMALLEST_SWEPT_BALANCE = 2n;
 
 export interface SolanaInstruction {
   readonly programIdIndex: number;
   readonly accounts: readonly number[];
-  /** `null` when it is longer than the data of any instruction read here. */
   readonly data: Uint8Array | null;
 }
 
 export interface SolanaInnerInstruction extends SolanaInstruction {
-  /** Depth of the call; a top-level instruction is at 1. */
   readonly stackHeight: number | null;
 }
 
@@ -74,15 +71,6 @@ interface Transfer {
 
 type Deferral = Extract<SolanaSweep, { readonly kind: 'deferred' }>;
 
-/**
- * Reads what the sweep program did in one transaction from its instructions and the transfers
- * they made. `programIds` are the known deployments of the program. The records the program logs
- * leave out which token account it swept, so the account comes from the instruction, and a call whose
- * transfers do not fit its account is an error.
- *
- * A call that found nothing to sweep is left out. A call that held funds back is reported as
- * `deferred`, unless a later call in the same transaction swept them.
- */
 interface SweepTarget {
   readonly holding: SolanaHolding;
   readonly sourceAccount: string;
@@ -157,7 +145,6 @@ export function readSolanaSweeps(
   return [...sweeps, ...deferrals.values()];
 }
 
-/** Lists every call of the transaction in execution order. */
 function listCalls(tx: SolanaTransaction): Call[] {
   const toCall = (ix: SolanaInstruction, depth: number): Call => ({
     programId: accountAt(tx.accountKeys, ix.programIdIndex),
@@ -187,6 +174,7 @@ function directChildren(calls: readonly Call[], parentIndex: number): Call[] {
     .filter((call) => call.depth === parentDepth + 1);
 }
 
+/** Reads the token account from the instruction, because the log of the program leaves it out. */
 function readSweepTarget(call: Call): SweepTarget | null {
   const { data } = call;
   if (data === null) return null;

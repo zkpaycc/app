@@ -7,7 +7,6 @@ import { generateApiKeyToken } from './api-key-token.js';
 
 const MAX_PREFIX_TRIES = 3;
 
-/** The answer is the only place that ever has the whole key. */
 export async function createStoredApiKey(
   manager: EntityManager,
   scope: OwnerScope,

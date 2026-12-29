@@ -14,10 +14,7 @@ interface RpcSolanaTokenBalance {
   readonly uiTokenAmount: { readonly amount: string };
 }
 
-/**
- * Enough for every instruction a sweep is read from. Others can hold 10 KiB, which takes long to
- * decode, and anybody can put one next to a sweep.
- */
+/** Longer than any sweep. Anybody can put 10 KiB of data next to one, which is slow to decode. */
 const MAX_DECODED_DATA_CHARS = 64;
 
 interface RpcSolanaInstruction {
@@ -51,7 +48,6 @@ interface RpcSolanaFullMeta extends RpcSolanaMeta {
   };
 }
 
-/** The fields read from `getBlock` with all details and `encoding: 'json'`. */
 export interface RpcSolanaTransaction {
   readonly transaction: {
     readonly signatures: readonly string[];
@@ -63,7 +59,6 @@ export interface RpcSolanaTransaction {
   readonly meta: RpcSolanaFullMeta | null;
 }
 
-/** Converts a transaction of a full block, throwing when the node left out data a sweep is read from. */
 export function toSolanaTransaction(tx: RpcSolanaTransaction): SolanaTransaction {
   const meta = metaOf(tx);
   const { innerInstructions } = meta;

@@ -3,7 +3,6 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buffer } from 'node:stream/consumers';
 
-/** An answer of null cuts the connection. */
 type Handler = (method: string, pass: () => Promise<Response>) => Promise<Response | null>;
 
 const passOn: Handler = (_, pass) => pass();
@@ -93,7 +92,7 @@ export const losingAnswers =
     return method === lost ? null : answer;
   };
 
-/** Takes texts of one length only, as the answer also holds how long its parts are. */
+/** Both texts need the same length, because the answer also holds how long its parts are. */
 export const rewriting =
   (rewritten: string, before: string, after: string): Handler =>
   async (method, pass) => {

@@ -3,10 +3,7 @@ import { once } from 'node:events';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-/**
- * The pipe closes however we end. vitest kills the process of a test whose hook ran out of time, so
- * nobody disposes of its resources, and the node would run for ever.
- */
+/** vitest kills a test process whose hook timed out before it can clean up, but the pipe still closes. */
 const RUN_UNTIL_THE_PIPE_CLOSES = 'trap "" INT TERM HUP; "$@" & cat; kill -9 $!';
 
 export async function runInBackground(
@@ -28,7 +25,6 @@ export async function runInBackground(
 interface Program {
   readonly name: string;
   readonly release: string;
-  /** Below the home folder, where its installer puts it. */
   readonly folder: string;
 }
 

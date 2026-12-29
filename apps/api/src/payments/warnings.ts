@@ -36,7 +36,7 @@ export function warningsAbout(
   return warnings;
 }
 
-/** Nobody learns from this what only the owner of the payment may see. */
+/** Anybody may get these, so they must not tell what only the owner of the payment may see. */
 export function warnOfIgnoredFields(
   payment: PaymentEntity,
   request: PaymentRequest,

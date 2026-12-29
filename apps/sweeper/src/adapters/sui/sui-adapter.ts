@@ -22,7 +22,7 @@ import { SuiPreconditionError } from './sui-nodes.js';
 import { coinTypeOf, sumSwept, type Coin } from './sui-package.js';
 import { buildSweep, encodeSigned, type SweepTerms } from './sui-transaction.js';
 
-/** The chain takes no more coins for the gas of a transaction. */
+/** The chain takes no more for one transaction. */
 const MOST_GAS_COINS = 256;
 /** One transaction can take no more than about 510 coin objects. */
 const MOST_COINS = 500;
@@ -38,12 +38,10 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
   synchronousFinality: true,
 };
 
-/** Short TTL so 16 parallel workers share 1 GetEpoch call per second without epoch staleness. */
 const EPOCH_CACHE_TTL_MS = 1_000;
 
 export interface SuiContext extends AccountState {
   readonly terms: SweepTerms;
-  /** Internal adapter flag indicating this context holds the single-flight coin-consolidation lock. */
   readonly holdsConsolidation?: boolean;
 }
 
@@ -63,11 +61,9 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
 
   private readonly chain: SuiChain;
   private readonly packageId: string;
-  /** Gas coin `${objectId}:${version}` keys already spent by this process, preventing reuse on lagging RPC nodes. */
+  /** As `objectId:version`. A node that lags still lists coins that we have spent. */
   private readonly spentGasCoins = new Set<string>();
-  /** Coin-funded tx hashes that should wait for fullnode balance indexing before releasing consolidation. */
   private readonly pendingConsolidations = new Map<string, { readonly wallet: string; readonly spentKeys: readonly string[] }>();
-  /** Single-flight promise while one worker consolidates owned `Coin<SUI>` into SIP-58 address balance. */
   private consolidationInFlight: Promise<void> | null = null;
   private releaseConsolidation: (() => void) | null = null;
   private cachedEpoch: { value: { readonly epoch: bigint; readonly gasPrice: bigint }; expiresAtMs: number } | null = null;
@@ -90,27 +86,21 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
   }
 
   /**
-   * Sui parallel gas strategy (SIP-58 Address Balance + single-flight coin consolidation):
-   * - Normal path: gas comes from the operator's SIP-58 address balance (`gasPayment = []`),
-   *   enabling 16 concurrent sweep workers with zero owned-object locking and zero gas-coin pool DB.
-   * - Top-up path (1 or a few `Coin<SUI>` objects with many pending payments): exactly ONE worker
-   *   acquires `consolidationInFlight`, pays with up to 256 `Coin<SUI>` objects, and atomically moves
-   *   all remaining SUI into the address balance via `0x2::coin::send_funds`. Sibling workers simply
-   *   await `consolidationInFlight` (~250ms) and immediately fan out in parallel from the freshly
-   *   populated address balance — zero equivocation, zero failed BullMQ retries.
+   * Gas comes from the wallet's address balance (SIP-58), which parallel sweeps can share. Coin
+   * objects cannot be shared: of two transactions that name the same coin only one runs. So one
+   * sweep at a time pays with the coins and moves the rest to the address balance, while the others
+   * wait.
    */
   async getAccountState(
     wallet: string,
     inFlightFeeCaps: bigint,
     inFlightCount: number,
   ): Promise<SuiContext> {
-    // If a sibling worker is currently consolidating owned Coin<SUI> into SIP-58 address balance,
-    // wait for it cleanly (~250ms) instead of failing with insufficient address balance!
     while (this.consolidationInFlight !== null) {
       await this.consolidationInFlight;
     }
 
-    // Read funds first so a 429'd provider backs off immediately before subsequent cached reads.
+    // Not together with the reads below, so that a provider that limits us gets its pause first.
     const funds = await this.readFundsCoalesced(wallet);
     const [deployment, epochInfo] = await Promise.all([
       this.chain.readDeployment(),
@@ -122,7 +112,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     let holdsConsolidation = false;
 
     if (funds.coins > funds.balance && inFlightCount === 0) {
-      // Another worker may have claimed consolidation while we were reading funds; re-check!
+      // Another worker may have started one while the funds were read.
       if (this.isConsolidating()) {
         return this.getAccountState(wallet, inFlightFeeCaps, inFlightCount);
       }
@@ -263,8 +253,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     const [prepared] = items;
     if (prepared === undefined) throw new Error('Sui sweep requires exactly one prepared item');
     const { item: balance, depositCoins, feeCap } = prepared;
-    // Rebuild from fresh `terms` inside signGate so post-consolidation sweeps use address balance
-    // rather than stale pre-signGate gas coin objects.
     const transaction = await buildSweep(balance, depositCoins, feeCap, terms);
     const signature = await this.options.signing.signSweep(suiSigningDriver, {
       network: this.network,
@@ -316,11 +304,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     };
   }
 
-  /**
-   * After a coin-funded sweep consolidates remaining `Coin<SUI>` into the wallet's SIP-58
-   * address balance, wait briefly (while `signGate` is still held) until the fullnode indexes
-   * the new address balance so parallel sibling workers immediately switch to address-balance gas.
-   */
   private async waitForConsolidationIndexed(
     wallet: string,
     spentKeys: readonly string[],
@@ -349,8 +332,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     const tx = versions[0];
     if (tx === undefined) return { kind: 'expired', reason: 'Missing transaction record' };
 
-    // Fast read-only check first: if a prior ExecuteTransaction timed out after landing on-chain,
-    // settle immediately without re-executing.
     const existing = await this.chain.findTransaction(tx.txHash);
     if (existing !== 'not_found' && existing !== 'unknown') {
       return { kind: 'mined', outcome: toMinedOutcome(tx.txHash, existing) };
@@ -372,7 +353,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       return { kind: 'pending', shouldResend: false };
     }
 
-    // Unclear execution: check whether `validUntil` (maxEpoch) has passed and transaction is absent
     if (tx.validUntil !== null) {
       try {
         const { epoch } = await this.chain.readEpoch();
@@ -386,7 +366,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
           }
         }
       } catch {
-        // Providers are unreachable right now; keep transaction in flight until they answer.
+        // Nobody can tell the epoch right now, so the transaction stays in flight.
       }
     }
 

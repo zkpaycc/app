@@ -40,13 +40,7 @@ const NO_FACTS: Facts = {
   has_forward_failed: false,
 };
 
-/**
- * Moves payments on after their transfers or sweeps changed, and stores the events that tell about
- * it, in the transaction of the change.
- *
- * `changed` are the transfers of these payments that this transaction wrote. One that became
- * confirmed has to be passed exactly once, because its amount is added to the totals here.
- */
+/** Pass a transfer that became confirmed exactly once, as its amount is added to the totals. */
 export async function applyTransitions(
   manager: EntityManager,
   digests: readonly Buffer[],
@@ -69,10 +63,7 @@ export async function applyTransitions(
   await storeEvents(manager, moved);
 }
 
-/**
- * Locks in one order, so that two transactions never wait for each other. `NO KEY` lets others insert
- * rows that point at the payments.
- */
+/** Locks in one order, so that two transactions never wait for each other. */
 export async function lockPayments(
   manager: EntityManager,
   digests: readonly Buffer[],
@@ -85,10 +76,7 @@ export async function lockPayments(
     .getMany();
 }
 
-/**
- * Asks for all payments at once. Postgres does not know how many transfers are unconfirmed, and
- * asked for one payment at a time it can read all of them each time.
- */
+/** For all payments at once. One by one, Postgres can read every unconfirmed transfer each time. */
 async function readUnconfirmed(
   manager: EntityManager,
   digests: readonly Buffer[],
@@ -195,7 +183,6 @@ async function savePayments(
   );
 }
 
-/** Every change stores an event, as the relay tells open checkout pages about it from there. */
 async function storeEvents(
   manager: EntityManager,
   moved: readonly MovedPayment[],
@@ -223,7 +210,6 @@ function stateChangedEvent(payment: PaymentEntity): PaymentEvent {
   return { type, dedupeKey: `${type}:${version}`, cause: {} };
 }
 
-/** Returns the digests of the payments that have a new event, in hex. */
 async function insertEvents(
   manager: EntityManager,
   told: readonly ToldPayment[],

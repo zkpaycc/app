@@ -15,10 +15,7 @@ export function createRequestContext(ipHashPepper: string): RequestHandler {
   };
 }
 
-/**
- * Cloudflare overwrites `CF-Connecting-IP` on every request, and the load balancer only accepts
- * connections that present Cloudflare's client certificate, so a caller cannot forge it.
- */
+/** Nobody can forge the header: only Cloudflare gets past the load balancer, and it overwrites it. */
 function resolveClientIp(req: Request): string {
   const forwarded = req.header('cf-connecting-ip') ?? '';
   return isIP(forwarded) !== 0 ? forwarded : (req.socket.remoteAddress ?? '0.0.0.0');

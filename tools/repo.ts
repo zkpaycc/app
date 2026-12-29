@@ -14,7 +14,7 @@ export interface Match {
   readonly found: string;
 }
 
-/** The files that are in git or would be added to it. The patterns are git pathspecs, where `*` also matches `/`. */
+/** The patterns are git pathspecs, where `*` also matches `/`. */
 export function listFiles(rootDir: string, ...patterns: readonly string[]): string[] {
   const listed = execFileSync(
     'git',
@@ -27,7 +27,6 @@ export function listFiles(rootDir: string, ...patterns: readonly string[]): stri
     .sort();
 }
 
-/** Everything in these files that the pattern matches, or its group when it has one. */
 export function findMatches(rootDir: string, files: readonly string[], pattern: RegExp): Match[] {
   return files.flatMap((file) => {
     const content = fs.readFileSync(path.join(rootDir, file), 'utf8');
@@ -39,7 +38,6 @@ export function findMatches(rootDir: string, files: readonly string[], pattern: 
   });
 }
 
-/** Prints what a check found. Anything at all fails the command. */
 export function report(violations: readonly Violation[], allFine: string): void {
   for (const { file, line, message } of violations) {
     console.error(`FAIL ${file}${line === undefined ? '' : `:${String(line)}`} ${message}`);

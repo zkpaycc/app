@@ -19,7 +19,6 @@ export const SweptEvent = bcs.struct('Swept', {
   feeAmount: bcs.u64(),
 });
 
-/** Where each function takes the destination. The digest comes next, and the registry first. */
 const DESTINATION_POSITIONS = { sweep_coins: 2, sweep_balance: 3 };
 
 export interface SuiSweep {
@@ -61,10 +60,7 @@ export class SuiSweepReader {
     });
   }
 
-  /**
-   * The deposits that could not pay out because the issuer blocks the coin, or somebody who takes
-   * part. Anybody can make a sweep fail in other ways, which says nothing about the money.
-   */
+  /** Anybody can make a sweep fail in other ways, which says nothing about the money. */
   listRefusedDeposits({ coinType, deniedAddress, calls }: SuiDeniedTransaction): string[] {
     const deposits = calls.flatMap((call) => {
       const payout = this.readPayout(call, toFullCoinType(coinType));
@@ -78,7 +74,6 @@ export class SuiSweepReader {
     return [...new Set(deposits)];
   }
 
-  /** `null` when the call is no sweep of the coin, or takes what another call returned. */
   private readPayout(
     { target, typeArguments: [coinType = ''], inputs }: SuiMoveCall,
     wantedType: string,

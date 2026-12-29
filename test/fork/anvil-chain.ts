@@ -134,7 +134,7 @@ export class AnvilChain {
     return BigInt(await this.rpc<Hex>('eth_blockNumber')) + 1n;
   }
 
-  /** Anvil answers before it has mined, and a test would sometimes read the state from before. */
+  /** Anvil answers before it has mined. */
   private async untilMined(): Promise<void> {
     if (!(await this.rpc<boolean>('anvil_getAutomine'))) return;
     await vi.waitUntil(async () => {

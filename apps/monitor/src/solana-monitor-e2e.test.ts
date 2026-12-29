@@ -27,7 +27,7 @@ function amountBytes(amount: bigint): Buffer {
   return Buffer.from(hex.padStart(hex.length + (hex.length % 2), '0'), 'hex');
 }
 
-describe('Solana monitor end-to-end', () => {
+describe('the monitor on Solana', () => {
   const baseRegistry = new RegistryProvider().client;
   let registry: RegistryClient;
   let programId: string;
@@ -177,7 +177,7 @@ describe('Solana monitor end-to-end', () => {
     return dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
   }
 
-  it('tracks SOL and SPL payments from seen to paid and forwarded via polling', async () => {
+  it('follows SOL and token payments from seen to paid and forwarded', async () => {
     const solPayment = await registerPayment(SOL, 2_000_000n);
     const tokenPayment = await registerPayment(tokenAsset(usdc), 1_000_000n);
 
@@ -231,7 +231,7 @@ describe('Solana monitor end-to-end', () => {
     });
   });
 
-  it('tracks direct atomic pay_native and pay_token straight to paid and forwarded with zero unswept balances', async () => {
+  it('counts pay_native and pay_token as paid and forwarded at once, with nothing left to sweep', async () => {
     const solPayment = await registerPayment(SOL, 2_000_000n);
     const tokenPayment = await registerPayment(tokenAsset(usdc), 1_000_000n);
     await vm.run(vm.payToken(vm.payerAddress, usdc, 2_000_000n));

@@ -1,9 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 
 export interface RepeatOptions {
-  /** From the start of one run to the start of the next. */
   readonly everyMs: number;
-  /** The wait after a failure doubles with each failure in a row, up to this. */
   readonly longestWaitMs: number;
   readonly signal: AbortSignal;
   readonly onError: (error: unknown, failuresInARow: number) => void;
@@ -11,13 +9,10 @@ export interface RepeatOptions {
 }
 
 export interface WakeUpOptions {
-  /** However often it is called, this much time passes from one run to the next. */
   readonly pauseMs: number;
-  /** Of the time that calls may keep it running. After a long run, the next one comes later. */
   readonly longestShare?: number;
 }
 
-/** Has a repeated run come early, or once more when one is under way. */
 export class WakeUp {
   private calls = new AbortController();
 

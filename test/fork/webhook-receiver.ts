@@ -37,7 +37,6 @@ export class VerifiedWebhookReceiver {
     this.destinations.set(paymentId, destination);
   }
 
-  /** By their `sequence`, because webhooks can arrive in any order. */
   eventsOf(paymentId: string): WebhookEvent[] {
     return this.accepted
       .flatMap((event) => {

@@ -1,4 +1,4 @@
-/** Finds real native coin transfers with requests of its own, so the monitor is not checked by itself. */
+/** Sends its own requests, so the monitor is not checked by its own code. */
 
 export interface PublicTransfer {
   readonly txHash: string;
@@ -146,7 +146,6 @@ const FINDERS: Readonly<Record<string, typeof findSui>> = {
   sui: findSui,
 };
 
-/** A recent transfer at or below `finalHeight`. */
 export async function findTransfer(
   family: string,
   url: string,

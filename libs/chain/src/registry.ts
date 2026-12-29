@@ -18,7 +18,6 @@ const BUNDLED_SNAPSHOT_PATH = createRequire(import.meta.url).resolve(
 );
 
 export interface RegistryProviderOptions {
-  /** A snapshot to read in place of the one that `@zkpay/registry` brings. */
   readonly overridePath?: string | undefined;
 }
 
@@ -36,12 +35,11 @@ export class RegistryProvider {
   }
 }
 
-/** Those where payments are watched and forwarded, also when they take no new ones. */
+/** Also those that take no new payments, because old ones are still forwarded there. */
 export function listServedNetworks(registry: RegistryClient): readonly Network[] {
   return registry.listNetworks({ deployment: isServed });
 }
 
-/** Those with a contract, also where we no longer serve it ourselves. */
 export function listDeployedNetworks(registry: RegistryClient): readonly Network[] {
   return registry.listNetworks({ deployment: isDeployed });
 }

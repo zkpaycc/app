@@ -17,7 +17,6 @@ interface RpcRequest {
   readonly params: readonly unknown[];
 }
 
-/** What a node knows of the chain. */
 export interface SolanaNodeState {
   readonly blocks: ReadonlyMap<number, ChainBlock>;
   readonly tipSlot: number;
@@ -27,25 +26,17 @@ export interface SolanaNodeState {
 const BLOCK_NOT_AVAILABLE = { code: -32004, message: 'Block not available for slot' };
 const SLOT_SKIPPED = { code: -32007, message: 'Slot was skipped, or missing' };
 
-/** When the block of `slot` was made, in seconds since 1970. */
 function blockSeconds(slot: number): number {
   return 1_766_200_000 + slot;
 }
 
-/** A Solana RPC node serving scripted blocks, with switches for the ways a node falls short. */
 export class SolanaChain {
   finalizedSlot = 0;
-  /** `getBlocks` leaves these slots out, like a node that has not caught up. */
   readonly unlisted = new Set<number>();
-  /** Parent slots `getBlock` reports for these slots instead of the real ones. */
   readonly wrongParentSlots = new Map<number, number>();
-  /** `getBlock` leaves this field out of its answers. */
   omittedField: string | undefined;
-  /** `getBlock` accepts `transactionDetails: 'full'`. */
   servesFullBlocks = true;
-  /** Requests this returns `true` for get HTTP 503. */
   fails: (request: RpcRequest) => boolean = () => false;
-  /** Requests this returns a state for are answered by a node that stands there. */
   answersFrom: (request: RpcRequest) => SolanaNodeState | undefined = () => undefined;
   readonly requests: RpcRequest[] = [];
 
@@ -75,14 +66,12 @@ export class SolanaChain {
     this.server.close();
   }
 
-  /** Adds a block on top of the current tip; slots in between count as skipped. */
   addBlock(slot: number, transactions: readonly RpcTransaction[] = []): void {
     const hash = `hash-${String(slot)}${'-fork'.repeat(this.forks)}`;
     this.blocks.set(slot, { hash, parentSlot: this.tipSlot, transactions });
     this.tipSlot = slot;
   }
 
-  /** Drops the blocks above `slot`; the ones added next get other hashes than the dropped ones. */
   rollBackTo(slot: number): void {
     for (const height of [...this.blocks.keys()]) {
       if (height > slot) this.blocks.delete(height);
@@ -91,7 +80,6 @@ export class SolanaChain {
     this.forks += 1;
   }
 
-  /** The state of a node that hears nothing more from here on. */
   snapshot(): SolanaNodeState {
     const { blocks, tipSlot, finalizedSlot } = this;
     return { blocks: new Map(blocks), tipSlot, finalizedSlot };
@@ -151,7 +139,6 @@ export class SolanaChain {
     return `http://127.0.0.1:${String(port)}`;
   }
 
-  /** `next` is asked when this node falls short. `grpcUrl` is a Yellowstone server. */
   pool({ next, grpcUrl }: { next?: SolanaChain; grpcUrl?: string } = {}): RpcProviderPool {
     const providers = [providerAt(this.url)];
     if (next) providers.push(providerAt(next.url, { name: 'next' }));
@@ -211,7 +198,6 @@ function withoutTopLevelHeights(tx: RpcTransaction): object {
   };
 }
 
-/** The shape of a transaction in `getBlock` with `transactionDetails: 'accounts'`. */
 function toAccountsEntry(tx: RpcTransaction): object {
   const { message, signatures } = tx.transaction;
   const { loadedAddresses } = tx.meta;

@@ -20,7 +20,11 @@ export class TransfersController {
 
   @Public()
   @Get()
-  @ApiOperation({ summary: 'Look up the transfers we recorded for a transaction hash. It names a payment only by its short reference' })
+  @ApiOperation({
+    summary: 'Look up a transaction',
+    description:
+      'Returns the transfers that zkpay recorded for a transaction hash, for example when a customer says that they paid. A payment is named only by its `ref`, never by its id.',
+  })
   @ApiResponse({ status: 200, type: FoundTransferListDto })
   async findTransfers(
     @Query({ schema: findTransfersQuery }) query: z.output<typeof findTransfersQuery>,

@@ -4,7 +4,6 @@ import { WebhookDeliveryEntity, type WebhookEndpointEntity } from './entities/in
 
 export const EVENTS_CHANNEL = 'zkpay_events';
 
-/** Enough for two rounds of retries, as an event can be sent again any number of times. */
 export const LOGGED_ATTEMPTS = 50;
 
 export interface DeliveryKey {
@@ -21,7 +20,6 @@ export interface Ping extends DeliveryKey {
   readonly eventId: string;
 }
 
-/** Many payments can name the same server, while a merchant's endpoint stands for itself. */
 export function receiverOf({
   id,
   merchantId,
@@ -31,7 +29,6 @@ export function receiverOf({
   return host?.replace(/\.(?=:|$)/, '') ?? id;
 }
 
-/** Of its own, so that no ping waits for the events that are due before it. */
 export function pingReceiverOf(endpointId: string): string {
   return `ping:${endpointId}`;
 }
@@ -40,7 +37,6 @@ export async function wakeRelay(manager: EntityManager): Promise<void> {
   await manager.query(`NOTIFY ${EVENTS_CHANNEL}`);
 }
 
-/** One that is finished starts over. One that is still open stays as it is, and is not returned. */
 export async function openDeliveries(
   manager: EntityManager,
   deliveries: readonly NewDelivery[],
@@ -90,7 +86,6 @@ export async function openPing(
   return { eventId, ...key };
 }
 
-/** Belongs in the transaction after which the receiver takes nothing more. */
 export async function closeDeliveries(
   manager: EntityManager,
   receivers: readonly string[],

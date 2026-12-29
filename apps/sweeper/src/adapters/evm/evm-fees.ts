@@ -4,7 +4,7 @@ const GWEI = 1_000_000_000n;
 const LOWEST_TIP = GWEI / 1_000n;
 const HIGHEST_TIP = 50n * GWEI;
 
-/** Escalating replacement multipliers (+13% -> +25% -> +50% -> +100%) on repeated refusals. */
+/** In percent of the last offer. The signer refuses a replacement that offers less than 112.5%. */
 const BUMP_MULTIPLIERS: readonly bigint[] = [113n, 125n, 150n, 200n];
 
 export interface GasMarket {
@@ -19,13 +19,10 @@ export interface GasOffer {
 }
 
 export interface RaiseOfferOptions {
-  /** Forces a fee bump for stale unmined transactions even when `offer >= market`. */
   readonly force?: boolean;
-  /** Number of previously refused replacement attempts for this nonce (escalates bump step). */
   readonly bumpStep?: number;
 }
 
-/** The gas price can double before the offer falls short. */
 export function offerFor({ gasPrice, tip }: GasMarket): GasOffer {
   if (gasPrice > HIGHEST_FEE_PER_GAS) {
     throw new Error(`Gas costs ${gasPrice.toString(10)} wei, which is more than we pay`);
@@ -37,7 +34,6 @@ export function offerFor({ gasPrice, tip }: GasMarket): GasOffer {
   };
 }
 
-/** `null` leaves the transaction as it is (or signals that raising would exceed `HIGHEST_FEE_PER_GAS`). */
 export function raiseOffer(
   offer: GasOffer,
   market: GasMarket,
@@ -60,7 +56,6 @@ export function raiseOffer(
   return { maxFeePerGas, maxPriorityFeePerGas };
 }
 
-/** Computes a valid >= 12.5% fee bump for a 21k-gas self-cancel replacement, bounded by `HIGHEST_FEE_PER_GAS`. */
 export function cancelOfferFor(
   offer: GasOffer,
   market: GasMarket,

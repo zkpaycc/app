@@ -19,7 +19,6 @@ function refuse(matches: readonly Match[], explain: (found: string) => string): 
   return matches.map(({ file, line, found }) => ({ file, line, message: explain(found) }));
 }
 
-/** A stage can also start from an earlier stage of the same file, which is no image. */
 function isStageName(rootDir: string): (name: string) => boolean {
   const names = findMatches(rootDir, listFiles(rootDir, DOCKERFILE), /^FROM \S+ AS (\S+)/gm);
   return (name) => names.some(({ found }) => found === name);

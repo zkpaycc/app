@@ -5,7 +5,6 @@ export type NodeAnswers = JsonRpcTestServer['answers'];
 
 export interface EvmNodes {
   readonly servers: readonly JsonRpcTestServer[];
-  /** Asks them in their order. */
   readonly pool: RpcProviderPool;
   close(): void;
 }

@@ -31,7 +31,6 @@ const prices = new DualSourcePriceReader({
 
 const leaseOf = (network: string): string => `zkpay:lease:sweeper:${network}`;
 
-/** Has a contract on the mainnet, where none is deployed yet. */
 function registryOpenOn(networks: readonly string[]): Snapshot {
   const snapshot = getSnapshot();
   const onTestnet = snapshot.schemeDeployments.find(({ caip2 }) => caip2 === TESTNET);

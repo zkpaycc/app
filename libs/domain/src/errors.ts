@@ -67,7 +67,6 @@ export class ApiDomainError extends Error {
       readonly param?: string;
       readonly details?: Readonly<Record<string, unknown>>;
       readonly retryAfterSeconds?: number;
-      /** For our own log. No answer holds it. */
       readonly cause?: unknown;
     },
   ) {

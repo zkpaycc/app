@@ -33,7 +33,6 @@ describe('RegistryProvider', () => {
 });
 
 describe('listing networks', () => {
-  /** Has contracts only on Base. The first status is that of the oldest one. */
   function registryWith(statuses: readonly string[]): RegistryClient {
     const snapshot = getSnapshot();
     const onBase = snapshot.schemeDeployments.find(({ caip2 }) => caip2 === BASE);

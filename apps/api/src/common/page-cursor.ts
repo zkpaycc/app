@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 export const NOT_OF_THIS_LIST = 'must be a next_cursor that this list gave you';
 
-/** At most 16 digits, which every time in Postgres has until the year 2286. */
 const MICROSECONDS = /^\d{1,16}$/;
 
 export const placeTime = z.string().regex(MICROSECONDS);

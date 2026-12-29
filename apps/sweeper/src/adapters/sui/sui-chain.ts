@@ -109,7 +109,6 @@ export class SuiChain {
     );
   }
 
-  /** Looks up an already-executed transaction by digest; returns `'not_found'` only on explicit NOT_FOUND. */
   async findTransaction(digest: string): Promise<Execution | 'not_found' | 'unknown'> {
     try {
       return await this.nodes.read('getTransaction', async ({ core }, signal) =>

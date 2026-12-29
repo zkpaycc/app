@@ -5,11 +5,6 @@ export interface Finality {
   readonly depth: bigint;
 }
 
-/**
- * Resolves the finality policy for a network.
- * When `confirmations` is configured (e.g. via `rpc-config.json`), uses numeric confirmation depth
- * from the tip (`tag: 'latest'`); otherwise falls back to the network's policy in `@zkpay/registry`.
- */
 export function finalityOf(
   registry: RegistryClient,
   network: string,

@@ -44,7 +44,7 @@ function isTestnet({ network }: RpcProviderPool): boolean {
   return network.endsWith(':testnet');
 }
 
-/** Has the transaction that published the package also after a full node has pruned it. */
+/** A full node prunes the transaction that published the package. A GraphQL server still has it. */
 function findHistoryUrl(pool: RpcProviderPool): string | undefined {
   const configured = pool.providers.find(
     (provider) => isGraphqlProvider(provider) && needsNoKey(provider),

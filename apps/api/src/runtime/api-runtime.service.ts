@@ -31,10 +31,9 @@ export interface RateLimit {
 
 export const API_RUNTIME_TOKEN = Symbol('API_RUNTIME');
 
-/** Leaves time to ask other nodes before the SDK gives up on us, which is after 10 seconds. */
+/** The SDK gives up after 10 seconds, and other nodes have to be asked before that. */
 const NODE_ANSWERS_WITHIN_MS = 3_000;
 
-/** In one step, so that no counter stays without an end. */
 const COUNT_CALL = `
   local calls = redis.call('INCR', KEYS[1])
   if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
@@ -107,7 +106,6 @@ export class ApiRuntimeService implements OnApplicationShutdown {
   }
 }
 
-/** A typo would leave the network open that somebody wants to close in an emergency. */
 function assertListed(closedNetworks: readonly string[], registry: RegistryClient): void {
   const unknown = closedNetworks.find((network) => registry.getNetwork(network) === undefined);
   if (unknown === undefined) return;

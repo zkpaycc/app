@@ -53,7 +53,7 @@ resource "google_network_connectivity_service_connection_policy" "memorystore" {
   }
 }
 
-# Second layer behind the webhook SSRF guard: in the VPC, the worker reaches Postgres and Valkey and nothing else.
+# Second layer behind the webhook SSRF guard: in the VPC, the worker reaches only Postgres and Valkey.
 resource "google_compute_firewall" "allow_worker_postgres" {
   project = var.project_id
   name    = "${local.name_prefix}-allow-worker-postgres"

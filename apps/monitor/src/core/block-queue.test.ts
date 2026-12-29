@@ -39,7 +39,6 @@ describe('BlockQueue', () => {
     await redis.quit();
   });
 
-  /** What BullMQ keeps of a block when the process died `times` in a row while reading it. */
   async function dieWhileReading(height: number, times: number): Promise<void> {
     const job = `block-${String(height)}`;
     await redis.lrem('bull:blocks:wait', 0, job);

@@ -26,7 +26,6 @@ export interface YellowstoneTokenBalance {
 
 export interface YellowstoneTransaction {
   readonly signature: string;
-  /** Static keys, then the writable and the read-only keys loaded from lookup tables. */
   readonly accountKeys: readonly string[];
   readonly failed: boolean;
   readonly instructions: readonly YellowstoneInstruction[];
@@ -40,7 +39,6 @@ export interface YellowstoneTransaction {
   readonly postTokenBalances: readonly YellowstoneTokenBalance[];
 }
 
-/** Throws when the provider sent only a part of the transaction. */
 export function toYellowstoneTransaction({
   slot,
   transaction: info,

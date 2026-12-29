@@ -31,7 +31,6 @@ export interface SuiEvent {
 export interface SuiTransaction {
   readonly digest: string;
   readonly sender: string;
-  /** They cover coin objects and address balances alike. */
   readonly balanceChanges: readonly SuiBalanceChange[];
   readonly events: readonly SuiEvent[];
 }
@@ -40,11 +39,9 @@ export interface SuiMoveCall {
   /** Such as `0x2::coin::send_funds`, with the address in full. */
   readonly target: string;
   readonly typeArguments: readonly string[];
-  /** `undefined` for what another call returned. */
   readonly inputs: readonly (GrpcTypes.Input | undefined)[];
 }
 
-/** It failed because the issuer of a coin has blocked an address, or the coin for everybody. */
 export interface SuiDeniedTransaction {
   readonly digest: string;
   readonly sender: string;
@@ -67,7 +64,6 @@ export function toSuiDigest({ digest }: GrpcTypes.Checkpoint): string {
   return need(digest, 'its digest');
 }
 
-/** Refuses a checkpoint that lacks anything a payment or a sweep is read from. */
 export function toSuiCheckpoint({
   sequenceNumber,
   digest,

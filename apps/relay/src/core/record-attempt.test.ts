@@ -239,14 +239,14 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject({ status, failingSince, disabledAt: null });
     });
 
-    it('moves to degraded failing status immediately when a delivery exhausts retries, without disabling', async () => {
+    it('marks the endpoint as failing when a delivery is out of attempts, and keeps it on', async () => {
       await setUp({ status: 'active', failingSince: since(10 * MINUTE_MS) });
       await record({ ...(await take('failing')), isLast: true }, REFUSED);
 
       expect(await reload()).toMatchObject({ status: 'failing', disabledAt: null });
     });
 
-    it('self-heals from degraded failing back to active on the first 2xx', async () => {
+    it('marks a failing endpoint as active again after one 2xx answer', async () => {
       await setUp({ status: 'failing', failingSince: since(2 * DAY_MS) });
       await record(await take('failing'), ANSWERED);
 
@@ -264,7 +264,7 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject(disabled);
     });
 
-    it('isolates a failing inline URL into the failing lane and heals it on 2xx', async () => {
+    it('moves the URL of a payment to the failing lane, and back after a 2xx answer', async () => {
       const { digest } = await insertPayment(dataSource);
       await setUp({ merchantId: null, paymentDigest: digest });
       await record(await take('inline', 'hooks.example.com'), REFUSED);
@@ -276,7 +276,7 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
     });
 
-    it('does not blame endpoint health on transient on-chain verification deferrals', async () => {
+    it('keeps an endpoint healthy when only the check on the chain has to wait', async () => {
       await setUp();
       const taken = await take();
 

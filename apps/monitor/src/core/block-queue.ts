@@ -8,7 +8,6 @@ const FIRST_RETRY_DELAY_MS = 4_000;
 
 export interface QueuedBlock {
   readonly number: bigint;
-  /** Has a block queued even if another one at that height is waiting or being read. */
   readonly hash?: string | undefined;
   readonly readAt?: Date | undefined;
 }
@@ -72,17 +71,14 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
     );
   }
 
-  /** Forgets every block that is not being read right now. */
   async clear(): Promise<void> {
     await this.queue.drain(true);
   }
 
-  /** How many blocks are not done, those that wait for another attempt included. */
   countUnread(): Promise<number> {
     return this.queue.getJobCountByTypes('wait', 'active', 'delayed');
   }
 
-  /** How many blocks can be read now or are being read. */
   countReady(): Promise<number> {
     return this.queue.getJobCountByTypes('wait', 'active');
   }

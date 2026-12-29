@@ -33,7 +33,6 @@ export async function isWalletLinked(
   return manager.existsBy(MerchantWalletEntity, { family, address, removedAt: IsNull() });
 }
 
-/** `null` when the wallet already works for a merchant. */
 export async function linkWallet(
   manager: EntityManager,
   wallet: Omit<MerchantWalletEntity, 'id' | 'addedAt' | 'removedAt' | 'removedActionId'>,

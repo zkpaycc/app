@@ -1,8 +1,7 @@
 import { LongType, MessageType, RepeatType, ScalarType, type IMessageType } from '@protobuf-ts/runtime';
 
 /**
- * The parts of Yellowstone's `geyser.proto` and `solana-storage.proto` the monitor uses. Fields left
- * out here are skipped when a message is read.
+ * The parts that we use of `geyser.proto` and `solana-storage.proto`:
  * https://github.com/rpcpool/yellowstone-grpc/tree/master/yellowstone-grpc-proto/proto
  */
 

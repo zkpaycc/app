@@ -1,128 +1,111 @@
-# Adding a chain or a blockchain family
+# Adding a chain or a family
 
-A new chain of a family we already have is data: a registry entry and its RPC providers. A new family is one adapter in each of five packages. The code outside those adapters names no chain, checks no family name and does not know whether a chain is read over JSON-RPC or gRPC.
+A new chain of a family we already have is data: an entry in the registry and its RPC providers. A new family is one adapter in each of five packages. The rest of the code names no chain, see [generic-chain-adapters.md](generic-chain-adapters.md).
 
-For the architectural rules behind this separation — pure generic blockchain contracts, non-stuttering naming, and keeping business logic free of chain SDKs across every service — see [docs/generic-chain-adapters.md](generic-chain-adapters.md).
+## Adding a chain
 
-## Where a family plugs in
+1. Add the network, the deployment of its contract and its assets to `registry` in the `spec` repo, and install the new `@zkpay/registry`. To try it first, point `REGISTRY_OVERRIDE_PATH` at a snapshot file. Production refuses that variable.
+2. Add its providers to `terraform/live/rpc-config.json`, and its daily gas cap to `sweeper_daily_gas_caps` in `terraform/live/variables.tf`. A provider with a key also needs a secret, see [terraform/README.md](../terraform/README.md#rpc-providers-and-their-keys). On your own machine, `RPC_CONFIG_PATH` names the file.
+3. Run `pnpm tf:apply`, and deploy after that. `api`, `monitor` and `worker` serve every network whose deployment is `active` or `issuance-closed`, and do not start while one of those has no provider.
 
-| Package | Interface | List to add it to | What it covers |
-| --- | --- | --- | --- |
-| `libs/domain` | `BackendFamilySpec` | `FAMILY_SPECS` | Address and hash formats, destination checks. No network or database access. |
-| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | Generic transaction reader (`getTransaction`), API reader, wallet sign-in, and whether a provider serves the right chain |
-| `apps/monitor` | `BlockAdapterFactory` (`BlockAdapter`) | `MONITOR_FAMILIES` | Pure generic block/slot/checkpoint reading, finality proofs, optional trace & live stream |
-| `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signs sweeps (and optional cancel/evacuate), with policy limits on what it signs |
-| `apps/sweeper` | `AdapterFactory` (`TxAdapter`) | `ADAPTER_FACTORIES` | Pure generic transaction simulation, building/signing, broadcast, and status checks |
+Without an RPC config the processes use the public nodes in `@zkpay/registry`, and only on testnets. Production does not start without one.
 
-`apps/relay` needs **no** family adapter: it verifies outgoing payment webhooks purely through `@app/chain`'s generic `getTransaction()` interface (enforced by `zkpay/relay-no-chain-sdks`). Signing is a package of its own because `apps/api` and `apps/monitor` must never hold a key. ESLint refuses the import there.
+### The RPC config
 
-## RPC providers
-
-`RpcProviderPool` (`libs/chain/src/provider-pool.ts`) asks the providers of one network. It does not assume a protocol:
-
-```ts
-pool.read(method, { methodClass, requireTransport }, (provider, signal) => ...)
-pool.jsonRpc(method, params, { methodClass }, parse)
-pool.jsonRpcBatch(calls, { methodClass }, parse)
-pool.stream('grpc', signal, open)
+```json
+{
+  "confirmations": { "eip155:480": 15 },
+  "networks": {
+    "eip155:480": [
+      {
+        "name": "main",
+        "url": "https://rpc.example.com",
+        "transport": "json-rpc",
+        "auth": "WORLDCHAIN_RPC_AUTH",
+        "capabilities": { "trace": true, "rateLimitRps": 25 }
+      },
+      { "name": "spare", "url": "https://rpc.example.org", "transport": "json-rpc" }
+    ]
+  }
+}
 ```
 
-- `read` asks one provider after the other until one answers. The other two are built on it.
-- `parse` turns an answer into a value and throws when the answer is wrong, for example a block without its receipts. The next provider is asked then, so an adapter never has to work with half an answer.
-- `isInconclusive` is for an answer that may only be old, such as a head below one we have seen. The next provider is asked, and `best` picks one when none knows better.
-- `stream` keeps a live stream open and moves to the next provider when it breaks or ends.
-- The order is the one in the configuration. A provider that answers slowly comes after the others, one that fails most calls is paused, and one that limits us is left alone for a while.
-- A provider that serves another chain is left out, and `rpc_provider_on_other_network` is logged.
-- Calls that send a transaction are refused, as only the sweeper sends any.
-
-A gRPC family uses `GrpcChannels` (`libs/chain/src/grpc/channels.ts`), which owns the HTTP/2 connections, the framing, the silence timeouts and the status codes. The family adds its message types.
-
-## The monitor adapter
-
-`apps/monitor/src/core/adapter.ts` holds the pure generic `BlockAdapter` interfaces. An adapter reads and returns `BlockData` with zero knowledge of payments or Postgres. Queues, retries, payment matching (`BlockProcessor`), and storing live in `apps/monitor/src/core/`.
-
-| Part | Needed | What it does |
-| --- | --- | --- |
-| `scanner` | always | Reads the chain by height, returning pure `BlockData` |
-| `finality` | always | Tells which blocks can no longer be replaced (resolving `finalityOf(registry, network, confirmations)`) |
-| `tracer` | when a transfer can hide in a trace and a provider can trace | Finds internal native transfers that a block does not show |
-| `streamer` | when a provider can push blocks | Delivers new blocks as they are made |
-| `isCanonicalReceivingAccount` | when one owner can hold multiple token accounts (e.g. Solana ATA) | Lazily validates whether a matched transfer landed in the canonical sub-account |
-
-```mermaid
-flowchart LR
-  scanner -- "tip" --> feed["feed: one job for each new height"]
-  streamer -- "BlockData" --> processor["processor: match watched addresses"]
-  feed --> readers["readers: six blocks at a time"]
-  scanner -- "readBlock" --> readers
-  readers --> processor
-  processor --> store["store: payments as detected"]
-  store --> confirm["confirm: compare with the final chain"]
-  finality -- "readFinalChain" --> confirm
-```
-
-- `scanner.tip(atLeast)` gives the newest height. It asks the next node when one is below `atLeast`.
-- `scanner.readBlock(height, hash?)` gives the block's header, all observed transfers (`BlockTransfer[]`), and all observed contract settlements (`BlockSettlement[]`). With a `hash`, only that block will do.
-- `scanner.listHeights(from, to)` is only for a chain that skips heights, as Solana does.
-- `finality.readFinalChain(atLeast, known)` gives the newest final height and `hashAt(height)`. Payments are confirmed on this and nothing else, so it needs proof: on EVM the parent hashes from the final block down to the payment's block, on Solana an answer at `finalized` (or `confirmed` with depth override), on Sui the checkpoint itself. `known` has the headers the monitor read, which saves most of the calls.
-- `tracer.traceBlock(block)` gives the internal transfers that only a trace shows. Set `needsTrace` on a block that can hold one.
-- `streamer.stream(session)` gives blocks in the form `readBlock` does. When the provider filters on its side, take the addresses from `session.addresses.addressPages(createdSince)` and set `incomplete: true` on a block it picked before it knew all of them. The scanner then reads that block in full. A stream always leaves some blocks out, which is why its chain needs a scanner too.
-- `close()` closes connections. Leave it out when there are none.
-
-Throw whenever an answer is not complete and certain. The block is read again up to six times over about four minutes and then given up. A payment can be missed that way, but none is confirmed without proof.
-
-A family can also list facts that the registry states and the chain can change (`listFacts`), such as the name in a token's signing domain. The monitor checks them once a day.
-
-## Adding a chain to a family
-
-1. Add the network, its scheme deployment and its assets to `spec/registry`, and install the new `@zkpay/registry`. To try it first, point `REGISTRY_OVERRIDE_PATH` at a snapshot file. Production refuses that variable.
-2. Add its providers (and optional confirmation depth override) to `terraform/live/rpc-config.json`, or to the file at `RPC_CONFIG_PATH`:
-
-   ```json
-   {
-     "confirmations": {
-       "eip155:480": 15
-     },
-     "networks": {
-       "eip155:480": [
-         {
-           "name": "alchemy",
-           "url": "https://worldchain-mainnet.g.alchemy.com/v2",
-           "transport": "json-rpc",
-           "auth": "WORLDCHAIN_RPC_AUTH",
-           "capabilities": { "trace": true, "rateLimitRps": 25 }
-         },
-         {
-           "name": "public",
-           "url": "https://worldchain-mainnet.g.alchemy.com/public",
-           "transport": "json-rpc"
-         }
-       ]
-     }
-   }
-   ```
-
-   `confirmations` is optional per network; when present, `finalityOf(registry, network, confirmations)` applies that exact numeric confirmation depth consistently across `monitor`, `sweeper`, and `relay` (otherwise it uses the finality policy from `@zkpay/registry`). `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A live stream only uses a provider that names its transport. `auth` names the environment variable that holds the key as `<header>: <key>`, and Terraform creates a secret for each one. All `capabilities` are optional: `trace` when the provider can trace blocks, `"blockReceipts": false` when an EVM provider cannot give all receipts of a block at once, `maxBatchSize` and `rateLimitRps` for its limits, and any flag of the family's own.
-3. Restart `api`, `monitor` and `worker`. They serve every network with a scheme deployment that is `active` or `issuance-closed`, and do not start while one of those has no provider.
+- `confirmations` is optional. With a number, a block of that network is final once that many are built on it. Without one, the registry says when it is.
+- `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A provider without one is asked over any of them, but never for a live stream.
+- `auth` names the environment variable that holds the key, as `<header>: <key>`. The name has to end in `RPC_AUTH` or `GRPC_AUTH`, and a number may follow, as in `SOLANA_GRPC_AUTH_2`.
+- `capabilities` are all optional. `trace` says that the provider can trace blocks, and `"blockReceipts": false` that an EVM provider cannot give all receipts of a block at once. `maxBatchSize` and `rateLimitRps` are its limits. An adapter can read flags of its own here.
 
 ## Adding a family
 
-1. Publish the family's adapter in `@zkpay/sdk` as `@zkpay/sdk/<name>` and install that version.
-2. Add `<name>` to `BACKEND_FAMILIES` in `libs/domain/src/families/contract.ts`. `pnpm typecheck` now fails at each of the five lists until it has an entry for the family.
-3. Write the five adapters in `families/<name>.ts` of `libs/{domain,chain,signing}` and `adapters/<name>/` of `apps/{monitor,sweeper}`.
-4. Test them, and run `pnpm openapi:generate`.
+1. Publish the family's adapter as an entry of `@zkpay/sdk`, such as `@zkpay/sdk/solana`, and install that version.
+2. Add its name to `BACKEND_FAMILIES` in `libs/domain/src/families/contract.ts`. `pnpm typecheck` now fails at each of the five lists below until it has an entry for the family.
+3. Write the five adapters, in `src/families/` of the libraries and `src/adapters/` of the apps.
+4. Give it a wallet for gas. Its signing driver names the two variables that can hold the key (`keyEnv`). For production, add the key to `terraform/modules/gcp/kms-operator` and its variable to `terraform/modules/gcp/compute`.
 
-`test/invented-family.ts` is the smallest complete example. It invents a chain that lives in memory and writes all five adapters for it.
+| Package | Interface | List | What it covers |
+| --- | --- | --- | --- |
+| `libs/domain` | `BackendFamilySpec` | `FAMILY_SPECS` | The formats of addresses and hashes, and warnings about a destination |
+| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | Looking up a transaction, wallet sign-in, and whether a provider serves the right chain |
+| `apps/monitor` | `BlockAdapterFactory` | `MONITOR_FAMILIES` | Reading blocks, and proving that they are final |
+| `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signing sweeps, and refusing everything else |
+| `apps/sweeper` | `AdapterFactory` | `SWEEPER_FAMILIES` | Simulating, building, sending and following a sweep |
 
-## What keeps the core free of chains
+The relay needs none. `test/invented-family.ts` is the smallest complete example: all five adapters, for a chain that lives in memory.
 
-ESLint refuses these outside `families/` and `adapters/`:
+### Asking the providers
 
-- an import from a chain's own entry, such as `@zkpay/sdk/evm` (`zkpay/family-sdk-in-its-adapter`)
-- a comparison with a family name, or with a prefix such as `eip155:` or `/erc20:` (`zkpay/family-names-in-adapters`)
-- any chain SDK import in `apps/api/src/` (`zkpay/api-no-chain-sdks`), `apps/relay/src/` (`zkpay/relay-no-chain-sdks`), `apps/monitor/src/core/` (`zkpay/monitor-core-no-chain-sdks`), `apps/sweeper/src/core/` (`zkpay/sweeper-core-no-chain-sdks`), or `libs/signing` core (`zkpay/signing-core-no-chain-sdks`)
-- any database, BullMQ, or core business import inside `apps/monitor/src/adapters/` (`zkpay/monitor-adapters-no-business-logic`) or `apps/sweeper/src/adapters/` (`zkpay/sweeper-adapters-no-business-logic`)
+`RpcProviderPool` in `libs/chain/src/provider-pool.ts` holds the providers of one network. `read` asks one after the other until one answers, `jsonRpc` and `jsonRpcBatch` do the same for JSON-RPC, and `stream` keeps a live stream open.
 
-A CAIP-2 id written into production code is refused everywhere but in the examples of the API reference (`zkpay/networks-from-the-registry`).
+- The order is the one in the config. A provider that is slow comes later, one that fails too often is paused, and one that limits us is left alone for a while. One that serves another chain is never asked again, and `rpc_provider_on_other_network` is logged.
+- Throw in `parse` when an answer is wrong, such as a block without its receipts. The next provider is asked then.
+- Use `isInconclusive` for an answer that may only be old, such as a head below one we have seen. The next provider is asked, and if none knows better, `best` picks one of the answers.
+- The pool refuses calls that send a transaction. The sweeper's adapters hand theirs to all providers at once, with `apps/sweeper/src/adapters/broadcast.ts`.
 
-`src/lint-rules.test.ts` checks that ESLint catches each breach. `src/unknown-chains.test.ts` starts the API, the monitor and the sweeper with two networks this code has never seen, an EVM chain that is only data and the invented one, and has a payment forwarded on each.
+A family that uses gRPC gets its connections from `GrpcChannels` in `libs/chain/src/grpc/channels.ts` and adds its message types.
+
+### The monitor adapter
+
+The interfaces are in `apps/monitor/src/core/adapter.ts`.
+
+| Part | Needed | What it does |
+| --- | --- | --- |
+| `scanner` | Always | Reads the chain by height |
+| `finality` | Always | Tells which blocks can no longer be replaced |
+| `tracer` | When only a trace shows some transfers | Finds the native coins that a contract sent on |
+| `streamer` | When a provider can push blocks | Delivers new blocks as they are made |
+| `isCanonicalReceivingAccount` | When an owner can have several accounts for one token, as on Solana | Tells whether a transfer went to the account that the contract sweeps |
+
+```mermaid
+flowchart LR
+  scanner -- "tip" --> feed["feed: a job for each new height"]
+  feed --> readers["readers: six blocks at a time"]
+  scanner -- "readBlock" --> readers
+  readers --> processor["processor: finds the deposits we watch"]
+  streamer -- "blocks" --> processor
+  processor --> store["store: payments as detected"]
+  store --> confirm["confirm: compares with the final chain"]
+  finality -- "readFinalChain" --> confirm
+```
+
+- Throw when an answer is not complete and certain. The block is tried again six times over about four minutes and then skipped. A payment can be missed that way, but none is confirmed without proof.
+- `finality.readFinalChain` is that proof. It gives the newest final height and the hash of the final block at any height below, and a payment is confirmed when its block has that hash. On EVM chains this follows the parent hashes down from the final block. `known` has the headers that the monitor has read, which saves most of the calls.
+- `scanner.tip(atLeast)` gives the newest height, and has to ask another node when one is below `atLeast`. With a `hash`, `readBlock` may only return that block. `listHeights` is for chains that skip heights, as Solana does.
+- A stream can leave blocks out, so its chain needs a scanner too. When the provider filters by address, take the addresses from `session.addresses`, and set `incomplete` on a block that it picked before it knew all of them. The scanner then reads that block in full.
+- Set `needsTrace` on a block that may hold transfers that only a trace shows.
+- `listFacts` is for what the registry states and the chain can change, such as the block from which an EVM chain logs transfers of its own coin. The monitor compares the two at the start and once a day, and logs `chain_watch_mismatch` when they differ.
+
+### The sweeper adapter
+
+The interface is `TxAdapter` in `apps/sweeper/src/core/adapter.ts`, and its `capabilities` tell the core how to use it.
+
+- `accountModel` is `nonce` when the transactions of a wallet have to go one after the other, and `expiry` when they are independent and each runs out by itself.
+- `workerConcurrency` is how many batches run at once. Keep it at 1 with `nonce`, or two batches can take the same one.
+- `maxBatchSize` and `maxBatchWeight` limit what goes into one transaction. The weight is in the unit of `PreparedItem.batchWeight`, on EVM chains gas.
+- `supportsReplacement` and `supportsCancel` need `buildReplacement` and `buildCancel`.
+- `synchronousFinality` is for chains whose answer to a transaction is already its final outcome, as on Sui.
+
+`simulate` answers `failed` only for what the payment itself causes, because that counts as a failed attempt. When no provider answers it is `unavailable`.
+
+### Testing it
+
+`src/unknown-chains.test.ts` shows a family from the payment to the webhook. Add tests for the adapters next to them, against a real node where there is one to run: `test/sui/` starts a local network, `test/solana/` runs the program in a VM, and `test/fork/` uses Anvil.

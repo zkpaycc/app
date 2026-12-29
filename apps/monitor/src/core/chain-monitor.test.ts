@@ -155,7 +155,6 @@ describe('ChainMonitor', () => {
       `SELECT tx_hash, block_number::int AS block, status, match FROM transfers ORDER BY tx_hash`,
     );
 
-  /** Runs rounds until `check` passes, as blocks are read again with a delay. */
   const roundsUntil = (check: () => Promise<void> | void): Promise<void> =>
     eventually(async () => {
       await monitor.runOnce().catch(() => undefined);

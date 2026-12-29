@@ -21,7 +21,6 @@ export function withNetworks(registry: Snapshot, records: readonly NetworkRecord
   };
 }
 
-/** The same registry with no other network open. */
 export function withOpenNetworks(registry: Snapshot, networks: readonly string[]): Snapshot {
   const schemeDeployments = registry.schemeDeployments.map((deployment) => ({
     ...deployment,
@@ -30,7 +29,6 @@ export function withOpenNetworks(registry: Snapshot, networks: readonly string[]
   return { ...registry, schemeDeployments };
 }
 
-/** The same registry with the contracts of one network in another status. */
 export function withStatus(registry: Snapshot, network: string, status: string): Snapshot {
   const schemeDeployments = registry.schemeDeployments.map((deployment) =>
     deployment.caip2 === network ? { ...deployment, status } : deployment,
@@ -38,7 +36,6 @@ export function withStatus(registry: Snapshot, network: string, status: string):
   return { ...registry, schemeDeployments };
 }
 
-/** Gives the path for `REGISTRY_OVERRIDE_PATH`. */
 export async function writeRegistry(
   resources: AsyncDisposableStack,
   registry: Snapshot,

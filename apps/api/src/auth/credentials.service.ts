@@ -17,7 +17,6 @@ const KEY_USE_REFRESH_MS = 60_000;
 export class CredentialsService {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}
 
-  /** A caller with a bad credential is refused, and never served as if they had sent none. */
   async authenticate(
     authorization: string | undefined,
     origin: string | undefined,

@@ -1,6 +1,5 @@
 import type { AnchorCheck, AnyFamilyAdapter, DecodedId } from '@zkpay/core';
 
-/** Asks a chain once whether the contract of an id is ours. What it confirmed stays true. */
 export class ContractChecks {
   private readonly checks = new Map<string, Promise<AnchorCheck>>();
 

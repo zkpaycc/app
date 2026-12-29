@@ -4,10 +4,6 @@ import type { CuckooFilterMessage } from './messages.js';
 
 const FIRST_TABLE_CAPACITY = 50_000;
 
-/**
- * The accounts to receive transactions for. It holds no addresses, only what the provider needs to
- * match them, and grows by adding a table twice the size of the last one.
- */
 export class AccountFilter {
   private readonly tables: CuckooFilter[] = [];
   private readonly listeners = new Set<() => void>();
@@ -25,7 +21,6 @@ export class AccountFilter {
     return this.tables.map((table) => table.toMessage());
   }
 
-  /** Calls back after every change until the returned function is called. */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

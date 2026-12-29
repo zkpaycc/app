@@ -66,7 +66,7 @@ describe('raiseOffer', () => {
     );
   });
 
-  it('escalates the replacement multiplier across bumpStep (+13% -> +25% -> +50% -> +100%)', () => {
+  it('raises the offer more with every replacement that failed: 13%, 25%, 50%, then 100%', () => {
     const market = { gasPrice: 25n * GWEI, tip: GWEI };
     const step0 = raiseOffer(offer, market, { force: true, bumpStep: 0 });
     const step1 = raiseOffer(offer, market, { force: true, bumpStep: 1 });

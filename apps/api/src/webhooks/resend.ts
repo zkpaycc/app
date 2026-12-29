@@ -40,7 +40,7 @@ export async function chooseEndpoints(
   throw new ApiDomainError(
     409,
     API_ERROR_CODES.endpointInactive,
-    'The endpoint is disabled or deleted. A ping that it answers turns a disabled one on again.',
+    'No webhook endpoint can take this event. The one you asked for may have been deleted.',
   );
 }
 

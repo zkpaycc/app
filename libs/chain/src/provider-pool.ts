@@ -31,29 +31,21 @@ export interface RpcProviderPoolOptions extends ProviderContext {
 
 interface ProviderChoice {
   readonly methodClass: RpcMethodClass;
-  /** JSON-RPC calls go over `json-rpc` when left out. A provider without a transport takes any. */
   readonly requireTransport?: ProviderTransport;
   readonly isSuitable?: (provider: ProviderEntry) => boolean;
 }
 
 export interface CallOptions<T = unknown> extends ProviderChoice {
   readonly rateLimitCost?: number;
-  /** Whether a value can come from a provider that lags, so that the next one is asked too. */
   readonly isInconclusive?: (value: T) => boolean;
-  /** Picks a value when all of them are inconclusive. The first one when left out. */
   readonly best?: (values: readonly [T, ...T[]]) => T;
 }
 
-/**
- * Asks the providers of one network in the order of the configuration, until one answers. A slow one
- * comes after the others, and one that fails or limits us gets a pause.
- */
 export class RpcProviderPool {
   readonly network: string;
   readonly providers: readonly ProviderEntry[];
   private readonly members: readonly Provider[];
   private readonly batches = new JsonRpcBatches();
-  /** Where the next stream starts among the providers of its transport. */
   private firstForStream = 0;
 
   constructor({ providers, ...context }: RpcProviderPoolOptions) {
@@ -76,7 +68,6 @@ export class RpcProviderPool {
       .map(({ entry }) => entry);
   }
 
-  /** Fails over to the next provider when `call` throws. */
   async read<T>(method: string, options: CallOptions<T>, call: ProviderCall<T>): Promise<T> {
     assertReads(method);
     const { methodClass, rateLimitCost } = options;
@@ -97,7 +88,6 @@ export class RpcProviderPool {
     throw new AllProvidersFailedError(this.network, method, errors);
   }
 
-  /** Asks all of them at once, and leaves out those that do not answer. */
   async readAll<T>(method: string, options: CallOptions, call: ProviderCall<T>): Promise<T[]> {
     assertReads(method);
     const values: T[] = [];
@@ -114,7 +104,6 @@ export class RpcProviderPool {
     return values;
   }
 
-  /** `parse` throws when the answer is wrong, which has the next provider asked. */
   async jsonRpc<Raw, T = Raw>(
     method: string,
     params: readonly unknown[],
@@ -131,7 +120,6 @@ export class RpcProviderPool {
     );
   }
 
-  /** Sends all calls in one request. A single one can fail, which is for `parse` to judge. */
   async jsonRpcBatch<Results extends readonly unknown[], T>(
     calls: readonly JsonRpcBatchCall[],
     options: CallOptions<T>,
@@ -151,12 +139,7 @@ export class RpcProviderPool {
     return this.providers.some((provider) => provider.transport === transport);
   }
 
-  /**
-   * Holds a long-lived stream open, moving to the next provider when one drops. Only providers
-   * configured with this `transport` are used, because an unsuitable one may never answer.
-   * Resolves when a provider ends the stream or the caller aborts. After a provider ended one, the
-   * next stream starts at the provider behind it.
-   */
+  /** Only asks providers that name this `transport`, because another one may never answer. */
   async stream(
     transport: ProviderTransport,
     signal: AbortSignal,

@@ -31,7 +31,6 @@ export class SweepLease {
     return this.isHeld;
   }
 
-  /** Does not ask Valkey, so that it can be checked right before every signature. */
   get isHeld(): boolean {
     return performance.now() < this.heldUntil;
   }

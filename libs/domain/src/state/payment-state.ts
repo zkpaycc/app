@@ -15,16 +15,13 @@ export interface PaymentTerms {
 }
 
 export interface Received {
-  /** In final blocks, so it never shrinks. */
   readonly confirmed: bigint;
-  /** The part of `confirmed` from blocks made before the quote ended. */
   readonly inTime: bigint;
   readonly pending: bigint;
 }
 
 export interface Goal {
   readonly amount: bigint;
-  /** The least that counts as paid. */
   readonly lowest: bigint;
 }
 
@@ -34,7 +31,6 @@ export interface PaymentFacts {
   readonly hasWrongNetwork: boolean;
   readonly isUnswept: boolean;
   readonly isBeingSwept: boolean;
-  /** The destination refused a payout, and no sweep of that asset has worked since. */
   readonly isRefused: boolean;
   readonly hasForwardFailed: boolean;
 }
@@ -46,7 +42,6 @@ export interface PaymentState {
   readonly exceptions: readonly PaymentException[];
 }
 
-/** Lateness goes by the time of the blocks, never by the clock. */
 export function computeState(terms: PaymentTerms, facts: PaymentFacts): PaymentState {
   const amountStatus = amountStatusOf(terms, facts);
   const settlementStatus = settlementStatusOf(facts);
@@ -58,7 +53,6 @@ export function computeState(terms: PaymentTerms, facts: PaymentFacts): PaymentS
   };
 }
 
-/** `undefined` for a payment that takes any amount and never ends. */
 export function goalOf({ kind, amount, toleranceBps }: PaymentTerms): Goal | undefined {
   if (kind !== 'single' || amount === null) return undefined;
   return { amount, lowest: amount - (amount * BigInt(toleranceBps)) / 10_000n };

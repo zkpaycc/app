@@ -6,7 +6,6 @@ import { reachesHeight } from './reaches-height.js';
 const HEIGHT = 1_000n;
 
 describe('reachesHeight', () => {
-  /** What a pool answers whose providers have these heights, in the order of the configuration. */
   function readHeight(heights: Readonly<Record<string, bigint>>): Promise<bigint> {
     const pool = new RpcProviderPool({
       network: 'eip155:8453',

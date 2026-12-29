@@ -43,7 +43,6 @@ async function startProcess(command: LongRunningCommand): Promise<Stoppable> {
   return startWorkerProcess(parseWorkerConfig(process.env), modules);
 }
 
-/** Listens before the start finishes, so a SIGTERM during boot still ends in a clean shutdown. */
 function exitOnSignal(logger: StructuredLogger, started: Promise<Stoppable>): void {
   let stopping = false;
   const stop = async (signal: string): Promise<void> => {

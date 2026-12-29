@@ -43,7 +43,7 @@ interface CheckedPayment {
 
 const DEFAULT_AUTO_REDIRECT_SECONDS = 5;
 
-/** In the documented order: an id that breaks several rules is refused for the first of them. */
+/** The order is documented: an id that breaks several rules is refused for the first of them. */
 export async function checkNewPayment(
   { decoded, adapter }: IdToCheck,
   request: PaymentRequest,

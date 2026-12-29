@@ -10,13 +10,9 @@ import { listBalanceChanges } from './solana-balances.js';
 import type { SolanaRecordReader } from './solana-records.js';
 import { readSolanaSweeps } from './solana-sweeps.js';
 
-/** Covers addresses registered by a transaction that was still open at the last look, and clock skew. */
+/** For clock skew, and for payments whose transaction was still open at the last look. */
 const ADDRESS_OVERLAP_MS = 60_000;
 
-/**
- * Follows a filtered gRPC stream carrying every header and only the transactions that touch a
- * watched address, a token account it owns, or the settlement program.
- */
 export class SolanaStreamer implements BlockStreamer {
   private readonly accounts = new AccountFilter();
   private accountsKnownUntil = new Date(0);

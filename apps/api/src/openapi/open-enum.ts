@@ -1,15 +1,18 @@
 import type { ApiPropertyOptions } from '@nestjs/swagger';
 import { ApiProperty } from '#openapi-decorators';
 
-/** Names the values that exist now, without an `enum`: clients have to accept new ones as well. */
+/** Not an `enum`, because clients have to accept values that come later. */
 export function ApiOpenEnum(
   values: readonly string[],
-  options: ApiPropertyOptions,
+  options: ApiPropertyOptions & { readonly description: string },
 ): PropertyDecorator {
-  const known = `Known values: ${values.map((value) => `\`${value}\``).join(', ')}`;
+  const named = values.map((value) => `\`${value}\``);
+  const isEachExplained = named.every((value) => options.description.includes(value));
   const described = {
     ...options,
-    description: options.description === undefined ? known : `${options.description}. ${known}`,
+    description: isEachExplained
+      ? options.description
+      : `${options.description} Known values: ${named.join(', ')}.`,
     'x-known-values': [...values],
   };
   return ApiProperty(described);

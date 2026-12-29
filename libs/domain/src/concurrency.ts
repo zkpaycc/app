@@ -1,4 +1,3 @@
-/** After a failure it starts no more, and fails once those under way are done. */
 export async function mapConcurrently<T, R>(
   items: readonly T[],
   limit: number,

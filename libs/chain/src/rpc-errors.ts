@@ -27,14 +27,13 @@ export class NodeRefusedError extends Error {
   override readonly name: string = 'NodeRefusedError';
 }
 
-/** A contract that is called failed the call. Every node answers the same, so no other one is asked. */
+/** Every node gives the same answer, so no other one is asked. */
 export class ContractCallError extends NodeRefusedError {
   override readonly name = 'ContractCallError';
 }
 
 interface RateLimitDetails {
   readonly retryAfterMs?: number | undefined;
-  /** The provider said only the called method is used up. */
   readonly methodOnly?: boolean;
 }
 
@@ -60,7 +59,7 @@ const CONTRACT_FAILURES =
 const RATE_LIMITS =
   /rate.?limit|request limit|limit exceeded|too many requests|throttl|request rate|compute units per second/i;
 
-/** An internal error, a node behind the others and one without old transactions. */
+/** In this order: an internal error, a node behind the others, and one without old transactions. */
 const ERRORS_OF_THE_NODE: readonly unknown[] = [-32603, -32005, -32011];
 
 export function isContractFailure({ code, message }: RpcErrorObject): boolean {
@@ -91,7 +90,6 @@ export function rateLimitedResponse(providerName: string, { headers }: Response)
   });
 }
 
-/** The header holds seconds or a date. */
 export function parseRetryAfterMs(header: string | null): number | undefined {
   const text = header?.trim() ?? '';
   const seconds = Number(text);

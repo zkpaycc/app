@@ -20,9 +20,7 @@ export interface SweepEngineOptions {
   readonly economics: SweepEconomics;
   readonly anchors: readonly Buffer[];
   readonly logger: StructuredLogger;
-  /** Maximum balances per batch (further bounded by `adapter.capabilities.maxBatchSize`). */
   readonly batchSize?: number | undefined;
-  /** Maximum due balances pulled per scheduler run. */
   readonly runLimit?: number | undefined;
   readonly raiseFeeAfterMs?: number | undefined;
   readonly staleBumpAfterMs?: number | undefined;
@@ -39,20 +37,10 @@ export interface PlannedRun {
 }
 
 export interface ExecuteBatchOptions {
-  /** When true (BullMQ child workers), polls in-flight tx to terminal state (bounded by `watchTimeoutMs`). */
   readonly followToTerminal?: boolean;
-  /** Abort signal (e.g. worker shutdown) to exit polling cleanly without cancelling the tx. */
   readonly signal?: AbortSignal;
 }
 
-/**
- * 100% chain-agnostic sweeping orchestrator.
- *
- * Composes three small, single-responsibility core modules:
- * - `SweepStore`: Postgres queue, fair 80/20 selection, claims, bisection, quarantine.
- * - `InFlightReconciler`: on-chain status tracking, stuck-tx escalation & cancel, bounded watch.
- * - `BatchSubmitter`: single-pass inspection, microsecond budget reservation, persist-before-broadcast.
- */
 export class SweepEngine {
   private readonly reconciler: InFlightReconciler;
   private readonly submitter: BatchSubmitter;
@@ -94,11 +82,6 @@ export class SweepEngine {
     return this.options.adapter.capabilities;
   }
 
-  /**
-   * Fast, pure-Postgres run planning (zero wasted double-simulation!):
-   * reconciles orphaned in-flight txs, pulls up to `runLimit` fair 80/20 due balances,
-   * and slices them into child batch key groups respecting each balance's `maxBatchSize` cap.
-   */
   async planRun(canSign: CanSign): Promise<PlannedRun> {
     const { adapter, store, economics, anchors } = this.options;
     const wallet = await adapter.getSignerAddress();
@@ -117,9 +100,6 @@ export class SweepEngine {
     return { batches, hasInFlight: stillInFlight };
   }
 
-  /**
-   * Executes one planned batch (called by a BullMQ child job or directly in tests).
-   */
   async executeBatch(
     keys: readonly ItemKey[],
     canSign: CanSign,
@@ -142,9 +122,6 @@ export class SweepEngine {
     return this.reconciler.followTxToTerminal(wallet, outcome.stored, canSign, signal);
   }
 
-  /**
-   * Deterministic single-pass execution helper (used by unit & fork tests via `NetworkSweeper.runPassOnce`).
-   */
   async runPassOnce(canSign: CanSign): Promise<void> {
     const { adapter, store, economics, anchors, logger, network } = this.options;
     const wallet = await adapter.getSignerAddress();
@@ -238,12 +215,10 @@ export class SweepEngine {
     }
   }
 
-  /** Reconciles all in-flight transactions for the network. */
   reconcileWalletInFlight(wallet: string, canSign: CanSign): Promise<boolean> {
     return this.reconciler.reconcileWalletInFlight(wallet, canSign);
   }
 
-  /** Called when a BullMQ child batch exhausts all attempts (default 5): back off and move on. */
   async handleBatchExhausted(keys: readonly ItemKey[], error: unknown): Promise<void> {
     const { store, logger, network } = this.options;
     const reason = errorMessageOf(error);
@@ -274,8 +249,7 @@ export class SweepEngine {
       const head = active[0];
       if (head === undefined) return null;
       const watched = await this.reconciler.followTxToTerminal(wallet, head, canSign, signal);
-      // If the prior tx is still stuck after the bounded watch window, throw so this child retries
-      // rather than double-signing on a blocked nonce.
+      // The nonce is still blocked, so the job tries again instead of signing another transaction.
       if (watched.status === 'pending') {
         throw new Error(`Prior transaction ${head.txHash} (nonce ${head.nonce ?? '?'}) still pending`);
       }
@@ -298,11 +272,6 @@ export class SweepEngine {
   }
 }
 
-/**
- * Pure Postgres-level batch slicing respecting per-balance bisection caps (`maxBatchSize`):
- * - `maxBatchSize === 1` balances are isolated into solo batches so they never shrink healthy batches.
- * - Healthy balances pack up to `effectiveBatchSize` (20 on EVM, 1 on Solana/Sui).
- */
 function sliceDueIntoBatches(
   due: readonly TransferItem[],
   effectiveBatchSize: number,

@@ -59,7 +59,6 @@ export async function mintPaymentId(
   }
 }
 
-/** Only listed assets: any other id could be read as a different asset than the caller meant. */
 function findAsset(name: string, network: Network, { registry }: ApiRuntimeService): Asset {
   const listed = registry.client
     .getSnapshot()

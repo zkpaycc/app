@@ -67,7 +67,6 @@ describe('LaneQueue', () => {
   const many = (count: number): { receiver: string; due: number }[] =>
     Array.from({ length: count }, (_, n) => ({ receiver: `r${String(n)}`, due: 1 }));
 
-  /** Waits until these have their turns, and then a moment longer, in which nobody else may start. */
   const expectTurnsOf = async (...receivers: string[]): Promise<void> => {
     await eventually(() => {
       expect(running.length).toBeGreaterThanOrEqual(receivers.length);
@@ -159,7 +158,6 @@ describe('LaneQueue', () => {
     });
 
     it('wants to choose from more receivers than can have a turn', () => {
-      // LONGEST_TURN_MS = 12_000 over 5_000ms window with max 6 => ceil(6 * 12000 / 5000) = 15
       const turnsUnderWay = Math.ceil((6 * 12_000) / 5_000);
 
       expect(open(slow).mostReceivers).toBe(turnsUnderWay + 6);

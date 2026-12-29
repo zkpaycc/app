@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { OWNER_ACTIONS, type OwnerActionName } from '../auth/actions/index.js';
+import { DESTINATION_WALLET, OWNER_WALLET, SIGN_IN, SITE } from '../openapi/examples.dto.js';
 import { oneLine } from './text.js';
 
 const family = oneLine(32).optional().meta({
-  description: 'The kind of wallet: `eip155`, `solana` or `sui`. It is `eip155` when you leave it out',
+  description: 'The network family of the wallet: `eip155`, `solana` or `sui`. The default is `eip155`.',
   example: 'eip155',
 });
 
@@ -11,23 +12,34 @@ export const nonceQuery = z.strictObject({
   family,
   origin: z.string().optional().meta({
     description:
-      'The https address of your site. Send it when the request has no `Origin` header, which only browsers add',
-    example: 'https://app.example.com',
+      'The https address of the site that the wallet signs in to. Send it if the request has no `Origin` header, which browsers add on their own.',
+    example: SITE,
   }),
   address: z.string().optional().meta({
-    description: 'The wallet that signs in. Solana and Sui need it',
+    description: 'The address of the wallet that signs in. Required for `solana` and `sui`.',
+    example: OWNER_WALLET,
   }),
 });
 
 export const createSessionBody = z
   .strictObject({
     family,
-    message: z.string().optional().meta({ description: 'eip155: the EIP-4361 text you signed' }),
-    nonce: z.string().optional().meta({ description: 'solana and sui: the nonce you asked for' }),
-    signed_message: z.string().optional().meta({
-      description: 'solana: the bytes that the wallet signed, in base64',
+    message: z.string().optional().meta({
+      description: 'Only for `eip155`: the EIP-4361 message that the wallet signed, with the nonce in it.',
+      example: SIGN_IN.eip155_message,
     }),
-    signature: z.string(),
+    nonce: z.string().optional().meta({
+      description: 'Only for `solana` and `sui`: the `nonce` from `GET /v2/auth/nonce`.',
+      example: SIGN_IN.nonce,
+    }),
+    signed_message: z.string().optional().meta({
+      description: 'Only for `solana`: the bytes that the wallet signed, in base64.',
+      example: SIGN_IN.solana_signed_message,
+    }),
+    signature: z.string().meta({
+      description: 'What the wallet returned: hex for `eip155`, base64 for `solana` and `sui`.',
+      example: SIGN_IN.eip155_signature,
+    }),
   })
   .meta({ id: 'CreateSessionRequestDto' });
 
@@ -36,12 +48,13 @@ const actionNames = Object.keys(OWNER_ACTIONS) as [OwnerActionName, ...OwnerActi
 export const createActionChallengeBody = z
   .strictObject({
     action: z.enum(actionNames).meta({
-      description: 'The change you want to make',
+      description: 'The change you want to make.',
       example: 'destination.set',
     }),
     params: z.record(z.string(), z.unknown()).meta({
       description:
-        'The fields you will send to the route that makes the change, without the signature. An id that is in the path goes here too, as `destination_id`, `endpoint_id` or `wallet_id`',
+        'The body that you will send to the route of the change, without the nonce and the signature. If the path of that route has an id, add it as `destination_id`, `endpoint_id` or `wallet_id`.',
+      example: { family: 'eip155', destination: DESTINATION_WALLET },
     }),
   })
   .meta({ id: 'CreateActionChallengeRequestDto' });

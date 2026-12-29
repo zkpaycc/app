@@ -1,4 +1,4 @@
-/** `9999-12-31T23:59:59Z`, the last second RFC 3339 can write, in seconds since 1970. */
+/** `9999-12-31T23:59:59Z` */
 export const MAX_RFC3339_EPOCH_SECONDS = 253_402_300_799n;
 
 const ISO_LENGTH_UP_TO_YEAR_9999 = 24;
@@ -15,7 +15,6 @@ export function compareUtf8Bytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
-/** Compares runs of digits as numbers and everything else by its bytes: `log:2` is before `log:10`. */
 export function naturalCompareSource(a: string, b: string): number {
   const runsOfA = splitDigits(a);
   const runsOfB = splitDigits(b);
@@ -30,7 +29,7 @@ export function naturalCompareSource(a: string, b: string): number {
   return runsOfA.length - runsOfB.length;
 }
 
-/** Sorts by the bytes of the key. An object cannot keep that order for keys that look like numbers. */
+/** Returns entries, because an object moves keys that look like numbers to the front. */
 export function sortMetadataEntriesUtf8(
   metadata: Readonly<Record<string, string>>,
 ): (readonly [string, string])[] {

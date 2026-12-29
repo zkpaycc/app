@@ -33,7 +33,7 @@ describe('EvmChain', () => {
     const registry = createRegistryClient({ ...snapshot, networks });
     const pool = new RpcProviderPool({ network: NETWORK, providers: [providerAt(node.url)] });
     node.answers = {
-      eth_blockNumber: { result: '0x6a' }, // 106
+      eth_blockNumber: { result: '0x6a' },
       eth_getTransactionCount: { result: '0x4' },
     };
 
@@ -41,7 +41,7 @@ describe('EvmChain', () => {
     expect(await chain.readFinalNonce(WALLET)).toBe(4n);
     expect(node.requests.at(-1)).toMatchObject({
       method: 'eth_getTransactionCount',
-      params: [WALLET, '0x64'], // 106 - 6 = 100
+      params: [WALLET, '0x64'],
     });
   });
 

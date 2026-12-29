@@ -22,7 +22,6 @@ export async function recordAttempt(
   });
 }
 
-/** Permanently fails an unsendable delivery without blaming endpoint health (e.g. body too large or invalid on-chain tx). */
 export async function recordUnsendable(
   dataSource: DataSource,
   delivery: TakenDelivery,
@@ -35,10 +34,6 @@ export async function recordUnsendable(
   );
 }
 
-/**
- * Defers a delivery for retry when on-chain verification is temporarily unavailable (e.g. RPC lag
- * or outage) without blaming the merchant's endpoint health. Gives up cleanly if `isLast`.
- */
 export async function recordVerificationDeferred(
   dataSource: DataSource,
   delivery: TakenDelivery,
@@ -77,7 +72,6 @@ async function recordOutcome(
   });
 }
 
-/** The delivery can have moved on while the attempt was under way. */
 function outcomeOf(
   { attempt, error }: DeliveryAttempt,
   isLast: boolean,
@@ -85,7 +79,6 @@ function outcomeOf(
 ): Partial<Pick<WebhookDeliveryEntity, 'status' | 'nextAttemptAt'>> {
   const wasSentAgain = attempt <= attemptsBeforeResend;
   if (wasSentAgain) return {};
-  // The receiver has the event, even when the delivery was closed or tried again since.
   if (error === null) return { status: 'delivered', nextAttemptAt: null };
   const isOver = attempt < attempts || nextAttemptAt === null;
   if (isOver) return {};

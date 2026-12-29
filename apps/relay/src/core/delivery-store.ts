@@ -19,17 +19,11 @@ export interface TakenDelivery extends DeliveryKey {
   readonly event: SentEvent;
 }
 
-/**
- * Both registered endpoints AND inline URLs move into the isolated `failing` lane immediately on
- * their first failure (`failing_since IS NOT NULL`), preventing bad inline hosts from hogging the
- * `inline` lane.
- */
 const LANE_OF_DELIVERY = `CASE WHEN d.ping_url IS NOT NULL THEN 'pings'
        WHEN w.failing_since IS NOT NULL THEN 'failing'
        WHEN w.merchant_id IS NULL THEN 'inline'
        ELSE 'answering' END`;
 
-/** Those with the fewest first, so that no backlog keeps them out. */
 export async function listDueReceivers(
   manager: EntityManager,
   perLane: number,
@@ -54,13 +48,6 @@ export async function listDueReceivers(
   );
 }
 
-/**
- * Atomically claims the oldest due delivery for `(lane, receiver)` and advances `next_attempt_at`
- * according to the retry schedule (`10s -> 30s -> 2m -> 5m -> 30m x 15`, ±20% jitter).
- *
- * When an endpoint is in degraded `status = 'failing'`, `isLast` is immediately `true` so new
- * events still get 1 immediate try (with 0 retries) and self-heal back to `active` on 2xx.
- */
 export async function takeDelivery(
   manager: EntityManager,
   lane: Lane,

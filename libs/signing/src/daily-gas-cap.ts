@@ -5,7 +5,6 @@ const READ_AGAIN_AFTER_MS = 60_000;
 export interface DailyGasCapOptions {
   /** By network. One that is missing has no cap. */
   readonly caps: Readonly<Record<string, bigint>>;
-  /** What the transactions that a wallet signed today can cost at most. */
   readonly readSpent: (network: string, wallet: string) => Promise<bigint>;
 }
 

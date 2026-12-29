@@ -44,7 +44,6 @@ export class MonitorModule implements ProcessModule {
     context.logger.info('monitor_started', { networks: networks.map(({ network }) => network) });
   }
 
-  /** False while a network stands still, as payments on it would wait without anyone noticing. */
   isReady(): boolean {
     return [...this.monitors.values()].every((monitor) => monitor.isMakingProgress());
   }
@@ -59,7 +58,6 @@ export class MonitorModule implements ProcessModule {
     );
   }
 
-  /** Somebody who watches a list of their own ids runs nodes only for the networks of those. */
   private chooseNetworks(registry: RegistryClient): readonly Network[] {
     return this.config.WATCH_IDS_PATH === undefined
       ? listServedNetworks(registry)

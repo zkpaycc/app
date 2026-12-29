@@ -1,42 +1,52 @@
 # `@app/relay`
 
-Chain-agnostic webhook delivery engine with BullMQ per-lane isolation, stability-first exponential
-retries, self-healing degraded endpoints, and mandatory pre-delivery on-chain verification.
+The relay turns the rows of the `events` table into signed webhooks, and pushes the state of a payment to open checkout pages. It knows no chain: everything it needs from one goes through `@app/chain`, and ESLint refuses a chain SDK here. How that interface works is in [docs/generic-chain-adapters.md](../../docs/generic-chain-adapters.md).
 
-## Architecture
+## Running it
 
-```text
-apps/relay/src/
-  core/                    # 100% chain-agnostic business logic (zero chain SDKs)
-    retry-policy.ts        # 20-attempt schedule: 10s, 30s, 2m, 5m, 30m x 15 (±20% jitter)
-    lanes.ts               # KMS budget & per-receiver concurrency across 4 lanes
-    delivery-store.ts      # Postgres source of truth: fair due-receiver listing & atomic claims
-    endpoint-health.ts     # Immediate failing-lane isolation, degraded 1-try mode, auto-heal on 2xx
-    record-attempt.ts      # Atomic health + attempt recording, unsendable & RPC deferral handling
-    hand-out.ts            # Transactional outbox fan-out (`FOR UPDATE SKIP LOCKED`)
-    event-verifier.ts      # Business verification over generic `@app/chain` `getTransaction()` + 60s finalized cache
-    courier.ts             # Render -> Verify On-Chain -> Sign (`@app/signing`) -> 5s SSRF-safe POST -> Record
-    lane-queue.ts          # BullMQ per-lane turn queue & worker (12s turn budget, 15s lock)
-    live-updates.ts        # Isolated checkout realtime push
-    relay.ts               # High-level orchestrator (`hand_out`, `dispatch`, `live_updates`)
-  identity-token.ts        # GCP OIDC token source for realtime push
-  signing-service.ts       # Webhook signing service wiring
-  relay-module.ts          # ProcessModule wiring `RpcProviderPool`s + `@app/chain` `createTransactionReader`
-```
+It is a module of the backend's image: `node dist/main.js relay` runs it alone, and the `worker` process runs it together with the sweeper. Any number of relays can run at once. Postgres holds what is left to send, and Valkey only holds whose turn it is.
 
-Boundaries are enforced by ESLint (`zkpay/relay-no-chain-sdks` and `zkpay/sweeper-and-relay-apart`). See [docs/generic-chain-adapters.md](../../docs/generic-chain-adapters.md) for the overarching Generic Chain Adapter standard.
+Without a signing key the relay sends nothing and never reports ready. With `SIGNER_BACKEND=kms`, which production requires, the keys are named in `KMS_WEBHOOK_KEY_NAMES`, otherwise they come from `LOCAL_WEBHOOK_PRIVATE_KEYS`. Every webhook carries one signature per key.
 
-## Reliability & Correctness Guarantees
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `RELAY_SIGNATURES_PER_SECOND` | 30 | The most signatures a second, for all relays together |
+| `RELAY_MAX_ATTEMPTS` | 20 | Attempts before a delivery is given up |
+| `RELAY_HTTP_TIMEOUT_MS` | 5000 | Time for one request, from the DNS lookup to the end of the answer |
+| `RELAY_VERIFY_TIMEOUT_MS` | 4000 | Time to look the transaction up on the chain |
+| `RELAY_POLL_MS` | 1000 | How often it looks for work that no notification announced |
+| `ALLOW_LOCAL_WEBHOOKS` | `false` | Also sends to this machine, for development |
+| `REALTIME_PUSH_URL` | none | Where updates for checkout pages go. Without it none are sent |
 
-1. **No head-of-line blocking**: Failing registered endpoints AND failing inline URLs move into the
-   isolated `failing` lane (`10%` KMS budget, `atOncePerReceiver: 1`) on their very first failure.
-2. **Hard 5-second timeout**: Every HTTP delivery and registration probe shares a unified `5,000 ms`
-   budget across DNS, TCP connect, TLS, headers, and response body, with bounded socket pools.
-3. **Stability-first retries & self-healing**:
-   - Healthy endpoints get up to **20 attempts**: `immediate → 10s → 30s → 2m → 5m → 30m × 15` (±20% jitter).
-   - Once an endpoint enters degraded `status = 'failing'` (≥ 1h continuous failure or a delivery gave up),
-     new events still receive **1 immediate attempt with 0 retries** and automatically heal back to `'active'`
-     on the first `2xx`.
-4. **On-chain truth before delivery**: Every payment event is verified via `@app/chain`'s pure generic
-   `getTransaction()` before signing or sending. Reorged, reverted, or mismatched events are aborted without
-   blaming endpoint health; transient RPC lag retries cleanly without sending unverified data.
+The networks and their RPC providers are configured as for the other processes, see [libs/chain/src/rpc-config.ts](../../libs/chain/src/rpc-config.ts).
+
+## From an event to a webhook
+
+1. `hand-out.ts` opens a delivery for every endpoint that wants the event: those of the merchant, and the URL that a payment names for itself.
+2. `relay.ts` lists the receivers with something due and gives them turns in the queue of their lane.
+3. `courier.ts` takes the oldest due delivery of the receiver, checks the event against the chain, signs it and sends it.
+4. `record-attempt.ts` stores how the attempt ended, and `endpoint-health.ts` what that says about the endpoint.
+
+The check looks the transaction up and compares its outcome and amounts with the event. If they contradict each other, the delivery fails with `onchain_invalid` and nothing is sent. If no node can tell yet, it is tried again on the same schedule. Neither counts against the endpoint.
+
+## Retries
+
+Only a 2xx counts as delivered. A redirect is not followed and counts as a failure.
+
+- After a failure the relay waits 10 seconds, 30 seconds, 2 minutes and 5 minutes, then 30 minutes each time, all give or take 20%. The 20th attempt comes about 7.6 hours after the first, and is the last. A delivery that is still open after 12 hours is given up in any case.
+- An endpoint becomes `failing` once its attempts have failed for an hour, or once a delivery was given up. From then on every event gets one attempt, and the first 2xx makes the endpoint `active` again.
+
+## Lanes
+
+The lanes share the signatures, so that a slow server cannot hold up the others.
+
+| Lane | Share | At once per receiver | What waits there |
+| --- | --- | --- | --- |
+| `answering` | 60% | 4 | Endpoints of merchants |
+| `inline` | 20% | 4 | URLs named by a single payment, counted together per host |
+| `failing` | 10% | 1 | Either of these, from its first failure until the next 2xx |
+| `pings` | 10% | 1 | The ping that a URL has to answer before it is used |
+
+## Checkout pages
+
+`live-updates.ts` posts the newest state of a payment to `<REALTIME_PUSH_URL>/internal/publish/<payment id>`. It tries five times and then drops the update.

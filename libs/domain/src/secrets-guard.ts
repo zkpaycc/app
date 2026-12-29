@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { unescape } from 'node:querystring';
 
-/** Of the plain form of each. The values stay out of the code, so that nobody takes one over. */
 export const PUBLIC_SECRETS_SHA256 = {
   retiredPhrase: 'e488f226c1f5478749524bfdbbf034a1b1e0d0266d55a278bdcd265a4b122e3e',
   anvilPhrase: 'f79cd64f9cea237897b8133e4b905b361c6f166faa5a1c64c32280938f5b707e',
@@ -15,7 +14,6 @@ export const PUBLIC_SECRETS_SHA256 = {
 
 const KNOWN: ReadonlySet<string> = new Set(Object.values(PUBLIC_SECRETS_SHA256));
 
-/** The error names the variable, never its value. */
 export function assertNoPublicSecret(env: Readonly<Record<string, string | undefined>>): void {
   for (const [name, value = ''] of Object.entries(env)) {
     if (isPublic(value) || isPublic(passwordOf(value))) {
@@ -28,7 +26,6 @@ function isPublic(secret: string): boolean {
   return KNOWN.has(createHash('sha256').update(toPlainForm(secret), 'utf8').digest('hex'));
 }
 
-/** Quotes, `0x`, capital letters and other white space do not make a public secret a new one. */
 function toPlainForm(secret: string): string {
   return secret
     .trim()

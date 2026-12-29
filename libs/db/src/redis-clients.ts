@@ -40,7 +40,6 @@ function tlsOptionsOf(caCertPem: string): TlsConnectionOptions {
   return caCertPem === '' ? {} : { ca: readCertificate(caCertPem), rejectUnauthorized: true };
 }
 
-/** Secret stores hold it as PEM, as PEM with escaped line breaks, or in base64. */
 function readCertificate(raw: string): string {
   return raw.includes('-----BEGIN ')
     ? raw.replaceAll(String.raw`\n`, '\n')

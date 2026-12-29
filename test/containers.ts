@@ -16,7 +16,6 @@ export default function setup(): Promise<(() => Promise<void>) | undefined> {
   return startServices();
 }
 
-/** Starts the Postgres and Valkey the tests run against, unless the environment names others. */
 export async function startServices(
   size?: PostgresSize,
 ): Promise<(() => Promise<void>) | undefined> {

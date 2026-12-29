@@ -37,7 +37,7 @@ export class PinnedConnections {
     this.https = new https.Agent(options);
   }
 
-  /** Returns the answer from its first byte on. Its body has to be read or destroyed. */
+  /** The caller has to read or destroy the body. */
   async post(target: CheckedResolution, request: PinnedRequest): Promise<http.IncomingMessage> {
     const agent = target.url.protocol === 'https:' ? this.https : this.http;
     try {

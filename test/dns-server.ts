@@ -5,7 +5,6 @@ const HEADER_BYTES = 12;
 const NO_SUCH_NAME = 0x8183;
 const ANSWERED = 0x8180;
 
-/** The bytes of an address, `none` for a name without one, or `silent` for no answer at all. */
 export type DnsAnswer = readonly number[] | 'none' | 'silent';
 export type DnsZone = Readonly<Record<string, Partial<Record<'A' | 'AAAA', DnsAnswer>>>>;
 

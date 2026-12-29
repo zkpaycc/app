@@ -6,7 +6,6 @@ export const USDC = `${NETWORK}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913
 const ID =
   'zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c';
 
-/** The payment of the documented webhook example, as the database holds it. */
 export const GOLDEN_PAYMENT_ROW: PaymentRow = {
   digest: Buffer.from('3f0600fcc50ceefd8f341971433bba95c028b157c678c103e8af2fc4e8466437', 'hex'),
   idBytes: decodeId(ID).payload,

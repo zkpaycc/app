@@ -10,10 +10,6 @@ export interface SigningBudget {
   readonly signaturesPerWebhook: number;
 }
 
-/**
- * Deliveries wait in separate lanes, so that receivers that do not answer, and URLs that anyone can
- * name, cannot use up what the others need.
- */
 export const LANES = {
   pings: { shareOfSignatures: 0.1, atOncePerReceiver: 1 },
   answering: { shareOfSignatures: 0.6, atOncePerReceiver: 4 },
@@ -25,7 +21,6 @@ export type Lane = keyof typeof LANES;
 
 export const LANE_NAMES = Object.keys(LANES) as readonly Lane[];
 
-/** The sweeper forwards what is due every five seconds, so that many webhooks come at once. */
 const WINDOW_SECONDS = 5;
 
 export function paceOf(

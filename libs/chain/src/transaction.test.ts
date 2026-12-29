@@ -62,7 +62,7 @@ describe('getTransaction', () => {
         eth_getTransactionReceipt: {
           result: {
             transactionHash: TX_HASH,
-            blockNumber: '0x64', // 100
+            blockNumber: '0x64',
             status: '0x1',
             logs: [transferLog],
           },
@@ -72,10 +72,10 @@ describe('getTransaction', () => {
             hash: TX_HASH,
             from: SENDER,
             to: DEPOSIT,
-            value: '0xde0b6b3a7640000', // 1 ETH
+            value: '0xde0b6b3a7640000',
           },
         },
-        eth_blockNumber: { result: '0x6a' }, // 106 -> 6 confirmations
+        eth_blockNumber: { result: '0x6a' },
       });
 
       const reader = createTransactionReader({
@@ -119,7 +119,7 @@ describe('getTransaction', () => {
           result: { transactionHash: TX_HASH, blockNumber: '0x64', status: '0x1', logs: [] },
         },
         eth_getTransactionByHash: { result: null },
-        eth_blockNumber: { result: '0x67' }, // 103 < 100 + 6
+        eth_blockNumber: { result: '0x67' },
       });
 
       const result = await getTransaction(ETH, TX_HASH, {
@@ -158,7 +158,7 @@ describe('getTransaction', () => {
     it('returns not_found with current headBlock when receipt is absent', async () => {
       const { pool } = await openJsonPool(ETH, {
         eth_getTransactionReceipt: { result: null },
-        eth_blockNumber: { result: '0xc8' }, // 200
+        eth_blockNumber: { result: '0xc8' },
       });
 
       const result = await getTransaction(ETH, TX_HASH, {
@@ -660,7 +660,7 @@ describe('getTransaction', () => {
     });
   });
 
-  it('returns unavailable cleanly for unknown networks or missing pools', async () => {
+  it('is unavailable for an unknown network or one without RPC providers', async () => {
     expect(await getTransaction('eip155:999999', TX_HASH, { registry, getPool: () => undefined }))
       .toMatchObject({ status: 'unavailable' });
     expect(await getTransaction(ETH, TX_HASH, { registry, getPool: () => undefined }))

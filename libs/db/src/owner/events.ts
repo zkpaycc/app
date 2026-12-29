@@ -15,7 +15,6 @@ const HIGHEST_SEQ = '9223372036854775807';
 export interface OwnerDelivery extends DeliveryKey {
   readonly status: WebhookDeliveryEntity['status'];
   readonly attempts: number;
-  /** Oldest first, and in a list of events only the last one. */
   readonly attemptLog: readonly DeliveryAttempt[];
 }
 
@@ -93,7 +92,6 @@ export async function getOwnerEvent(
   return found ?? null;
 }
 
-/** Locks them, so that none can be deleted or disabled before the transaction ends. */
 export async function listResendTargets(
   manager: EntityManager,
   { merchantId }: OwnerScope,
@@ -133,7 +131,6 @@ function newestEvents({ paymentDigest, endpointId }: EventFilter): string {
     : newestOfEachType('endpoint_id = :endpointId', 'webhook_deliveries', 'event_seq');
 }
 
-/** Each index has those of one mode and type in order, so only the start of each is read. */
 function newestOfEachType(isAsked: string, table = 'events', seq = 'seq'): string {
   return `
     SELECT page.seq

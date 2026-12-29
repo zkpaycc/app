@@ -31,13 +31,11 @@ export interface Money {
   readonly to: string;
   readonly coins?: readonly bigint[];
   readonly balance?: bigint;
-  /** SUI when it is left out. */
   readonly coin?: Pick<TestCoin, 'type' | 'supply'> | undefined;
 }
 
 export class SuiNetwork {
   readonly client: SuiGrpcClient;
-  /** The registry data in which `sui:testnet` is this network. */
   snapshot: Snapshot = getSnapshot();
 
   private constructor(
@@ -171,7 +169,6 @@ export class SuiNetwork {
   }
 }
 
-/** Every account that genesis makes holds plenty of SUI. */
 async function readFirstKey(keystore: string): Promise<Ed25519Keypair> {
   const [first = ''] = JSON.parse(await readFile(keystore, 'utf8')) as string[];
   return Ed25519Keypair.fromSecretKey(Buffer.from(first, 'base64').subarray(1));

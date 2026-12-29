@@ -12,7 +12,6 @@ import { DEFAULT_VERIFY_TIMEOUT_MS } from './retry-policy.js';
 
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX_ENTRIES = 10_000;
-/** Grace window before a freshly-settled tx missing from a lagging RPC node is treated as invalid. */
 const SETTLEMENT_LAG_GRACE_MS = 30_000;
 
 export type EventVerificationResult =
@@ -25,12 +24,6 @@ export interface EventVerifierOptions {
   readonly timeoutMs?: number;
 }
 
-/**
- * Chain-agnostic business verifier for outgoing webhook events.
- *
- * Queries on-chain truth purely through `@app/chain`'s generic `TransactionReader.getTransaction()`
- * and checks that payment transfer/settlement facts match on-chain state before delivery.
- */
 export class EventVerifier {
   private readonly timeoutMs: number;
   private readonly finalizedCache = new LRUCache<string, Transaction>({
@@ -197,8 +190,7 @@ function matchesTransferFacts(
   transfer: PayerTransferProjection,
   expectedAmount: bigint,
 ): boolean {
-  // Internal contract calls (e.g. trace:0 on pre-Amsterdam EVM) are verified via receipt
-  // execution status & finality without requiring trace-capable RPCs on every relay node.
+  // Only a trace shows this transfer, and not every node can trace.
   if (transfer.source.startsWith('trace:')) return true;
 
   if (
@@ -208,11 +200,8 @@ function matchesTransferFacts(
     return true;
   }
 
-  // Atomic same-tx direct-settle forwards funds straight out without leaving a net credit on
-  // deposit_address. On detection (`payment.seen`), `payment.settlements` is still empty because
-  // settlement is only confirmed at finality, so also accept pending direct-settle events when
-  // the chain credits either the destination with at least the merchant payout or the anchor
-  // contract with the full native payment value.
+  // A direct payment leaves the deposit in its own transaction, so the deposit gains nothing. Its
+  // settlement is only listed once the block is final, so a pending one has to count too.
   const confirmedSettlement = payment.settlements.find((settlement) =>
     sameIdentifier(transfer.network, settlement.tx_hash, transfer.tx_hash),
   );

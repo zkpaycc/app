@@ -33,13 +33,9 @@ export interface RenderableEvent {
 }
 
 type Render<T> = (value: T) => string;
-/** How to write each field, in the order they are written. */
 type Fields<T> = { readonly [K in keyof T]-?: Render<T[K]> };
 
-/**
- * The same event always gives the same bytes: Postgres gives the keys of stored JSON back in its
- * own order, so every object is written field by field.
- */
+/** Field by field, as Postgres reorders stored JSON and every attempt must send the same bytes. */
 export function renderEvent(event: RenderableEvent): Uint8Array {
   const body = new TextEncoder().encode(
     renderEnvelope({

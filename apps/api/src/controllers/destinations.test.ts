@@ -57,7 +57,6 @@ describe('destinations', () => {
     return owner.post('/v2/destinations', { ...params, ...signed });
   };
 
-  /** Every request has read the destinations before the first one can change them. */
   const pinAtOnce = async (changes: readonly Body[]): Promise<number[]> => {
     const signed = await Promise.all(
       changes.map(async (change) => {

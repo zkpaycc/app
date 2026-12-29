@@ -10,10 +10,8 @@ const USDC_AMOUNT = 25_000_000n;
 const DESTINATION = getAddress('0x00000000000000000000000000000000000f0f0f');
 const OTHER_DESTINATION = getAddress('0x00000000000000000000000000000000000f0f0e');
 const TAKES_COINS: Hex = '0x00';
-/** Reverts when it is sent any coins, as a contract does that has no payable function for them. */
 const TAKES_NO_COINS: Hex = '0x34600557005b5f5ffd';
 
-/** The code that reverts with a message, whatever it is called with. */
 function revertsWith(message: string): Hex {
   const data = encodeErrorResult({
     abi: [{ type: 'error', name: 'Error', inputs: [{ name: 'message', type: 'string' }] }],

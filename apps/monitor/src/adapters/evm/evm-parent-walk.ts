@@ -2,7 +2,6 @@ import { resultOf, type BatchAnswers, type RpcProviderPool } from '@app/chain';
 import type { BlockHeader, BlockId, HeaderLookup } from '../../core/adapter.js';
 import { toHeader, toHex, type RpcBlock } from './evm-rpc.js';
 
-/** The rest of a long way is left for the next walk, so that newer blocks do not wait for it. */
 const MOST_HEADERS_READ = 1_200;
 
 export interface WalkCache {
@@ -13,17 +12,12 @@ export interface WalkCache {
 export interface ParentWalkOptions {
   readonly pool: RpcProviderPool;
   readonly known: HeaderLookup;
-  /** The lowest block that earlier walks came to, by the hash of the head they started from. */
   readonly earlierWalks: WalkCache;
 }
 
-/**
- * Follows the parent hashes down from a final head. The number of a block proves nothing, because a
- * provider can answer it from a node on another fork.
- */
+/** A block number proves nothing, as a provider can answer it from a node on another fork. */
 export class ParentWalk {
   private reached: Promise<BlockId>;
-  /** The lowest block that is proven by an earlier walk whose head this one has passed. */
   private shortcut: BlockId | undefined;
   private readonly ownHeaders: Map<string, BlockHeader>;
   private readsLeft = MOST_HEADERS_READ;
@@ -36,7 +30,6 @@ export class ParentWalk {
     this.ownHeaders = new Map([[head.hash, head]]);
   }
 
-  /** Goes on from the block that the last call came to, and fails where that one failed. */
   async hashAt(height: bigint): Promise<string> {
     this.reached = this.reached.then((block) => this.goDown(block, height));
     return (await this.reached).hash;
@@ -72,7 +65,6 @@ export class ParentWalk {
     return header && { number: header.parentNumber, hash: header.parentHash };
   }
 
-  /** Reads the header of `block` and, in the same request, those that are missing below it. */
   private async readHeaders(block: BlockId, height: bigint): Promise<void> {
     const count = this.countMissing(block.number, height);
     if (this.readsLeft < count) {

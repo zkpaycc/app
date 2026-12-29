@@ -7,7 +7,7 @@ export interface SignedInWallet extends Pick<SessionAuth, 'family' | 'address' |
   readonly chain: string;
 }
 
-/** A contract wallet is only itself on the chain it signed in on. A key is the same everywhere. */
+/** A contract wallet is only itself on the chain it signed in on. */
 export async function findMerchantOfWallet(
   { family, chain, address, wallet }: SignedInWallet,
   runtime: ApiRuntimeService,

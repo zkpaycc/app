@@ -21,7 +21,10 @@ export class HealthController {
   @Public()
   @Get('livez')
   @ApiTags('System')
-  @ApiOperation({ summary: 'Tells whether the API is running' })
+  @ApiOperation({
+    summary: 'Check that the API runs',
+    description: 'Answers as long as the API runs, without asking the databases.',
+  })
   @ApiResponse({ status: 200, type: LivenessDto })
   livez(): LivenessDto {
     return { status: 'ok', role: 'api', version: this.runtime.config.IMAGE_TAG };
@@ -30,7 +33,11 @@ export class HealthController {
   @Public()
   @Get('readyz')
   @ApiTags('System')
-  @ApiOperation({ summary: 'Tells whether the API and its databases can take requests' })
+  @ApiOperation({
+    summary: 'Check that the API is ready',
+    description:
+      'Says whether the API can take requests. It also asks the databases. The answer is a 503 if one of them fails or the API is shutting down.',
+  })
   @ApiResponse({ status: 200, type: ReadinessDto })
   @ApiResponse({ status: 503, type: ReadinessDto })
   async readyz(@Res({ passthrough: true }) res: Response): Promise<ReadinessDto> {
@@ -49,7 +56,11 @@ export class HealthController {
   @Public()
   @Get('v2/registry')
   @ApiTags('Reference')
-  @ApiOperation({ summary: 'The networks, coins, minimums and contracts that zkpay knows, with a SHA-256 of the file in a header' })
+  @ApiOperation({
+    summary: 'Get the registry',
+    description:
+      'Returns the networks, assets, minimums and contracts that zkpay knows, as one JSON file. The `x-zkpay-registry-sha256` header holds the SHA-256 hash of the file.',
+  })
   @ApiResponse({ status: 200, ...ANY_JSON_OBJECT })
   getRegistry(@Res() res: Response): void {
     const { sha256, rawBytes } = this.runtime.registry;
@@ -64,7 +75,10 @@ export class HealthController {
   @Public()
   @Get('v2/openapi.json')
   @ApiTags('Reference')
-  @ApiOperation({ summary: 'This OpenAPI document' })
+  @ApiOperation({
+    summary: 'Get the OpenAPI document',
+    description: 'Returns the document that describes this API, for your tools to read.',
+  })
   @ApiResponse({ status: 200, ...ANY_JSON_OBJECT })
   getOpenApiDocument(@Res() res: Response): void {
     res

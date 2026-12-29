@@ -103,22 +103,17 @@ export interface PayerPaymentProjection {
     readonly confirmed: string;
     readonly pending: string;
   };
-  /** The newest ones, oldest first. */
+  /** Only the newest ones, oldest first. The same goes for `settlements`. */
   readonly transfers: readonly PayerTransferProjection[];
-  /** The newest ones, oldest first. */
   readonly settlements: readonly PayerSettlementProjection[];
   readonly exceptions: readonly string[];
   readonly metadata: Readonly<Record<string, string>>;
   readonly redirect_url: string | null;
   readonly created_at: string;
-  /** Grows with every change, so of two copies the one with the higher number is newer. */
   readonly sequence: number;
 }
 
-/**
- * The API, live updates and webhooks all send this, so it never holds anything meant for the
- * merchant alone.
- */
+/** Everybody with the payment id sees this, so it never holds what only the merchant may know. */
 export function projectPayment(
   payment: PaymentRow,
   transfers: readonly TransferRow[],

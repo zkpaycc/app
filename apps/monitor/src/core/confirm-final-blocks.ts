@@ -16,12 +16,7 @@ interface UnprovenBlock {
   readonly error: unknown;
 }
 
-/**
- * Confirms the stored transfers of every block that the final chain has, and drops those of blocks it
- * left out. A block that cannot be proven yet stays as it is and is asked for again next time.
- *
- * Returns `false` when blocks should be final and not one of them could be proven.
- */
+/** Returns `false` when blocks should be final and not one of them could be proven. */
 export async function confirmFinalBlocks(options: ConfirmOptions): Promise<boolean> {
   const { finality, store, known, logger } = options;
   const oldest = await store.oldestPendingHeight();

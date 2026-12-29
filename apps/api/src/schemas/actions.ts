@@ -1,11 +1,16 @@
 import { z } from 'zod';
+import { SIGNED_CHANGE } from '../openapi/examples.dto.js';
 
 const signature = {
   action_nonce: z.string().optional().meta({
-    description: 'The nonce from `POST /v2/auth/actions`. The X-Zkpay-Action-Nonce header works too',
+    description:
+      'The `nonce` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Nonce` header instead.',
+    example: SIGNED_CHANGE.nonce,
   }),
   action_signature: z.string().optional().meta({
-    description: 'The owner wallet\'s signature of the text that came with the nonce. The X-Zkpay-Action-Signature header works too',
+    description:
+      "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
+    example: SIGNED_CHANGE.signature,
   }),
 };
 

@@ -8,10 +8,8 @@ export interface ReadinessResult {
 export interface ProbeServerOptions {
   readonly role: string;
   readonly port: number;
-  /** While this is false, `/livez` asks the platform to replace the process. */
   readonly isAlive: () => boolean;
   readonly checkReady: () => Promise<ReadinessResult>;
-  /** For a check that failed itself. The caller of `/readyz` does not learn why. */
   readonly onError: (error: unknown) => void;
 }
 

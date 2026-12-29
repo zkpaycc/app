@@ -19,7 +19,6 @@ const SIGNING_KEYS = {
   LOCAL_WEBHOOK_PRIVATE_KEYS: `0x${'22'.repeat(32)}`,
 };
 
-/** Takes the node for one of every network that is served. */
 function rpcConfigWith(url: string): string {
   const served = listServedNetworks(new RegistryProvider().client);
   return rpcConfigOf(Object.fromEntries(served.map(({ caip2 }) => [caip2, [providerAt(url)]])));

@@ -7,7 +7,6 @@ export interface ForwardedTotal {
   readonly lastAt: Date;
 }
 
-/** What was forwarded of each payment in its own asset, by the hex of its digest. */
 export async function sumForwards(
   manager: EntityManager,
   payments: readonly PaymentEntity[],

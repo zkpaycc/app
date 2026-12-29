@@ -11,9 +11,8 @@ import { broadcast, type BroadcastResult } from '../broadcast.js';
 
 const TRANSPORT = 'grpc';
 const TOO_MANY_REQUESTS = 429;
-/** Permanent node refusals for what was asked. */
 const REFUSALS: readonly string[] = ['INVALID_ARGUMENT', 'NOT_FOUND'];
-/** State precondition failures (e.g. expired tx / stale object version — verify with getTransaction). */
+/** Such a transaction can have run already, so ask for it before giving it up. */
 const PRECONDITION_REFUSALS: readonly string[] = ['FAILED_PRECONDITION'];
 
 export class SuiPreconditionError extends NodeRefusedError {

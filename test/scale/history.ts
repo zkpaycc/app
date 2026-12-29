@@ -29,7 +29,6 @@ export const FEE = AMOUNT / 200n;
 
 type Story = 'forwarded' | 'tooSmall' | 'unlisted' | 'waiting';
 
-/** Our own code moves the payments on, so they look exactly as they do in production. */
 export async function writeHistory(dataSource: DataSource, count: number): Promise<void> {
   await writeMerchants(dataSource);
   await dataSource.query('ALTER TABLE events ALTER fanned_out_at SET DEFAULT now()');

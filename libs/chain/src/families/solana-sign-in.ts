@@ -16,7 +16,7 @@ export interface SolanaSignInInput {
 }
 
 const FAMILY = 'solana';
-/** What goes before the bytes of an Ed25519 key in the format of RFC 8410. */
+/** The header of an Ed25519 key in SPKI form (RFC 8410). */
 const KEY_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 export const solanaAuth: FamilyAuthDriver = {

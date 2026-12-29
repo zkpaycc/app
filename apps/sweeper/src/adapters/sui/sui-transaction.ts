@@ -14,7 +14,6 @@ export interface SweepTerms {
   readonly epoch: bigint;
   readonly gasPrice: bigint;
   readonly wallet: string;
-  /** Without any, the address balance of the wallet pays for the gas. */
   readonly gasCoins: readonly Coin[];
 }
 

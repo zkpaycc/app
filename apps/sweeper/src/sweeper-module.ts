@@ -37,7 +37,6 @@ export class SweeperModule implements ProcessModule {
     });
   }
 
-  /** Payments of a network that nobody sweeps would wait without anyone noticing. */
   isReady(): boolean {
     return this.networks?.every(({ network }) => this.sweepers.has(network.caip2)) ?? false;
   }

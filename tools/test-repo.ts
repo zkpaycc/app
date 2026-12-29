@@ -6,7 +6,6 @@ import { onTestFinished } from 'vitest';
 
 export const THIS_REPO = path.resolve(import.meta.dirname, '..');
 
-/** A git repo that holds these files until the test ends. */
 export function repoWith(files: Readonly<Record<string, string>>): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zkpay-app-'));
   onTestFinished(() => {

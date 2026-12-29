@@ -21,16 +21,14 @@ import { useForkHarness, type RegisteredPayment } from './harness.js';
 const AMOUNT = 100_000_000_000_000_000n;
 const GWEI = 1_000_000_000n;
 const { operatorAddress, payerAddress } = FORK_TEST_ACCOUNTS;
-/** Takes the money in a simulation, where gas is free, and uses up all gas in a real transaction. */
+/** Takes the money in a simulation, where gas is free, and burns all gas in a real transaction. */
 const GAS_BURNER: Hex = '0x3a600557005bfe';
-/** Refuses the money when it gets less gas than a million, which no estimate of a sweep shows. */
+/** Refuses the money when it gets less than a million gas, which no estimate of a sweep shows. */
 const WANTS_MUCH_GAS: Hex = '0x620f42405a10600a57005b5f5ffd';
-/** Counts down in a loop that uses 8.7 million gas, so that its sweep shares no transaction. */
 const USES_MUCH_GAS: Hex = '0x62051b175b600190038060045700';
 const BROKEN_CONTRACT: Hex = '0xfe';
 const PLENTY = 10n ** 20n;
 const UNKNOWN_METHOD = { error: { code: -32601, message: 'the method is not available' } };
-/** Default batch size is 20 (so 50 payments take 3 batches on both Osaka and Amsterdam). */
 const FORWARDS_FOR_50_NEW_WALLETS = { osaka: 3, amsterdam: 3 } as const;
 
 describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (profile) => {
@@ -212,7 +210,6 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
   });
 
   describe('a sweep for which a node estimates a million gas', () => {
-    /** With a quarter more gas than that, at twice the gas price and the tip. */
     const MOST_IT_COSTS = 1_269_841n * 5n * GWEI;
     const LIMITS: [string, (amount: bigint) => unknown, string][] = [
       ['the wallet holds', setGasMoney, 'cannot pay for the next sweep'],

@@ -25,7 +25,7 @@ function itemOf(batchWeight: bigint, maxBatchSize: number | null = null): Prepar
 }
 
 describe('planBatches', () => {
-  it('groups items into batches of at most maxBatchSize (e.g. 20)', () => {
+  it('makes batches of 20 at most', () => {
     const items = Array.from({ length: 55 }, () => itemOf(160_000n));
     const batches = planBatches(items, { maxBatchSize: 20, maxBatchWeight: 10_000_000n });
 
@@ -53,7 +53,7 @@ describe('planBatches', () => {
     expect(batches).toEqual([[first, last], [large]]);
   });
 
-  it('isolates a single oversized item (> maxBatchWeight) in its own batch and puts smallest next', () => {
+  it('gives a balance that is too heavy for a batch one of its own', () => {
     const first = itemOf(12_000_000n);
     const larger = itemOf(13_000_000n);
     const large = itemOf(11_000_000n);
@@ -67,7 +67,7 @@ describe('planBatches', () => {
     expect(batches).toEqual([[first], [small], [large], [larger]]);
   });
 
-  it('isolates balances with maxBatchSize = 1 into solo batches without shrinking healthy batches', () => {
+  it('sweeps balances with a batch size of 1 alone and fills the other batches', () => {
     const a = itemOf(160_000n);
     const solo = itemOf(160_000n, 1);
     const b = itemOf(160_000n);
@@ -81,7 +81,7 @@ describe('planBatches', () => {
     expect(batches).toEqual([[a, b, c], [solo]]);
   });
 
-  it('respects bisected maxBatchSize caps (e.g. 10 -> 5 -> 3)', () => {
+  it('keeps to the smaller batch size of a balance whose batch was split', () => {
     const items = Array.from({ length: 12 }, () => itemOf(160_000n, 5));
     const batches = planBatches(items, { maxBatchSize: 20, maxBatchWeight: 10_000_000n });
 

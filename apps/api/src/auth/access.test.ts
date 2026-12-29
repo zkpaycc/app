@@ -107,7 +107,6 @@ describe('who may call which route', () => {
     return !['unauthorized', 'forbidden', 'no_merchant'].includes(error?.code ?? '');
   };
 
-  /** Signing in for each route, because one of them signs the session out. */
   const findOpenRoutes = async (openCaller: () => Caller | Promise<Caller>): Promise<string[]> => {
     const open: string[] = [];
     for (const route of listRoutes()) {

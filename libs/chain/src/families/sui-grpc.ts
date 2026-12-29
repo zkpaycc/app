@@ -18,10 +18,7 @@ const SUBSCRIBE_CHECKPOINTS = '/sui.rpc.v2.SubscriptionService/SubscribeCheckpoi
 /** Sui makes about four checkpoints a second, so this much silence means a dead connection. */
 const STREAM_SILENCE_TIMEOUT_MS = 30_000;
 
-/**
- * Reads checkpoints over native HTTP/2, which every Sui node speaks. Some, like those of PublicNode,
- * refuse the gRPC-web that the Sui SDK uses.
- */
+/** Native HTTP/2, as some nodes, such as PublicNode's, refuse the gRPC-web of the Sui SDK. */
 export class SuiCheckpointClient {
   private readonly channels = new GrpcChannels();
 

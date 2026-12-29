@@ -30,8 +30,7 @@ fail_cloudflare_login() {
   exit 1
 }
 
-# cf has no command that prints its token, but it names the file it keeps the login in.
-# With its keyring on, cf encrypts that file.
+# cf cannot print its token, but it names its login file, which only the keyring encrypts.
 cloudflare_login_token() {
   local login_file missing
   login_file="$("${CF_CLI[@]}" --profile "$CF_PROFILE" auth whoami | jq -r '.authSource // "" | ltrimstr("OAuth token from ")')" || login_file=""

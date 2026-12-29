@@ -101,7 +101,6 @@ export async function listOwnerDestinationChanges(
   return actions as (MerchantActionEntity & { change: DestinationChange })[];
 }
 
-/** Lets new payments go to a wallet, whether it is new or was used before. `null` if they already may. */
 export async function activateOwnerDestination(
   manager: EntityManager,
   { merchantId }: OwnerScope,
@@ -120,7 +119,6 @@ export async function activateOwnerDestination(
   return row ?? null;
 }
 
-/** Another wallet takes over, so payers of the old one need no warning. `null` if it is not in use. */
 export async function replaceOwnerDestination(
   manager: EntityManager,
   scope: OwnerScope,
@@ -129,7 +127,6 @@ export async function replaceOwnerDestination(
   return stopUsing(manager, scope, id, { from: ['active'], to: 'replaced' });
 }
 
-/** Payers of the wallet are warned from now on. `null` if they already were. */
 export async function retireOwnerDestination(
   manager: EntityManager,
   scope: OwnerScope,

@@ -25,7 +25,6 @@ export interface WorkerHeartbeats {
   readonly ok: boolean;
   readonly readyRoles: readonly WorkerRole[];
   readonly missingRoles: readonly WorkerRole[];
-  /** Why nobody could be asked in the end. */
   readonly error?: unknown;
 }
 

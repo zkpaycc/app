@@ -1,4 +1,3 @@
-/** Stops waiting when the time is over, also for work that does not listen to the signal. */
 export async function withTimeLimit<T>(
   limitMs: number,
   work: (signal: AbortSignal) => Promise<T>,

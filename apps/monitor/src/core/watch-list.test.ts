@@ -31,7 +31,6 @@ const COIN_AND_MERCHANT_ON = new Map<string, readonly [coin: string, merchant: s
   [SUI_TESTNET, ['SUI', `0x${'5a'.repeat(32)}`]],
 ]);
 const NO_ACCOUNT = { result: { context: { slot: 1 }, value: null } };
-/** Whoever does not know a term with this tag or a higher one must not pay. */
 const FIRST_TAG_TO_UNDERSTAND = 0x80;
 
 describe('storeWatchList', () => {

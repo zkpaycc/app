@@ -10,7 +10,6 @@ export function encodeFrame(message: Uint8Array): Buffer {
   return frame;
 }
 
-/** Cuts a byte stream back into the messages it carries, however the chunks split them. */
 export class FrameReader {
   private chunks: Buffer[] = [];
   private buffered = 0;

@@ -5,11 +5,7 @@ import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 const SSRF_BLOCKED_CODES = new Set(['url_not_allowed', 'ip_not_allowed']);
 
-/**
- * Statuses proving a live webhook handler responded within 5s:
- * - `2xx`: receiver accepted the probe.
- * - `400`/`401`/`403`: signature-verifying receiver (e.g. `@zkpay/sdk`) rejected the unsigned probe.
- */
+/** A receiver that checks signatures refuses the unsigned probe with 400, 401 or 403. */
 function isReachableProbeStatus(statusCode: number): boolean {
   return (
     (statusCode >= 200 && statusCode < 300) ||
@@ -19,7 +15,7 @@ function isReachableProbeStatus(statusCode: number): boolean {
   );
 }
 
-/** Resolves the host, so it never runs inside of a transaction. */
+/** Resolves the host, so never call it inside a transaction. */
 export async function assertWebhookUrlAllowed(
   url: string,
   param: 'url' | 'webhook_url',
@@ -37,11 +33,6 @@ export async function assertWebhookUrlAllowed(
   }
 }
 
-/**
- * Verifies an inline `webhook_url` is both SSRF-safe AND live/reachable within 5 seconds before
- * storing the payment. Rejects private/disallowed URLs with `webhook_url_not_allowed` and dead,
- * hanging (>5s), redirecting, 404/405/410/429, or 5xx URLs with `endpoint_unreachable`.
- */
 export async function assertWebhookUrlReachable(
   url: string,
   param: 'url' | 'webhook_url',

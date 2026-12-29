@@ -15,14 +15,14 @@ type PathsObject = OpenAPIObject['paths'];
 type PathItemObject = PathsObject[string];
 
 const TAGS = [
-  ['Payments', 'Create payments and read their state'],
-  ['Webhooks', 'Endpoints that receive signed events'],
-  ['Events', 'What zkpay sent, and sending it again'],
-  ['Reference', 'Networks, assets, decimals and this document'],
-  ['Exports', 'Files for your books'],
-  ['Account', 'Merchant, destinations, API keys and team'],
-  ['Sign-in', 'Wallet sign-in for the dashboard'],
-  ['System', 'Health checks'],
+  ['Payments', 'Create payments and see what has arrived.'],
+  ['Webhooks', 'Manage the endpoints that get your signed events.'],
+  ['Events', 'See what zkpay sent to your endpoints, and send it again.'],
+  ['Reference', 'Look up the networks and assets that zkpay knows, and this document.'],
+  ['Exports', 'Download your payments as a file for your bookkeeping.'],
+  ['Account', 'Manage your account, destinations, API keys and team.'],
+  ['Sign-in', 'Sign in with a wallet, and get the texts that the owner wallet signs.'],
+  ['System', 'Check that the API is up.'],
 ] as const;
 
 function tagRank(pathItem: PathItemObject): number {
@@ -32,7 +32,6 @@ function tagRank(pathItem: PathItemObject): number {
   return rank;
 }
 
-/** Within a tag, paths keep the order the controllers declare them in. */
 function orderPathsByTag(declared: PathsObject, sorted: PathsObject): PathsObject {
   return Object.fromEntries(
     Object.keys(declared)
@@ -83,7 +82,7 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       .setOpenAPIVersion('3.1.0')
       .setTitle('zkpay API v2')
       .setDescription(
-        'zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money. This is the HTTP API and the signed webhook events it sends. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 strings. Every enum is open, so accept values you do not know.',
+        'zkpay is software for taking crypto payments. Your customer pays a contract that can only pay you, and zkpay never holds or controls the money. This document describes the HTTP API and the signed webhook events. Networks, accounts and assets are CAIP-2, CAIP-10 and CAIP-19 ids, amounts are digits in the smallest unit of the asset, and times are in UTC. New fields, values and event types can be added at any time, so accept ones you do not know.',
       )
       .setVersion('2.0.0')
       .setContact('zkpay', 'https://zkpay.cc/support', 'support@zkpay.cc')
@@ -91,26 +90,26 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       .setExternalDoc('Guides', 'https://docs.zkpay.cc')
       .addServer(
         'https://api.zkpay.cc',
-        'The only server. A `zk_test_` key works with test networks, a `zk_live_` key with main networks.',
+        'The only server. A `zk_test_` key works with testnets, a `zk_live_` key with mainnets.',
       )
       .addBearerAuth(
         {
           type: 'http',
           bearerFormat: 'API key',
-          description: 'An API key of your account, `zk_test_...` or `zk_live_...`. Each route names the scope it needs',
+          description: 'An API key of your account: `zk_test_...` for testnets, `zk_live_...` for mainnets. Each route names the scope that the key needs.',
         },
         'apiKey',
       )
       .addBearerAuth(
-        { type: 'http', description: 'The token of a wallet sign-in, from `POST /v2/auth/session`' },
+        { type: 'http', description: 'The token of a wallet sign-in, from `POST /v2/auth/session`.' },
         'session',
       )
       .addGlobalResponse({
         status: 'default',
         type: ApiErrorEnvelopeDto,
-        description: 'Every error has this body. 429 and 503 also say when to try again',
+        description: 'Every error has this body. On 429 and 503, `Retry-After` says when to try again.',
         headers: {
-          'Retry-After': { description: 'Seconds to wait, on 429 and 503', schema: { type: 'integer' } },
+          'Retry-After': { description: 'How many seconds to wait before you try again. Only on 429 and 503.', schema: { type: 'integer', example: 30 } },
         },
       });
     for (const [name, description] of TAGS) builder.addTag(name, description);

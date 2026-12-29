@@ -7,7 +7,6 @@ export interface CanonicalParams {
   readonly paramsHash: Buffer;
 }
 
-/** The order of a list, and a value that is in it twice, do not change what the owner signs. */
 export function canonicalizeParams(asked: ActionParams): CanonicalParams {
   const params = Object.fromEntries(
     Object.entries(asked).map(([name, value]) => [name, sortLists(value)]),

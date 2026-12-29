@@ -1,53 +1,56 @@
 # `@app/sweeper`
 
-Chain-agnostic sweep orchestrator paired with pure per-family blockchain adapters.
+The sweeper forwards what has arrived at deposit addresses. It sends the transaction that calls the zkpay contract and pays the gas for it, and the contract pays the merchant. Anyone may send that transaction, and the sweeper does it so that nobody has to.
 
-## Architecture
+`src/core/` decides what to sweep, when, and what to do after a failure. `src/adapters/<family>/` knows how a transaction is built, sent and looked up on one kind of chain. ESLint keeps the two apart, see [docs/generic-chain-adapters.md](../../docs/generic-chain-adapters.md).
 
-```
-apps/sweeper/src/
-  core/                    # 100% chain-agnostic business logic (zero chain SDKs)
-    adapter.ts             # Leaf contract: TxAdapter + AdapterCapabilities (zero business terms)
-    sweep-store.ts         # Postgres source of truth: fair 80/20 due selection, claims, bisection
-    inspection.ts          # Bounded parallel simulation (SWP-18: 15s pass limit, 10s/item)
-    batch-planner.ts       # Weight/size batch packing + bisection isolation
-    spend-budget.ts        # Microsecond parallel gas-float reservation for expiry chains
-    submitter.ts           # Single-batch inspect -> sign -> persist -> controlled resend pipeline
-    reconciler.ts          # In-flight tracking, bounded watch, stuck-tx fee bump & 21k self-cancel
-    sweep-engine.ts        # High-level orchestrator composing Store + Submitter + Reconciler
-    sweep-flow.ts          # BullMQ FlowProducer parent/child scheduler + per-network workers
-    sweep-lease.ts         # Valkey distributed network lease
-    economics.ts           # Fee vs. gas margin rules & threshold resolution
-    error-policy.ts        # Three-tier error classification (systemic / policy / item)
+## Running it
 
-  adapters/                # Pure chain adapters (zero Postgres, BullMQ, economics, retry logic)
-    registry.ts            # Family factory registry (eip155, solana, sui)
-    broadcast.ts           # Parallel multi-provider broadcast helper
-    evm/                   # eip155/1: batches of 20 (<=10M gas), concurrency 1, bump + 21k cancel
-    solana/                # solana/1: batch 1, concurrency 16, singleflight blockhash/mint cache
-    sui/                   # sui/1: batch 1, concurrency 16, SIP-58 address balance + single-flight coin consolidation
-```
+It is a module of the backend's image: `node dist/main.js sweeper` runs it alone, and the `worker` process runs it together with the relay. Several can run at once, but only the one that holds the lease of a network in Valkey signs there.
 
-Boundaries are enforced by ESLint (`zkpay/sweeper-core-no-chain-sdks` and `zkpay/sweeper-adapters-no-business-logic`). See [docs/generic-chain-adapters.md](../../docs/generic-chain-adapters.md) for the overarching Generic Chain Adapter standard.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `SIGNER_BACKEND` | `local-dev` | Production accepts only `kms` |
+| `LOCAL_EVM_PRIVATE_KEY`, `LOCAL_SOLANA_KEYPAIR_JSON`, `LOCAL_SUI_PRIVATE_KEY` | none | The wallets that pay the gas, with `local-dev` |
+| `KMS_EVM_KEY_NAME`, `KMS_SOLANA_KEY_NAME`, `KMS_SUI_KEY_NAME` | none | The same, with `kms` |
+| `SWEEPER_DAILY_GAS_FEE_CAPS_JSON` | none | The most that the wallet may spend on gas in a UTC day, by network and in the smallest unit: `{"eip155:84532":"10000000000000000"}` |
+| `SWEEPER_POLL_MS` | 300000 | How often it looks for due balances. If a run leaves some, the next one starts at once |
+| `SWEEPER_BATCH_SIZE` | 20 | The most deposits in one transaction. The adapter can allow fewer |
+| `SWEEPER_BATCH_MAX_ATTEMPTS` | 5 | Attempts of one batch job, the first retry after 10 seconds and each later one after twice as long |
+| `SWEEPER_MARGIN` | 1.5 | How many times its gas the fee of a sweep has to be worth. Only counts where there are prices |
 
-## Generic vs. Family-Specific Responsibilities
+The RPC providers are configured as for the other processes, see [libs/chain/src/rpc-config.ts](../../libs/chain/src/rpc-config.ts).
 
-| Concern | Owner |
-| --- | --- |
-| Fair 80/20 fresh-vs-retry scheduling, Postgres claims, bisection, quarantine, BullMQ retries & give-up | `core/` |
-| Bounded parallel inspection (`SWP-18`), economics margin checks, persist-before-broadcast, controlled resend | `core/` |
-| Spendable gas-float budget reservation across parallel workers (`SpendBudget`) | `core/` |
-| Nonce ordering, EIP-1559 fee bumps, 21k self-cancel, Geth/Erigon refusal classification | `adapters/evm/` |
-| Blockhash lifetime caching, Token-2022 mint checks, CU & priority-fee escalation, 0.01 SOL reserve | `adapters/solana/` |
-| SIP-58 address-balance gas, single-flight `Coin<SUI>` consolidation, spent-coin guard, epoch expiry | `adapters/sui/` |
+A network without a key is logged as `sweeper_without_key` and keeps the process from reporting ready. A mainnet needs a daily cap and a source of prices, or the process does not start. The root [src/main.ts](../../src/main.ts) passes no source of prices yet, so for now only testnets can be swept.
 
-## Adding a New Chain Family (e.g., TON, NEAR, TRON)
+## From a deposit to a sweep
 
-Adding a new chain requires **zero changes to `core/`**:
+1. A `tick` job (`sweep-flow.ts`) follows up on transactions that are still open, reads up to 200 due balances from Postgres and adds one job per batch. A balance is due when it has reached the threshold of its asset and its `next_attempt_at` has passed.
+2. The batch job (`submitter.ts`) simulates every balance, leaves out what fails or is not worth its gas, and signs as many of the rest as fit in one transaction.
+3. It stores the signed transaction and only then sends it. A crash in between loses nothing, because the next run finds the transaction and takes it from there.
+4. `reconciler.ts` watches the transaction until it is mined or can no longer be. How much was forwarded is recorded by the monitor, once the block is final.
 
-1. Create `apps/sweeper/src/adapters/<family>/` implementing `TxAdapter` from `../../core/adapter.js` and declare its `AdapterCapabilities`:
-   - `maxBatchSize` (e.g., `20` for EVM/TRON/TON, `1` for Solana/Sui/NEAR)
-   - `workerConcurrency` (`1` for sequential-nonce accounts; `16` for parallel expiry/address-balance chains)
-   - `accountModel` (`'nonce'` or `'expiry'`)
-   - `supportsReplacement`, `supportsCancel`, `synchronousFinality`
-2. Register the factory in `apps/sweeper/src/adapters/registry.ts` (one line).
+## When something fails
+
+- What hits every balance of a network, such as an empty wallet, no RPC provider or no database, counts against none of them. The job is tried again.
+- A sweep that is mined but fails is tried again after an hour. Once the balance has failed three times in all it is given up, and logged as `sweep_given_up`.
+- A balance that fails its simulation is looked at again after as long as it has waited so far, at least a minute and at most a day.
+- A balance that the signer refuses for its payment ID is given up at once, and logged as `sweep_quarantined`.
+- When a batch fails and nobody knows which balance is at fault, its balances go into batches of half the size. None of them counts as failed until it is alone.
+
+## What differs between the chains
+
+| | EVM | Solana | Sui |
+| --- | --- | --- | --- |
+| Deposits in a transaction | 20, and 10 million gas | 1 | 1 |
+| Transactions at a time | 1, because of the nonce | 16 | 16 |
+| A transaction that is not mined | Gets a higher fee after 30 to 90 seconds, and is cancelled after 5 minutes | Expires with its blockhash | Expires after the next epoch |
+
+- The Solana wallet always keeps 0.01 SOL, for the rent of token accounts that a sweep opens.
+- On Sui the gas comes from the address balance of the wallet. Coins that are sent to the wallet are moved there by one sweep, while the others wait.
+
+## Tests
+
+`pnpm vitest run apps/sweeper` needs Docker for Postgres and Valkey. Whole sweeps on EVM chains are in `pnpm test:fork`, and those on Sui in `pnpm test:sui`.
+
+To add a family, see [docs/extending-chains-and-families.md](../../docs/extending-chains-and-families.md).

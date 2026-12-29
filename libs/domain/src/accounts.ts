@@ -41,7 +41,7 @@ export function formatFamilyRawBytes(family: string, raw: Uint8Array): string {
   return `0x${Buffer.from(raw).toString('hex')}`;
 }
 
-/** RFC 8785. It sorts keys by their UTF-16 code units, as `<` does. */
+/** RFC 8785 sorts keys by their UTF-16 code units, as `<` does. */
 export function canonicalizeJcs(value: unknown): string {
   if (value === null) return 'null';
   if (typeof value === 'boolean' || typeof value === 'string') {

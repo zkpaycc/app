@@ -6,7 +6,6 @@ import type { BlockStore } from './block-store.js';
 import type { KnownHeaders } from './known-headers.js';
 import type { TracedBlock } from './trace-reader.js';
 
-/** Traces are left out while this many wait, or a slow provider would be ever further behind. */
 const MOST_WAITING_TRACES = 1_000;
 
 export interface BlockReaderOptions {
@@ -19,7 +18,6 @@ export interface BlockReaderOptions {
   readonly logger: StructuredLogger;
 }
 
-/** Reads one block and stores what it holds. Throws when the block has to be read again. */
 export class BlockReader {
   private savedAt = performance.now();
 
@@ -36,7 +34,6 @@ export class BlockReader {
     await this.save(block, readAt);
   }
 
-  /** After a reorg each block that was read again leads to its parent, down to where they meet. */
   async save(block: BlockData, readAt: Date): Promise<void> {
     const { header, needsTrace } = block;
     const { processor, store, blocks, known, logger } = this.options;

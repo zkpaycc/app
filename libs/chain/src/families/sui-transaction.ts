@@ -21,10 +21,8 @@ const TRANSACTION_FIELDS = [
 
 const NATIVE_COIN_TYPE = toFullCoinType(SUI_NATIVE_COIN_TYPE);
 
-/** Shared HTTP/2 gRPC channels per process so repeated lookups reuse open connections. */
 const sharedChannels = new GrpcChannels();
 
-/** Pure generic Sui transaction lookup over native HTTP/2 gRPC — zero zkpay business logic. */
 export async function getSuiTransaction({
   network,
   txHash,
@@ -122,8 +120,7 @@ export async function getSuiTransaction({
         to === gasOwner &&
         asset === nativeAsset
       ) {
-        // Sui balance_changes include net gas cost for the gas owner; add netGas back so the
-        // reported transfer reflects gross native SUI credited during execution.
+        // The gas owner pays the gas, so its balance rose by that much less than it received.
         amount += netGas;
         gasAdjusted = true;
       }

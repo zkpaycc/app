@@ -47,7 +47,6 @@ export async function findApiKeyByPrefix(
   return key ?? null;
 }
 
-/** At most once a minute for each key, so that a busy key does not write on every request. */
 export async function recordApiKeyUse(manager: EntityManager, keyId: string): Promise<void> {
   await manager.query(
     `UPDATE api_keys SET last_used_at = now()

@@ -9,7 +9,6 @@ locals {
     "ip-hash-pepper"       = [var.service_account_emails.api]
   }
 
-  # SOLANA_GRPC_AUTH => solana-grpc-auth, for every provider that names an auth variable
   provider_auth_secrets = {
     for variable in distinct(flatten([
       for providers in values(jsondecode(var.rpc_config_json).networks) : [

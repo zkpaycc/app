@@ -24,7 +24,6 @@ export interface PinnedWallet {
   readonly changeId: string;
 }
 
-/** Another request may have changed the same wallets since the plan was made, so each write checks. */
 export async function applyDestinationSet(
   manager: EntityManager,
   scope: OwnerScope,

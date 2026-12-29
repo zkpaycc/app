@@ -29,7 +29,7 @@ const addressOf = (byte: number): string => formatSuiAddress(bytesOf(byte));
 const SENDER = addressOf(0x12);
 const MERCHANT = bytesOf(0x33);
 
-describe('Sui monitor end-to-end', () => {
+describe('the monitor on Sui', () => {
   const baseClient = new RegistryProvider().client;
   const baseSnapshot = baseClient.getSnapshot();
   const deployment = baseClient.getSchemeDeployment(NETWORK, 'sui/1');
@@ -131,7 +131,7 @@ describe('Sui monitor end-to-end', () => {
     return dataSource.getRepository(PaymentEntity).findOneByOrFail({ digest });
   }
 
-  it('tracks a Sui payment from detection to paid and forwarded via polling', async () => {
+  it('follows a payment from seen to paid and forwarded', async () => {
     const { deposit, digest } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
     node.addCheckpoint(10n, {
       transactions: [
@@ -186,7 +186,7 @@ describe('Sui monitor end-to-end', () => {
     });
   });
 
-  it('tracks a direct atomic pay transaction straight to paid and forwarded with zero unswept balances', async () => {
+  it('counts a payment made through the contract as paid and forwarded at once, with nothing left to sweep', async () => {
     const { deposit, digest } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
     const sweptBytes = SweptEvent.serialize({
       registry: formatSuiAddress(REGISTRY),

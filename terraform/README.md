@@ -1,6 +1,8 @@
 # The infrastructure of zkpay
 
-Terraform for Google Cloud and Cloudflare. One stack, `live/`, serves testnets and mainnets on `zkpay.cc`. What belongs to Cloudflare sits in a module of its own that knows nothing about Google Cloud, so the backend can move to another cloud without a change there.
+Terraform for Google Cloud and Cloudflare. One stack, `live/`, runs `zkpay.cc` for testnets and mainnets. Cloudflare has a module of its own that knows nothing about Google Cloud, so the backend can move to another cloud without a change there.
+
+[Check a change](#checking-a-change) without any login, then [plan and apply it](#planning-applying-and-rolling-back) from the `app` repo with `pnpm tf:plan` and `pnpm tf:apply`. New versions of the backend need neither: a push to `main` queues a deploy.
 
 ## How the pieces connect
 
@@ -29,7 +31,7 @@ flowchart LR
   end
 
   RPC["RPC providers"]
-  MERCHANTS["Merchant endpoints"]
+  HOOKS["Webhook endpoints"]
 
   DNS --> PAGES
   DNS --> DO
@@ -44,7 +46,7 @@ flowchart LR
   MONITOR -- "direct, no NAT" --> RPC
   WORKER -- "direct, no NAT" --> RPC
   WORKER --> KMS
-  WORKER -- "webhooks" --> MERCHANTS
+  WORKER -- "webhooks" --> HOOKS
   WORKER -- "OIDC push" --> DO
 ```
 
@@ -58,22 +60,24 @@ The module that creates each piece is in parentheses. How one module's outputs f
 | `modules/gcp/network/` | The VPC and its subnet, the private ranges of Postgres and Valkey, the firewall of the worker, and the public address of the API |
 | `modules/gcp/kms-operator/` | The keys that sign (secp256k1 in an HSM for EVM chains and Sui, Ed25519 in software for Solana), the key that encrypts Cloud SQL, the request for enough signatures a second, and the right to sign, which only `worker` has |
 | `modules/gcp/data/` | Cloud SQL with Postgres 18, Memorystore with Valkey 9.1, and the secrets. Both stores have a private address and ask for TLS and a login |
-| `modules/gcp/compute/` | The registry of our images, where a tag never changes, the service `api`, the worker pools `monitor` and `worker`, and the jobs `migrate` and `check-readiness` |
-| `modules/gcp/cloudbuild/` | The deploy. A push to `main` waits until a person approves it, and Google mails those who can. Then the image is built, scanned and pushed, the database is migrated, and `api`, `monitor` and `worker` get the new image. If `monitor` and `worker` do not report ready, their old image comes back |
-| `modules/gcp/edge/` | The load balancer with its certificate, and the two locks that let in only Cloudflare: a list of its addresses and mutual TLS. Its access logs are kept for 90 days |
+| `modules/gcp/compute/` | The registry of our images, where a tag never changes. Also the service `api`, the worker pools `monitor` and `worker`, and the jobs `migrate` and `check-readiness` |
+| `modules/gcp/cloudbuild/` | The deploy. A push to `main` waits until a person approves it, and Google mails those who can. Then the image is built, scanned and pushed, the database is migrated, and `monitor` and `worker` get the new image. Once they report ready, `api` gets it too. If they don't, their old image comes back and `api` keeps its own |
+| `modules/gcp/edge/` | The load balancer with its certificate. Two locks let in only Cloudflare: a list of its addresses, and mutual TLS. The access logs are kept for 90 days |
 | `modules/gcp/observability/` | Uptime checks and alerts. Every alert that wakes somebody links its runbook |
 | `modules/cloudflare-edge/` | DNS and TLS of the zone, the rate limit, the client certificate that the load balancer asks for, the Pages projects, the domain of the live-update Worker, the `www` redirect, and support mail |
 | `live/` | All of it together, with the settings of `zkpay.cc` |
 
 ## Processes and network egress
 
-`api`, `monitor` and `worker` run from one image. `worker` starts the sweeper and the relay in one process (`args = ["sweeper", "relay"]`). Splitting them again takes two pools with one role each and no application code change, but the deploy scripts name their pools and have to learn the new one; the steps are in the `docs` repo, `09-operations.md` "Compute: Cloud Run". `worker` stays at exactly one instance: a second sweeper would only wait, because one at a time holds the lease of a network.
+`api`, `monitor` and `worker` run from one image. `worker` runs the sweeper and the relay in one process (`args = ["sweeper", "relay"]`) and stays at exactly one instance, because a second sweeper would only wait for the leases of the first.
+
+Sweeper and relay can be split into two pools without a change to the code of the backend. The deploy scripts name their pools, so they have to learn the new one. The steps are in the `docs` repo, `09-operations.md` "Compute: Cloud Run".
 
 What each service account may read or sign is in the `docs` repo, `09-operations.md` "Keys and secrets in operation".
 
-All three use Direct VPC egress with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. A provider or merchant that needs a fixed source IP needs `ALL_TRAFFIC` plus Cloud NAT with a static address.
+All three use Direct VPC egress with `PRIVATE_RANGES_ONLY`. Cloud Run sends [RFC 1918, RFC 6598, `199.36.153.4/30` and `199.36.153.8/30`](https://docs.cloud.google.com/run/docs/configuring/vpc-connectors#egress-service) into the VPC and everything else [straight to the internet](https://docs.cloud.google.com/run/docs/securing/private-networking), so RPC calls, webhooks, Cloud KMS and Cloudflare pushes need no Cloud NAT. They leave from Google's shared, changing address pool. If an RPC provider or a webhook endpoint only lets in fixed addresses, that takes `ALL_TRAFFIC` and Cloud NAT with a static address.
 
-`ssrfSafePost` in `libs/http` is the webhook SSRF guard. The VPC firewall is the second layer: traffic tagged `worker` reaches TCP 5432 in the Private Services Access range (Cloud SQL) and TCP 6379 in the Cloud Run subnet (the Valkey PSC endpoints), and nothing else. The deny rule covers `0.0.0.0/0`, so switching the pool to `ALL_TRAFFIC` by mistake cuts its internet access instead of opening the VPC. The metadata server (`169.254.169.254`, also DNS) is [always reachable](https://docs.cloud.google.com/firewall/docs/firewalls#alwaysallowed) and a firewall rule cannot block it, so the SSRF guard is its only protection.
+Webhooks go to URLs that other people choose. The SSRF guard in `libs/http` keeps them away from private addresses, and the VPC firewall is the second layer: traffic tagged `worker` reaches TCP 5432 in the Private Services Access range (Cloud SQL) and TCP 6379 in the Cloud Run subnet (the Valkey PSC endpoints), and nothing else. The deny rule covers `0.0.0.0/0`, so switching the pool to `ALL_TRAFFIC` by mistake cuts its internet access instead of opening the VPC. The metadata server (`169.254.169.254`, also DNS) is [always reachable](https://docs.cloud.google.com/firewall/docs/firewalls#alwaysallowed) and a firewall rule cannot block it, so the SSRF guard is its only protection.
 
 ## Who changes what
 
@@ -139,7 +143,13 @@ Cloudflare forwards `support@<root_domain>` and `security@<root_domain>` to `sup
 It takes two applies, because Cloudflare only forwards to an inbox whose owner agreed:
 
 1. Set `support_inbox` in `live/live.tfvars`, which is not in git, and apply. Cloudflare mails that inbox a link. Open it.
-2. Delete the MX records of the old mail provider, because Cloudflare refuses while they exist, and its SPF record, because Cloudflare adds its own only if there is none. Set `manage_support_mail = true` and apply right away. If the domain has a DMARC record, import it in the same apply. [Homepage](#homepage) shows how, and the target is `module.cloudflare_edge.cloudflare_dns_record.dmarc[0]`. With two of them, other mail servers ignore both. The apply stops before it changes any record if the inbox has not agreed yet. If the apply fails, delete `live/import.tf`, set the flag back to `false`, apply, and put the old records back before you look for the cause, because the domain gets no mail without them. Senders use the old records until those expire, so keep the old mailbox open for a day and look in both.
+2. Move the domain over:
+   - Delete the MX records of the old mail provider, because Cloudflare refuses while they exist, and its SPF record, because Cloudflare adds its own only if there is none.
+   - If the domain has a DMARC record, import it in the same apply, because other mail servers ignore both if there are two. [Homepage](#homepage) shows how, and the target is `module.cloudflare_edge.cloudflare_dns_record.dmarc[0]`.
+   - Set `manage_support_mail = true` and apply right away. The apply stops before it changes any record if the inbox has not agreed yet.
+   - Keep the old mailbox open for a day and look in both, because senders use the old records until those expire.
+
+If the second apply fails, the domain gets no mail until the old records are back. Delete `live/import.tf`, set the flag back to `false`, apply, and create the old records again before you look for the cause.
 
 A new inbox works the same way: change `support_inbox`, apply, open the link, apply again. Until then mail goes to the old one.
 
@@ -147,7 +157,7 @@ The DMARC record then tells other mail servers to refuse mail that only claims t
 
 To go back, set `manage_support_mail = false`, apply, and create the old MX, SPF and DMARC records again. Terraform does not notice when somebody turns Email Routing off in the dashboard.
 
-Replies go out through Cloudflare too. In the mail program, add `support@<root_domain>` as a sender with this server:
+Replies go out through Cloudflare too. In your mail program, add `support@<root_domain>` as a sender with this server:
 
 | Setting | Value |
 | --- | --- |
@@ -188,7 +198,7 @@ gcloud sql users assign-roles zkpay_app --type=BUILT_IN --instance=zkpay-pg18 --
 
 ## Creating or replacing a workload
 
-`bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored. Images built before the combined command line read only the first argument, so `["sweeper", "relay"]` on one of them starts the sweeper and silently never starts the relay.
+`bootstrap_app_image_tag` has no default. Terraform uses it only when it creates or replaces a service, pool or job, and `ignore_changes` leaves running workloads alone. `pnpm tf:plan` and `pnpm tf:apply` set it to the release `zkpay-monitor` runs now. For another release, or before that pool exists, set `TF_VAR_bootstrap_app_image_tag` to one that is in Artifact Registry and supports every role in the config. A value in `live/live.tfvars` is ignored.
 
 ## Planning, applying and rolling back
 
@@ -236,7 +246,11 @@ After mutual TLS is first turned on or its certificate is replaced, requests can
 gcloud compute target-https-proxies update zkpay-api-https-proxy --project="$PROJECT_ID" --global --clear-server-tls-policy
 ```
 
-To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`. Do not go back past a release that opened a network or moved one to a new contract. The older release does not know it, so payments there would be missed or not forwarded. Close the network with `issuance_closed_networks` instead. It skips migrations, so a release from before the last edit of `CoreV2Schema` no longer works once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)). Never use an image from before `v2.0.20261226-8aea982cfb3e-6220ff`: older ones read their networks from two variables that Terraform no longer sets, so they serve none and still report that they are healthy.
+To undo a Terraform change, revert its commit and apply. To go back to an earlier release, run `pnpm rollback:live <tag>`, which skips the migrations. These releases cannot come back:
+
+- One from before a network was opened or moved to a new contract. It does not know the network or the contract, so payments there would be missed or not forwarded. Close the network with `issuance_closed_networks` instead.
+- One from before the last edit of `CoreV2Schema`, once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)).
+- One from before `v2.0.20261226-8aea982cfb3e-6220ff`. It reads its networks from two variables that Terraform no longer sets, so it serves none and still reports that it is healthy.
 
 ## RPC providers and their keys
 
@@ -261,9 +275,9 @@ Set the project and region first, from the `app` repo, and check the line it pri
 source scripts/gcp-login.sh
 ```
 
-Run this before you approve the deploy of a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. On the old schema the new `worker` never gets ready, and the rollout then puts the old `monitor` and `worker` back beside the new `api`.
+Run this before you approve the deploy of a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. On the old schema the new `worker` never gets ready, so the rollout puts the old `monitor` and `worker` back and never updates `api`.
 
-This permanently deletes every merchant, API key, webhook endpoint and payment record. Funds do not move, but a deposit that is not swept yet will not be detected or swept again, even if its payment ID is registered again: the monitor only looks forward. Sweep anything that matters first. The api and the workers are down from step 1 until step 5 is done. Never run it once mainnet is enabled.
+**Never run this once a mainnet is open.** It permanently deletes every account, API key, webhook endpoint and payment. No money moves, but a deposit that is not forwarded yet is never found or forwarded again, even if its payment id is registered again, because the monitor only looks forward. Have everything that matters forwarded first. `api`, `monitor` and `worker` are down from step 1 until step 5 is done.
 
 1. Stop everything that holds a database connection. Postgres refuses to drop a database that is in use.
 
@@ -309,7 +323,7 @@ This permanently deletes every merchant, API key, webhook endpoint and payment r
    done
    ```
 
-5. Approve the build of the new release. Its rollout runs `migrate` before it changes anything else, and ends with a check that every process is ready. Without a new release, build the schema with the running one and check it yourself:
+5. Approve the build of the new release. Its rollout runs `migrate` before it changes anything else, and checks that every process is ready. Without a new release, build the schema with the running one and check it yourself:
 
    ```bash
    gcloud run jobs execute zkpay-migrate --project="$PROJECT_ID" --region="$REGION" --wait

@@ -7,7 +7,6 @@ import { openProcessResources, type ProcessResources } from './resources.js';
 import { reasonOf, stopAll, type StopTask } from './stop-all.js';
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
-/** Longer than any check takes that ends at all. */
 const HANGS_AFTER_MS = 120_000;
 // Together these stay inside the 10 s Cloud Run allows between SIGTERM and SIGKILL.
 const MODULE_STOP_TIMEOUT_MS = 8_000;
@@ -102,7 +101,6 @@ class WorkerProcess {
     return performance.now() - this.checkedAt < (this.options.hangsAfterMs ?? HANGS_AFTER_MS);
   }
 
-  /** Waits for every start to settle, so a failure never leaves another module half started. */
   private async startModules(): Promise<void> {
     const starts = await Promise.allSettled(
       this.modules.map((module) =>
@@ -175,7 +173,6 @@ class WorkerProcess {
   private async beat(): Promise<void> {
     const datastores = await this.checkDatastores();
     this.checkedAt = performance.now();
-    // A missed heartbeat needs no handling here: it expires in Redis and /readyz reports the cause.
     await Promise.allSettled(
       this.modules.map((module) =>
         writeRedisProcessHeartbeat(this.resources.redis, {

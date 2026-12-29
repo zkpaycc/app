@@ -1,10 +1,6 @@
 import type { DataSource, EntityManager } from 'typeorm';
 import { vi } from 'vitest';
 
-/**
- * Sends requests while a change to the row they write is not committed yet. They have all read the
- * old row by the time they can write, so one that writes back more than its own columns loses a change.
- */
 export async function sendDuring<T>(
   dataSource: DataSource,
   change: (manager: EntityManager) => Promise<unknown>,

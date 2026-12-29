@@ -3,7 +3,7 @@ declare const OWNER_SCOPE_BRAND: unique symbol;
 export type OwnerRole = 'owner' | 'staff';
 export type OwnerVia = 'session' | 'api_key';
 
-/** Whose rows a query may touch. Only the auth guard may build one, from a checked credential. */
+/** Only the auth guard may build one, from a checked credential. */
 export interface OwnerScope {
   readonly [OWNER_SCOPE_BRAND]: true;
   readonly merchantId: string;

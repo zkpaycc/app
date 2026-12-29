@@ -8,12 +8,13 @@ import {
 } from '@app/db';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorators';
 import { CurrentScope, Owner, Scopes } from '../auth/decorators.js';
 import { invalidRequest } from '../common/input.js';
 import { NOT_OF_THIS_LIST } from '../common/page-cursor.js';
 import { notFound } from '../common/refusals.js';
 import { EventDetailDto, EventListDto, ResentEventDto } from '../openapi/events.dto.js';
+import { EVENT } from '../openapi/examples.dto.js';
 import { digestOfPaymentId } from '../payments/payment-id.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { eventCursor, listEventsQuery, resendEventBody } from '../schemas/events.js';
@@ -31,7 +32,10 @@ export class EventsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get()
-  @ApiOperation({ summary: 'List your events with their delivery status' })
+  @ApiOperation({
+    summary: 'List events',
+    description: 'Returns your events, newest first, each with the status of its deliveries.',
+  })
   @ApiResponse({ status: 200, type: EventListDto })
   async listEvents(
     @CurrentScope() scope: OwnerScope,
@@ -58,7 +62,14 @@ export class EventsController {
   @Scopes('payments:read')
   @Get(':id')
   @ApiOperation({
-    summary: 'Read one event, with the exact bodies we sent and its delivery attempts',
+    summary: 'Get an event',
+    description:
+      'Returns the event with the exact body that zkpay signed and the delivery attempts for each endpoint.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The id of the event, which starts with `evt_`.',
+    schema: { type: 'string', example: EVENT.id },
   })
   @ApiResponse({ status: 200, type: EventDetailDto })
   async getEvent(
@@ -73,7 +84,16 @@ export class EventsController {
   @Owner('owner')
   @Post(':id/resend')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Send an event again, with another 72 hours of retries' })
+  @ApiOperation({
+    summary: 'Resend an event',
+    description:
+      'Sends an event again. Its deliveries start over, each with up to 20 attempts over about 7.6 hours, or one attempt if the endpoint is `failing`. If they are all still being tried, the request fails with `delivery_in_progress`. You can do this 60 times an hour.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The id of the event, which starts with `evt_`.',
+    schema: { type: 'string', example: EVENT.id },
+  })
   @ApiResponse({ status: 202, type: ResentEventDto })
   async resendEvent(
     @CurrentScope() scope: OwnerScope,

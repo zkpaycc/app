@@ -65,7 +65,7 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     );
   }
 
-  /** Anvil would throw transactions away that offer less than its base fee, so only the answer changes. */
+  /** Anvil drops transactions that offer less than its base fee, so only the answer changes. */
   function setGasPrice(gwei: number): void {
     const result = numberToHex(parseGwei(String(gwei)));
     ethereum.proxy.answer('eth_gasPrice', { result });
@@ -311,7 +311,7 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     expect(await listOutcomes()).toEqual([[forward.txHash, 'included']]);
   });
 
-  it('evacuates operator ETH to the configured rescue address via SigningService.signEvacuate', async () => {
+  it('sends coin from the wallet of the worker to the configured rescue address', async () => {
     const rescue = privateKeyToAddress(generatePrivateKey());
     const signing = harness.createSigning({ evacuateTo: rescue });
     const nonce = BigInt(
@@ -320,7 +320,7 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
         'latest',
       ]),
     );
-    const evacuateValue = 1_000_000_000_000_000n; // 0.001 ETH
+    const evacuateValue = 1_000_000_000_000_000n;
     const gas = BigInt(
       await ethereum.rpc<string>('eth_estimateGas', [
         {

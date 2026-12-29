@@ -1,5 +1,4 @@
 # shellcheck shell=bash
-# Sourced by the live scripts. Sets PROJECT_ID, REGION and STATE_BUCKET from the Google login.
 
 export CLOUDSDK_CONFIG="${CLOUDSDK_CONFIG:-$HOME/.config/gcloud-zkpay}"
 
@@ -10,7 +9,7 @@ if [ -z "$PROJECT_ID" ]; then
   return 1
 fi
 
-# The bootstrap stack creates one state bucket per project, in the region everything else runs in.
+# The state bucket is in the region that everything else runs in.
 STATE_BUCKETS="$(gcloud storage buckets list --project="$PROJECT_ID" --filter='name~^zkpay-tfstate-' --format='value(name,location)')"
 if [ -z "$STATE_BUCKETS" ] || [ "$(wc -l <<<"$STATE_BUCKETS")" -ne 1 ]; then
   echo "ERROR: Expected one zkpay-tfstate-* bucket in ${PROJECT_ID}. Check the project, or apply terraform/bootstrap first." >&2

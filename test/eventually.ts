@@ -1,7 +1,6 @@
 import { vi } from 'vitest';
 
 interface Patience {
-  /** Enough for a busy machine. A check that passes ends the wait at once. */
   readonly timeout?: number;
   readonly interval?: number;
 }

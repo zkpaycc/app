@@ -14,10 +14,7 @@ export function cannotPay(wallet: string): InsufficientFundsError {
   return new InsufficientFundsError(wallet);
 }
 
-/**
- * Policy refusal codes tied to one payment's data or cost estimation rather than a structural
- * bug/compromise in the caller. Quarantine only the offending balance while paging ops loudly.
- */
+/** Refusals that are about one payment. Any other is about the wallet or a bug of ours. */
 const QUARANTINABLE_POLICY_CODES = new Set([
   'payment_id_mismatch',
   'invalid_payment_id',
@@ -34,11 +31,7 @@ export function isQuarantinablePolicyError(error: unknown): error is SigningPoli
   return error instanceof SigningPolicyError && QUARANTINABLE_POLICY_CODES.has(error.code);
 }
 
-/**
- * Systemic errors affect the whole network or operator wallet (RPC outage, Postgres outage,
- * empty wallet, daily gas cap, gas above max cap, or structural signing allow-list refusals).
- * They must NEVER be blamed on an individual payment.
- */
+/** These hit every payment of the network, so none may be counted as failed for them. */
 export function isSystemicError(error: unknown): boolean {
   if (error instanceof InsufficientFundsError) return true;
   if (error instanceof AllProvidersFailedError) return true;
@@ -51,7 +44,6 @@ export function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Lightweight FIFO async mutex for serializing short critical sections per network. */
 export class AsyncMutex {
   private tail: Promise<void> = Promise.resolve();
 

@@ -33,7 +33,6 @@ function signAsDer(key: Hex, digest: Uint8Array, hasHighS = false): Uint8Array {
   return new secp256k1.Signature(r, hasHighS ? ORDER - s : s).toBytes('der');
 }
 
-/** Takes the bytes of the first number as they are, so that it can be wrong. The second one is 1. */
 function derOf(first: readonly number[]): Uint8Array {
   const numbers = [2, first.length, ...first, 2, 1, 1];
   return Uint8Array.from([0x30, numbers.length, ...numbers]);

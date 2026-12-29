@@ -39,15 +39,12 @@ class RpcError extends Error {}
 
 export class SolanaNode {
   readonly calls: RecordedCall[] = [];
-  /** The error of each transaction that is in a block, or null, by signature. */
   readonly outcomes = new Map<string, unknown>();
   confirmationStatus: 'processed' | 'confirmed' = 'confirmed';
-  /** Takes transactions but never runs them, as a crowded chain does. */
   isCrowded = false;
   isBrokenFor: (call: RpcCall) => boolean = () => false;
   refusal: string | null = null;
   answerAfterMs = 0;
-  /** Laid over what the simulation really gives. */
   simulationChange: object = {};
 
   private readonly server: Server;
@@ -83,7 +80,6 @@ export class SolanaNode {
     return this.calls.filter(({ method }) => method === 'sendTransaction');
   }
 
-  /** Until a block that is too late for all transactions so far is final. */
   outliveTransactions(): void {
     this.mineBlocks(VALID_FOR_BLOCKS + 1 + FINAL_AFTER_BLOCKS);
     this.vm.svm.expireBlockhash();

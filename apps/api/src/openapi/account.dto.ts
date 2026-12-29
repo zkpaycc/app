@@ -1,44 +1,73 @@
 import { ApiProperty } from '#openapi-decorators';
-
-const UUID_EXAMPLE = '7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e';
-const ADDRESS_EXAMPLE = '0x52908400098527886E0F7030069857D2E4169EE7';
-const TIME_EXAMPLE = '2026-12-18T14:00:00Z';
+import {
+  ACCOUNT,
+  API_KEY,
+  CHECKOUT,
+  DESTINATION,
+  INVITE,
+  PAYMENT,
+  SIGNED_IN_ACCOUNT,
+  STAFF_WALLET,
+  TEAM_WALLET,
+} from './examples.dto.js';
 
 class OnePageDto {
-  @ApiProperty({ type: String, nullable: true, description: 'Always null, this list has one page' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Always `null`, because this list has one page.',
+  })
   next_cursor!: string | null;
 }
 
 export class MerchantDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({
+    example: ACCOUNT.id,
+    description:
+      'The id of your account. `webhook.ping` and `destination.changed` events carry it as `merchant_id`.',
+  })
   id!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: 'Acme Ltd' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: ACCOUNT.display_name,
+    description: 'The name of your business, or `null` if the account has none.',
+  })
   display_name!: string | null;
 
-  @ApiProperty({ example: 'owner', description: 'What your wallet may do: `owner` or `staff`' })
+  @ApiProperty({
+    example: 'owner',
+    description: 'What the wallet you signed in with may do: `owner` or `staff`.',
+  })
   role!: string;
 
   @ApiProperty({
-    example: `eip155:8453:${ADDRESS_EXAMPLE.toLowerCase()}`,
-    description: 'The wallet you are signed in with, as a CAIP-10 id',
+    example: SIGNED_IN_ACCOUNT,
+    description: 'The wallet you signed in with, as a CAIP-10 account id.',
   })
   account!: string;
 
   @ApiProperty({
-    example: `eip155:${ADDRESS_EXAMPLE}`,
-    description: 'The wallet that signs every change, as its family and address',
+    example: ACCOUNT.owner_wallet,
+    description:
+      'The wallet that owns the account and signs its changes, as its family and address.',
   })
   owner_wallet!: string;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({
+    example: ACCOUNT.created_at,
+    description: 'When the account was created, in UTC.',
+  })
   created_at!: string;
 }
 
 export class MerchantSettingsDto {
   @ApiProperty({
-    example: 100,
-    description: 'How far below the asked amount still counts as paid, in hundredths of a percent',
+    example: PAYMENT.tolerance_bps,
+    description:
+      'How much less than the asked amount still counts as paid, in basis points: 100 is 1%.',
   })
   tolerance_bps!: number;
 
@@ -46,177 +75,251 @@ export class MerchantSettingsDto {
     enum: ['off', 'stablecoins_up_to', 'always'],
     example: 'stablecoins_up_to',
     description:
-      'Whether checkout lets a payer return once a full transfer is detected on chain, before confirmation',
+      'Which new one-time payments let the payer return to your website before the transfer is confirmed. `off`: none. `stablecoins_up_to`: those in USDC or USDT up to `fast_return_max_usd_cents`. `always`: all of them. `return_on` on a payment takes precedence.',
   })
   fast_return_mode!: 'off' | 'stablecoins_up_to' | 'always';
 
   @ApiProperty({
     example: 5000,
     description:
-      'Maximum USDC or USDT amount in cents eligible for Fast Return when `fast_return_mode` is `stablecoins_up_to`',
+      'The largest USDC or USDT amount that `stablecoins_up_to` covers, in US cents: 5000 is $50.00.',
   })
   fast_return_max_usd_cents!: number;
 
   @ApiProperty({
-    example: 5,
-    description: 'Seconds before checkout navigates back to `redirect_url`. 0 disables automatic redirect',
+    example: CHECKOUT.auto_redirect_seconds,
+    description:
+      'How many seconds the checkout page waits before it sends the payer to `redirect_url`, from 0 to 60. 0 turns the automatic redirect off.',
   })
   auto_redirect_seconds!: number;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    example: 'https://shop.example/thanks',
-    description: 'Default https return link applied to new payments',
+    example: PAYMENT.redirect_url,
+    description: 'The `redirect_url` of new payments that come without one, or `null`.',
   })
   default_redirect_url!: string | null;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    example: 'https://shop.example/cart',
-    description: 'Default https back link applied to new payments',
+    example: CHECKOUT.cancel_url,
+    description: 'The `cancel_url` of new payments that come without one, or `null`.',
   })
   default_cancel_url!: string | null;
 }
 
 export class CreatedApiKeyDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({
+    example: API_KEY.id,
+    description: 'The id of the key, which `DELETE /v2/api-keys/{id}` takes.',
+  })
   id!: string;
 
-  @ApiProperty({ example: 'Shop server' })
+  @ApiProperty({ example: API_KEY.name, description: 'The name you gave the key.' })
   name!: string;
 
   @ApiProperty({
-    example: 'zk_test_Ab3dE6gH_...',
-    description: 'The whole key. Keep it now, because it is never shown again',
+    example: API_KEY.key,
+    description:
+      'The whole key. It is shown only in this answer, so store it now and keep it secret.',
   })
   key!: string;
 
-  @ApiProperty({ example: 'Ab3dE6gH' })
+  @ApiProperty({
+    example: API_KEY.prefix,
+    description:
+      'The part of the key after `zk_live_` or `zk_test_`. It tells your keys apart and is not secret.',
+  })
   prefix!: string;
 
-  @ApiProperty({ type: [String], example: ['payments:read', 'payments:write'] })
+  @ApiProperty({
+    type: [String],
+    example: API_KEY.scopes,
+    description: 'What the key may do: `payments:read`, `payments:write` or both.',
+  })
   scopes!: string[];
 
-  @ApiProperty({ example: true })
+  @ApiProperty({
+    example: true,
+    description: '`true` if the key works with testnets, `false` if it works with mainnets.',
+  })
   test_mode!: boolean;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({ example: API_KEY.created_at, description: 'When the key was created, in UTC.' })
   created_at!: string;
 }
 
 export class ApiKeyDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({
+    example: API_KEY.id,
+    description: 'The id of the key, which `DELETE /v2/api-keys/{id}` takes.',
+  })
   id!: string;
 
-  @ApiProperty({ example: 'Shop server' })
+  @ApiProperty({ example: API_KEY.name, description: 'The name you gave the key.' })
   name!: string;
 
-  @ApiProperty({ example: 'Ab3dE6gH', description: 'The part of the key after `zk_live_` or `zk_test_`' })
+  @ApiProperty({
+    example: API_KEY.prefix,
+    description:
+      'The part of the key after `zk_live_` or `zk_test_`. It tells your keys apart and is not secret.',
+  })
   prefix!: string;
 
-  @ApiProperty({ type: [String], example: ['payments:read', 'payments:write'] })
+  @ApiProperty({
+    type: [String],
+    example: API_KEY.scopes,
+    description: 'What the key may do: `payments:read`, `payments:write` or both.',
+  })
   scopes!: string[];
 
-  @ApiProperty({ example: true })
+  @ApiProperty({
+    example: true,
+    description: '`true` if the key works with testnets, `false` if it works with mainnets.',
+  })
   test_mode!: boolean;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({ example: API_KEY.created_at, description: 'When the key was created, in UTC.' })
   created_at!: string;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    example: TIME_EXAMPLE,
-    description: 'Written at most once a minute',
+    example: API_KEY.last_used_at,
+    description:
+      'When the key was last used, in UTC. It is updated at most once a minute, and `null` if the key was never used.',
   })
   last_used_at!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: null })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'When you revoked the key, in UTC. `null` while the key works.',
+  })
   revoked_at!: string | null;
 }
 
 export class ApiKeyListDto extends OnePageDto {
-  @ApiProperty({ type: [ApiKeyDto], description: 'Newest first' })
+  @ApiProperty({
+    type: [ApiKeyDto],
+    description: 'Your API keys, newest first, including revoked ones.',
+  })
   data!: ApiKeyDto[];
 }
 
 export class OnboardedDestinationDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({ example: DESTINATION.id, description: 'The id of the destination.' })
   id!: string;
 
-  @ApiProperty({ example: 'eip155' })
+  @ApiProperty({
+    example: 'eip155',
+    description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  })
   family!: string;
 
-  @ApiProperty({ example: `eip155:1:${ADDRESS_EXAMPLE}` })
+  @ApiProperty({
+    example: DESTINATION.destination,
+    description:
+      'Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.',
+  })
   caip10!: string;
 
-  @ApiProperty({ example: 'active' })
+  @ApiProperty({ example: 'active', description: 'Always `active`, so new payments can go to it.' })
   status!: string;
 }
 
 export class OnboardingDto {
-  @ApiProperty({ type: [OnboardedDestinationDto] })
+  @ApiProperty({
+    type: [OnboardedDestinationDto],
+    description: 'The destinations you added, in the order you sent them.',
+  })
   destinations!: OnboardedDestinationDto[];
 
   @ApiProperty({
     type: [CreatedApiKeyDto],
-    description: 'One test key and one live key, or none if you did not ask for them',
+    description:
+      'One test key and one live key, both with every scope. Empty if you did not ask for them.',
   })
   api_keys!: CreatedApiKeyDto[];
 }
 
 export class TeamWalletDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({
+    example: TEAM_WALLET.id,
+    description:
+      'The id of the wallet in your team, which `DELETE /v2/merchants/me/wallets/{id}` takes.',
+  })
   id!: string;
 
-  @ApiProperty({ example: 'eip155' })
+  @ApiProperty({
+    example: 'eip155',
+    description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  })
   family!: string;
 
-  @ApiProperty({ example: ADDRESS_EXAMPLE })
+  @ApiProperty({ example: STAFF_WALLET, description: 'The address of the wallet.' })
   address!: string;
 
   @ApiProperty({
     type: String,
     nullable: true,
     example: null,
-    description: 'The one network that a contract wallet signs in on. Null for any other wallet',
+    description:
+      'The one network that a contract wallet can sign in on, as a CAIP-2 id. `null` for any other wallet.',
   })
   verified_chain!: string | null;
 
-  @ApiProperty({ example: 'staff' })
+  @ApiProperty({ example: 'staff', description: 'What the wallet may do: `owner` or `staff`.' })
   role!: string;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({
+    example: TEAM_WALLET.added_at,
+    description: 'When the wallet joined the account, in UTC.',
+  })
   added_at!: string;
 }
 
 export class TeamWalletListDto extends OnePageDto {
-  @ApiProperty({ type: [TeamWalletDto], description: 'Oldest first' })
+  @ApiProperty({
+    type: [TeamWalletDto],
+    description: 'The wallets of your account, oldest first, including the owner wallet.',
+  })
   data!: TeamWalletDto[];
 }
 
 export class WalletInviteDto {
-  @ApiProperty({ example: 'mZ0b1kq8TzK5cQ4n2v7X9w' })
+  @ApiProperty({ example: INVITE.id, description: 'The id of the invite.' })
   id!: string;
 
-  @ApiProperty({ example: 'eip155' })
+  @ApiProperty({
+    example: 'eip155',
+    description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  })
   family!: string;
 
-  @ApiProperty({ example: ADDRESS_EXAMPLE })
+  @ApiProperty({ example: STAFF_WALLET, description: 'The address of the wallet you invited.' })
   address!: string;
 
-  @ApiProperty({ example: 'staff' })
+  @ApiProperty({
+    example: 'staff',
+    description: 'What the wallet may do once it has joined. Always `staff`.',
+  })
   role!: string;
 
   @ApiProperty({
-    example: 'https://app.zkpay.cc/settings/team/accept?invite=mZ0b1kq8TzK5cQ4n2v7X9w',
-    description: 'Send this to the person you invite',
+    example: INVITE.accept_url,
+    description:
+      'The page where the invited wallet accepts. Send this link to the person who owns the wallet.',
   })
   accept_url!: string;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({
+    example: INVITE.expires_at,
+    description: 'When the invite stops working, in UTC. That is 24 hours after you created it.',
+  })
   expires_at!: string;
 }
 
@@ -226,26 +329,43 @@ export class CreatedWalletInviteDto {
 }
 
 export class InvitingMerchantDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({
+    example: ACCOUNT.id,
+    description: 'The id of the account that invites the wallet.',
+  })
   id!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: 'Acme Ltd' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: ACCOUNT.display_name,
+    description: 'The name of its business, or `null` if the account has none.',
+  })
   display_name!: string | null;
 }
 
 export class ReceivedWalletInviteDto {
-  @ApiProperty({ example: 'mZ0b1kq8TzK5cQ4n2v7X9w' })
+  @ApiProperty({ example: INVITE.id, description: 'The id of the invite.' })
   id!: string;
 
   @ApiProperty({ type: InvitingMerchantDto })
   merchant!: InvitingMerchantDto;
 
-  @ApiProperty({ example: 'staff' })
+  @ApiProperty({
+    example: 'staff',
+    description: 'What the wallet may do once it has joined. Always `staff`.',
+  })
   role!: string;
 
-  @ApiProperty({ description: 'The text to sign with the invited wallet' })
+  @ApiProperty({
+    example: INVITE.text,
+    description: 'The exact text that the invited wallet signs to accept.',
+  })
   text!: string;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({
+    example: INVITE.expires_at,
+    description: 'When the invite stops working, in UTC.',
+  })
   expires_at!: string;
 }

@@ -105,7 +105,7 @@ describe('BlockProcessor', () => {
     ]);
   });
 
-  it('invokes isCanonicalReceivingAccount only for watched addresses and logs non-canonical transfers', async () => {
+  it('checks the receiving account of watched addresses only, and logs a transfer to any other account', async () => {
     const warnings: object[] = [];
     const checked: string[] = [];
     const logger = createLogger('test', {
