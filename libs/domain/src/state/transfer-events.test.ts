@@ -41,7 +41,7 @@ describe('the events of a transfer', () => {
 
   it.each([
     ['is seen before it is final', 0n, { status: 'detected' }, ['payment.seen']],
-    ['was dropped by a reorg', 0n, { status: 'dropped' }, []],
+    ['was dropped by a reorg', 0n, { status: 'dropped' }, ['payment.dropped']],
     ['is too little to forward', 0n, { amount: '19' }, ['payment.seen']],
     ['pays a part', 0n, { amount: '20' }, ['payment.seen', 'payment.partial']],
     ['pays another part', 20n, { amount: '1' }, ['payment.seen', 'payment.partial']],
@@ -86,7 +86,7 @@ describe('the events of a transfer', () => {
       `payment.overpaid:${DIGEST}:eip155:8453:0xaa:log:0`,
     ]);
     expect(keysOf(channel)).toEqual([
-      `payment.seen:${DIGEST}`,
+      `payment.seen:${DIGEST}:eip155:8453:0xaa:log:0`,
       `payment.confirmed:${DIGEST}:eip155:8453:0xaa:log:0`,
     ]);
   });

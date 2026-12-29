@@ -22,6 +22,10 @@ export interface PaymentRequest {
   readonly metadata: Readonly<Record<string, string>> | undefined;
   readonly referenceId: string | undefined;
   readonly redirectUrl: string | undefined;
+  readonly cancelUrl: string | undefined;
+  readonly returnOn: 'detected' | 'confirmed' | undefined;
+  readonly autoRedirectSeconds: number | undefined;
+  readonly reuseChannel: boolean | undefined;
   readonly webhookUrl: string | undefined;
 }
 
@@ -33,9 +37,17 @@ const TERM_FIELDS = ['network', 'asset', 'amount', 'destination', 'quote_expiry'
 const AMOUNT_RULE =
   'must be a string of digits in the asset\'s smallest unit, with no decimal point. 10 USDC on Base is "10000000", because USDC has 6 decimals there';
 const UTC_RULE = 'must be a UTC time such as "2027-01-31T12:00:00Z"';
+const LINK_RULE =
+  'must be an https link to a website (or http://localhost on testnets), without a login or IP address';
 
 const optional = <Schema extends z.ZodType>(schema: Schema) =>
   z.preprocess((value) => value ?? undefined, schema.optional()).optional();
+
+const returnLink = z
+  .string()
+  .trim()
+  .max(MAX_URL_LENGTH)
+  .refine((value) => isLinkToWebsite(value, { allowLocalhost: true }), LINK_RULE);
 
 const notes = z
   .record(storableText, storableText)
@@ -99,19 +111,30 @@ const fields = z.strictObject({
     description:
       'Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account',
   }),
-  redirect_url: optional(
-    z
-      .string()
-      .trim()
-      .max(MAX_URL_LENGTH)
-      .refine(
-        isLinkToWebsite,
-        'must be an https link to a website, without a login, an IP address or localhost',
-      ),
-  ).meta({
+  redirect_url: optional(returnLink).meta({
     description:
-      'An https link to your website. Once the payment is paid, the pay page links back to it',
+      'An https link to your website (or http://localhost on testnets). Once ready to return, the pay page links back to it',
     example: 'https://shop.example/thanks',
+  }),
+  cancel_url: optional(returnLink).meta({
+    description:
+      'An https link back to your cart or website shown before payment (or http://localhost on testnets)',
+    example: 'https://shop.example/cart',
+  }),
+  return_on: optional(z.enum(['detected', 'confirmed'])).meta({
+    description:
+      'When checkout lets the payer return: `detected` enables Fast Return on seen, `confirmed` waits for network confirmation',
+    example: 'confirmed',
+  }),
+  auto_redirect_seconds: optional(z.int().min(0).max(60)).meta({
+    description:
+      'Seconds before checkout navigates back to `redirect_url`. 0 disables automatic redirect',
+    example: 5,
+  }),
+  reuse_channel: optional(z.boolean()).meta({
+    description:
+      'For authenticated `per_customer` channel requests with `reference_id`: return an existing matching channel for your active destination instead of creating a new one',
+    example: true,
   }),
   webhook_url: optional(z.string().trim().min(1).max(MAX_URL_LENGTH)).meta({
     description:
@@ -134,6 +157,10 @@ export const createPaymentBody = fields
       metadata: body.metadata,
       referenceId: body.reference_id,
       redirectUrl: body.redirect_url,
+      cancelUrl: body.cancel_url,
+      returnOn: body.return_on,
+      autoRedirectSeconds: body.auto_redirect_seconds,
+      reuseChannel: body.reuse_channel,
       webhookUrl: body.webhook_url,
     };
   })
@@ -148,6 +175,9 @@ function toSource(body: Fields, refuse: Refuse): PaymentSource {
   if (id !== undefined) {
     const extra = TERM_FIELDS.find((field) => body[field] !== undefined);
     if (extra !== undefined) return refuse(extra, 'cannot go with id, which already has it');
+    if (body.reuse_channel === true) {
+      return refuse('reuse_channel', 'cannot go with id; send network, asset and reference_id');
+    }
     return { id, depositAddress };
   }
   if (network === undefined) return refuse('network', 'is required, for example "base-sepolia"');

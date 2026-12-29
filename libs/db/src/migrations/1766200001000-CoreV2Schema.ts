@@ -6,12 +6,17 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
       CREATE TABLE merchants (
-        id                  uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-        display_name        text,
-        status              text        NOT NULL DEFAULT 'active',
-        tolerance_bps       integer     NOT NULL DEFAULT 0 CHECK (tolerance_bps BETWEEN 0 AND 1000),
-        created_at          timestamptz NOT NULL DEFAULT now(),
-        updated_at          timestamptz NOT NULL DEFAULT now()
+        id                        uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+        display_name              text,
+        status                    text        NOT NULL DEFAULT 'active',
+        tolerance_bps             integer     NOT NULL DEFAULT 0 CHECK (tolerance_bps BETWEEN 0 AND 1000),
+        fast_return_mode          text        NOT NULL DEFAULT 'stablecoins_up_to' CHECK (fast_return_mode IN ('off', 'stablecoins_up_to', 'always')),
+        fast_return_max_usd_cents integer     NOT NULL DEFAULT 5000 CHECK (fast_return_max_usd_cents BETWEEN 0 AND 10000000),
+        auto_redirect_seconds     integer     NOT NULL DEFAULT 5 CHECK (auto_redirect_seconds BETWEEN 0 AND 60),
+        default_redirect_url      text,
+        default_cancel_url        text,
+        created_at                timestamptz NOT NULL DEFAULT now(),
+        updated_at                timestamptz NOT NULL DEFAULT now()
       )
     `);
 
@@ -139,6 +144,9 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         metadata              jsonb         NOT NULL DEFAULT '{}'::jsonb,
         reference_id          text,
         redirect_url          text,
+        cancel_url            text,
+        return_on             text          NOT NULL DEFAULT 'confirmed' CHECK (return_on IN ('detected', 'confirmed')),
+        auto_redirect_seconds integer       NOT NULL DEFAULT 5 CHECK (auto_redirect_seconds BETWEEN 0 AND 60),
         status                text          NOT NULL DEFAULT 'waiting',
         amount_status         text          NOT NULL DEFAULT 'waiting',
         settlement_status     text          NOT NULL DEFAULT 'none',
@@ -184,6 +192,11 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       CREATE INDEX payments_channels_by_destination
         ON payments (merchant_id, destination, created_at DESC)
         WHERE kind = 'per_customer' AND merchant_id IS NOT NULL
+    `);
+    await queryRunner.query(`
+      CREATE INDEX payments_channel_reuse
+        ON payments (merchant_id, livemode, network, asset, reference_id, created_at DESC)
+        WHERE kind = 'per_customer' AND merchant_id IS NOT NULL AND reference_id IS NOT NULL
     `);
 
     await queryRunner.query(`

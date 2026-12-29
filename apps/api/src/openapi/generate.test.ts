@@ -49,6 +49,7 @@ describe('buildOpenApiDocument', () => {
       'destination.changed',
       'payment.confirmed',
       'payment.deferred',
+      'payment.dropped',
       'payment.forwarded',
       'payment.overpaid',
       'payment.partial',

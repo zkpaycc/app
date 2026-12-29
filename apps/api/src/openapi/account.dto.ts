@@ -41,6 +41,43 @@ export class MerchantSettingsDto {
     description: 'How far below the asked amount still counts as paid, in hundredths of a percent',
   })
   tolerance_bps!: number;
+
+  @ApiProperty({
+    enum: ['off', 'stablecoins_up_to', 'always'],
+    example: 'stablecoins_up_to',
+    description:
+      'Whether checkout lets a payer return once a full transfer is detected on chain, before confirmation',
+  })
+  fast_return_mode!: 'off' | 'stablecoins_up_to' | 'always';
+
+  @ApiProperty({
+    example: 5000,
+    description:
+      'Maximum USDC or USDT amount in cents eligible for Fast Return when `fast_return_mode` is `stablecoins_up_to`',
+  })
+  fast_return_max_usd_cents!: number;
+
+  @ApiProperty({
+    example: 5,
+    description: 'Seconds before checkout navigates back to `redirect_url`. 0 disables automatic redirect',
+  })
+  auto_redirect_seconds!: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'https://shop.example/thanks',
+    description: 'Default https return link applied to new payments',
+  })
+  default_redirect_url!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'https://shop.example/cart',
+    description: 'Default https back link applied to new payments',
+  })
+  default_cancel_url!: string | null;
 }
 
 export class CreatedApiKeyDto {

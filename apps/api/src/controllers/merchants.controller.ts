@@ -95,24 +95,36 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('merchant/settings')
-  @ApiOperation({ summary: 'Read how far below the asked amount still counts as paid' })
+  @ApiOperation({ summary: 'Read checkout speed, default return links, and underpayment allowance' })
   @ApiResponse({ status: 200, type: MerchantSettingsDto })
   async getSettings(@CurrentScope() scope: OwnerScope): Promise<MerchantSettingsDto> {
-    const { toleranceBps } = await getOwnerMerchant(this.runtime.dataSource.manager, scope);
-    return { tolerance_bps: toleranceBps };
+    return toSettingsDto(await getOwnerMerchant(this.runtime.dataSource.manager, scope));
   }
 
   @Owner('owner')
   @Patch('merchant/settings')
-  @ApiOperation({ summary: 'Change how far below the asked amount still counts as paid' })
+  @ApiOperation({ summary: 'Change checkout speed, default return links, or underpayment allowance' })
   @ApiResponse({ status: 200, type: MerchantSettingsDto })
   async patchSettings(
     @CurrentScope() scope: OwnerScope,
-    @Body({ schema: settingsBody })
-    { tolerance_bps: toleranceBps }: z.output<typeof settingsBody>,
+    @Body({ schema: settingsBody }) body: z.output<typeof settingsBody>,
   ): Promise<MerchantSettingsDto> {
-    await updateOwnerMerchant(this.runtime.dataSource.manager, scope, { toleranceBps });
-    return { tolerance_bps: toleranceBps };
+    const patch: Parameters<typeof updateOwnerMerchant>[2] = {
+      ...(body.tolerance_bps === undefined ? {} : { toleranceBps: body.tolerance_bps }),
+      ...(body.fast_return_mode === undefined ? {} : { fastReturnMode: body.fast_return_mode }),
+      ...(body.fast_return_max_usd_cents === undefined
+        ? {}
+        : { fastReturnMaxUsdCents: body.fast_return_max_usd_cents }),
+      ...(body.auto_redirect_seconds === undefined
+        ? {}
+        : { autoRedirectSeconds: body.auto_redirect_seconds }),
+      ...(body.default_redirect_url === undefined
+        ? {}
+        : { defaultRedirectUrl: body.default_redirect_url }),
+      ...(body.default_cancel_url === undefined ? {} : { defaultCancelUrl: body.default_cancel_url }),
+    };
+    await updateOwnerMerchant(this.runtime.dataSource.manager, scope, patch);
+    return this.getSettings(scope);
   }
 
   @Owner('owner')
@@ -138,6 +150,17 @@ export class MerchantsController {
       applyOnboarding(manager, scope, { wallets, createStarterKeys }, signed),
     );
   }
+}
+
+function toSettingsDto(merchant: MerchantEntity): MerchantSettingsDto {
+  return {
+    tolerance_bps: merchant.toleranceBps,
+    fast_return_mode: merchant.fastReturnMode,
+    fast_return_max_usd_cents: merchant.fastReturnMaxUsdCents,
+    auto_redirect_seconds: merchant.autoRedirectSeconds,
+    default_redirect_url: merchant.defaultRedirectUrl,
+    default_cancel_url: merchant.defaultCancelUrl,
+  };
 }
 
 function toMerchantDto(

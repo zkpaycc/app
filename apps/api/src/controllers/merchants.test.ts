@@ -118,16 +118,57 @@ describe('a merchant account', () => {
       expect(text).toContain(`Merchant: Beta Ltd (${merchant.id})`);
     });
 
+    const DEFAULT_SETTINGS = {
+      tolerance_bps: 0,
+      fast_return_mode: 'stablecoins_up_to',
+      fast_return_max_usd_cents: 5000,
+      auto_redirect_seconds: 5,
+      default_redirect_url: null,
+      default_cancel_url: null,
+    };
+
     it('by setting how much a payment may fall short, which starts at nothing', async () => {
-      expect(await readSettings()).toEqual({ tolerance_bps: 0 });
+      expect(await readSettings()).toEqual(DEFAULT_SETTINGS);
 
       const answer = await bodyOf<Body>(
         merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 }),
         200,
       );
 
-      expect(answer).toEqual({ tolerance_bps: 150 });
-      expect(await readSettings()).toEqual({ tolerance_bps: 150 });
+      expect(answer).toEqual({ ...DEFAULT_SETTINGS, tolerance_bps: 150 });
+      expect(await readSettings()).toEqual({ ...DEFAULT_SETTINGS, tolerance_bps: 150 });
+    });
+
+    it('by updating checkout speed and default return links', async () => {
+      const updated = await bodyOf<Body>(
+        merchant.owner.patch('/v2/merchant/settings', {
+          fast_return_mode: 'always',
+          fast_return_max_usd_cents: 25000,
+          auto_redirect_seconds: 10,
+          default_redirect_url: 'https://shop.example/thanks',
+          default_cancel_url: 'https://shop.example/cart',
+        }),
+        200,
+      );
+      expect(updated).toEqual({
+        tolerance_bps: 0,
+        fast_return_mode: 'always',
+        fast_return_max_usd_cents: 25000,
+        auto_redirect_seconds: 10,
+        default_redirect_url: 'https://shop.example/thanks',
+        default_cancel_url: 'https://shop.example/cart',
+      });
+      const cleared = await bodyOf<Body>(
+        merchant.owner.patch('/v2/merchant/settings', {
+          default_redirect_url: null,
+          default_cancel_url: null,
+        }),
+        200,
+      );
+      expect(cleared).toMatchObject({
+        default_redirect_url: null,
+        default_cancel_url: null,
+      });
     });
 
     it.each([
@@ -136,13 +177,17 @@ describe('a merchant account', () => {
       ['a fraction', { tolerance_bps: 1.5 }, 'tolerance_bps'],
       ['text', { tolerance_bps: '0x10' }, 'tolerance_bps'],
       ['true', { tolerance_bps: true }, 'tolerance_bps'],
-      ['nothing', {}, 'tolerance_bps'],
+      ['nothing', {}, undefined],
       ['a field it does not know', { tolerance_bps: 1, fiat_currency: 'USD' }, 'fiat_currency'],
+      ['a localhost default redirect url', { default_redirect_url: 'http://localhost:3000/thanks' }, 'default_redirect_url'],
+      ['a bad fast_return_mode', { fast_return_mode: 'instant' }, 'fast_return_mode'],
     ])('not to %s', async (_case, body, param) => {
-      expect(
-        await refusalOf(merchant.owner.patch('/v2/merchant/settings', body), 400),
-      ).toMatchObject({ code: 'invalid_request', param });
-      expect(await readSettings()).toEqual({ tolerance_bps: 0 });
+      const refusal = await refusalOf(merchant.owner.patch('/v2/merchant/settings', body), 400);
+      expect(refusal).toMatchObject({
+        code: 'invalid_request',
+        ...(param === undefined ? {} : { param }),
+      });
+      expect(await readSettings()).toEqual(DEFAULT_SETTINGS);
     });
 
     it('in two ways at the same time, and both last', async () => {
@@ -156,7 +201,7 @@ describe('a merchant account', () => {
       );
 
       expect(await readProfile(merchant.owner)).toMatchObject({ display_name: 'Beta Ltd' });
-      expect(await readSettings()).toEqual({ tolerance_bps: 150 });
+      expect(await readSettings()).toEqual({ ...DEFAULT_SETTINGS, tolerance_bps: 150 });
     });
 
     it('without changing any other account', async () => {
@@ -166,7 +211,7 @@ describe('a merchant account', () => {
       await merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 });
 
       expect(await readProfile(other.owner)).toMatchObject({ display_name: 'Acme Ltd' });
-      expect(await readSettings(other)).toEqual({ tolerance_bps: 0 });
+      expect(await readSettings(other)).toEqual(DEFAULT_SETTINGS);
     });
   });
 

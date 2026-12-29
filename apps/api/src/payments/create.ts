@@ -1,4 +1,10 @@
-import { findPayment, storeNewPayment, type OwnerScope, type PaymentEntity } from '@app/db';
+import {
+  findPayment,
+  storeNewPayment,
+  storeOrReuseChannel,
+  type OwnerScope,
+  type PaymentEntity,
+} from '@app/db';
 import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
 import { digest as digestOf } from '@zkpay/core';
 import { assertOwnMode, unavailable, unprocessable } from '../common/refusals.js';
@@ -8,7 +14,7 @@ import { findAdapter } from './checks/contract.js';
 import { assertSameDeposit } from './checks/deposit.js';
 import { checkNewPayment, type IdToCheck } from './checks/index.js';
 import type { IdempotencyKey } from './idempotency-key.js';
-import { mintPaymentId } from './mint.js';
+import { mintPaymentId, resolveMintTerms } from './mint.js';
 import { decodeNewId } from './payment-id.js';
 import type { Registrant } from './registrant.js';
 import { warnOfIgnoredFields, warningsAbout, type PaymentWarning } from './warnings.js';
@@ -29,12 +35,92 @@ export async function createPayment(
   runtime: ApiRuntimeService,
 ): Promise<CreatedPayment> {
   if (registrant.scope !== null) await assertAccountMayCreate(request, registrant.scope, runtime);
+  if (request.reuseChannel === true) return getOrCreateChannel(request, registrant, key, runtime);
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const created = await findOrCreate(request, registrant, key, runtime);
     if (created !== null) return created;
   }
   throw unavailable(new Error('Other requests were faster every time'));
+}
+
+async function getOrCreateChannel(
+  request: PaymentRequest,
+  registrant: Registrant,
+  key: IdempotencyKey,
+  runtime: ApiRuntimeService,
+): Promise<CreatedPayment> {
+  const { scope } = registrant;
+  if (scope === null) {
+    throw unprocessable(
+      API_ERROR_CODES.invalidRequest,
+      'reuse_channel requires an API key or dashboard session.',
+      'reuse_channel',
+    );
+  }
+  if (!('terms' in request.source)) {
+    throw unprocessable(
+      API_ERROR_CODES.invalidRequest,
+      'reuse_channel cannot be used with id; send network, asset and reference_id.',
+      'reuse_channel',
+    );
+  }
+  const effectiveKind =
+    request.kind ?? (request.source.terms.amount === undefined ? 'per_customer' : 'single');
+  if (effectiveKind !== 'per_customer') {
+    throw unprocessable(
+      API_ERROR_CODES.invalidRequest,
+      'reuse_channel requires kind "per_customer".',
+      'reuse_channel',
+    );
+  }
+  const referenceId = request.referenceId;
+  if (referenceId === undefined || referenceId.trim() === '') {
+    throw unprocessable(
+      API_ERROR_CODES.invalidRequest,
+      'reuse_channel requires reference_id.',
+      'reference_id',
+    );
+  }
+
+  const { network, asset, destination } = await resolveMintTerms(
+    request.source.terms,
+    scope,
+    runtime,
+  );
+  assertOwnMode(scope, !network.testnet);
+
+  const id = await mintPaymentId(request.source.terms, scope, runtime);
+  const decoded = decodeNewId(id);
+  const adapter = findAdapter(decoded, runtime);
+  const checked = await checkNewPayment({ decoded, adapter }, request, registrant, runtime);
+
+  const stored = await runtime.dataSource.transaction((manager) =>
+    storeOrReuseChannel(
+      manager,
+      scope,
+      {
+        livemode: !network.testnet,
+        network: network.caip2,
+        asset: asset.id,
+        referenceId,
+        destination,
+      },
+      checked.payment,
+      () => key.claim(id),
+    ),
+  );
+  if (stored === null) {
+    throw unavailable(new Error('Channel creation collided with another request'));
+  }
+  return {
+    payment: stored.payment,
+    outcome: stored.outcome,
+    warnings:
+      stored.outcome === 'found'
+        ? []
+        : [...checked.warnings, ...warningsAbout(stored.payment, request, scope)],
+  };
 }
 
 /** `null` when another request got in between, so its payment can be found now. */

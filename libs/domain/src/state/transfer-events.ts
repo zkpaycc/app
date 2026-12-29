@@ -53,11 +53,12 @@ function addTransfer(
 
 function listEventTypes(
   terms: PaymentTerms,
-  { match, status }: TransferRow,
+  { direction, match, status }: TransferRow,
   before: bigint,
   after: bigint,
 ): string[] {
-  if (match === 'expected' && status === 'detected') return ['payment.seen'];
+  if (direction === 'in' && match === 'expected' && status === 'detected') return ['payment.seen'];
+  if (direction === 'in' && match === 'expected' && status === 'dropped') return ['payment.dropped'];
   if (status !== 'confirmed') return [];
 
   switch (match) {
@@ -91,7 +92,7 @@ function eventOf(
   transfer: TransferRow,
 ): PaymentEvent {
   const isOncePerPayment =
-    type === 'payment.seen' || (type === 'payment.confirmed' && goalOf(terms) !== undefined);
+    (type === 'payment.seen' || type === 'payment.confirmed') && goalOf(terms) !== undefined;
   const key = isOncePerPayment ? digest : `${digest}:${keyOf(transfer)}`;
   return {
     type,

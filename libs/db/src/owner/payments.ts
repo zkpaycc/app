@@ -136,6 +136,68 @@ export async function getOwnerPaymentByDigest(
     .getOne();
 }
 
+import type { NewPayment } from '../new-payments.js';
+import { lockMerchantChannelKey } from './merchant.js';
+
+export async function storeOrReuseChannel(
+  manager: EntityManager,
+  scope: OwnerScope,
+  key: {
+    readonly livemode: boolean;
+    readonly network: string;
+    readonly asset: string;
+    readonly referenceId: string;
+    readonly destination: Buffer;
+  },
+  payment: NewPayment,
+  claimKey: () => Promise<boolean>,
+): Promise<{ readonly payment: PaymentEntity; readonly outcome: 'created' | 'found' } | null> {
+  await lockMerchantChannelKey(manager, scope.merchantId, key.referenceId);
+  const fullKey = { merchantId: scope.merchantId, ...key };
+  const existing = await findReusableChannel(manager, fullKey);
+  if (existing !== null) return { payment: existing, outcome: 'found' };
+  if (!(await claimKey())) {
+    const winner = await findReusableChannel(manager, fullKey);
+    return winner === null ? null : { payment: winner, outcome: 'found' };
+  }
+  await manager
+    .createQueryBuilder()
+    .insert()
+    .into(PaymentEntity)
+    .values(payment)
+    .execute();
+  const saved = await manager.findOneByOrFail(PaymentEntity, { digest: payment.digest });
+  return { payment: saved, outcome: 'created' };
+}
+
+async function findReusableChannel(
+  manager: EntityManager,
+  key: {
+    readonly merchantId: string;
+    readonly livemode: boolean;
+    readonly network: string;
+    readonly asset: string;
+    readonly referenceId: string;
+    readonly destination: Buffer;
+  },
+): Promise<PaymentEntity | null> {
+  return manager
+    .createQueryBuilder(PaymentEntity, 'p')
+    .where(
+      `p.merchant_id = :merchantId
+       AND p.livemode = :livemode
+       AND p.kind = 'per_customer'
+       AND p.network = :network
+       AND p.asset = :asset
+       AND p.reference_id = :referenceId
+       AND p.destination = :destination`,
+      key,
+    )
+    .orderBy('p.created_at', 'DESC')
+    .addOrderBy('p.digest', 'DESC')
+    .getOne();
+}
+
 export async function decideOwnerPayment(
   manager: EntityManager,
   scope: OwnerScope,

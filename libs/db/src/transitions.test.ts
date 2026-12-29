@@ -369,6 +369,7 @@ describe('applyTransitions', () => {
       expect(await listEventTypes()).toEqual([
         'payment.seen',
         'payment.confirmed',
+        'payment.seen',
         'payment.confirmed',
       ]);
       expect(await reload()).toMatchObject({ status: 'arrivals', paidAt: null });

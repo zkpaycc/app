@@ -5,6 +5,9 @@ import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 export type ShownPayment = PayerPaymentProjection & {
   readonly checkout_url: string;
+  readonly cancel_url: string | null;
+  readonly return_on: 'detected' | 'confirmed';
+  readonly auto_redirect_seconds: number;
   readonly owner?: PaymentOwnerBlockDto;
 };
 
@@ -29,6 +32,9 @@ export function showView(
   return {
     ...view,
     checkout_url: `${config.PAY_ORIGIN}/p/${view.id}`,
+    cancel_url: payment.cancelUrl,
+    return_on: payment.returnOn,
+    auto_redirect_seconds: payment.autoRedirectSeconds,
     ...(isOwner ? { owner: ownerBlockOf(payment, view.id) } : {}),
   };
 }
