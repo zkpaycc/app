@@ -13,7 +13,9 @@ const TRANSACTION_FIELDS = [
   'digest',
   'checkpoint',
   'transaction.sender',
+  'transaction.gas_payment.owner',
   'effects.status',
+  'effects.gas_used',
   'balance_changes',
 ];
 
@@ -93,15 +95,42 @@ export async function getSuiTransaction({
 
   const transfers: TransactionTransfer[] = [];
   if (succeeded) {
+    const gasOwner = executed.transaction?.gasPayment?.owner
+      ? normalizeSuiAddress(executed.transaction.gasPayment.owner)
+      : sender;
+    const gasUsed = executed.effects?.gasUsed;
+    const netGas =
+      gasUsed === undefined
+        ? 0n
+        : (gasUsed.computationCost ?? 0n) +
+          (gasUsed.storageCost ?? 0n) -
+          (gasUsed.storageRebate ?? 0n);
+    const nativeAsset = `${caip2}/slip44:784`;
+    let gasAdjusted = false;
+
     for (const change of executed.balanceChanges) {
       if (change.address === undefined || change.coinType === undefined || change.amount === undefined) {
         continue;
       }
-      const amount = BigInt(change.amount);
+      const to = normalizeSuiAddress(change.address);
+      const asset = encodeSuiCoinCaip19(caip2, change.coinType);
+      let amount = BigInt(change.amount);
+      if (
+        !gasAdjusted &&
+        gasUsed !== undefined &&
+        gasOwner !== null &&
+        to === gasOwner &&
+        asset === nativeAsset
+      ) {
+        // Sui balance_changes include net gas cost for the gas owner; add netGas back so the
+        // reported transfer reflects gross native SUI credited during execution.
+        amount += netGas;
+        gasAdjusted = true;
+      }
       if (amount <= 0n) continue;
       transfers.push({
-        asset: encodeSuiCoinCaip19(caip2, change.coinType),
-        to: normalizeSuiAddress(change.address),
+        asset,
+        to,
         from: sender,
         amount,
         source: 'balance',

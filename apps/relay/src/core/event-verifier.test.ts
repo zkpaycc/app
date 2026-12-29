@@ -5,6 +5,8 @@ import type { SentEvent } from './delivery-store.js';
 import { EventVerifier } from './event-verifier.js';
 
 const ETH = 'eip155:1';
+const ANCHOR = `0x${'aa'.repeat(20)}`;
+const NATIVE_ETH = `${ETH}/slip44:60`;
 const USDC = `${ETH}/erc20:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`;
 const DEPOSIT = '0x3333333333333333333333333333333333333333';
 const DEST = '0x1111111111111111111111111111111111111111';
@@ -13,6 +15,7 @@ const TX_HASH = `0x${'ab'.repeat(32)}`;
 function paymentEvent(
   type: string,
   extra: Pick<PaymentEventData, 'transfer' | 'settlement'>,
+  paymentOverrides: Partial<PaymentEventData['payment']> = {},
 ): SentEvent {
   return {
     id: 'evt_01KDSYWEJRNZNVM0JSY01JJQXD',
@@ -25,7 +28,7 @@ function paymentEvent(
         ref: 'AAAAA-BBBBB',
         scheme: 'eip155/1',
         network: ETH,
-        anchor: `${ETH}:0x${'aa'.repeat(20)}`,
+        anchor: `${ETH}:${ANCHOR}`,
         destination: `${ETH}:${DEST}`,
         deposit_address: DEPOSIT,
         asset: USDC,
@@ -46,6 +49,7 @@ function paymentEvent(
         redirect_url: null,
         created_at: '2026-01-01T00:00:00Z',
         sequence: 1,
+        ...paymentOverrides,
       },
       ...extra,
     },
@@ -290,6 +294,269 @@ describe('EventVerifier', () => {
     expect(await missing.verifier.verify(freshSettlement)).toEqual({
       status: 'unavailable',
       reason: 'rpc_behind',
+    });
+  });
+
+  describe('atomic direct-settle verification', () => {
+    it('verifies pending direct-settle payment.seen before settlements are populated', async () => {
+      const { verifier } = makeVerifier({
+        status: 'found',
+        transaction: {
+          network: ETH,
+          txHash: TX_HASH,
+          status: 'succeeded',
+          finalized: false,
+          blockNumber: 100n,
+          transfers: [{ asset: USDC, to: DEST, from: null, amount: 99_500_000n, source: 'balance' }],
+        },
+      });
+      const seen = paymentEvent(
+        'payment.seen',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'delta:account',
+            asset: USDC,
+            amount: '100000000',
+            from: null,
+            status: 'detected',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { settlement_status: 'pending', settlements: [] },
+      );
+
+      expect(await verifier.verify(seen)).toEqual({ status: 'verified' });
+    });
+
+    it('rejects 10x corrupted amounts on direct-settle payment.seen and payment.confirmed', async () => {
+      const { verifier } = makeVerifier({
+        status: 'found',
+        transaction: {
+          network: ETH,
+          txHash: TX_HASH,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 100n,
+          transfers: [{ asset: USDC, to: DEST, from: null, amount: 99_500_000n, source: 'balance' }],
+        },
+      });
+      const corruptedSeen = paymentEvent(
+        'payment.seen',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'delta:account',
+            asset: USDC,
+            amount: '1000000000',
+            from: null,
+            status: 'detected',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { settlement_status: 'pending', settlements: [] },
+      );
+      const corruptedConfirmed = paymentEvent(
+        'payment.confirmed',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'delta:account',
+            asset: USDC,
+            amount: '1000000000',
+            from: null,
+            status: 'confirmed',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        {
+          settlement_status: 'forwarded',
+          settlements: [
+            {
+              network: ETH,
+              tx_hash: TX_HASH,
+              asset: USDC,
+              merchant_amount: '99500000',
+              fee_amount: '500000',
+              kind: 'swept',
+              swept_by: DEST,
+              block_time: '2026-01-01T00:00:00Z',
+            },
+          ],
+        },
+      );
+
+      expect(await verifier.verify(corruptedSeen)).toEqual({
+        status: 'invalid',
+        reason: 'transfer_mismatch',
+      });
+      expect(await verifier.verify(corruptedConfirmed)).toEqual({
+        status: 'invalid',
+        reason: 'transfer_mismatch',
+      });
+    });
+
+    it('rejects plain transfer payment.seen crediting destination instead of deposit_address', async () => {
+      const { verifier } = makeVerifier({
+        status: 'found',
+        transaction: {
+          network: ETH,
+          txHash: TX_HASH,
+          status: 'succeeded',
+          finalized: false,
+          blockNumber: 100n,
+          transfers: [{ asset: USDC, to: DEST, from: null, amount: 99_500_000n, source: 'balance' }],
+        },
+      });
+      const plainSeen = paymentEvent(
+        'payment.seen',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'delta:account',
+            asset: USDC,
+            amount: '100000000',
+            from: null,
+            status: 'detected',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { settlement_status: 'none', settlements: [] },
+      );
+
+      expect(await verifier.verify(plainSeen)).toEqual({
+        status: 'invalid',
+        reason: 'transfer_mismatch',
+      });
+    });
+
+    it('verifies contract-routed native direct-settle via anchor tx value and rejects mismatches', async () => {
+      const anchorTx = makeVerifier({
+        status: 'found',
+        transaction: {
+          network: ETH,
+          txHash: TX_HASH,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 100n,
+          transfers: [
+            { asset: NATIVE_ETH, to: ANCHOR, from: DEST, amount: 100_000_000n, source: 'tx' },
+          ],
+        },
+      });
+      const settlement = {
+        network: ETH,
+        tx_hash: TX_HASH,
+        asset: NATIVE_ETH,
+        merchant_amount: '99500000',
+        fee_amount: '500000',
+        kind: 'swept',
+        swept_by: `${ETH}:${DEST}`,
+        block_time: '2026-01-01T00:00:00Z',
+      };
+      const seen = paymentEvent(
+        'payment.seen',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'log:0',
+            asset: NATIVE_ETH,
+            amount: '100000000',
+            from: `${ETH}:${DEST}`,
+            status: 'detected',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { asset: NATIVE_ETH, settlement_status: 'pending', settlements: [] },
+      );
+      const confirmed = paymentEvent(
+        'payment.confirmed',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'log:0',
+            asset: NATIVE_ETH,
+            amount: '100000000',
+            from: `${ETH}:${DEST}`,
+            status: 'confirmed',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { asset: NATIVE_ETH, settlement_status: 'forwarded', settlements: [settlement] },
+      );
+      const forwarded = paymentEvent('payment.forwarded', { settlement }, { asset: NATIVE_ETH });
+
+      expect(await anchorTx.verifier.verify(seen)).toEqual({ status: 'verified' });
+      expect(await anchorTx.verifier.verify(confirmed)).toEqual({ status: 'verified' });
+      expect(await anchorTx.verifier.verify(forwarded)).toEqual({ status: 'verified' });
+
+      const corruptedConfirmed = paymentEvent(
+        'payment.confirmed',
+        {
+          transfer: {
+            network: ETH,
+            tx_hash: TX_HASH,
+            source: 'log:0',
+            asset: NATIVE_ETH,
+            amount: '1000000000',
+            from: `${ETH}:${DEST}`,
+            status: 'confirmed',
+            block_number: '100',
+            block_time: '2026-01-01T00:00:00Z',
+            match: 'expected',
+          },
+        },
+        { asset: NATIVE_ETH, settlement_status: 'forwarded', settlements: [settlement] },
+      );
+      const corruptedForwarded = paymentEvent(
+        'payment.forwarded',
+        { settlement: { ...settlement, merchant_amount: '995000000', fee_amount: '5000000' } },
+        { asset: NATIVE_ETH },
+      );
+      expect(await anchorTx.verifier.verify(corruptedConfirmed)).toEqual({
+        status: 'invalid',
+        reason: 'transfer_mismatch',
+      });
+      expect(await anchorTx.verifier.verify(corruptedForwarded)).toEqual({
+        status: 'invalid',
+        reason: 'settlement_mismatch',
+      });
+
+      const nonAnchorTx = makeVerifier({
+        status: 'found',
+        transaction: {
+          network: ETH,
+          txHash: TX_HASH,
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 100n,
+          transfers: [
+            { asset: NATIVE_ETH, to: DEPOSIT, from: DEST, amount: 100_000_000n, source: 'tx' },
+          ],
+        },
+      });
+      expect(await nonAnchorTx.verifier.verify(forwarded)).toEqual({
+        status: 'invalid',
+        reason: 'settlement_mismatch',
+      });
     });
   });
 });

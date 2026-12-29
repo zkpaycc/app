@@ -1,6 +1,7 @@
 import type { GetTransactionResult, Transaction, TransactionReader } from '@app/chain';
 import {
   getFamilySpecForNetwork,
+  splitProtocolFee,
   type PaymentEventData,
   type PayerSettlementProjection,
   type PayerTransferProjection,
@@ -50,7 +51,7 @@ export class EventVerifier {
       return this.verifyTransfer(payment, transfer, signal);
     }
     if (settlement !== undefined) {
-      return this.verifySettlement(payment.destination, settlement, signal);
+      return this.verifySettlement(payment, settlement, signal);
     }
     return { status: 'verified' };
   }
@@ -88,7 +89,7 @@ export class EventVerifier {
   }
 
   private async verifySettlement(
-    destinationCaip10: string,
+    payment: PaymentEventData['payment'],
     settlement: PayerSettlementProjection,
     signal?: AbortSignal,
   ): Promise<EventVerificationResult> {
@@ -120,12 +121,22 @@ export class EventVerifier {
         sameIdentifier(settlement.network, entry.asset, settlement.asset),
       );
       if (sameAssetTransfers.length > 0) {
-        const destination = addressOfCaip10(destinationCaip10);
+        const destination = addressOfCaip10(payment.destination);
         const receivedByDestination = sameAssetTransfers
           .filter((entry) => sameIdentifier(settlement.network, entry.to, destination))
           .reduce((sum, entry) => sum + entry.amount, 0n);
         if (receivedByDestination < merchantAmount) {
-          return { status: 'invalid', reason: 'settlement_mismatch' };
+          const anchor = addressOfCaip10(payment.anchor);
+          const onlyAnchorValueTx = sameAssetTransfers.every(
+            (entry) =>
+              entry.source === 'tx' && sameIdentifier(settlement.network, entry.to, anchor),
+          );
+          const fundedAnchor = onlyAnchorValueTx
+            ? sameAssetTransfers.reduce((sum, entry) => sum + entry.amount, 0n)
+            : 0n;
+          if (fundedAnchor < merchantAmount + BigInt(settlement.fee_amount)) {
+            return { status: 'invalid', reason: 'settlement_mismatch' };
+          }
         }
       }
     }
@@ -178,30 +189,64 @@ function matchesTransferFacts(
   // execution status & finality without requiring trace-capable RPCs on every relay node.
   if (transfer.source.startsWith('trace:')) return true;
 
-  const matchingDeposit = transaction.transfers.filter(
-    (entry) =>
-      sameIdentifier(transfer.network, entry.to, payment.deposit_address) &&
-      sameIdentifier(transfer.network, entry.asset, transfer.asset),
-  );
-  if (matchingDeposit.some((entry) => entry.amount === expectedAmount)) return true;
-  if (matchingDeposit.reduce((sum, entry) => sum + entry.amount, 0n) >= expectedAmount) return true;
+  if (
+    sumTransfersTo(transaction, transfer.network, transfer.asset, payment.deposit_address) >=
+    expectedAmount
+  ) {
+    return true;
+  }
 
-  // On balance-delta chains (Solana/Sui), an atomic pay-and-sweep in one transaction leaves a 0
-  // net delta on deposit_address while crediting payment.destination in the same transaction.
-  const settledInSameTx = payment.settlements.some((settlement) =>
+  // Atomic same-tx direct-settle forwards funds straight out without leaving a net credit on
+  // deposit_address. On detection (`payment.seen`), `payment.settlements` is still empty because
+  // settlement is only confirmed at finality, so also accept pending direct-settle events when
+  // the chain credits either the destination with at least the merchant payout or the anchor
+  // contract with the full native payment value.
+  const confirmedSettlement = payment.settlements.find((settlement) =>
     sameIdentifier(transfer.network, settlement.tx_hash, transfer.tx_hash),
   );
-  if (settledInSameTx) {
-    const destination = addressOfCaip10(payment.destination);
-    return transaction.transfers.some(
-      (entry) =>
-        sameIdentifier(transfer.network, entry.to, destination) &&
-        sameIdentifier(transfer.network, entry.asset, transfer.asset) &&
-        entry.amount > 0n,
-    );
+  const isPendingDirectSettle =
+    transfer.status === 'detected' && payment.settlement_status === 'pending';
+  if (confirmedSettlement !== undefined || isPendingDirectSettle) {
+    const { merchant: protocolMinMerchant } = splitProtocolFee(expectedAmount);
+    const confirmedMerchant =
+      confirmedSettlement === undefined ? 0n : BigInt(confirmedSettlement.merchant_amount);
+    const requiredMerchant =
+      confirmedMerchant > protocolMinMerchant ? confirmedMerchant : protocolMinMerchant;
+    if (requiredMerchant > 0n) {
+      const destination = addressOfCaip10(payment.destination);
+      if (
+        sumTransfersTo(transaction, transfer.network, transfer.asset, destination) >=
+        requiredMerchant
+      ) {
+        return true;
+      }
+    }
+    const anchor = addressOfCaip10(payment.anchor);
+    if (
+      sumTransfersTo(transaction, transfer.network, transfer.asset, anchor, 'tx') >= expectedAmount
+    ) {
+      return true;
+    }
   }
 
   return false;
+}
+
+function sumTransfersTo(
+  transaction: Transaction,
+  network: string,
+  asset: string,
+  recipient: string,
+  source?: string,
+): bigint {
+  return transaction.transfers
+    .filter(
+      (entry) =>
+        (source === undefined || entry.source === source) &&
+        sameIdentifier(network, entry.asset, asset) &&
+        sameIdentifier(network, entry.to, recipient),
+    )
+    .reduce((sum, entry) => sum + entry.amount, 0n);
 }
 
 function sameIdentifier(network: string, a: string, b: string): boolean {
