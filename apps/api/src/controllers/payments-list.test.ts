@@ -76,7 +76,7 @@ describe('GET /v2/payments', () => {
       const variety = [
         { status: 'paid' },
         { status: 'waiting', asset: ETH },
-        { status: 'waiting', kind: 'reusable' },
+        { status: 'waiting', kind: 'per_customer' },
         { status: 'paid', livemode: false },
       ];
       for (let position = 0; position < 12; position += 1) {
@@ -134,7 +134,7 @@ describe('GET /v2/payments', () => {
     it.each<[string, Partial<PaymentEntity>, Partial<PaymentEntity>]>([
       ['status=paid', { status: 'paid' }, { status: 'waiting' }],
       ['status=held', { status: 'held' }, { status: 'paid' }],
-      ['kind=per_customer', { kind: 'per_customer' }, { kind: 'reusable' }],
+      ['kind=per_customer', { kind: 'per_customer' }, { kind: 'single' }],
       ['livemode=false', { livemode: false }, { livemode: true }],
       ['network=base', {}, { network: 'eip155:1', asset: USDC_ON_ETHEREUM }],
       ['network=eip155:8453', {}, { network: 'eip155:1', asset: USDC_ON_ETHEREUM }],
@@ -144,7 +144,7 @@ describe('GET /v2/payments', () => {
       ['reference_id=ORD-1', { referenceId: 'ORD-1' }, { referenceId: 'ord-1' }],
       ['created_from=2026-12-02T00:00:00Z', { createdAt: new Date('2026-12-02T00:00:00Z') }, { createdAt: new Date('2026-12-01T23:59:59Z') }],
       ['created_to=2026-12-02T07:00:00%2B07:00', { createdAt: new Date('2026-12-01T23:59:59Z') }, { createdAt: new Date('2026-12-02T00:00:00Z') }],
-      ['status=paid&kind=reusable', { status: 'paid', kind: 'reusable' }, { status: 'paid' }],
+      ['status=paid&kind=per_customer', { status: 'paid', kind: 'per_customer' }, { status: 'paid' }],
     ])('?%s gives only what fits', async (query, fits, doesNot) => {
       const payment = await insert(fits);
       await insert(doesNot);

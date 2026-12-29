@@ -160,7 +160,7 @@ export class PaymentsController {
   @Scopes('payments:write')
   @Post(':id/resolution')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Note how you closed a payment by hand: marked as paid, refunded or ignored' })
+  @ApiOperation({ summary: 'Note how you closed a payment by hand: marked as paid or ignored' })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   async setResolution(
     @CurrentScope() scope: OwnerScope,
@@ -171,7 +171,7 @@ export class PaymentsController {
       this.runtime.dataSource.manager,
       scope,
       digestOfPaymentId(id),
-      { resolution: decision.resolution, refundTxHash: decision.refund_tx_hash ?? null },
+      { resolution: decision.resolution },
     );
     if (payment === null) throw notFound('Payment');
     return showPayment(payment, { isOwner: true }, this.runtime);

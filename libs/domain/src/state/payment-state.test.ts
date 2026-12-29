@@ -13,7 +13,7 @@ const single: PaymentTerms = {
   toleranceBps: 1_000,
   sweepThreshold: 20n,
 };
-const reusable: PaymentTerms = { ...single, kind: 'reusable', amount: null };
+const channel: PaymentTerms = { ...single, kind: 'per_customer', amount: null };
 
 function received(confirmed: bigint, other: Partial<Received> = {}): Received {
   return { confirmed, inTime: confirmed, pending: 0n, ...other };
@@ -101,16 +101,16 @@ describe('the state of a payment', () => {
     [19n, ['below_minimum']],
     [20n, []],
   ])('never ends for an address that takes any amount, when %s arrived', (confirmed, exceptions) => {
-    expect(computeState(reusable, factsWith({ received: received(confirmed) }))).toMatchObject({
+    expect(computeState(channel, factsWith({ received: received(confirmed) }))).toMatchObject({
       status: 'arrivals',
       exceptions,
     });
   });
 
-  it.each(['reusable', 'per_customer'])('never ends for a %s payment that asks for an amount', (kind) => {
+  it('never ends for a per_customer payment that asks for an amount', () => {
     const facts = factsWith({ received: received(100n) });
 
-    expect(computeState({ ...single, kind }, facts)).toMatchObject({
+    expect(computeState({ ...single, kind: 'per_customer' }, facts)).toMatchObject({
       status: 'arrivals',
       exceptions: [],
     });

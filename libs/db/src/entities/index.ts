@@ -254,9 +254,6 @@ export class PaymentEntity {
   @Column({ type: 'text', nullable: true })
   resolution!: string | null;
 
-  @Column({ name: 'refund_tx_hash', type: 'text', nullable: true })
-  refundTxHash!: string | null;
-
   @Column({ type: 'jsonb', default: () => `'{}'::jsonb` })
   metadata!: Record<string, string>;
 

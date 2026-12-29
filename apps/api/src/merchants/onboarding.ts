@@ -1,9 +1,14 @@
-import { insertMerchantAction, type OwnerScope, type SignedAction } from '@app/db';
+import {
+  findActiveOwnerDestination,
+  insertMerchantAction,
+  type OwnerScope,
+  type SignedAction,
+} from '@app/db';
 import type { EntityManager } from 'typeorm';
 import { createStoredApiKey } from '../auth/create-api-key.js';
 import type { ApiKeyScope } from '../common/http.types.js';
 import { pinWallet } from '../destinations/apply.js';
-import { fieldsOfFirst } from '../destinations/plan.js';
+import { alreadyActive, fieldsOfFirst } from '../destinations/plan.js';
 import type { DestinationWallet } from '../destinations/wallet.js';
 import type {
   CreatedApiKeyDto,
@@ -22,9 +27,12 @@ export async function applyOnboarding(
 ): Promise<OnboardingDto> {
   const destinations: OnboardedDestinationDto[] = [];
   for (const [index, wallet] of setup.wallets.entries()) {
+    const field = fieldsOfFirst(index).address;
+    const active = await findActiveOwnerDestination(manager, scope, wallet.family);
+    if (active !== null) throw alreadyActive(field);
     const { id } = await pinWallet(manager, scope, wallet, signed, {
       replacedCaip10: null,
-      field: fieldsOfFirst(index).address,
+      field,
     });
     destinations.push({ id, family: wallet.family, caip10: wallet.caip10, status: 'active' });
   }

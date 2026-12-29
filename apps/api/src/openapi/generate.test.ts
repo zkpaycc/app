@@ -165,7 +165,6 @@ describe('buildOpenApiDocument', () => {
       'GET /v2/events',
       'GET /v2/events/{id}',
       'GET /v2/exports',
-      'GET /v2/forwards',
       'GET /v2/payments',
     ]);
     expect(routesWith(key('payments:write'), signIn)).toEqual(['POST /v2/payments/{id}/resolution']);

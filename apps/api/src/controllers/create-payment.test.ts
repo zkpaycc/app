@@ -158,7 +158,7 @@ describe('creating a payment from its terms', () => {
   ])('takes any amount of %s when amount is left out', async (asset, network) => {
     const payment = await create({ network, asset, destination: WALLET });
 
-    expect(payment).toMatchObject({ kind: 'reusable', amount: null, warnings: [] });
+    expect(payment).toMatchObject({ kind: 'per_customer', amount: null, warnings: [] });
   });
 
   it('takes null for a field that is left out', async () => {
@@ -175,7 +175,7 @@ describe('creating a payment from its terms', () => {
       webhook_url: null,
     });
 
-    expect(payment).toMatchObject({ kind: 'reusable', amount: null, metadata: {}, warnings: [] });
+    expect(payment).toMatchObject({ kind: 'per_customer', amount: null, metadata: {}, warnings: [] });
   });
 
   it('keeps quote_expiry as it was sent', async () => {
@@ -286,14 +286,18 @@ describe('creating a payment from its terms', () => {
     expect(refusal.message).toContain('Add one in the dashboard');
   });
 
-  it('asks which wallet when the account has several', async () => {
-    const several = await api.openMerchant([WALLET, OTHER_WALLET]);
+  it('replaces the previous active destination when setting a new one', async () => {
+    const params = { family: 'eip155', destination: OTHER_WALLET };
+    await bodyOf(
+      merchant.owner.post('/v2/destinations', {
+        ...params,
+        ...(await merchant.owner.sign('destination.set', params)),
+      }),
+      201,
+    );
 
-    const refusal = await refusalOf(send(PRICE, several.testKey), 400);
-    const named = await create({ ...PRICE, destination: OTHER_WALLET }, several.testKey);
-
-    expect(refusal).toMatchObject({ code: 'invalid_request', param: 'destination' });
-    expect(named.destination).toBe(`${SEPOLIA}:${OTHER_WALLET}`);
+    const payment = await create(PRICE, merchant.testKey);
+    expect(payment.destination).toBe(`${SEPOLIA}:${OTHER_WALLET}`);
   });
 
   it('refuses a signed-in wallet that has no account yet', async () => {

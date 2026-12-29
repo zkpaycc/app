@@ -39,11 +39,6 @@ describe('the name of a network or an asset', () => {
       status: 200,
       ask: (network: string, asset: string) => search('/v2/payments', { network, asset }),
     },
-    {
-      route: 'GET /v2/forwards',
-      status: 200,
-      ask: (network: string, asset: string) => search('/v2/forwards', { network, asset }),
-    },
   ];
 
   describe.each(ROUTES)('on $route', ({ ask, status }) => {

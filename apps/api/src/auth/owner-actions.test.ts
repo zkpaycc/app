@@ -102,16 +102,6 @@ describe('owner actions', () => {
       [
         'destination.set',
         () => ({ family: 'eip155', destination: NEW_WALLET }),
-        'add a destination',
-        () => [
-          'Network family: eip155',
-          `New destination: ${NEW_WALLET}`,
-          'Applies to: new ids only; issued ids keep paying their own destination',
-        ],
-      ],
-      [
-        'destination.set',
-        () => ({ family: 'eip155', destination: NEW_WALLET, replaces: WALLET }),
         'change your destination',
         () => [
           'Network family: eip155',
@@ -129,12 +119,14 @@ describe('owner actions', () => {
       [
         'onboarding.setup',
         () => ({
-          destinations: [{ family: 'eip155', destination: NEW_WALLET }],
+          destinations: [
+            { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+          ],
           create_starter_keys: true,
         }),
         'add your destinations',
         () => [
-          `Destination (eip155): ${NEW_WALLET}`,
+          'Destination (solana): GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m',
           'Starter API keys: test + live (payments:read, payments:write)',
         ],
       ],

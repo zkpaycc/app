@@ -250,6 +250,62 @@
         },
         "type": "object"
       },
+      "ChannelPaymentDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-18T14:00:00Z",
+            "type": "string"
+          },
+          "id": {
+            "example": "zkpay1...",
+            "type": "string"
+          },
+          "kind": {
+            "example": "per_customer",
+            "type": "string"
+          },
+          "ref": {
+            "example": "7W301-Z651K",
+            "type": "string"
+          },
+          "reference_id": {
+            "example": "Counter 1",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "kind",
+          "reference_id",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ChannelPaymentsDto": {
+        "properties": {
+          "data": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/ChannelPaymentDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many there are. `data` has at most the newest 100",
+            "example": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "data"
+        ],
+        "type": "object"
+      },
       "CreateActionChallengeRequestDto": {
         "additionalProperties": false,
         "properties": {
@@ -1059,12 +1115,11 @@
             "type": "string"
           },
           "kind": {
-            "description": "Known values: `single`, `reusable`, `per_customer`",
+            "description": "Known values: `single`, `per_customer`",
             "example": "single",
             "type": "string",
             "x-known-values": [
               "single",
-              "reusable",
               "per_customer"
             ]
           },
@@ -1229,114 +1284,6 @@
         },
         "required": [
           "data"
-        ],
-        "type": "object"
-      },
-      "ForwardLedgerItemDto": {
-        "properties": {
-          "asset": {
-            "type": "string"
-          },
-          "block_time": {
-            "type": "string"
-          },
-          "destination": {
-            "type": "string"
-          },
-          "fee_amount": {
-            "type": "string"
-          },
-          "gross_amount": {
-            "type": "string"
-          },
-          "net_amount": {
-            "type": "string"
-          },
-          "network": {
-            "type": "string"
-          },
-          "payments": {
-            "items": {
-              "$ref": "#/components/schemas/ForwardPaymentItemDto"
-            },
-            "type": "array"
-          },
-          "swept_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tx_hash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "network",
-          "tx_hash",
-          "asset",
-          "destination",
-          "swept_by",
-          "block_time",
-          "gross_amount",
-          "fee_amount",
-          "net_amount",
-          "payments"
-        ],
-        "type": "object"
-      },
-      "ForwardListResponseDto": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/ForwardLedgerItemDto"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "data",
-          "next_cursor"
-        ],
-        "type": "object"
-      },
-      "ForwardPaymentItemDto": {
-        "properties": {
-          "digest": {
-            "type": "string"
-          },
-          "fee_amount": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "merchant_amount": {
-            "type": "string"
-          },
-          "ref": {
-            "type": "string"
-          },
-          "reference_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "digest",
-          "ref",
-          "reference_id",
-          "merchant_amount",
-          "fee_amount"
         ],
         "type": "object"
       },
@@ -1731,12 +1678,11 @@
             "type": "string"
           },
           "kind": {
-            "description": "Known values: `single`, `reusable`, `per_customer`",
+            "description": "Known values: `single`, `per_customer`",
             "example": "single",
             "type": "string",
             "x-known-values": [
               "single",
-              "reusable",
               "per_customer"
             ]
           },
@@ -2022,19 +1968,12 @@
               "null"
             ]
           },
-          "refund_tx_hash": {
-            "example": null,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "registered_via": {
             "example": "api_key:Ab3dE6gH",
             "type": "string"
           },
           "resolution": {
-            "description": "Known values: `marked_paid`, `refunded`, `ignored`",
+            "description": "Known values: `marked_paid`, `ignored`",
             "example": null,
             "type": [
               "string",
@@ -2042,7 +1981,6 @@
             ],
             "x-known-values": [
               "marked_paid",
-              "refunded",
               "ignored"
             ]
           }
@@ -2051,7 +1989,6 @@
           "reference_id",
           "registered_via",
           "resolution",
-          "refund_tx_hash",
           "deliveries_url"
         ],
         "type": "object"
@@ -2135,12 +2072,11 @@
             "type": "string"
           },
           "kind": {
-            "description": "Known values: `single`, `reusable`, `per_customer`",
+            "description": "Known values: `single`, `per_customer`",
             "example": "single",
             "type": "string",
             "x-known-values": [
               "single",
-              "reusable",
               "per_customer"
             ]
           },
@@ -2540,7 +2476,7 @@
             "type": "string"
           },
           "destination": {
-            "description": "The wallet that receives the money. Required without id if you send no token. With an API key or a sign-in it has to be a wallet you signed for in the dashboard, and you can leave it out if you have only one for the network",
+            "description": "The wallet that receives the money. Required without id if you send no token. With an API key or a sign-in it has to be your active wallet for the network, and you can leave it out",
             "minLength": 1,
             "type": "string"
           },
@@ -2551,10 +2487,9 @@
             "type": "string"
           },
           "kind": {
-            "description": "`single` is paid once and needs an amount. `reusable` and `per_customer` can be paid many times. Left out, it is `single` with an amount and `reusable` without one",
+            "description": "`single` is paid once and needs an amount. `per_customer` can be paid many times. Left out, it is `single` with an amount and `per_customer` without one",
             "enum": [
               "single",
-              "reusable",
               "per_customer"
             ],
             "example": "single",
@@ -2648,20 +2583,10 @@
       "ResolutionRequestDto": {
         "additionalProperties": false,
         "properties": {
-          "refund_tx_hash": {
-            "description": "The transaction that paid the customer back. Only with `refunded`",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "resolution": {
             "description": "What you did, or `null` to take an earlier note back",
             "enum": [
               "marked_paid",
-              "refunded",
               "ignored",
               null
             ],
@@ -2696,6 +2621,14 @@
             "description": "The entry in `GET /v2/destinations/changes`",
             "type": "string"
           },
+          "channel_payments": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelPaymentsDto"
+              }
+            ],
+            "description": "Payment channels that still send money to this wallet, because they can be paid many times. Take them down or replace them"
+          },
           "destination": {
             "example": "eip155:1:0x52908400098527886E0F7030069857D2E4169EE7",
             "type": "string"
@@ -2712,14 +2645,6 @@
             "example": "2026-12-18T14:00:00Z",
             "type": "string"
           },
-          "reusable_payments": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ReusablePaymentsDto"
-              }
-            ],
-            "description": "Links and stickers that still send money to this wallet, because they can be paid many times. Take them down or replace them"
-          },
           "status": {
             "example": "retired",
             "type": "string"
@@ -2732,63 +2657,7 @@
           "status",
           "retired_at",
           "change_id",
-          "reusable_payments"
-        ],
-        "type": "object"
-      },
-      "ReusablePaymentDto": {
-        "properties": {
-          "created_at": {
-            "example": "2026-12-18T14:00:00Z",
-            "type": "string"
-          },
-          "id": {
-            "example": "zkpay1...",
-            "type": "string"
-          },
-          "kind": {
-            "example": "reusable",
-            "type": "string"
-          },
-          "ref": {
-            "example": "7W301-Z651K",
-            "type": "string"
-          },
-          "reference_id": {
-            "example": "Counter 1",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "ref",
-          "kind",
-          "reference_id",
-          "created_at"
-        ],
-        "type": "object"
-      },
-      "ReusablePaymentsDto": {
-        "properties": {
-          "data": {
-            "description": "Newest first",
-            "items": {
-              "$ref": "#/components/schemas/ReusablePaymentDto"
-            },
-            "type": "array"
-          },
-          "total": {
-            "description": "How many there are. `data` has at most the newest 100",
-            "example": 1,
-            "type": "number"
-          }
-        },
-        "required": [
-          "total",
-          "data"
+          "channel_payments"
         ],
         "type": "object"
       },
@@ -2880,15 +2749,6 @@
             "maxLength": 32,
             "minLength": 1,
             "type": "string"
-          },
-          "replaces": {
-            "description": "An active wallet that new payments should no longer go to: its address, or the `id` of the destination. Leave it out to add a wallet next to the others",
-            "maxLength": 200,
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -3379,7 +3239,6 @@
             "schema": {
               "enum": [
                 "single",
-                "reusable",
                 "per_customer"
               ],
               "type": "string"
@@ -3761,7 +3620,7 @@
             "session": []
           }
         ],
-        "summary": "Note how you closed a payment by hand: marked as paid, refunded or ignored",
+        "summary": "Note how you closed a payment by hand: marked as paid or ignored",
         "tags": [
           "Payments"
         ]
@@ -4531,167 +4390,6 @@
         ]
       }
     },
-    "/v2/forwards": {
-      "get": {
-        "operationId": "ForwardsController_listForwards",
-        "parameters": [
-          {
-            "description": "A network name in lower case, or a CAIP-2 id",
-            "in": "query",
-            "name": "network",
-            "required": false,
-            "schema": {
-              "description": "A network name in lower case, or a CAIP-2 id",
-              "example": "base",
-              "type": "string"
-            }
-          },
-          {
-            "description": "A symbol in any case, which means the asset on every network, or a CAIP-19 id",
-            "in": "query",
-            "name": "asset",
-            "required": false,
-            "schema": {
-              "description": "A symbol in any case, which means the asset on every network, or a CAIP-19 id",
-              "example": "USDC",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
-            "in": "query",
-            "name": "livemode",
-            "required": false,
-            "schema": {
-              "description": "`true` for mainnets only, `false` for testnets only. An API key always reads only its own kind",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Only forwards at this time or later. A CSV file covers at most 366 days, and the last ones when you leave this out",
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "description": "Only forwards at this time or later. A CSV file covers at most 366 days, and the last ones when you leave this out",
-              "example": "2027-01-31T12:00:00Z",
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Only forwards before this time",
-            "in": "query",
-            "name": "to",
-            "required": false,
-            "schema": {
-              "description": "Only forwards before this time",
-              "example": "2027-01-31T12:00:00Z",
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "JSON comes in pages. A CSV file has every forward of its days",
-            "in": "query",
-            "name": "format",
-            "required": false,
-            "schema": {
-              "default": "json",
-              "description": "JSON comes in pages. A CSV file has every forward of its days",
-              "enum": [
-                "json",
-                "csv"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "description": "How many to send at most. Only with JSON",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 25,
-              "description": "How many to send at most. Only with JSON",
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "The `next_cursor` of the answer before, to go on after it",
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "description": "The `next_cursor` of the answer before, to go on after it",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForwardListResponseDto"
-                }
-              },
-              "text/csv": {
-                "example": "network,tx_hash,asset,destination,swept_by,block_time,gross_amount,fee_amount,net_amount,payment_ids,payment_refs",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "One entry for each transaction, asset and wallet. JSON comes in pages, and a CSV file has all of them. You can ask for ten files a minute. One that takes longer than 15 minutes breaks off, so ask for fewer days at a time when you have millions of rows"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. 429 and 503 also say when to try again",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds to wait, on 429 and 503",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "apiKey": [
-              "payments:read"
-            ]
-          },
-          {
-            "session": []
-          }
-        ],
-        "summary": "List the forwards that reached your destinations, as JSON or CSV",
-        "tags": [
-          "Forwards and exports"
-        ]
-      }
-    },
     "/v2/exports": {
       "get": {
         "operationId": "ExportsController_exportPayments",
@@ -4753,7 +4451,7 @@
                 }
               },
               "text/csv": {
-                "example": "id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,refund_tx_hash,created_at,digest,kind,asset_symbol,asset_decimals,payer_tx_hashes,forward_tx_hashes,merchant_amount,fee_amount,paid_at,forwarded_at",
+                "example": "id,ref,network,asset,amount,received_confirmed,status,settlement_status,livemode,reference_id,resolution,created_at,digest,kind,asset_symbol,asset_decimals,payer_tx_hashes,forward_tx_hashes,merchant_amount,fee_amount,paid_at,forwarded_at",
                 "schema": {
                   "type": "string"
                 }
@@ -4802,7 +4500,7 @@
         ],
         "summary": "Export your payments as CSV or JSON",
         "tags": [
-          "Forwards and exports"
+          "Exports"
         ]
       }
     },
@@ -6275,8 +5973,8 @@
       "name": "Reference"
     },
     {
-      "description": "What reached your wallets, and files for your books",
-      "name": "Forwards and exports"
+      "description": "Files for your books",
+      "name": "Exports"
     },
     {
       "description": "Merchant, destinations, API keys and team",

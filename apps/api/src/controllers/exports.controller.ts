@@ -11,7 +11,7 @@ import { toMoneyFilter } from '../payments/filter.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { exportQuery } from '../schemas/exports.js';
 
-@ApiTags('Forwards and exports')
+@ApiTags('Exports')
 @Controller('v2/exports')
 export class ExportsController {
   constructor(@Inject(API_RUNTIME_TOKEN) private readonly runtime: ApiRuntimeService) {}

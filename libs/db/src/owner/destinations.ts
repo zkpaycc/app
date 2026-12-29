@@ -68,16 +68,24 @@ export async function findOwnerDestination(
   return manager.findOneBy(DestinationEntity, { merchantId, family, destination });
 }
 
-export async function listActiveWallets(
+export async function findActiveOwnerDestination(
   manager: EntityManager,
   { merchantId }: OwnerScope,
   family: string,
-): Promise<Buffer[]> {
-  const active = await manager.find(DestinationEntity, {
+): Promise<DestinationEntity | null> {
+  return manager.findOneBy(DestinationEntity, { merchantId, family, status: 'active' });
+}
+
+export async function findActiveWallet(
+  manager: EntityManager,
+  { merchantId }: OwnerScope,
+  family: string,
+): Promise<Buffer | null> {
+  const active = await manager.findOne(DestinationEntity, {
     select: { id: true, destination: true },
     where: { merchantId, family, status: 'active' },
   });
-  return active.map(({ destination }) => destination);
+  return active?.destination ?? null;
 }
 
 export async function listOwnerDestinationChanges(
@@ -173,21 +181,21 @@ export async function recordDestinationChange(
   return action;
 }
 
-export interface ReusablePayments {
+export interface ChannelPayments {
   readonly total: number;
   readonly newest: readonly PaymentEntity[];
 }
 
-export async function listReusablePaymentsTo(
+export async function listChannelPaymentsTo(
   manager: EntityManager,
   { merchantId }: OwnerScope,
   { family, destination }: Pick<SignedWallet, 'family' | 'destination'>,
   limit: number,
-): Promise<ReusablePayments> {
+): Promise<ChannelPayments> {
   const [newest, total] = await manager
     .createQueryBuilder(PaymentEntity, 'p')
     .where('p.merchant_id = :merchantId AND p.family = :family', { merchantId, family })
-    .andWhere("p.destination = :destination AND p.kind <> 'single'", { destination })
+    .andWhere("p.destination = :destination AND p.kind = 'per_customer'", { destination })
     .orderBy('p.created_at', 'DESC')
     .limit(limit)
     .getManyAndCount();

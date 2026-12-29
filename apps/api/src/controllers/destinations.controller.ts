@@ -1,7 +1,7 @@
 import {
+  listChannelPaymentsTo,
   listOwnerDestinationChanges,
   listOwnerDestinations,
-  listReusablePaymentsTo,
   type OwnerScope,
 } from '@app/db';
 import { formatPaymentRefWithHyphen, formatUtcSeconds } from '@app/domain';
@@ -28,7 +28,7 @@ import {
 } from '../schemas/destinations.js';
 import { uuid } from '../schemas/text.js';
 
-const LISTED_REUSABLE_PAYMENTS = 100;
+const LISTED_CHANNEL_PAYMENTS = 100;
 
 @ApiTags('Account')
 @Controller('v2/destinations')
@@ -141,11 +141,11 @@ export class DestinationsController {
     const { retiredAt, changeId } = await dataSource.transaction((manager) =>
       applyDestinationRetire(manager, scope, destination, signed),
     );
-    const { total, newest } = await listReusablePaymentsTo(
+    const { total, newest } = await listChannelPaymentsTo(
       dataSource.manager,
       scope,
       destination,
-      LISTED_REUSABLE_PAYMENTS,
+      LISTED_CHANNEL_PAYMENTS,
     );
     return {
       id,
@@ -154,7 +154,7 @@ export class DestinationsController {
       status: 'retired',
       retired_at: formatUtcSeconds(retiredAt),
       change_id: changeId,
-      reusable_payments: {
+      channel_payments: {
         total,
         data: newest.map((payment) => ({
           id: encodeId(payment.idBytes),

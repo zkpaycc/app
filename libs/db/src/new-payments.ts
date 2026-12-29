@@ -12,7 +12,6 @@ type StartsFromDefault =
   | 'receivedPending'
   | 'paidAt'
   | 'resolution'
-  | 'refundTxHash'
   | 'destinationRetiredAt'
   | 'stateVersion'
   | 'createdAt'

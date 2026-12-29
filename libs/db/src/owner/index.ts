@@ -3,7 +3,6 @@ export * from './api-keys.js';
 export * from './credentials.js';
 export * from './destinations.js';
 export * from './events.js';
-export * from './forwards.js';
 export * from './merchant.js';
 export type { Page, PageRequest, Place } from './pages.js';
 export * from './payments.js';

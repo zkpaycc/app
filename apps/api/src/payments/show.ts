@@ -48,7 +48,6 @@ function ownerBlockOf(payment: PaymentEntity, id: string): PaymentOwnerBlockDto 
     reference_id: payment.referenceId,
     registered_via: payment.registeredVia,
     resolution: payment.resolution,
-    refund_tx_hash: payment.refundTxHash,
     deliveries_url: `/v2/events?payment=${id}`,
   };
 }

@@ -1,4 +1,4 @@
-import { listActiveWallets, type OwnerScope } from '@app/db';
+import { findActiveWallet, type OwnerScope } from '@app/db';
 import { API_ERROR_CODES } from '@app/domain';
 import { UnsupportedAnchorError } from '@zkpay/core';
 import type { Asset, Network } from '@zkpay/registry';
@@ -82,17 +82,13 @@ async function chooseOwnWallet(
       'destination',
     );
   }
-  const [wallet, ...others] = await listActiveWallets(dataSource.manager, scope, family);
-  if (wallet === undefined) {
+  const wallet = await findActiveWallet(dataSource.manager, scope, family);
+  if (wallet === null) {
     throw unprocessable(
       API_ERROR_CODES.destinationNotPinned,
       `Your account has no destination for ${name}. Add one in the dashboard first.`,
       'destination',
     );
   }
-  if (others.length === 0) return wallet;
-  throw invalidRequest(
-    `Your account has ${String(others.length + 1)} active wallets for ${name}. Say which one with destination.`,
-    'destination',
-  );
+  return wallet;
 }

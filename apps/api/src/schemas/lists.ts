@@ -3,7 +3,7 @@ import { z } from 'zod';
 const toBoolean = (value: unknown): unknown =>
   value === 'true' ? true : value === 'false' ? false : value;
 
-export const DEFAULT_LIMIT = 25;
+const DEFAULT_LIMIT = 25;
 
 export const pageLimit = z.coerce
   .number()

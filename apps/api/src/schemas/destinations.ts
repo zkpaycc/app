@@ -17,10 +17,6 @@ const wallet = oneLine(MAX_ADDRESS_LENGTH).meta({
 export const destinationSet = z.strictObject({
   family,
   destination: wallet,
-  replaces: oneLine(MAX_ADDRESS_LENGTH).nullish().meta({
-    description:
-      'An active wallet that new payments should no longer go to: its address, or the `id` of the destination. Leave it out to add a wallet next to the others',
-  }),
 });
 
 export const destinationRetire = z.strictObject({

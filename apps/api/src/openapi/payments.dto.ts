@@ -89,9 +89,6 @@ export class PaymentOwnerBlockDto {
   @ApiOpenEnum(PAYMENT_RESOLUTIONS, { type: String, nullable: true, example: null })
   resolution!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: null })
-  refund_tx_hash!: string | null;
-
   @ApiProperty({ example: '/v2/events?payment=zkpay1...' })
   deliveries_url!: string;
 }

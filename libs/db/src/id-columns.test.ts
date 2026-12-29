@@ -64,7 +64,7 @@ describe('paymentColumnsOf', () => {
   });
 
   it('can be paid again and again when the payer decides the amount', () => {
-    expect(columnsOf(open)).toMatchObject({ kind: 'reusable', amount: null, quoteExpiry: null });
+    expect(columnsOf(open)).toMatchObject({ kind: 'per_customer', amount: null, quoteExpiry: null });
   });
 
   it('is a test on a testnet', () => {
