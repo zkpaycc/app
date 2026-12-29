@@ -14,7 +14,6 @@ export const oneLine = (maxLength: number) =>
       'must be one line, without control characters',
     );
 
-/** Postgres stores neither a NUL character nor half of a surrogate pair. */
 export const storableText = z
   .string()
   .refine(
@@ -22,5 +21,4 @@ export const storableText = z
     'must be valid Unicode without NUL characters',
   );
 
-/** In the document `format` says it, so the long pattern stays out. */
 export const uuid = z.uuid('must be a uuid').meta({ pattern: undefined });

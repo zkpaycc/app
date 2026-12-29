@@ -56,7 +56,6 @@ describe('EvmFinality', () => {
     backup.close();
   });
 
-  /** The node has every block up to its final head, some of them as `changes` say. */
   function serve(
     server: JsonRpcTestServer,
     finalHead: bigint,

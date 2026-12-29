@@ -13,7 +13,6 @@ import { publicKeyToAddress } from 'viem/accounts';
 import type { Kms } from './kms.js';
 import { SigningPolicyError } from './policy-error.js';
 
-/** Keccak-256 hash of raw webhook body bytes for EIP-712 signing. */
 export function hashWebhookBody(body: Uint8Array): Hex {
   return keccak256(body);
 }

@@ -646,8 +646,8 @@ describe('SolanaSweepAdapter', () => {
     expect(await listTransactions()).toHaveLength(20);
   });
 
-  describe('busy parallel BullMQ & chaos simulations', () => {
-    it('sustains >= 10 TPS draining 100 mixed SOL/USDC payments in parallel (concurrency=16) through real BullMQ workers', async () => {
+  describe('many payments through the real queue', () => {
+    it('sweeps 100 payments in SOL and USDC, at least 10 each second', async () => {
       const solPayments: PaymentEntity[] = [];
       const usdcPayments: PaymentEntity[] = [];
       for (let i = 0; i < 50; i += 1) {
@@ -682,7 +682,7 @@ describe('SolanaSweepAdapter', () => {
       }
     }, 60_000);
 
-    it('isolates frozen/paused mints and backs off persistently expiring txs without blocking 20 healthy payments', async () => {
+    it('sweeps 20 good payments next to frozen and paused tokens and transactions that expire', async () => {
       vm.installMint(newer, PAUSABLE);
       await vm.run([vm.createTokenAccount(vm.treasury, newer)]);
       const pausedPayment = await pay(NEWER_TOKEN, 2_000_000n);
@@ -719,7 +719,6 @@ describe('SolanaSweepAdapter', () => {
       expect((await readBalance(pausedPayment)).attempts).toBeGreaterThanOrEqual(1);
       expect((await readBalance(frozenPayment)).attempts).toBeGreaterThanOrEqual(1);
 
-      // Verify persistent blockhash expiry backs off on 2nd consecutive expiry
       const expiring = await pay(SOL, 10_000_000n);
       node.isCrowded = true;
       await sweeper.runPassOnce();
@@ -730,7 +729,6 @@ describe('SolanaSweepAdapter', () => {
         Date.now() + 2_000,
       );
 
-      // Second expiry backs off cleanly (>= 30s)
       await sweeper.runPassOnce();
       node.outliveTransactions();
       await sweeper.runPassOnce();
@@ -738,7 +736,7 @@ describe('SolanaSweepAdapter', () => {
       expect(afterSecondExpiry.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
     }, 60_000);
 
-    it('recovers cleanly with zero lost or double-swept payments after a mid-run crash and Valkey FLUSHDB', async () => {
+    it('loses no payment and sweeps none twice after a crash that also empties Valkey', async () => {
       const payments: PaymentEntity[] = [];
       for (let i = 0; i < 24; i += 1) {
         payments.push(await pay(SOL, 10_000_000n));
@@ -756,7 +754,6 @@ describe('SolanaSweepAdapter', () => {
       }, { timeout: 20_000 });
       await first.stop();
 
-      // Wipe Valkey completely (simulates total BullMQ queue loss + crash)
       await redis.flushdb();
       node.answerAfterMs = 0;
 

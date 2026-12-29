@@ -38,7 +38,6 @@ export class RelayModule implements ProcessModule {
     });
   }
 
-  /** Never without a key, as webhooks would wait without anyone noticing. */
   isReady(): boolean {
     return this.relay?.isReady() ?? false;
   }

@@ -311,7 +311,7 @@ describe('cancelling a stuck EVM nonce', () => {
     expect(parsed.data ?? '0x').toBe('0x');
   });
 
-  it('adds zero cost to the daily cap when cheaper than the stuck sweep it replaces', async () => {
+  it('costs nothing of the daily limit when it is cheaper than the stuck sweep it replaces', async () => {
     await expect(createService(0n).signCancel(eip155SigningDriver, cancelRequest)).resolves.toBeDefined();
   });
 

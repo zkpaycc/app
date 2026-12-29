@@ -29,7 +29,6 @@ const specialIpv6 = listOf('ipv6', Object.values(SPECIAL_WITHIN_GLOBAL_IPV6).fla
 const globalIpv6 = listOf('ipv6', [GLOBAL_IPV6]);
 const ipv4InsideIpv6 = listOf('ipv6', ['::ffff:0:0/96']);
 
-/** An allowlist: whatever is not known to be a public unicast address is refused. */
 export function isPublicUnicast(address: string): boolean {
   switch (isIP(address)) {
     case 4:

@@ -34,7 +34,6 @@ export interface PaymentFilter {
   readonly createdFrom?: Date | undefined;
   readonly createdBefore?: Date | undefined;
   readonly referenceId?: string | undefined;
-  /** Only payments that still need a decision from the merchant. */
   readonly exception?: PaymentException | 'partial' | 'any' | undefined;
   readonly search?: PaymentSearch | undefined;
 }
@@ -48,7 +47,6 @@ const PAYMENTS: GroupedRows = { table: 'payments', groups: ['status', 'asset', '
 const IS_UNDECIDED = `r.resolution IS NULL
   AND (cardinality(r.exceptions) > 0 OR r.amount_status = 'partial')`;
 
-/** Behind the order of the list, its index has every column that `conditionsOnGroup` can ask for. */
 const UNDECIDED: GroupedRows = {
   table: 'payments',
   groups: ['amount_status', 'exceptions'],
@@ -65,7 +63,6 @@ const conditionsOnGroup = (filter: PaymentFilter, alias: 'g' | 'r'): string[] =>
     assets: `${alias}.asset = ANY(:assets)`,
   });
 
-/** Each has an index of its own. */
 const WAYS_TO_FIND = [
   'lower(r.reference_id) = lower(:searchedReference)',
   'r.ref = :searchedRef',
@@ -217,7 +214,6 @@ export async function decideOwnerPayment(
   return getOwnerPaymentByDigest(manager, scope, digest);
 }
 
-/** A name leads to few payments. Everything else is read group by group. */
 function candidatesFor(filter: PaymentFilter, onRow: readonly string[]): string {
   const { referenceId, exception, search } = filter;
   const isNamed = referenceId !== undefined || search !== undefined;
@@ -237,7 +233,6 @@ function candidatesFor(filter: PaymentFilter, onRow: readonly string[]): string 
   return WAYS_TO_FIND.map((way) => `(${newestOfEachMode([way, ...conditions])})`).join(' UNION ');
 }
 
-/** The index of `reference_id` is in the order of the list within each mode. */
 function newestOfEachMode(conditions: readonly string[]): string {
   const rows = rowsOf(PAYMENTS, ['r.livemode = g.livemode', ...conditions]);
   return `

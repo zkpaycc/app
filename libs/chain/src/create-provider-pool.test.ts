@@ -64,7 +64,6 @@ describe('createProviderPool', () => {
   });
 
   describe('asks a Sui node', () => {
-    /** First digits of the first checkpoint of a chain, which name it. */
     const [mainnet, testnet] = ['35834a8a', '4c78adac'];
     let graphql: GraphqlTestServer | undefined;
     let grpc: GrpcTestServer | undefined;

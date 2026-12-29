@@ -46,7 +46,6 @@ export interface Refusal {
   readonly details?: Body;
 }
 
-/** Calls the API as nobody in particular, as a wallet that signed in, or as a merchant. */
 export class ApiCallers {
   readonly anonymous: Caller;
 
@@ -168,7 +167,6 @@ async function signAction(
   };
 }
 
-/** The body of an answer, after checking its status. A wrong status shows the body it came with. */
 export async function bodyOf<T>(
   sent: PromiseLike<request.Response>,
   status: number,

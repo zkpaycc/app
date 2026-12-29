@@ -3,7 +3,6 @@ import { Client as PgClient } from 'pg';
 
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 const RESPONSE_TIMEOUT_MS = 10_000;
-/** Without it a connection the network silently dropped is noticed only after about two hours. */
 const KEEP_ALIVE_IDLE_MS = 10_000;
 
 export interface PostgresListenerOptions {
@@ -16,7 +15,6 @@ export interface PostgresListenerOptions {
   readonly retryDelayMs?: number;
 }
 
-/** Listens on a Postgres channel, and connects again whenever the connection is lost. */
 export class PostgresListener {
   private client: PgClient | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -24,7 +22,6 @@ export class PostgresListener {
 
   constructor(private readonly options: PostgresListenerOptions) {}
 
-  /** Resolves after the first attempt, whether or not it succeeded. */
   async start(): Promise<void> {
     const { connectionString, channel, onNotification, onListening } = this.options;
     const client = new PgClient({
@@ -56,7 +53,6 @@ export class PostgresListener {
     onListening();
   }
 
-  /** Does not wait for the server, which may be the reason for stopping. */
   stop(): void {
     this.isStopped = true;
     clearTimeout(this.retryTimer);

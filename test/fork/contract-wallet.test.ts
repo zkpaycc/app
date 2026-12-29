@@ -18,18 +18,18 @@ import { providerAt, rpcConfigOf } from '../provider-at.js';
 const BASE = 'eip155:8453';
 const BASE_CHAIN_ID = 8453;
 
-/** An ERC-1271 wallet: `ecrecover` of the call's hash and signature has to give its owner. */
+/** ERC-1271: gives the magic value if `ecrecover(hash, v, r, s)` is the owner, and 0 if not. */
 function walletCodeOf(owner: Address): Hex {
   return concatHex([
-    '0x600435600052', // hash
-    '0x60a43560001a602052', // v
-    '0x606435604052', // r
-    '0x608435606052', // s
+    '0x600435600052',
+    '0x60a43560001a602052',
+    '0x606435604052',
+    '0x608435606052',
     '0x602060806080600060015afa50',
     '0x60805173',
     owner,
-    '0x14', // is it the owner?
-    '0x631626ba7e60e01b02', // the magic value, or 0
+    '0x14',
+    '0x631626ba7e60e01b02',
     '0x60005260206000f3',
   ]);
 }

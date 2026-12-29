@@ -18,7 +18,11 @@ export class AuthController {
 
   @Public()
   @Get('nonce')
-  @ApiOperation({ summary: 'Get a nonce for a wallet sign-in message (CAIP-122). It works once' })
+  @ApiOperation({
+    summary: 'Get a sign-in nonce',
+    description:
+      'Returns a nonce for a CAIP-122 sign-in message, which works once, within 5 minutes. For `eip155` you write the message yourself, in the EIP-4361 format. For `solana` and `sui` the answer holds what the wallet signs.',
+  })
   @ApiResponse({ status: 200, type: SignInNonceDto })
   async getNonce(
     @Req() req: ZkpayRequest,
@@ -30,7 +34,11 @@ export class AuthController {
   @Public()
   @Post('session')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Sign in: send the signed CAIP-122 message and get a token' })
+  @ApiOperation({
+    summary: 'Sign in',
+    description:
+      'Signs you in with a wallet: checks the message it signed and returns a session token that works for at most 12 hours. The nonce is used up even if the sign-in fails.',
+  })
   @ApiResponse({ status: 200, type: SessionDto })
   async createSession(
     @Body({ schema: createSessionBody }) body: z.output<typeof createSessionBody>,
@@ -41,8 +49,8 @@ export class AuthController {
   @Session()
   @Delete('session')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Sign out. The token stops working' })
-  @ApiResponse({ status: 204 })
+  @ApiOperation({ summary: 'Sign out', description: 'The token of this request stops working.' })
+  @ApiResponse({ status: 204, description: 'The token no longer works.' })
   async deleteSession(@CurrentSession() session: SessionAuth): Promise<void> {
     await this.signIn.endSession(session);
   }
@@ -50,7 +58,11 @@ export class AuthController {
   @Owner('owner')
   @Post('actions')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Get the text that the owner wallet signs before a change such as a new destination. It works once' })
+  @ApiOperation({
+    summary: 'Get a text to sign',
+    description:
+      'The owner wallet signs changes to destinations, API keys, webhook endpoints and the team. Send the change here, let the wallet sign the `text` you get, then send the change to its own route with `action_nonce` and `action_signature`. A `DELETE` takes them as headers. The nonce works once, within 5 minutes.',
+  })
   @ApiResponse({ status: 200, type: ActionChallengeDto })
   async createActionChallenge(
     @Req() req: ZkpayRequest,

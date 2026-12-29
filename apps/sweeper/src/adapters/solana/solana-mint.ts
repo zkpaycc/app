@@ -17,7 +17,6 @@ export interface SolanaAccount {
   readonly data: Buffer;
 }
 
-/** The issuer of such a mint could hold up a sweep, or run code in it. */
 export function findMintProblem(mint: SolanaAccount): string | null {
   if (mint.owner === TOKEN_PROGRAM_ID) return null;
   if (mint.owner !== TOKEN_2022_PROGRAM_ID) return 'No token program owns the mint';

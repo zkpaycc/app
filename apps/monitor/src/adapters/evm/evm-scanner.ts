@@ -41,11 +41,9 @@ interface BlockContent {
   readonly receipts: readonly RpcReceipt[];
 }
 
-/** A log of a successful transaction. */
 interface LocatedLog {
   readonly receipt: RpcReceipt;
   readonly log: RpcLog;
-  /** Position in the transaction, which stays the same when a reorg moves it to another block. */
   readonly index: number;
 }
 
@@ -53,7 +51,6 @@ interface LocatedSweep extends Omit<LocatedLog, 'log'> {
   readonly sweep: SweepLog;
 }
 
-/** Reads a block and all its receipts with one request, returning pure generic block data. */
 export class EvmScanner implements BlockScanner {
   constructor(
     private readonly network: EvmNetwork,
@@ -178,10 +175,7 @@ export class EvmScanner implements BlockScanner {
   }
 }
 
-/**
- * Returns nothing when the node does not have the block yet. Refuses receipts of another block, as a
- * provider can have nodes on different forks.
- */
+/** Refuses receipts of another block, as a provider can have nodes on different forks. */
 function toContent(
   height: bigint,
   [blockAnswer, receiptsAnswer]: ContentAnswers,

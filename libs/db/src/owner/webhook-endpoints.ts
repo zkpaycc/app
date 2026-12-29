@@ -8,7 +8,6 @@ const MAX_ENDPOINTS = 20;
 
 export interface EndpointChange {
   readonly url?: string | undefined;
-  /** `null` for every type. */
   readonly types?: string[] | null | undefined;
 }
 
@@ -30,7 +29,6 @@ export async function getOwnerEndpoint(
   return manager.findOneBy(WebhookEndpointEntity, { id, merchantId, deletedAt: IsNull() });
 }
 
-/** `null` when the merchant has too many already. */
 export async function insertOwnerEndpoint(
   manager: EntityManager,
   scope: OwnerScope,
@@ -43,7 +41,6 @@ export async function insertOwnerEndpoint(
   return manager.save(WebhookEndpointEntity, { merchantId, url, types, status: 'verifying' });
 }
 
-/** A new URL is only `pendingUrl` until it answers a ping. */
 export async function updateOwnerEndpoint(
   manager: EntityManager,
   scope: OwnerScope,
@@ -64,7 +61,6 @@ export async function updateOwnerEndpoint(
   return getOwnerEndpoint(manager, scope, id);
 }
 
-/** Belongs in a transaction. */
 export async function pingOwnerEndpoint(
   manager: EntityManager,
   { merchantId }: OwnerScope,
@@ -102,7 +98,6 @@ export async function deleteUnverifiedEndpoint(
   await deleteOwnerEndpoint(manager, scope, id, { status: 'verifying' });
 }
 
-/** Clears a pending URL whose registration ping failed or timed out, and closes its ping delivery. */
 export async function clearPendingEndpointUrl(
   manager: EntityManager,
   { merchantId }: OwnerScope,

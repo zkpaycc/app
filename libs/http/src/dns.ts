@@ -13,15 +13,11 @@ export type DnsResolver = (hostname: string, signal?: AbortSignal) => Promise<re
 
 export interface ResolveHostOptions {
   readonly timeoutMs?: number;
-  /** As `address:port`. Without them, the servers of the machine. */
   readonly servers?: readonly string[];
   readonly signal?: AbortSignal;
 }
 
-/**
- * Asks the DNS servers directly. `dns.lookup` would hold one of the few threads of the process
- * until a silent server gives up, which can take minutes, and nobody else could look up a name.
- */
+/** `dns.lookup` would hold one of the few threads of the process until a silent server gives up. */
 export async function resolveHost(
   hostname: string,
   { timeoutMs = DNS_TIMEOUT_MS, servers, signal }: ResolveHostOptions = {},

@@ -7,7 +7,6 @@ import { createEvmAdapter } from './evm-adapter.js';
 import { ERC20_TRANSFER_TOPIC, type RpcLog } from './evm-logs.js';
 
 const BASE = 'eip155:8453';
-/** The registry names a height here from which logs show every transfer of native coin. */
 const SEPOLIA = 'eip155:11155111';
 
 describe('EvmScanner.readBlock', () => {
@@ -109,7 +108,7 @@ describe('EvmScanner.readBlock', () => {
     expect(nodes.servers[0]?.batchSizes).toEqual([2]);
   });
 
-  it('reads factory-emitted sweeps, held payouts, and direct Received events, ignoring spoofed emitters', async () => {
+  it('reads the events of the factory and ignores the same events from another contract', async () => {
     const FACTORY = registry.getSchemeDeployment(BASE, 'eip155/1')?.anchor ?? `0x${'55'.repeat(20)}`;
     const topicOf = (event: string): string => toEventSelector(event);
     const received = (address: string, asset: string, amount: bigint): RpcLog => ({

@@ -13,7 +13,6 @@ export interface RpcBlock {
   readonly hash: string;
   readonly parentHash: string;
   readonly timestamp: string;
-  /** Only the hashes, unless asked for more. */
   readonly transactions: readonly (string | RpcTransaction)[];
 }
 

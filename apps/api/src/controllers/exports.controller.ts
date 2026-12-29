@@ -19,12 +19,16 @@ export class ExportsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get()
-  @ApiOperation({ summary: 'Export your payments as CSV or JSON' })
+  @ApiOperation({
+    summary: 'Export payments',
+    description:
+      'Returns a CSV or JSON file with every payment of yours that was created between `from` and `to`, which can be at most 366 days apart.',
+  })
   @ApiFileResponse({
     json: ExportedPaymentListDto,
     csvColumns: EXPORT_COLUMNS,
     description:
-      'Every payment that was created in this time. Of a payment with many transactions, the file names the newest 20 and adds up all of them',
+      'One entry for each payment. It names at most the newest 20 transfers and the newest 20 forwards, but its totals count all of them.',
   })
   async exportPayments(
     @CurrentScope() scope: OwnerScope,

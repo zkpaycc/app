@@ -21,7 +21,6 @@ const DEFAULT_LIMITS: SsrfSafeClientLimits = {
 };
 
 export interface SsrfSafeClientLimits extends ConnectionLimits {
-  /** Unified end-to-end budget covering DNS, connect, TLS, headers, and response body. */
   readonly totalMs: number;
 }
 
@@ -82,7 +81,6 @@ export class SsrfSafeClient {
     }
   }
 
-  /** Lightweight SSRF-safe reachability check under the same 5s total timeout and redirect guard. */
   probe(url: string, signal?: AbortSignal): Promise<SsrfPostResponse> {
     return this.post({
       url,
@@ -97,7 +95,7 @@ export class SsrfSafeClient {
   }
 }
 
-/** Reads it to its end, as only then the connection can take another request. */
+/** Only a body that was read to its end leaves the connection usable for the next request. */
 async function dropBody(answer: IncomingMessage): Promise<void> {
   let bytes = 0;
   for await (const chunk of answer) {

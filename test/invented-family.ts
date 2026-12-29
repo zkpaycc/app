@@ -39,7 +39,6 @@ interface Transaction {
   readonly time: Date;
   readonly deposit: string;
   readonly amount: bigint;
-  /** Only a sweep has one. */
   readonly signer?: string;
 }
 
@@ -48,7 +47,6 @@ interface SignedSweep {
   readonly signer: string;
 }
 
-/** Lives in memory. Its first block is empty, and each other one holds one transaction. */
 export class InventedChain {
   private readonly transactions: Transaction[] = [];
 
@@ -88,7 +86,6 @@ export class InventedChain {
   }
 }
 
-/** Adds the family as a real one would be, and takes it out again with the other `resources`. */
 export function addInventedFamily(resources: AsyncDisposableStack, chain: InventedChain): void {
   resources.defer(FAMILY_SPECS.add(spec));
   resources.defer(CHAIN_FAMILIES.add(chainDriverOf(chain)));
@@ -140,7 +137,6 @@ export function mintInventedId(amount: bigint): string {
   });
 }
 
-/** The family's wallets have the keys of Ethereum, and write the address in their own way. */
 export function inventedAddressOf(address: string): string {
   return `inv1${address.slice(2).toLowerCase()}`;
 }

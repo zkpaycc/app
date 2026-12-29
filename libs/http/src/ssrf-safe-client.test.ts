@@ -211,7 +211,7 @@ describe('SsrfSafeClient', () => {
       expect(performance.now() - startedAt).toBeLessThan(400);
     });
 
-    it('probes reachability with x-zkpay-probe header under the same SSRF and timeout guards', async () => {
+    it('tests an address with the x-zkpay-probe header', async () => {
       const seenHeaders: unknown[] = [];
       answer = (request, response) => {
         seenHeaders.push(request.headers['x-zkpay-probe']);

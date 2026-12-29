@@ -10,7 +10,6 @@ const SEED_LOW = Number(HASH_SEED & 0xffff_ffffn);
 const SEED_HIGH = Number(HASH_SEED >> 32n);
 const HASH_KEY = Uint32Array.of(SEED_LOW, SEED_HIGH, SEED_HIGH, SEED_LOW);
 
-/** What every table needs to know about a key, whatever its size. */
 export interface HashedKey {
   readonly fingerprint: number;
   readonly hash: number;
@@ -25,9 +24,6 @@ export function hashKey(key: Uint8Array): HashedKey {
 }
 
 /**
- * A compressed set of account keys, two bytes for each entry. It never misses a key it holds, and
- * matches about one other key in 10,000.
- *
  * Yellowstone servers hash the same way, so every constant and step here is part of the protocol:
  * https://github.com/rpcpool/yellowstone-grpc/tree/master/yellowstone-grpc-proto/src/cuckoo
  */
@@ -49,7 +45,6 @@ export class CuckooFilter {
     );
   }
 
-  /** Returns false, and leaves the filter as it was, when there is no room for the key. */
   add({ fingerprint, hash }: HashedKey): boolean {
     const bucket = this.toBucket(hash);
     return (

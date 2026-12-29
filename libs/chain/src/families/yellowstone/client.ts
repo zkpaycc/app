@@ -20,10 +20,10 @@ const PATH_SUBSCRIBE = '/geyser.Geyser/Subscribe';
 const BLOCK_TIMEOUT_MS = 15_000;
 /** Every update sends the whole filter again, so accounts added close together share one. */
 const MIN_UPDATE_DELAY_MS = 100;
-/** The upload speed to plan for, about 1 MB a second. The filter of 10 million accounts is 67 MB. */
+/** The upload speed to plan for. The filter of 10 million accounts is 67 MB. */
 const UPLOAD_BYTES_PER_MS = 1_000;
 
-/** A confirmed block with only the transactions that touched a subscribed account. */
+/** Holds only the transactions that touched a subscribed account. */
 export interface YellowstoneBlock {
   readonly slot: bigint;
   readonly blockhash: string;
@@ -31,27 +31,18 @@ export interface YellowstoneBlock {
   readonly parentBlockhash: string;
   readonly time: Date;
   readonly transactions: readonly YellowstoneTransaction[];
-  /** An account was added too late for the provider to look for it in this block. */
   readonly filterIsBehind: boolean;
 }
 
 export interface YellowstoneSubscription {
   readonly signal: AbortSignal;
   readonly accounts: AccountFilter;
-  /** The last slot the caller has. Read again for every provider tried. */
   readonly resumeAfter: () => Promise<bigint | undefined>;
-  /** Adds the accounts known by now. Called at the end of each block. */
   readonly refreshAccounts: () => Promise<void>;
   readonly onBlock: (block: YellowstoneBlock) => Promise<void>;
 }
 
-/**
- * Streams every confirmed block's header with the transactions that touch the given accounts, or a
- * token account they own. Each header names its parent, so a caller can prove no block is missing.
- *
- * The stream resumes after the caller's last slot where the provider still has it. Otherwise it
- * starts at the present, and the caller has to fill the gap.
- */
+/** Starts at the present, and leaves a gap, where the provider lacks the caller's last slot. */
 export class YellowstoneClient {
   private readonly channels = new GrpcChannels();
 
@@ -69,7 +60,7 @@ export class YellowstoneClient {
     this.channels.close();
   }
 
-  /** Returns `refused` when a request to resume is answered with an error, whose code varies. */
+  /** Providers refuse to resume with different status codes, so any of them counts. */
   private async receive(
     provider: ProviderEntry,
     { signal, accounts, refreshAccounts, onBlock }: YellowstoneSubscription,
@@ -118,7 +109,6 @@ export class YellowstoneClient {
   }
 }
 
-/** Collects the transactions of each slot until its block header, which has to come after them. */
 class BlockAssembler {
   private readonly transactions = new Map<bigint, YellowstoneTransaction[]>();
   private lastSlot: bigint | undefined;
@@ -130,7 +120,6 @@ class BlockAssembler {
     return this.lastSlot !== undefined;
   }
 
-  /** Of the blocks that anything arrived for, finished or not. */
   get highestSlot(): bigint {
     return this.highestSeen;
   }
@@ -145,10 +134,7 @@ class BlockAssembler {
     else collected.push(transaction);
   }
 
-  /**
-   * Returns `null` for a block the caller has, and for the first one of a stream, which it may have
-   * joined halfway. A provider that resumes sends the block it resumes from first.
-   */
+  /** We may join the first block halfway. After a resume it is one that we already have. */
   finish(meta: BlockMetaMessage): Omit<YellowstoneBlock, 'filterIsBehind'> | null {
     if (meta.parentSlot >= meta.slot) {
       throw new Error(`Solana block ${String(meta.slot)} names a parent that is not before it`);
@@ -184,10 +170,7 @@ class BlockAssembler {
   }
 }
 
-/**
- * Sends the filter again after accounts are added. The provider handles messages in order, so its
- * answer to the ping sent along tells that it uses the new filter, from the next block on.
- */
+/** The provider handles messages in order, so once it answers the ping it uses the new filter. */
 class FilterUpdates {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly unsubscribe: () => void;
@@ -211,14 +194,12 @@ class FilterUpdates {
     });
   }
 
-  /** Blocks up to `highestSlot` may hold transactions picked before the answer. */
   acknowledge(pingId: number, highestSlot: bigint): void {
     if (!this.isWaiting || pingId !== this.lastPingId || this.timer !== undefined) return;
     this.isWaiting = false;
     this.behindThrough = highestSlot;
   }
 
-  /** Tells whether the provider may have picked transactions of the block with an old filter. */
   finishBlock(slot: bigint): boolean {
     const wasBehind = this.isBehind || slot <= this.behindThrough;
     this.isBehind = this.isWaiting;
@@ -230,7 +211,6 @@ class FilterUpdates {
     this.unsubscribe();
   }
 
-  /** The last update may still be on its way. */
   private untilNextUpdateMs(): number {
     const arrivesAt = this.sentAt + this.sentBytes / UPLOAD_BYTES_PER_MS;
     return Math.max(MIN_UPDATE_DELAY_MS, arrivesAt - performance.now());

@@ -61,7 +61,6 @@ export interface RpcTokenBalance {
   readonly uiTokenAmount: { readonly amount: string; readonly decimals: number };
 }
 
-/** The fields the monitor reads from `getTransaction` with `encoding: 'json'`. */
 export interface RpcTransaction {
   readonly transaction: {
     readonly signatures: readonly string[];
@@ -145,10 +144,6 @@ function encodeTokenAccount(owner: Address, mint: Mint): Buffer {
   return data;
 }
 
-/**
- * Runs transactions against the zkpay program in LiteSVM and reports them the way
- * Solana's `getTransaction` does.
- */
 export class SolanaVm {
   private constructor(
     readonly svm: LiteSVM,
@@ -173,7 +168,6 @@ export class SolanaVm {
     return this.payer.address;
   }
 
-  /** The smallest balance the runtime lets an empty account keep. */
   get rentMinimum(): bigint {
     return this.svm.minimumBalanceForRentExemption(0n);
   }
@@ -236,7 +230,6 @@ export class SolanaVm {
     this.installAccount(mint.address, mint.tokenProgram, data);
   }
 
-  /** Creates a token account that belongs to `owner` but is not its associated one. */
   async createOtherTokenAccount(owner: Address, mint: Mint): Promise<Address> {
     const account = (await generateKeyPairSigner()).address;
     this.installAccount(account, mint.tokenProgram, encodeTokenAccount(owner, mint));
@@ -247,7 +240,6 @@ export class SolanaVm {
     return this.createMint(TOKEN_2022_PROGRAM_ID, transferFee(basisPoints));
   }
 
-  /** Creates a mint whose transfers call the test hook, plus the hook accounts a sweep must pass. */
   async createHookMint(deposit: ZkpayDeposit): Promise<{ readonly mint: Mint; readonly extras: readonly AccountMeta[] }> {
     const mint = await this.createMint(
       TOKEN_2022_PROGRAM_ID,
@@ -319,7 +311,6 @@ export class SolanaVm {
     };
   }
 
-  /** Creates the owner's token account when it is missing and mints `amount` into it. */
   payToken(owner: Address, mint: Mint, amount: bigint): Instruction[] {
     return [this.createTokenAccount(owner, mint), this.mintTo(owner, mint, amount)];
   }
@@ -344,7 +335,6 @@ export class SolanaVm {
     return { programAddress: MEMO_PROGRAM, accounts: [], data: new Uint8Array() };
   }
 
-  /** A harmless system instruction that lists `accounts` without using them. */
   mention(...accounts: Address[]): Instruction {
     const noop = this.transferSol(this.payer.address, 0n);
     return { ...noop, accounts: [...(noop.accounts ?? []), ...accounts.map(readonly)] };
@@ -405,7 +395,6 @@ export class SolanaVm {
     };
   }
 
-  /** Sweeps the associated token account of the deposit unless `account` names another one. */
   sweepToken(
     deposit: ZkpayDeposit,
     mint: Mint,
@@ -433,7 +422,6 @@ export class SolanaVm {
     };
   }
 
-  /** Wraps an instruction so that another program makes the call. */
   viaCpi(instruction: Instruction): Instruction {
     return {
       programAddress: CPI_PROXY,
@@ -442,7 +430,6 @@ export class SolanaVm {
     };
   }
 
-  /** Runs a transaction that must succeed. */
   async run(
     instructions: readonly Instruction[],
     lookupTables: Record<Address, Address[]> = {},

@@ -31,7 +31,6 @@ interface FormatVector {
 
 const VECTORS_FILE = new URL('../../seed/format-vectors.json', import.meta.url);
 
-/** Their deposits are invented, so they must never reach a database that others use. */
 export async function seedFormatVectors(
   databaseUrl: string,
 ): Promise<{ readonly inserted: number; readonly total: number }> {

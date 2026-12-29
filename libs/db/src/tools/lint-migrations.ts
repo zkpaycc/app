@@ -51,7 +51,7 @@ function createRecordingQueryRunner(
   }) as unknown as QueryRunner;
 }
 
-/** The image of the last release still runs while a migration does, so nothing it reads may go away. */
+/** The last release still runs while a migration does, so nothing it reads may go away. */
 export async function lintMigrations(
   migrations: readonly (new () => MigrationInterface)[],
   allowlist: readonly MigrationAllowlistEntry[] = [],

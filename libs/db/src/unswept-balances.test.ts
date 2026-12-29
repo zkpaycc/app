@@ -36,7 +36,6 @@ describe('the balances that wait to be swept', () => {
     await dataSource.destroy();
   });
 
-  /** Saves transfers one after the other, so the last one becomes final last. */
   async function record(...transfers: readonly Change[]): Promise<void> {
     for (const transfer of transfers) await recordTransfers(dataSource, payment, transfer);
   }
@@ -76,7 +75,7 @@ describe('the balances that wait to be swept', () => {
     expect(await balances()).toEqual({});
   });
 
-  it('leaves zero rows when direct pay and settlement arrive in the same block', async () => {
+  it('leaves no row when a payment is received and forwarded in the same block', async () => {
     await recordTransfers(
       dataSource,
       payment,
@@ -250,7 +249,6 @@ describe('the balances that wait to be swept', () => {
   });
 });
 
-/** What is left when blocks are taken in the order of the chain, arrivals before sweeps. */
 function replay(history: readonly Change[]): bigint {
   const position = ({ blockNumber, direction }: Change): number =>
     2 * Number(blockNumber) + (direction === 'in' ? 0 : 1);

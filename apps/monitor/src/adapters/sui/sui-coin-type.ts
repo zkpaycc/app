@@ -2,7 +2,6 @@ import { SUI_NATIVE_COIN_TYPE, normalizeSuiAddress } from '@zkpay/sdk/sui';
 
 const NATIVE_COIN_TYPE = toFullCoinType(SUI_NATIVE_COIN_TYPE);
 
-/** Writes every address in the type in full, nested ones included, as the SDK does. */
 export function toFullCoinType(coinType: string): string {
   const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
   return compact.replace(

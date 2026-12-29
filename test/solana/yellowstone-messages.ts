@@ -1,23 +1,21 @@
-/** Bytes made or received by Triton's client, so the tests do not only agree with our own encoder. */
+/** Recorded from Triton's client, so the tests do not only agree with our own encoder. */
 
 const fromHex = (...lines: readonly string[]): Uint8Array => Buffer.from(lines.join(''), 'hex');
 
 export const RECORDED_PROGRAM = 'GtuVLcrGGWugFDejqroiX5ZH7TZrH4ngTRwbJ4jQyy3a';
 
-/** A subscription to the program and the system program, resuming at slot 420. */
 export const RECORDED_REQUEST = fromHex(
   '1a680a096465706f7369747330125b080010003a520a4000000000000000000000000000000000000000000000000048',
   'b900000000000000000000000000000000000000000000000000000000000002b400000000000010081804201028a1dc',
   'd19bf78e9bb679f001012a0a0a06626c6f636b731200300158a403',
 );
 
-/** The reference client's table of 28 keys, made for that many: the SHA-256 of '0' to '27'. */
+/** The reference client's table of 28 keys, the SHA-256 of '0' to '27'. */
 export const RECORDED_FULL_TABLE = fromHex(
   'ba8d251d5340d866c23a7727768100003c220f4300000000ee0bcb57eb13a8092aebe491d6e90000bbd1ae2c40a93b00',
   'e3eefb46ae4f583b84737ee5d302368c',
 );
 
-/** A sweep of the program on devnet, in slot 536106882. */
 export const RECORDED_TRANSACTION = fromHex(
   '0a086465706f7369747322a70a0a940a0a409ec80206899b065bdbb52aa5ce7db78ad96470e13998baa5f91849f4edf5',
   '7b65682f0e6b7e5c851e60578aebbef50cd456c0fc2bfc263bb4355761f275f0f80e1af3020a409ec80206899b065bdb',
@@ -58,7 +56,6 @@ export const RECORDED_BLOCK_META = fromHex(
   '764007480850badbd5ab85bdfbb6095a0c08eaa0add90610c0ecea9403',
 );
 
-/** A token payment on devnet, in slot 536244986. */
 export const RECORDED_TOKEN_TRANSACTION = fromHex(
   '0a016122b0070a9d070a4055fe055330a4acddb519f84fe013f14496e46e0160238cde63de171609d55039ba1beeb5c2',
   'c64c7980c98eec7b0699c606a39f8770994a109aa230f0f7cdde021a89020a4055fe055330a4acddb519f84fe013f144',
@@ -83,7 +80,6 @@ export const RECORDED_TOKEN_TRANSACTION = fromHex(
   'bcf572',
 );
 
-/** A transaction that failed on devnet, in slot 536245251. */
 export const RECORDED_FAILED_TRANSACTION = fromHex(
   '0a016122cf050abc050a408d1c204b20937178d97fdb567560d4471b96d659e11b255594484655f0f7d25320c9b92d9c',
   'c2c8888ac38183586bdff7e7b115cff29bad426096df7b2b4a900a1ac3020a408d1c204b20937178d97fdb567560d447',

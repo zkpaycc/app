@@ -19,11 +19,8 @@ export interface JsonRpcTestServer {
     readonly params: readonly unknown[];
     readonly headers: IncomingHttpHeaders;
   }[];
-  /** How many calls came with each HTTP request. */
   readonly batchSizes: number[];
-  /** It fails a call to any other method. */
   answers: Readonly<Partial<Record<string, JsonRpcAnswer | ((...params: never[]) => JsonRpcAnswer)>>>;
-  /** Takes the place of the answers to a whole HTTP request while it returns something. */
   refuse: ((batchSize: number) => HttpRefusal | undefined) | undefined;
   delayMs: number;
   close(): void;

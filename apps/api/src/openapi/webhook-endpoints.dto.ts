@@ -1,38 +1,40 @@
 import { ApiProperty } from '#openapi-decorators';
-
-const UUID_EXAMPLE = '9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01';
-const TIME_EXAMPLE = '2026-12-18T14:00:00Z';
+import { PING, WEBHOOK_ENDPOINT } from './examples.dto.js';
 
 export class WebhookEndpointDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({ example: WEBHOOK_ENDPOINT.id, description: 'The id of the endpoint.' })
   id!: string;
 
-  @ApiProperty({ example: 'https://shop.example/webhooks/zkpay' })
+  @ApiProperty({
+    example: WEBHOOK_ENDPOINT.url,
+    description: 'The URL that your events go to.',
+  })
   url!: string;
 
   @ApiProperty({
     type: String,
     nullable: true,
     example: null,
-    description: 'The new URL, until it has answered a ping. Your events still go to `url`',
+    description:
+      'A new URL that has not answered a ping yet. Your events go to `url` until it does. `null` if there is none.',
   })
   pending_url!: string | null;
 
-  @ApiProperty({ example: 2, description: 'The version of the body that it gets' })
+  @ApiProperty({ example: 2, description: 'The version of the event body that the endpoint gets.' })
   envelope_version!: number;
 
   @ApiProperty({
     example: 'active',
     description:
-      '`verifying` until its URL has answered a ping, then `active`. `failing` when nothing got through for 24 hours, and `disabled` after 7 days. A `verifying` or `disabled` one gets no events',
+      '`verifying`: the URL has not answered its first ping and gets no events yet. `active`: it gets your events. `failing`: deliveries failed for 1 hour, or zkpay gave one up after its last attempt. A `failing` endpoint gets each event only once, until a 2xx answer makes it `active` again.',
   })
   status!: string;
 
   @ApiProperty({
     type: [String],
     nullable: true,
-    example: ['payment.confirmed'],
-    description: 'The events that it gets, or `null` for all of them',
+    example: WEBHOOK_ENDPOINT.types,
+    description: 'The event types that the endpoint gets, or `null` for all of them.',
   })
   types!: string[] | null;
 
@@ -40,35 +42,58 @@ export class WebhookEndpointDto {
     type: String,
     nullable: true,
     example: null,
-    description: 'When the failures began. `null` once something got through',
+    description: 'When deliveries began to fail, in UTC. `null` once one gets through.',
   })
   failing_since!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: null })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Always `null`, because zkpay does not disable endpoints.',
+  })
   disabled_at!: string | null;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({
+    example: WEBHOOK_ENDPOINT.created_at,
+    description: 'When the endpoint was added, in UTC.',
+  })
   created_at!: string;
 
-  @ApiProperty({ example: TIME_EXAMPLE })
+  @ApiProperty({
+    example: WEBHOOK_ENDPOINT.created_at,
+    description: 'When the endpoint last changed, in UTC.',
+  })
   updated_at!: string;
 }
 
 export class WebhookEndpointListDto {
-  @ApiProperty({ type: [WebhookEndpointDto], description: 'Newest first' })
+  @ApiProperty({ type: [WebhookEndpointDto], description: 'Your webhook endpoints, newest first.' })
   data!: WebhookEndpointDto[];
 
-  @ApiProperty({ type: String, nullable: true, description: 'Always null, this list has one page' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Always `null`, because this list has one page.',
+  })
   next_cursor!: string | null;
 }
 
 export class TestPingDto {
-  @ApiProperty({ example: 'evt_01KDSYWEJRNZNVM0JSY01JJQXD' })
+  @ApiProperty({
+    example: PING.id,
+    description:
+      'The id of the ping event. Read it with `GET /v2/events/{id}` to see how your server answered.',
+  })
   event_id!: string;
 
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({ example: WEBHOOK_ENDPOINT.id, description: 'The id of the endpoint.' })
   endpoint_id!: string;
 
-  @ApiProperty({ example: 'queued', description: 'Read the event to see what came of it' })
+  @ApiProperty({
+    example: 'queued',
+    description: 'Always `queued`, because the ping is sent after this answer.',
+  })
   status!: string;
 }

@@ -49,7 +49,6 @@ const SOLANA_CAPABILITIES: AdapterCapabilities = {
   synchronousFinality: false,
 };
 
-/** Short TTL so 16 parallel workers share 1 blockhash & mint read per second without staleness. */
 const CONTEXT_CACHE_TTL_MS = 1_000;
 
 export interface SolanaContext extends AccountState {
@@ -197,7 +196,6 @@ export class SolanaSweepAdapter
     const [prepared] = items;
     if (prepared === undefined) throw new Error('Solana sweep requires exactly one prepared item');
     const { item: balance, call, budget, feeCap } = prepared;
-    // Compile with the freshest blockhash/lifetime read inside signGate.
     const transaction = compileSweep(call, {
       wallet: context.wallet,
       lifetime: context.lifetime,
@@ -218,7 +216,7 @@ export class SolanaSweepAdapter
     };
   }
 
-  /** Blocks take it for about a minute only, so node refusals stay unclear until blockhash expiry. */
+  /** A refusal is no proof that no block takes it. Only the expiry of its blockhash is. */
   async broadcast(rawTx: Buffer): Promise<BroadcastOutcome> {
     const result = await this.chain.send(rawTx);
     if (result.reception === 'accepted') return { kind: 'accepted' };
@@ -236,7 +234,6 @@ export class SolanaSweepAdapter
     const status = statuses.get(tx.txHash);
     if (status === undefined) {
       if (height > BigInt(tx.validUntil ?? 0)) {
-        // Invalidate cached blockhash so the urgent retry immediately pulls a fresh lifetime.
         this.cachedLifetime = null;
         return { kind: 'expired', reason: EXPIRED, isLifetimeExpiry: true };
       }

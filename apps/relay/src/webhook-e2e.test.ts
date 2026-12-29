@@ -98,7 +98,7 @@ function paymentEventData(options: {
   };
 }
 
-describe('webhook end-to-end & load/chaos resilience', () => {
+describe('webhooks from the API to the receiver', () => {
   let api: TestApi;
   let merchant: TestMerchant;
   let rpc: JsonRpcTestServer;
@@ -256,12 +256,12 @@ describe('webhook end-to-end & load/chaos resilience', () => {
     };
   }
 
-  describe('core happy paths', () => {
-    it('verifies registered endpoint on creation, verifies on-chain tx (6 confirmations), and delivers SDK-valid webhook', async () => {
+  describe('a payment that the chain confirms', () => {
+    it('reaches the endpoint with a signature that the SDK accepts, after 6 confirmations', async () => {
       const receiver = await openReceiver();
       await bootRelay();
       await registerMerchantEndpoint(receiver.url);
-      expect(receiver.received).toHaveLength(1); // webhook.ping
+      expect(receiver.received).toHaveLength(1);
 
       const created = await bodyOf<{ digest: string; id: string }>(
         merchant.testKey.post('/v2/payments', {
@@ -275,7 +275,7 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         digest: Buffer.from(created.digest, 'hex'),
       });
       const txHash = `0x${'11'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a'); // block 100, head 106 (6 confs)
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
 
       const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
@@ -294,7 +294,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       const parsed = JSON.parse(delivered.body.toString()) as { id: string; type: string; data: { payment: { id: string } } };
       expect(parsed.id).toBe(event.id);
       expect(parsed.type).toBe('payment.confirmed');
-      // Verify cryptographic signature via @zkpay/sdk
       const verified = await verifyWebhook(delivered.body, delivered.headers, {
         signers: [SIGNER],
         isMyPayment: (id) => id === paymentId,
@@ -304,14 +303,13 @@ describe('webhook end-to-end & load/chaos resilience', () => {
     });
   });
 
-  describe('on-chain verification guards', () => {
-    it('blocks reorged/missing, reverted, and mismatched transactions without blaming merchant endpoint health', async () => {
+  describe('a payment that the chain does not confirm', () => {
+    it('sends nothing for a missing, reverted or different transaction, and the endpoint stays healthy', async () => {
       const receiver = await openReceiver();
       await bootRelay();
       const endpointId = await registerMerchantEndpoint(receiver.url);
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
 
-      // 1. Reorged / missing tx (head 105 >= block 100)
       const missingTx = `0x${'22'.repeat(32)}`;
       rpc.answers = {
         eth_chainId: { result: '0x14a34' },
@@ -335,7 +333,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         });
       });
 
-      // 2. Reverted tx (status 0x0)
       const revertedTx = `0x${'33'.repeat(32)}`;
       rpc.answers = {
         eth_chainId: { result: '0x14a34' },
@@ -360,7 +357,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         });
       });
 
-      // 3. Amount mismatch (on-chain is 100, event claims 25_000_000)
       const mismatchTx = `0x${'44'.repeat(32)}`;
       configureValidTransferRpc(mismatchTx, payment.depositAddress, 100n, '0x64', '0x6a');
       const evMismatch = await enqueuePaymentEvent('payment.confirmed', mismatchTx, {
@@ -379,7 +375,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         });
       });
 
-      // ZERO payment webhooks were sent (only the initial ping!), and endpoint stays completely healthy!
       expect(receiver.received).toHaveLength(1);
       const endpoint = await api.dataSource.manager.findOneByOrFail(WebhookEndpointEntity, {
         id: endpointId,
@@ -387,14 +382,13 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       expect(endpoint).toMatchObject({ status: 'active', failingSince: null });
     });
 
-    it('defers delivery when RPC lags behind confirmation depth without blaming endpoint, then delivers once finalized', async () => {
+    it('waits while the RPC node is behind, then sends, and the endpoint stays healthy', async () => {
       const receiver = await openReceiver();
       await bootRelay();
       const endpointId = await registerMerchantEndpoint(receiver.url);
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
       const txHash = `0x${'55'.repeat(32)}`;
 
-      // RPC is at block 102 (< 100 + 6 confirmations)
       configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x66');
       const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
@@ -411,12 +405,11 @@ describe('webhook end-to-end & load/chaos resilience', () => {
           attemptLog: [expect.objectContaining({ error: 'onchain_unavailable:not_yet_finalized' })],
         });
       });
-      expect(receiver.received).toHaveLength(1); // Only initial ping
+      expect(receiver.received).toHaveLength(1);
       expect(
         await api.dataSource.manager.findOneByOrFail(WebhookEndpointEntity, { id: endpointId }),
       ).toMatchObject({ status: 'active', failingSince: null });
 
-      // RPC advances to block 106 (6 confirmations reached!) -> force retry due now
       configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
       await api.dataSource.query(
         `UPDATE webhook_deliveries SET next_attempt_at = now() WHERE event_seq = $1`,
@@ -429,12 +422,11 @@ describe('webhook end-to-end & load/chaos resilience', () => {
     });
   });
 
-  describe('timeouts, retry exhaustion, degraded 1-try mode, and self-healing', () => {
-    it('enforces the 5s timeout against both silent hang and slowloris body stalls', async () => {
+  describe('an endpoint that fails', () => {
+    it('gives up on a receiver that never finishes its answer', async () => {
       const slowloris = createServer((_req, res) => {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.write('partial');
-        // Never ends body!
       });
       rawServers.push(slowloris);
       await once(slowloris.listen(0, '127.0.0.1'), 'listening');
@@ -465,12 +457,11 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       });
     });
 
-    it('gives up after maxAttempts, transitions to degraded 1-try-only mode, and self-heals on first 2xx', async () => {
+    it('gets one try per event after all attempts failed, and all of them again after it answers', async () => {
       const receiver = await openReceiver();
       await bootRelay({ RELAY_MAX_ATTEMPTS: '3' });
       const endpointId = await registerMerchantEndpoint(receiver.url);
 
-      // Receiver starts failing with 500
       receiver.answerWith(500);
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
       const txHash = `0x${'77'.repeat(32)}`;
@@ -480,7 +471,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         digest: payment.digest,
       });
 
-      // Drive all 3 attempts to exhaustion
       for (let expectedAttempts = 1; expectedAttempts <= 3; expectedAttempts += 1) {
         await eventually(async () => {
           const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
@@ -497,7 +487,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         }
       }
 
-      // Delivery gave up AND endpoint entered degraded 'failing' status!
       expect(
         await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
           eventSeq: first.seq,
@@ -508,7 +497,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         await api.dataSource.manager.findOneBy(WebhookEndpointEntity, { id: endpointId }),
       ).toMatchObject({ status: 'failing' });
 
-      // While degraded ('failing'), next event gets ONLY 1 immediate attempt (0 retries!)
       const second = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
       });
@@ -520,7 +508,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         expect(d).toMatchObject({ status: 'failed', nextAttemptAt: null, attempts: 1 });
       });
 
-      // Receiver recovers (204) -> next event's 1 immediate try succeeds and SELF-HEALS endpoint to 'active'!
       receiver.answerWith(204);
       const third = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
@@ -537,7 +524,7 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       ).toMatchObject({ status: 'active', failingSince: null });
     });
 
-    it('rejects hanging registration pings cleanly with 422 endpoint_unreachable', async () => {
+    it('cannot be registered while it does not answer the ping (422 endpoint_unreachable)', async () => {
       const hanging = await openReceiver();
       hanging.answerWith(null);
       await bootRelay({ RELAY_HTTP_TIMEOUT_MS: '1000' });
@@ -558,9 +545,8 @@ describe('webhook end-to-end & load/chaos resilience', () => {
     }, 15_000);
   });
 
-  describe('high-load & chaos non-blocking simulation', () => {
-    it('delivers 60 healthy webhooks swiftly while 60 hanging/500 registered endpoints and 30 failing inline URLs flood the relay', async () => {
-      // 1. Bad receivers: hanging forever (> timeout) and 500 error storm
+  describe('many receivers at once', () => {
+    it('sends 60 webhooks to endpoints that answer in time, while others fail', async () => {
       const hangingReceiver = await openReceiver();
       hangingReceiver.answerWith(null);
       const errorReceiver = await openReceiver();
@@ -568,10 +554,8 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       const failingInlineReceiver = await openReceiver();
       failingInlineReceiver.answerWith(500);
 
-      // 2. Healthy receivers across 10 independent merchants
       const healthyReceivers = await Promise.all(Array.from({ length: 10 }, () => openReceiver()));
 
-      // 3. Create 60 bad merchant endpoints (30 hanging + 30 erroring)
       const badMerchant = await api.openMerchant();
       for (let i = 0; i < 30; i += 1) {
         await insertEndpoint(api.dataSource, {
@@ -584,7 +568,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         });
       }
 
-      // 4. Create 30 failing inline payment URLs (first failure moves them to failing lane!)
       const badInlinePayments = await Promise.all(
         Array.from({ length: 30 }, async () => {
           const p = await insertPayment(api.dataSource, { merchantId: null });
@@ -597,7 +580,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         }),
       );
 
-      // 5. Create 10 healthy merchants with healthy endpoints
       const healthyMerchants = await Promise.all(
         healthyReceivers.map(async (r) => {
           const m = await api.openMerchant();
@@ -612,7 +594,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         RELAY_SIGNATURES_PER_SECOND: '300',
       });
 
-      // Flood with bad events first: 3 events x 60 bad endpoints = 180 bad deliveries + 30 bad inline deliveries
       const badTxHash = `0x${'88'.repeat(32)}`;
       const badPayment = await insertPayment(api.dataSource, { merchantId: badMerchant.id });
       const sharedDeposit = badPayment.depositAddress;
@@ -631,14 +612,12 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         });
       }
 
-      // Wait until the bad flood is actively hitting the hanging/error receivers
       await eventually(() => {
         expect(hangingReceiver.received.length).toBeGreaterThan(0);
         expect(errorReceiver.received.length).toBeGreaterThan(0);
         expect(failingInlineReceiver.received.length).toBeGreaterThan(0);
       });
 
-      // Now send 60 healthy webhooks (6 per healthy merchant) RIGHT IN THE MIDDLE OF THE CHAOS!
       const healthyStartMs = performance.now();
       for (const { merchant: m } of healthyMerchants) {
         const p = await insertPayment(api.dataSource, { merchantId: m.id });
@@ -650,7 +629,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         }
       }
 
-      // Every single healthy webhook (60/60) MUST arrive swiftly without being blocked by the bad flood!
       await eventually(
         () => {
           const totalHealthy = healthyReceivers.reduce((sum, r) => sum + r.received.length, 0);
@@ -661,7 +639,6 @@ describe('webhook end-to-end & load/chaos resilience', () => {
       const healthyElapsedMs = performance.now() - healthyStartMs;
       expect(healthyElapsedMs).toBeLessThan(8_000);
 
-      // Verify failing inline endpoints got isolated with failingSince set
       const isolatedInline = await api.dataSource
         .getRepository(WebhookEndpointEntity)
         .createQueryBuilder('w')
@@ -669,12 +646,11 @@ describe('webhook end-to-end & load/chaos resilience', () => {
         .getCount();
       expect(isolatedInline).toBeGreaterThan(0);
 
-      // Clean shutdown leaves no hanging connections or stuck workers
       await relay?.stop();
       relay = undefined;
     }, 30_000);
 
-    it('reuses the finalized transaction LRUCache across multiple webhook events for the same tx', async () => {
+    it('asks the chain once for several events of the same transaction', async () => {
       const receiver = await openReceiver();
       await insertEndpoint(api.dataSource, { merchantId: merchant.id, url: receiver.url });
       await api.dataSource.query('UPDATE events SET fanned_out_at = now() WHERE fanned_out_at IS NULL');

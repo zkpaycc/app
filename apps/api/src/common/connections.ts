@@ -1,6 +1,6 @@
 import type { Server, ServerResponse } from 'node:http';
 
-/** Google uses a connection again for up to 600 s. A request that meets a closing one is lost. */
+/** Google reuses a connection for up to 600 s, and a request that meets a closing one is lost. */
 const REST_MS = 620_000;
 
 export function keepConnections(server: Server): void {

@@ -4,7 +4,6 @@ import type {
   PayerTransferProjection,
 } from '../projection/index.js';
 
-/** The events a webhook endpoint can subscribe to. */
 export const KNOWN_EVENT_TYPES = [
   'payment.seen',
   'payment.dropped',
@@ -19,10 +18,6 @@ export const KNOWN_EVENT_TYPES = [
   'webhook.ping',
 ] as const;
 
-/**
- * Tells open checkout pages about a change that has no event of its own. Never sent as a webhook, so
- * its `data` is empty.
- */
 export const INTERNAL_STATE_CHANGED_EVENT = 'payment.state_changed';
 
 export interface PaymentEventData {

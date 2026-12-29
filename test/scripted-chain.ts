@@ -15,9 +15,7 @@ export interface ScriptedTransfer {
   readonly to: string;
   readonly asset: string;
   readonly amount: bigint;
-  /** Sweeps the deposit instead of paying it. */
   readonly isSweep?: boolean;
-  /** Only the trace of its block shows it. */
   readonly isTraced?: boolean;
 }
 
@@ -26,7 +24,6 @@ interface ScriptedBlock {
   readonly transfers: readonly ScriptedTransfer[];
 }
 
-/** A chain with scripted blocks, and switches for the ways its nodes fall short. */
 export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver {
   readonly scanner = this;
   readonly finality = this;
@@ -37,10 +34,8 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
   isClosed = false;
   readonly unreadable = new Set<bigint>();
   readonly unprovable = new Set<bigint>();
-  /** Blocks streamed without their last transfer, and known to be cut short. */
   readonly incomplete = new Set<bigint>();
   readonly untraceable = new Set<bigint>();
-  /** Whether logs leave out what contracts send. */
   needsTraces = true;
   readonly reads: bigint[] = [];
   listHeights?: (from: bigint, to: bigint) => Promise<readonly bigint[]>;
@@ -72,7 +67,6 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
     for (let number = from; number <= to; number += 1n) this.addBlock(number);
   }
 
-  /** A node that has not seen what comes now answers the next read of `height` by its number. */
   lagOnce(height: bigint): void {
     const block = this.blocks.get(height);
     if (block !== undefined) this.staleReads.set(height, block);
@@ -109,7 +103,6 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
     return { ...toBlockData(header, shown), needsTrace: this.needsTraces };
   }
 
-  /** The block as a stream sends it, also while no node answers. */
   streamed(number: bigint): BlockData {
     const block = this.blocks.get(number);
     if (block === undefined) throw new RangeError(`There is no block ${number.toString(10)}`);

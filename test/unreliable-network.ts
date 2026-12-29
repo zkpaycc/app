@@ -29,7 +29,6 @@ export class UnreliableNetwork {
     });
   }
 
-  /** Puts itself in front of the server in the URL, and returns the URL to use instead. */
   static async before(url: string): Promise<{ network: UnreliableNetwork; url: string }> {
     const target = new URL(url);
     const network = new UnreliableNetwork(Number(target.port), target.hostname);
@@ -38,7 +37,6 @@ export class UnreliableNetwork {
     return { network, url: target.toString() };
   }
 
-  /** Nothing gets through on the connections that are open now, and nobody is told. */
   forgetConnections(): void {
     for (const link of this.links) link.isForgotten = true;
   }
@@ -47,12 +45,10 @@ export class UnreliableNetwork {
     this.replyDelayMs = ms;
   }
 
-  /** Every reply comes in two parts, so the message at its end is complete later than the others. */
   delayLastByteOfReplies(ms: number): void {
     this.lastByteDelayMs = ms;
   }
 
-  /** Closes every connection, and takes none until it is up again. */
   goDown(): void {
     this.isDown = true;
     for (const link of this.links) for (const socket of link.sockets) socket.destroy();

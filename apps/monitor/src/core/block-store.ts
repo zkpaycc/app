@@ -7,7 +7,6 @@ import { isListed, matchCandidateTransfer } from './matcher.js';
 import { leaveOutExcessUnknownAssets } from './unknown-assets.js';
 
 const KEY_COLUMNS = ['network', 'tx_hash', 'direction', 'source'];
-/** Taken from the block a transfer is in now, as on another fork it can pay another amount. */
 const BLOCK_COLUMNS = [
   'block_number',
   'block_hash',
@@ -49,14 +48,10 @@ interface WrittenTransfer {
   readonly previous_digest?: Buffer | null;
 }
 
-/** Everything one network's monitor writes. Storing the same block again changes nothing. */
 export class BlockStore {
   constructor(private readonly options: BlockStoreOptions) {}
 
-  /**
-   * Stores what a block holds as detected. It counts as paid once `confirm` proves the block final.
-   * A transaction that is in blocks of two forks belongs to the one with the later `readAt`.
-   */
+  /** A transaction that is in blocks of two forks belongs to the one with the later `readAt`. */
   async save({ header, candidates, sweepFacts }: MatchedBlock, readAt: Date): Promise<void> {
     const { dataSource, registry } = this.options;
     const place = this.placeOf(header, readAt);
@@ -79,7 +74,6 @@ export class BlockStore {
     return row?.height == null ? undefined : BigInt(row.height);
   }
 
-  /** Pages of blocks up to `height`, the newest first. */
   async *pendingBlocks(height: bigint): AsyncGenerator<readonly BlockId[]> {
     let below = height + 1n;
     let blocks: readonly BlockId[];

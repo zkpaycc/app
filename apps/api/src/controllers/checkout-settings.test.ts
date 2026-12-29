@@ -11,7 +11,7 @@ import {
 
 const SECOND_WALLET = `0x${'22'.repeat(20)}`;
 
-describe('checkout settings, Fast Return, and atomic channel reuse', () => {
+describe('checkout settings, Fast Return and reused channels', () => {
   let api: TestApi;
   let merchant: TestMerchant;
 
@@ -135,7 +135,7 @@ describe('checkout settings, Fast Return, and atomic channel reuse', () => {
     expect(testnetPayment['cancel_url']).toBe('http://127.0.0.1:5173/cart');
   });
 
-  it('atomically reuses channels for the same reference_id and rotates on destination change', async () => {
+  it('gives a customer the same channel again until the destination changes', async () => {
     const requestBody = {
       network: 'base-sepolia',
       asset: 'USDC',

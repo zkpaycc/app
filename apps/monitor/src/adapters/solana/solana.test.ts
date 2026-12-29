@@ -741,7 +741,6 @@ describe('Solana adapter', () => {
       return blocks;
     }
 
-    /** `LATER` is registered by a transaction that is still open when the deposits are first read. */
     function withLaterPayment(): AddressFeed {
       const payments = watching(deposit);
       const createdAt = new Date(Date.now() - 30_000);

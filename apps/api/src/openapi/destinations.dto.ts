@@ -1,132 +1,203 @@
 import { ApiProperty } from '#openapi-decorators';
+import { CHANNEL, DESTINATION, SIGNED_CHANGE, SIGNED_IN_ACCOUNT } from './examples.dto.js';
 import { DestinationChangeItemDto } from './webhooks.dto.js';
 
-const WALLET_EXAMPLE = 'eip155:1:0x52908400098527886E0F7030069857D2E4169EE7';
-const UUID_EXAMPLE = '0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b';
-
 export class DestinationDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({ example: DESTINATION.id, description: 'The id of the destination.' })
   id!: string;
 
-  @ApiProperty({ example: 'eip155' })
+  @ApiProperty({
+    example: 'eip155',
+    description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  })
   family!: string;
 
   @ApiProperty({
-    example: WALLET_EXAMPLE,
-    description: 'Your wallet, as a CAIP-10 id. It is paid on every network of its family',
+    example: DESTINATION.destination,
+    description:
+      'Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.',
   })
   destination!: string;
 
   @ApiProperty({
     example: 'active',
-    description: '`active`, `replaced` or `retired`. New payments can only go to `active` ones',
+    description:
+      '`active`: new payments can go to it. `replaced`: another wallet took its place. `retired`: you retired it. Payments that already pay the wallet keep paying it in every case.',
   })
   status!: string;
 
-  @ApiProperty({ description: "The owner wallet's signature of `signed_text`" })
+  @ApiProperty({
+    example: SIGNED_CHANGE.signature,
+    description: "The owner wallet's signature of `signed_text`.",
+  })
   owner_signature!: string;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'What the owner signed, so that you can check it without trusting zkpay',
+    example: SIGNED_CHANGE.text,
+    description:
+      'The text that the owner wallet signed, so that you can check the signature yourself.',
   })
   signed_text!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, description: 'The wallet that signed it' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: SIGNED_IN_ACCOUNT,
+    description: 'The wallet that signed the text, as a CAIP-10 account id.',
+  })
   signed_by!: string | null;
 
-  @ApiProperty({ example: '2026-12-18T14:00:00Z' })
+  @ApiProperty({
+    example: DESTINATION.created_at,
+    description: 'When the destination was first added, in UTC.',
+  })
   created_at!: string;
 
-  @ApiProperty({ example: '2026-12-18T14:00:00Z' })
+  @ApiProperty({
+    example: DESTINATION.created_at,
+    description: 'When the destination last changed, in UTC.',
+  })
   updated_at!: string;
 }
 
 export class DestinationListDto {
-  @ApiProperty({ type: [DestinationDto], description: 'Newest first' })
+  @ApiProperty({ type: [DestinationDto], description: 'Your destinations, newest first.' })
   data!: DestinationDto[];
 
-  @ApiProperty({ type: String, nullable: true, description: 'Always null, this list has one page' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Always `null`, because this list has one page.',
+  })
   next_cursor!: string | null;
 }
 
 export class DestinationChangeListDto {
-  @ApiProperty({ type: [DestinationChangeItemDto], description: 'Newest first' })
+  @ApiProperty({ type: [DestinationChangeItemDto], description: 'The changes, newest first.' })
   data!: DestinationChangeItemDto[];
 
-  @ApiProperty({ type: String, nullable: true, description: 'Always null, this list has one page' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Always `null`, because this list has one page.',
+  })
   next_cursor!: string | null;
 }
 
 export class PinnedDestinationDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({ example: DESTINATION.id, description: 'The id of the destination.' })
   id!: string;
 
-  @ApiProperty({ example: 'eip155' })
+  @ApiProperty({
+    example: 'eip155',
+    description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  })
   family!: string;
 
-  @ApiProperty({ example: WALLET_EXAMPLE })
+  @ApiProperty({
+    example: DESTINATION.destination,
+    description:
+      'Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.',
+  })
   destination!: string;
 
-  @ApiProperty({ example: 'active' })
+  @ApiProperty({ example: 'active', description: 'Always `active`, so new payments can go to it.' })
   status!: string;
 
-  @ApiProperty({ description: 'The entry in `GET /v2/destinations/changes`' })
+  @ApiProperty({
+    example: DESTINATION.change_id,
+    description: 'The id of this change in `GET /v2/destinations/changes`.',
+  })
   change_id!: string;
 
-  @ApiProperty({ example: '2026-12-18T14:00:00Z' })
+  @ApiProperty({
+    example: DESTINATION.created_at,
+    description: 'When the destination was first added, in UTC.',
+  })
   created_at!: string;
 }
 
 export class ChannelPaymentDto {
-  @ApiProperty({ example: 'zkpay1...' })
+  @ApiProperty({ example: CHANNEL.id, description: 'The payment id.' })
   id!: string;
 
-  @ApiProperty({ example: '7W301-Z651K' })
+  @ApiProperty({
+    example: CHANNEL.ref,
+    description: 'The short code of the payment, for people to read out.',
+  })
   ref!: string;
 
-  @ApiProperty({ example: 'per_customer' })
+  @ApiProperty({ example: 'per_customer', description: 'Always `per_customer`.' })
   kind!: string;
 
-  @ApiProperty({ type: String, nullable: true, example: 'Counter 1' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: CHANNEL.reference_id,
+    description: 'Your own label for the payment, or `null`.',
+  })
   reference_id!: string | null;
 
-  @ApiProperty({ example: '2026-12-18T14:00:00Z' })
+  @ApiProperty({
+    example: CHANNEL.created_at,
+    description: 'When the payment was created, in UTC.',
+  })
   created_at!: string;
 }
 
 export class ChannelPaymentsDto {
-  @ApiProperty({ example: 1, description: 'How many there are. `data` has at most the newest 100' })
+  @ApiProperty({
+    example: 1,
+    description: 'How many payment channels there are. `data` has at most 100 of them.',
+  })
   total!: number;
 
-  @ApiProperty({ type: [ChannelPaymentDto], description: 'Newest first' })
+  @ApiProperty({
+    type: [ChannelPaymentDto],
+    description: 'The newest payment channels, newest first.',
+  })
   data!: ChannelPaymentDto[];
 }
 
 export class RetiredDestinationDto {
-  @ApiProperty({ example: UUID_EXAMPLE })
+  @ApiProperty({ example: DESTINATION.id, description: 'The id of the destination.' })
   id!: string;
 
-  @ApiProperty({ example: 'eip155' })
+  @ApiProperty({
+    example: 'eip155',
+    description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  })
   family!: string;
 
-  @ApiProperty({ example: WALLET_EXAMPLE })
+  @ApiProperty({
+    example: DESTINATION.destination,
+    description: 'The wallet you retired, as a CAIP-10 account id.',
+  })
   destination!: string;
 
-  @ApiProperty({ example: 'retired' })
+  @ApiProperty({ example: 'retired', description: 'Always `retired`.' })
   status!: string;
 
-  @ApiProperty({ example: '2026-12-18T14:00:00Z' })
+  @ApiProperty({
+    example: DESTINATION.retired_at,
+    description: 'When you retired the destination, in UTC.',
+  })
   retired_at!: string;
 
-  @ApiProperty({ description: 'The entry in `GET /v2/destinations/changes`' })
+  @ApiProperty({
+    example: DESTINATION.retire_change_id,
+    description: 'The id of this change in `GET /v2/destinations/changes`.',
+  })
   change_id!: string;
 
   @ApiProperty({
     type: ChannelPaymentsDto,
     description:
-      'Payment channels that still send money to this wallet, because they can be paid many times. Take them down or replace them',
+      'Your payment channels that still pay this wallet. A payment id can never change its destination, so replace these wherever you show them.',
   })
   channel_payments!: ChannelPaymentsDto;
 }

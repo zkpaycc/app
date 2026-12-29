@@ -10,14 +10,13 @@ import type { SweepEconomics } from './economics.js';
 
 const INSPECTION_CONCURRENCY = 8;
 const LONGEST_LOOK_MS = 10_000;
-/** Overall inspection budget per run so slow items never delay ready ones (`SWP-18`). */
 const LONGEST_INSPECTION_MS = 15_000;
 
 export interface InspectionResult<P extends PreparedItem> {
   readonly ready: readonly P[];
   readonly failures: readonly ItemFailure[];
   readonly postponed: readonly TransferItem[];
-  /** Items not yet started when the overall deadline elapsed; they remain due immediately. */
+  /** Not looked at in time. They stay due, so nothing is written for them. */
   readonly unstarted: readonly TransferItem[];
 }
 
@@ -34,11 +33,6 @@ export interface InspectBalancesOptions<
   readonly totalTimeoutMs?: number;
 }
 
-/**
- * Inspects due balances concurrently with a per-item limit and an overall pass deadline.
- * An item that fails or times out affects only itself; items not yet started when the
- * deadline arrives stay due without being postponed.
- */
 export async function inspectBalances<
   P extends PreparedItem,
   S extends AccountState,

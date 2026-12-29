@@ -22,10 +22,6 @@ import type { CanSign } from './reconciler.js';
 import { SpendBudget, type BudgetReservation } from './spend-budget.js';
 import { inclusionOf, type SweepStore } from './sweep-store.js';
 
-/**
- * Controlled broadcast resend on unanswered transport failures (modeled on BAS `broadcastWithResend`).
- * Resends the exact same signed bytes only when NO node answered; never resends after a refusal.
- */
 const CONTROLLED_RESEND_ATTEMPTS = 2;
 const CONTROLLED_RESEND_DELAY_MS = 100;
 
@@ -49,16 +45,6 @@ export interface SubmitterOptions {
   readonly inspectionTimeoutMs?: number | undefined;
 }
 
-/**
- * Generic single-batch submission pipeline:
- * 1. Reads chain context & inspects balances once (bounded by SWP-18 15s deadline).
- * 2. Plans gas/weight-bounded batches (moving any oversized overflow back to the queue).
- * 3. Reserves spendable native balance via `SpendBudget` (microsecond mutex — parallel-safe on
- *    expiry chains without serializing RPC inspection, KMS signing, or broadcasts).
- * 4. Signs via adapter, persists claim + rawTx BEFORE broadcast, and broadcasts with controlled
- *    resend on unanswered transport failures.
- * 5. Applies the outcome (settle, recordBroadcast, bisect, quarantine, or systemic backoff).
- */
 export class BatchSubmitter {
   private readonly budget = new SpendBudget();
 
@@ -68,10 +54,6 @@ export class BatchSubmitter {
     this.budget.invalidate();
   }
 
-  /**
-   * Executes one planned batch of keys (used by BullMQ child jobs).
-   * Never double-simulates: `planRun` slices keys from Postgres and `submitKeys` inspects them once.
-   */
   async submitKeys(
     wallet: string,
     keys: readonly ItemKey[],
@@ -149,10 +131,6 @@ export class BatchSubmitter {
     }
   }
 
-  /**
-   * Submits an already-inspected batch using the caller's pre-fetched `context`
-   * (used by deterministic `runPassOnce`).
-   */
   async submitPrepared(
     wallet: string,
     items: readonly PreparedItem[],
@@ -188,7 +166,7 @@ export class BatchSubmitter {
       },
       balances,
     );
-    await this.broadcastAndApply(stored, balances, /* allowControlledResend */ false);
+    await this.broadcastAndApply(stored, balances, false);
   }
 
   async handlePerBatchFailure(
@@ -240,7 +218,6 @@ export class BatchSubmitter {
       return { kind: 'done', result: { status: 'skipped' } };
     }
 
-    // Reserve spendable native budget atomically (microsecond mutex — never holds KMS or broadcast!)
     let reservation: BudgetReservation | undefined;
     if (adapter.capabilities.accountModel === 'expiry') {
       reservation = await this.budget.reserve(
@@ -292,7 +269,7 @@ export class BatchSubmitter {
         return { kind: 'done', result: { status: 'skipped' } };
       }
 
-      // Persist signed tx + balance claims BEFORE any RPC provider sees the bytes
+      // Stored before any node sees it, so that a crash cannot lose a transaction that gets mined.
       const stored = await store.reserve(
         {
           signerAddress: signed.signerAddress,
@@ -306,11 +283,10 @@ export class BatchSubmitter {
       );
       reservation?.persisted();
 
-      // Broadcast (adapter owns any chain-specific release such as Sui coin consolidation inside broadcast)
-      const outcome = await this.broadcastAndApply(stored, balances, /* allowControlledResend */ true);
+      const outcome = await this.broadcastAndApply(stored, balances, true);
       releaseContext();
       if (context.singleTxOnly === true) {
-        // After coin consolidation moves funds into address balance, refresh budget for parallel siblings
+        // It changed what the wallet can spend, which the cached budget does not know.
         this.budget.invalidate();
       }
       return outcome;
@@ -354,13 +330,12 @@ export class BatchSubmitter {
       return { kind: 'in_flight', stored };
     }
 
-    // Classified refusal at broadcast
     if (outcome.category === 'nonce_stale') {
       await store.expire([stored], outcome.reason, 0);
       throw new Error(`Nonce stale for ${stored.txHash}: ${outcome.reason}`);
     }
     if (outcome.category === 'nonce_ahead') {
-      // Predecessor nonce not yet visible on this RPC; keep in flight for reconciler rather than bisecting!
+      // The node lacks the transaction before this one, so nothing is wrong with the batch.
       logger.warn('sweep_nonce_ahead', {
         network,
         tx_hash: stored.txHash,
@@ -392,7 +367,6 @@ export class BatchSubmitter {
       return { kind: 'done', result: { status: 'bisected' } };
     }
 
-    // tx_rejected / replacement_underpriced: bisect multi-item batch or back off single-item
     if (adapter.capabilities.synchronousFinality && balances.length === 1) {
       await store.expireWithBackoff([stored], outcome.reason);
     } else {
@@ -401,10 +375,7 @@ export class BatchSubmitter {
     return { kind: 'done', result: { status: 'bisected' } };
   }
 
-  /**
-   * Resends the exact same signed bytes only when NO node answered (`unclear`), never after an
-   * explicit node refusal. Keeps transient 1-shot RPC hiccups from burning a full BullMQ retry.
-   */
+  /** Safe to repeat, because the chain runs the same signed bytes at most once. */
   private async broadcastWithControlledResend(
     rawTx: Buffer,
     txHash: string,

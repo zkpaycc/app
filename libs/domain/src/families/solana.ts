@@ -58,13 +58,11 @@ export const solanaFamilySpec: BackendFamilySpec = {
         },
       ];
     } catch {
-      // A failed read only loses the warning.
       return [];
     }
   },
 };
 
-/** The lamports that keep an account without data alive, at the price of the network. */
 async function readRentMinimum(reader: SolanaReader): Promise<bigint> {
   const account = await reader.getAccountInfo(RENT_ACCOUNT);
   if (account === null) throw new Error(`Solana has no account ${RENT_ACCOUNT}`);

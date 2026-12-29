@@ -10,7 +10,6 @@ import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { inviteKey, readInvite } from './invites.js';
 import { alreadyLinked } from './plan.js';
 
-/** The invite is used up only when the invited wallet has agreed and can join. */
 export async function acceptInvite(
   id: string,
   invited: SessionAuth,

@@ -34,7 +34,7 @@ import { SweepStore } from './sweep-store.js';
 const WALLET = `0x${'11'.repeat(20)}`;
 const WORTH = '2000000';
 
-describe('SweepEngine (chain-agnostic fault isolation)', () => {
+describe('SweepEngine', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let store: SweepStore;
@@ -160,7 +160,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     });
   }
 
-  it('bisects a multi-item batch refused at broadcast instead of stalling in a 60s loop', async () => {
+  it('splits a batch in two when the network refuses it', async () => {
     const payments = await Promise.all(Array.from({ length: 4 }, () => pay()));
     const adapter = makeAdapter({
       broadcast: vi.fn().mockResolvedValue({
@@ -178,13 +178,12 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     expect(rows.every((r) => r.maxBatchSize === 2 && r.attempts === 0)).toBe(true);
     expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_bisected', next_batch_size: 2 }));
 
-    // Next planRun splits the 4 items into 2 batches of 2
     const planned = await engine.planRun(() => true);
     expect(planned.batches.map((b) => b.length)).toEqual([2, 2]);
     expect(payments).toHaveLength(4);
   });
 
-  it('triggers stale forced bump at 60s and 21k self-cancel at 5m to unblock a stuck EVM nonce', async () => {
+  it('raises the fee of a stuck transaction after 60 seconds and cancels it after 5 minutes', async () => {
     await pay();
     await pay();
     const buildReplacement = vi.fn().mockResolvedValue({ kind: 'keep_waiting' });
@@ -195,12 +194,10 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
       cancelAfterMs: 300_000,
     });
 
-    // Pass 1: broadcasts batch of 2
     await engine.runPassOnce(() => true);
     const [tx] = await dataSource.getRepository(OperatorTxEntity).find();
     expect(tx?.status).toBe('broadcast');
 
-    // Age tx to 65 seconds -> should call buildReplacement with force: true!
     await dataSource.query(
       `UPDATE operator_txs SET broadcast_at = now() - interval '65 seconds', created_at = now() - interval '65 seconds'`,
     );
@@ -211,7 +208,6 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
       expect.objectContaining({ force: true, bumpStep: 0 }),
     );
 
-    // Age tx to 6 minutes -> should self-cancel with purpose = 'cancel'
     await dataSource.query(
       `UPDATE operator_txs SET broadcast_at = now() - interval '6 minutes', created_at = now() - interval '6 minutes'`,
     );
@@ -222,7 +218,6 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     const cancelTx = allTxs[1];
     if (cancelTx === undefined) throw new Error('expected cancel tx');
 
-    // Cancel tx mines -> settles cancelled, releases balances with bisected max_batch_size = 1!
     const getTransactionStatus = vi.fn().mockResolvedValueOnce({
       kind: 'mined',
       outcome: { txHash: cancelTx.txHash, succeeded: true },
@@ -239,14 +234,13 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     const balances = await dataSource.getRepository(UnsweptBalanceEntity).find();
     expect(balances.every((b) => b.operatorTxId === null && b.maxBatchSize === 1)).toBe(true);
 
-    // Next pass immediately sweeps the first bisected solo balance (nonce unblocked!)
     await engine.runPassOnce(() => true);
     const afterUnblock = await dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
     expect(afterUnblock.map((t) => t.status)).toEqual(['replaced', 'included', 'broadcast']);
     expect(afterUnblock[2]?.digests).toHaveLength(1);
   });
 
-  it('escalates bumpStep when replacements are refused instead of looping forever on the same bump', async () => {
+  it('raises the offer more after a replacement was refused, instead of sending the same one again', async () => {
     await pay();
     const buildReplacement = vi.fn().mockImplementation(
       ([tx]: readonly OperatorTxEntity[]): Promise<ReplacementOutcome> =>
@@ -283,7 +277,6 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
       expect.objectContaining({ bumpStep: 0 }),
     );
 
-    // Second bump sees 1 expired replacement and escalates to bumpStep: 1!
     await engine.runPassOnce(() => true);
     expect(buildReplacement).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -292,7 +285,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     );
   });
 
-  it('quarantines a single balance with a per-payment SigningPolicyError without blocking healthy balances', async () => {
+  it('sets aside the one balance that must not be signed, and sweeps the others', async () => {
     const bad = await pay();
     const good = await pay();
     const adapter = makeAdapter({
@@ -334,7 +327,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     expect(goodBal.minedTxId).not.toBeNull();
   });
 
-  it('skips an unaffordable expensive sweep without corrupting remaining budget for cheaper sweeps', async () => {
+  it('skips a sweep that is too expensive and still pays for the cheaper ones', async () => {
     const expensive = await pay();
     const cheap = await pay();
     const adapter = makeAdapter({
@@ -371,7 +364,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     expect(logs).toContainEqual(expect.objectContaining({ message: 'sweeper_wallet_low' }));
   });
 
-  it('backs off persistently expiring lifetime transactions (Solana) after 1st urgent retry', async () => {
+  it('retries an expired Solana transaction at once the first time, and later each time after that', async () => {
     const payment = await pay();
     const adapter = makeAdapter({
       capabilities: {
@@ -390,7 +383,6 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     });
     const engine = makeEngine(adapter);
 
-    // 1st attempt -> expires -> immediate urgent retry (nextAttemptAt <= now)
     await engine.runPassOnce(() => true);
     await engine.reconcileWalletInFlight(WALLET, () => true);
     let bal = await dataSource
@@ -399,7 +391,6 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     expect(bal.lastError).toBe('No block took the transaction in time');
     expect(bal.nextAttemptAt?.getTime() ?? Infinity).toBeLessThanOrEqual(Date.now() + 1_000);
 
-    // 2nd consecutive expiry -> backed off via LOOK_AGAIN (>= ~1 min in the future)
     await engine.runPassOnce(() => true);
     await engine.reconcileWalletInFlight(WALLET, () => true);
     bal = await dataSource
@@ -408,7 +399,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     expect(bal.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
   });
 
-  it('bounds followTxToTerminal via watchTimeoutMs so a permanently pending tx never hangs a worker', async () => {
+  it('stops watching a transaction that stays pending', async () => {
     const payment = await pay();
     const adapter = makeAdapter({
       broadcast: vi.fn().mockResolvedValue({ kind: 'accepted' }),
@@ -424,7 +415,7 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_watch_timeout_reached' }));
   });
 
-  it('keeps tx in flight on nonce_ahead instead of falsely bisecting, and backs off permanent refusals', async () => {
+  it('keeps waiting when the nonce is ahead, and waits before it tries a refused transaction again', async () => {
     const p1 = await pay();
     const p2 = await pay();
     const adapter = makeAdapter({
@@ -454,7 +445,6 @@ describe('SweepEngine (chain-agnostic fault isolation)', () => {
     const rowsAfterAhead = await dataSource.getRepository(UnsweptBalanceEntity).find();
     expect(rowsAfterAhead.every((r) => r.maxBatchSize === null)).toBe(true);
 
-    // Clear first tx and verify permanent refusal backs off without bisecting
     await dataSource.query('UPDATE unswept_balances SET operator_tx_id = NULL');
     await dataSource.query('DELETE FROM operator_txs');
 

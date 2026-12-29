@@ -277,7 +277,7 @@ describe('EventVerifier', () => {
     });
   });
 
-  it('defers a freshly-settled tx missing from a lagging RPC node instead of discarding it', async () => {
+  it('waits when a new transaction is missing from an RPC node that is behind', async () => {
     const missing = makeVerifier({ status: 'not_found', headBlock: 105n });
     const freshSettlement = paymentEvent('payment.forwarded', {
       settlement: {
@@ -297,7 +297,7 @@ describe('EventVerifier', () => {
     });
   });
 
-  describe('atomic direct-settle verification', () => {
+  describe('a payment made through the contract', () => {
     it('verifies pending direct-settle payment.seen before settlements are populated', async () => {
       const { verifier } = makeVerifier({
         status: 'found',
@@ -405,7 +405,7 @@ describe('EventVerifier', () => {
       });
     });
 
-    it('rejects plain transfer payment.seen crediting destination instead of deposit_address', async () => {
+    it('refuses payment.seen for a transfer to the destination, past the payment address', async () => {
       const { verifier } = makeVerifier({
         status: 'found',
         transaction: {
@@ -442,7 +442,7 @@ describe('EventVerifier', () => {
       });
     });
 
-    it('verifies contract-routed native direct-settle via anchor tx value and rejects mismatches', async () => {
+    it('compares the value of a payment in the native coin with the transaction', async () => {
       const anchorTx = makeVerifier({
         status: 'found',
         transaction: {

@@ -22,7 +22,6 @@ export function transferHook(program: Uint8Array): MintExtension {
   return [14, Buffer.concat([authority, program])];
 }
 
-/** Lays the mint out as the Token-2022 program does. */
 export function extendMint(mint: Buffer, ...extensions: readonly MintExtension[]): Buffer {
   const entries = extensions.map(([type, value]) => {
     const header = Buffer.alloc(4);

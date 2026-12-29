@@ -1,9 +1,7 @@
 import type { Redis } from 'ioredis';
 
-/** The last height of a network that was put on its queue. */
 export class BlockCursor {
   private readonly key: string;
-  /** Used when Valkey came back empty. */
   private lastSaved: bigint | undefined;
 
   constructor(

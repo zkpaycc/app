@@ -19,7 +19,6 @@ const publicProviders = Object.entries(networks).map(
     [network, providers.filter((provider) => provider.auth === undefined)] as const,
 );
 
-/** Watches the recipient of a real transfer, which has to come out as paid. Needs no key or funds. */
 describe('the monitor on live testnets', () => {
   const registry = new RegistryProvider().client;
   let dataSource: DataSource;

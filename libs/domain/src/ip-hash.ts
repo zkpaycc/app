@@ -12,11 +12,7 @@ function ipv6Network64(ip: string): string {
     .join(':');
 }
 
-/**
- * Computes `HMAC-SHA256(IP_HASH_PEPPER, ip)` as a 32-byte Buffer (`05-backend/README.md`).
- * zkpay never stores or keys on raw client IP addresses. IPv6 clients are keyed by their /64,
- * because one client can use every address in it. IPv4-mapped addresses are kept whole.
- */
+/** An IPv6 client is keyed by its /64, because it can use every address in it. */
 export function hashClientIp(pepperHex: string, ip: string): Buffer {
   const key = Buffer.from(pepperHex, 'hex');
   if (key.length < 32) {

@@ -7,7 +7,6 @@ interface Arrival {
   readonly match: string;
   readonly tx_hash: string;
   readonly source: string;
-  /** Written as `toByteaText` does. */
   readonly deposit_bytes: string;
 }
 

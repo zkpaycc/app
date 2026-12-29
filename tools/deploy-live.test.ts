@@ -12,7 +12,6 @@ const DEPLOY_SCRIPT = path.resolve(
 const TAG = 'v2.0.1-new';
 const NEW_IMAGE = `registry.test/zkpay-app:${TAG}`;
 
-/** Knows only the image path the real worker pool API answers; any other format prints nothing. */
 const FAKE_GCLOUD = `#!/usr/bin/env bash
 echo "$*" >>"$CALL_LOG"
 if [ -n "\${FAIL_ON:-}" ] && grep -qE "$FAIL_ON" <<<"$*"; then exit 1; fi

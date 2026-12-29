@@ -31,7 +31,7 @@ interface LogEntry {
 }
 
 describe.each(resolveSelectedForkProfiles())(
-  'full local-stack EVM busy traffic & chaos simulation (%s)',
+  'sweeping many EVM deposits while nodes and transactions fail (%s)',
   (profile) => {
     const harness = useForkHarness(profile);
     const { ethereum } = harness;
@@ -87,7 +87,7 @@ describe.each(resolveSelectedForkProfiles())(
       extra: Partial<Parameters<typeof harness.createSweeper>[0]> = {},
     ): NetworkSweeper {
       const sweeper = harness.createSweeper({
-        logger: createLogger('fork-chaos', {
+        logger: createLogger('fork-test', {
           sink: (line) => logs.push(JSON.parse(line) as LogEntry),
         }),
         inFlightPollMs: 100,
@@ -99,7 +99,7 @@ describe.each(resolveSelectedForkProfiles())(
       return sweeper;
     }
 
-    it('drains 100 busy payments through real BullMQ parent/child flow in sequential batches of 20', async () => {
+    it('sweeps 100 payments through the real queue, in batches of 20', async () => {
       const destinations = Array.from({ length: 100 }, newWallet);
       await receiveMany(destinations);
 
@@ -120,19 +120,17 @@ describe.each(resolveSelectedForkProfiles())(
       await sweeper.stop();
 
       const forwards = await harness.listForwards();
-      // Every batch respects <= 20 items and strictly monotonic nonces (concurrency = 1)
       expect(forwards.every((f) => f.digests.length <= 20)).toBe(true);
       const nonces = forwards.map((f) => Number(f.nonce));
       for (let i = 1; i < nonces.length; i += 1) {
         expect(nonces[i]).toBe((nonces[i - 1] ?? 0) + 1);
       }
 
-      // Every single destination received exact net payout on-chain
       const balances = await Promise.all(destinations.map((d) => ethereum.readBalance(d)));
       expect(new Set(balances)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
     }, 90_000);
 
-    it('isolates mixed hostile contracts and broadcast-refused poison batches without blocking healthy payments', async () => {
+    it('sweeps the good payments next to hostile contracts and batches that the network refuses', async () => {
       const gasBurners = await Promise.all(
         Array.from({ length: 2 }, () => newContract(GAS_BURNER)),
       );
@@ -149,7 +147,6 @@ describe.each(resolveSelectedForkProfiles())(
       );
       const healthyPayments = await receiveMany(healthy);
 
-      // Simulate a one-time mempool rejection on the very first multi-item broadcast -> triggers bisection!
       let rejectedOnce = false;
       ethereum.proxy.answer('eth_sendRawTransaction', (_params, ask) => {
         if (!rejectedOnce) {
@@ -172,7 +169,6 @@ describe.each(resolveSelectedForkProfiles())(
 
       await sweeper.stop();
 
-      // Bisection happened cleanly and every healthy payment was swept!
       expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_bisected' }));
       expect(healthyPayments).toHaveLength(24);
       expect(hostilePayments).toHaveLength(4);
@@ -180,11 +176,10 @@ describe.each(resolveSelectedForkProfiles())(
       expect(brokenBal?.attempts).toBeGreaterThanOrEqual(1);
     }, 90_000);
 
-    it('unblocks a stuck EVM nonce via 90s forced stale bump and 5m 21k self-cancel on real Anvil', async () => {
+    it('raises the fee of a stuck transaction after 90 seconds and cancels it after 5 minutes', async () => {
       const [firstA, firstB] = await receiveMany([newWallet(), newWallet()]);
       if (firstA === undefined || firstB === undefined) throw new Error('expected 2 payments');
 
-      // Turn off automine so batch 1 sits unmined in Anvil's mempool
       await ethereum.rpc('evm_setAutomine', [false]);
       const sweeper = createLoggedSweeper({ batchSize: 2 });
       await sweeper.runPassOnce();
@@ -193,7 +188,6 @@ describe.each(resolveSelectedForkProfiles())(
       expect(initial?.status).toBe('broadcast');
       expect(initial?.digests).toHaveLength(2);
 
-      // 1) Age past 90s with flat market -> forced stale bump signs & broadcasts a replacement!
       await harness.dataSource.query(
         `UPDATE operator_txs SET broadcast_at = now() - interval '95 seconds', created_at = now() - interval '95 seconds'`,
       );
@@ -203,7 +197,6 @@ describe.each(resolveSelectedForkProfiles())(
       expect(afterStaleBump[1]?.purpose).toBe('sweep');
       expect(afterStaleBump[1]?.nonce).toBe(initial?.nonce);
 
-      // 2) Age past 5 minutes -> 21,000-gas 0-value self-cancel replaces the stuck sweep!
       await harness.dataSource.query(
         `UPDATE operator_txs SET broadcast_at = now() - interval '6 minutes', created_at = now() - interval '6 minutes'`,
       );
@@ -214,37 +207,31 @@ describe.each(resolveSelectedForkProfiles())(
       expect(cancelTx?.purpose).toBe('cancel');
       expect(cancelTx?.nonce).toBe(initial?.nonce);
 
-      // Verify on-chain cancel transaction fields via viem.parseTransaction
       const parsed = parseTransaction(toHex(cancelTx?.rawTx ?? Buffer.of()) as `0x02${string}`);
       expect(parsed.to?.toLowerCase()).toBe(operatorAddress.toLowerCase());
       expect(parsed.value ?? 0n).toBe(0n);
       expect(parsed.data ?? '0x').toBe('0x');
       expect(parsed.gas).toBe(21_000n);
 
-      // Mine the cancel transaction on Anvil!
       await ethereum.rpc('anvil_setNextBlockBaseFeePerGas', [numberToHex(parseGwei('1'))]);
       await ethereum.mineBlock();
       await ethereum.rpc('evm_setAutomine', [true]);
 
-      // Next pass settles the cancel, releases the 2 balances with bisected max_batch_size = 1,
-      // and immediately sweeps them in solo transactions (nonce completely unblocked)!
       await sweeper.runPassOnce();
       const afterSettle = await harness.listForwards();
       expect(afterSettle.find((t) => t.id === initial?.id)?.status).toBe('replaced');
       expect(afterSettle.find((t) => t.id === cancelTx?.id)?.status).toBe('included');
 
-      // Bisected balances sweep cleanly on subsequent passes
       await sweeper.runPassOnce();
       await sweeper.runPassOnce();
       expect(await ethereum.readBalance(firstA.destination)).toBe((AMOUNT * 995n) / 1000n);
       expect(await ethereum.readBalance(firstB.destination)).toBe((AMOUNT * 995n) / 1000n);
     }, 90_000);
 
-    it('recovers cleanly with zero lost or double-swept payments after a mid-run crash and Valkey FLUSHDB', async () => {
+    it('loses no payment and sweeps none twice after a crash that also empties Valkey', async () => {
       const destinations = Array.from({ length: 40 }, newWallet);
       await receiveMany(destinations);
 
-      // Start sweeper 1 and stop it as soon as the first batch lands
       const firstSweeper = createLoggedSweeper({ batchSize: 10, leaseHolder: 'worker-before-crash' });
       firstSweeper.start();
 
@@ -257,10 +244,8 @@ describe.each(resolveSelectedForkProfiles())(
       );
 
       await firstSweeper.stop();
-      // Wipe Valkey completely (simulates total BullMQ queue loss + crash!)
       await redis.flushdb();
 
-      // Start a brand-new sweeper instance -> Postgres state resumes and drains every remaining payment
       const secondSweeper = createLoggedSweeper({ batchSize: 10, leaseHolder: 'worker-after-crash' });
       secondSweeper.start();
 
@@ -278,11 +263,10 @@ describe.each(resolveSelectedForkProfiles())(
       expect(new Set(paid)).toEqual(new Set([(AMOUNT * 995n) / 1000n]));
     }, 90_000);
 
-    it('recovers immediately from a transient unanswered broadcast via controlled resend with zero failed BullMQ jobs', async () => {
+    it('sends a transaction again when the node did not answer, and no job fails', async () => {
       const destinations = Array.from({ length: 20 }, newWallet);
       await receiveMany(destinations);
 
-      // Simulate a 1-shot unanswered RPC transport glitch on the very first broadcast -> controlled resend recovers immediately!
       let droppedOnce = false;
       ethereum.proxy.answer('eth_sendRawTransaction', (_params, ask) => {
         if (!droppedOnce) {
@@ -307,13 +291,12 @@ describe.each(resolveSelectedForkProfiles())(
       expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
     }, 60_000);
 
-    it('retries a persistently failing EVM batch up to 5 times then gives up and moves on to sweep subsequent batches', async () => {
+    it('tries a failing batch 5 times, then goes on with the next one', async () => {
       const poisonDestinations = Array.from({ length: 2 }, newWallet);
       const healthyDestinations = Array.from({ length: 20 }, newWallet);
       const poisonPayments = await receiveMany(poisonDestinations);
       await receiveMany(healthyDestinations);
 
-      // Force persistent systemic RPC failure whenever Batch 0 (the poison destinations) is broadcast
       const poisonDigests = new Set(poisonPayments.map((p) => p.digest.toString('hex')));
       ethereum.proxy.answer('eth_sendRawTransaction', (params, ask) => {
         const raw = typeof params[0] === 'string' ? params[0].toLowerCase() : '';
@@ -341,7 +324,6 @@ describe.each(resolveSelectedForkProfiles())(
 
       await sweeper.stop();
 
-      // Poison batch exhausted its 5 attempts and gave up cleanly; all 20 healthy payments behind it landed!
       for (const poison of poisonPayments) {
         const bal = await harness.findUnswept(poison);
         expect(bal?.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);

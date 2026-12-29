@@ -34,7 +34,6 @@ export interface SweepParties {
 
 export interface SweepCall {
   readonly instruction: Instruction;
-  /** The account that it opens at our cost when it is missing. */
   readonly opens: Address | null;
 }
 
@@ -112,7 +111,6 @@ export function compileSweep(
   );
 }
 
-/** Lists the accounts of a transaction in the order in which nodes report on them. */
 export function accountsOf({ messageBytes }: SweepTransaction): readonly Address[] {
   return getCompiledTransactionMessageDecoder().decode(messageBytes).staticAccounts;
 }

@@ -4,7 +4,6 @@ import { CHAIN_FAMILIES } from './families/index.js';
 import { RpcProviderPool } from './provider-pool.js';
 import type { ProviderEntry } from './rpc-config.js';
 
-/** Leaves out a provider that serves another chain, which a wrong URL in the config can bring. */
 export function createProviderPool({
   network,
   ...options

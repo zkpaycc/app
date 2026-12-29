@@ -22,7 +22,7 @@ export const MOST_GAS = 16_777_216n;
 /** Blocks take a transaction of this size soon, also when they are busy. */
 export const GAS_PER_BATCH = 10_000_000n;
 
-/** viem leaves the arguments out when an error has none, which its own type does not say. */
+/** viem leaves `args` out when an error has none, which its own type does not say. */
 interface DecodedError {
   readonly errorName: string;
   readonly args?: readonly unknown[] | undefined;
@@ -68,19 +68,19 @@ export function encodeBatch(calls: readonly BatchedSweepCall[]): Hex {
   });
 }
 
-/** The factory refuses each of these sweeps at once. So it costs what the factory itself uses. */
+/** The factory refuses the zero address at once, so this costs what the factory itself uses. */
 export function encodeRefusedBatch(calls: readonly BatchedSweepCall[]): Hex {
   return encodeBatch(calls.map((call) => ({ ...call, destination: zeroAddress })));
 }
 
-/** A call passes on at most 63/64 of the gas that is left, and gives no error when it is asked for more. */
+/** A call passes on at most 63/64 of the gas left, and gives no error when asked for more. */
 export function gasLimitOf(calls: readonly BatchedSweepCall[], overhead: bigint): bigint {
   const sum = calls.reduce((total, { gasLimit }) => total + gasLimit, 0n);
   const limit = ((sum + overhead) * 64n) / 63n;
   return limit < MOST_GAS ? limit : MOST_GAS;
 }
 
-/** A contract of a merchant can write the same logs as ours, so it counts who wrote them. */
+/** A merchant's contract can write the same logs as ours, so it counts who wrote them. */
 export function listFailures(
   logs: readonly RpcLog[],
   transaction: { readonly factory: Address; readonly data: Hex },
@@ -107,13 +107,12 @@ export function listFailures(
   });
 }
 
-/** The zero address stands for the coin of the chain. */
 function assetAddressOf(asset: string): Address {
   const start = asset.indexOf(ERC20);
   return start === -1 ? zeroAddress : getAddress(asset.slice(start + ERC20.length));
 }
 
-/** None for a transaction that was made for an older contract, which had other functions. */
+/** A transaction made for an older contract calls functions that this ABI does not have. */
 function decodeAssets(data: Hex): readonly (Address | undefined)[] {
   try {
     const { functionName, args } = decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data });

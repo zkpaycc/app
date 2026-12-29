@@ -112,7 +112,7 @@ function toAddress(topic: string): string {
   return `0x${topic.slice(26).toLowerCase()}`;
 }
 
-// Source keys are part of a transfer's identity in storage, so their format is frozen.
+// Stored as part of a transfer's identity, so the format of these keys must never change.
 
 export function buildEvmLogSource(txLocalLogIndex: number): string {
   return `log:${String(txLocalLogIndex)}`;

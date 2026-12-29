@@ -24,7 +24,7 @@ const ProviderEntrySchema = z.object({
   /** A provider without one is asked over every transport, but never for a stream. */
   transport: ProviderTransportSchema.optional(),
   headers: z.record(z.string(), z.string()).optional(),
-  /** Environment variable with the key as `<header>: <key>`, so the key stays out of this file. */
+  /** Names the environment variable that holds the key as `<header>: <key>`. */
   auth: z.string().regex(PROVIDER_AUTH_VARIABLE).optional(),
   capabilities: ProviderCapabilitiesSchema.prefault({}),
 });
@@ -52,13 +52,11 @@ export type RpcConfigFile = z.infer<typeof RpcConfigFileSchema>;
 export interface NetworkProviders {
   readonly network: Network;
   readonly providers: readonly ProviderEntry[];
-  /** Optional confirmation-depth override from `rpc-config.json`. */
   readonly confirmations?: number | undefined;
 }
 
 type RpcConfigSource = Pick<WorkerConfig, 'RPC_CONFIG_JSON' | 'RPC_CONFIG_PATH'>;
 
-/** Without a config, the testnets get the public nodes of the registry and the mainnets are left out. */
 export function resolveProviders(
   { providerAuth, ...source }: RpcConfigSource & Pick<WorkerConfig, 'providerAuth'>,
   networks: readonly Network[],
@@ -81,7 +79,6 @@ export function resolveProviders(
   });
 }
 
-/** For somebody who chooses their networks by the nodes that they configure. */
 export function listConfiguredNetworks(
   source: RpcConfigSource,
   registry: RegistryClient,

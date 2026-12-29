@@ -1,7 +1,6 @@
 import type { EntityManager } from 'typeorm';
 import type { TransferEntity } from './entities/index.js';
 
-/** With so many failed tries in a row, a payment shows that we cannot forward it. */
 export const FAILED_AFTER_TRIES = 3;
 
 export interface UnsweptFacts {
@@ -17,14 +16,10 @@ interface TouchedBalance {
   readonly asset: string;
   readonly arrived: string;
   readonly is_swept: boolean;
-  /** A sweep is known from the same block or a later one. */
   readonly has_later_sweep: boolean;
 }
 
-/**
- * The payments have to be locked. Money on another network than its payment stays out, as no sweep
- * of ours moves it.
- */
+/** The payments have to be locked. */
 export async function updateUnsweptBalances(
   manager: EntityManager,
   confirmed: readonly TransferEntity[],
@@ -116,10 +111,7 @@ async function addArrivals(
   );
 }
 
-/**
- * A sweep can take money that was never recorded. The balance then stays at zero instead of falling
- * below it, so that money arriving later still counts in full.
- */
+/** A sweep can take money that was never recorded, so the balance stops at zero. */
 async function recount(manager: EntityManager, balances: readonly TouchedBalance[]): Promise<void> {
   if (balances.length === 0) return;
   await manager.query(

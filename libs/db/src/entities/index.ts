@@ -134,7 +134,7 @@ export class DestinationEntity {
   @Column({ type: 'text' })
   caip10!: string;
 
-  /** `active` takes new payments. Payers of a `retired` one are warned, those of a `replaced` one are not. */
+  /** Payers of a `retired` wallet are warned, those of a `replaced` one are not. */
   @Column({ type: 'text' })
   status!: string;
 
@@ -177,7 +177,6 @@ export class MerchantActionEntity {
   @Column({ type: 'text' })
   signature!: string;
 
-  /** Set when the action changed where new payments go. */
   @Column({ type: 'jsonb', nullable: true })
   change!: DestinationChange | null;
 
@@ -238,10 +237,7 @@ export class PaymentEntity {
   @Column({ name: 'deposit_address', type: 'text' })
   depositAddress!: string;
 
-  /**
-   * The deposit address as the monitor looks it up: lowercase for case-insensitive families, exact
-   * for case-sensitive ones.
-   */
+  /** The deposit address, in lower case for a family that ignores the case, such as `eip155`. */
   @Column({ name: 'watch_address', type: 'text' })
   watchAddress!: string;
 
@@ -305,18 +301,15 @@ export class PaymentEntity {
   @Column({ name: 'received_confirmed', type: 'numeric', default: '0' })
   receivedConfirmed!: string;
 
-  /** The part of `receivedConfirmed` from blocks made before the quote ended. */
   @Column({ name: 'received_in_time', type: 'numeric', default: '0' })
   receivedInTime!: string;
 
   @Column({ name: 'received_pending', type: 'numeric', default: '0' })
   receivedPending!: string;
 
-  /** The time of the block that completed the payment. */
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
   paidAt!: Date | null;
 
-  /** When the merchant retired the wallet this payment goes to, unless they use it again. */
   @VirtualColumn({
     type: 'timestamptz',
     query: (payment) => `
@@ -336,7 +329,6 @@ export class PaymentEntity {
   updatedAt!: Date;
 }
 
-/** Money that reached a deposit (`in`) or left it (`sweep`). It counts once `status` is `confirmed`. */
 @Entity({ name: 'transfers' })
 export class TransferEntity {
   @PrimaryGeneratedColumn('identity', { type: 'bigint' })
@@ -366,14 +358,13 @@ export class TransferEntity {
   @Column({ name: 'deposit_bytes', type: 'bytea' })
   depositBytes!: Buffer;
 
-  /** The payer, or who swept. */
   @Column({ name: 'from_address', type: 'text', nullable: true })
   fromAddress!: string | null;
 
   @Column({ type: 'text' })
   asset!: string;
 
-  /** What arrived, or what the merchant got. */
+  /** Of a sweep, what the merchant got without the fee. */
   @Column({ type: 'numeric', precision: 78, scale: 0 })
   amount!: string;
 
@@ -389,24 +380,18 @@ export class TransferEntity {
   @Column({ type: 'text' })
   status!: string;
 
-  /**
-   * What the transfer means for its payment. `in`: `expected`, `wrong_asset`, `wrong_network` or
-   * `unknown_asset`. `sweep`: `swept`, or `deferred` when the destination refused the money.
-   */
   @Column({ type: 'text' })
   match!: string;
 
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
 
-  /** Copied with `livemode` from the payment, so that one index lists the forwards of a merchant. */
   @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
   merchantId!: string | null;
 
   @Column({ type: 'boolean', nullable: true })
   livemode!: boolean | null;
 
-  /** When the monitor began to read the block that holds it. */
   @Column({ name: 'detected_at', type: 'timestamptz', default: () => 'now()' })
   detectedAt!: Date;
 
@@ -414,7 +399,7 @@ export class TransferEntity {
   confirmedAt!: Date | null;
 }
 
-/** What a deposit still holds of an asset, counting final transfers only. Nothing left, no row. */
+/** Counts final transfers only. */
 @Entity({ name: 'unswept_balances' })
 export class UnsweptBalanceEntity {
   @PrimaryColumn({ type: 'bytea' })
@@ -426,39 +411,31 @@ export class UnsweptBalanceEntity {
   @Column({ type: 'numeric' })
   amount!: string;
 
-  /** The destination refused the money, and no sweep has worked since. */
   @Column({ name: 'is_refused', type: 'boolean', default: false })
   isRefused!: boolean;
 
-  /** When money last arrived, or a sweep last left some behind. */
   @Column({ name: 'waiting_since', type: 'timestamptz', default: () => 'now()' })
   waitingSince!: Date;
 
-  /** How many tries failed since a sweep last moved money, in a simulation or once mined. */
   @Column({ type: 'integer', default: 0 })
   attempts!: number;
 
-  /** `null` once we stopped trying. */
   @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true, default: () => 'now()' })
   nextAttemptAt!: Date | null;
 
   @Column({ name: 'last_error', type: 'text', nullable: true })
   lastError!: string | null;
 
-  /** Caps how many balances may share a batch with this one after a batch refusal or cancel. */
   @Column({ name: 'max_batch_size', type: 'integer', nullable: true })
   maxBatchSize!: number | null;
 
-  /** Set while one of our transactions is sweeping it. */
   @Column({ name: 'operator_tx_id', type: 'uuid', nullable: true })
   operatorTxId!: string | null;
 
-  /** Our transaction that was mined and should have moved it, until a sweep is recorded. */
   @Column({ name: 'mined_tx_id', type: 'uuid', nullable: true })
   minedTxId!: string | null;
 }
 
-/** Every transaction the operator signed, stored before it is sent so that a crash loses none. */
 @Entity({ name: 'operator_txs' })
 export class OperatorTxEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -584,7 +561,6 @@ export class WebhookEndpointEntity {
   updatedAt!: Date;
 }
 
-/** How one attempt to deliver an event ended. */
 export interface DeliveryAttempt {
   readonly attempt: number;
   readonly at: string;
@@ -594,7 +570,6 @@ export interface DeliveryAttempt {
   readonly signerAddress: string | null;
 }
 
-/** Those with a next attempt are what the relay still has to send. */
 @Entity({ name: 'webhook_deliveries' })
 export class WebhookDeliveryEntity {
   @PrimaryColumn({ name: 'event_seq', type: 'bigint' })
@@ -603,33 +578,27 @@ export class WebhookDeliveryEntity {
   @PrimaryColumn({ name: 'endpoint_id', type: 'uuid' })
   endpointId!: string;
 
-  /** Of the event, like its mode, so that the index of an endpoint's deliveries can have both. */
   @Column({ type: 'text' })
   type!: string;
 
   @Column({ type: 'boolean' })
   livemode!: boolean;
 
-  /** Deliveries to one receiver are limited together. */
   @Column({ type: 'text' })
   receiver!: string;
 
-  /** Set for a ping, whose answer decides about this URL. */
   @Column({ name: 'ping_url', type: 'text', nullable: true })
   pingUrl!: string | null;
 
   @Column({ type: 'text', default: 'pending' })
   status!: 'pending' | 'retrying' | 'delivered' | 'failed';
 
-  /** Counts each one from its start, so it is also the number of the last. */
   @Column({ type: 'integer', default: 0 })
   attempts!: number;
 
-  /** The wait between two attempts grows with those that came after. */
   @Column({ name: 'attempts_before_resend', type: 'integer', default: 0 })
   attemptsBeforeResend!: number;
 
-  /** The last `LOGGED_ATTEMPTS` that ended, oldest first. */
   @Column({ name: 'attempt_log', type: 'jsonb', default: () => `'[]'::jsonb` })
   attemptLog!: readonly DeliveryAttempt[];
 

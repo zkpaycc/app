@@ -5,20 +5,22 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 
 export interface Secp256k1SignatureResult {
-  readonly r: Uint8Array; // 32 bytes
-  readonly s: Uint8Array; // 32 bytes (strictly low-s: s <= n/2)
+  readonly r: Uint8Array;
+  /** In the lower half of the curve order. */
+  readonly s: Uint8Array;
   readonly recovery: 0 | 1;
-  readonly publicKey: Uint8Array; // 33-byte compressed secp256k1 public key
+  /** 33 bytes, compressed. */
+  readonly publicKey: Uint8Array;
 }
 
 export interface Ed25519SignatureResult {
-  readonly signature: Uint8Array; // 64 bytes
-  readonly publicKey: Uint8Array; // 32 bytes
+  readonly signature: Uint8Array;
+  readonly publicKey: Uint8Array;
 }
 
 interface LocalSecp256k1Key {
   readonly privateKey: Uint8Array;
-  readonly publicKey: Uint8Array; // 33-byte compressed
+  readonly publicKey: Uint8Array;
 }
 
 interface LocalEd25519Key {
@@ -26,7 +28,6 @@ interface LocalEd25519Key {
   readonly publicKey: Uint8Array;
 }
 
-/** Curve-level Key Management Service interface (GCP Cloud KMS, AWS KMS, Vault, or local dev). */
 export interface Kms {
   getSecp256k1PublicKey(keyId: string): Promise<Uint8Array>;
   signSecp256k1Digest(keyId: string, digest32: Uint8Array): Promise<Secp256k1SignatureResult>;
@@ -67,7 +68,6 @@ function describeSignature(
   return { r: bytes.slice(0, 32), s: bytes.slice(32), recovery, publicKey };
 }
 
-/** The bytes of a public key are the last ones of its SPKI form. */
 function readRawPublicKey(pem: string, length: 32 | 65): Uint8Array {
   const spki = createPublicKey(pem).export({ type: 'spki', format: 'der' });
   const raw = spki.subarray(spki.length - length);

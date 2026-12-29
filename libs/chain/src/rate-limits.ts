@@ -3,7 +3,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const FIRST_COOLDOWN_MS = 1_500;
 const LONGEST_COOLDOWN_MS = 15_000;
 
-/** Spreads our own calls, so that a provider gets no more of them a second than it allows. */
 export class Pace {
   private nextTurnAt = -Infinity;
 
@@ -20,7 +19,6 @@ export class Pace {
   }
 }
 
-/** The time a provider is left alone after it said that we ask too much. */
 export class Cooldown {
   private until = -Infinity;
   private limitsInARow = 0;

@@ -44,7 +44,6 @@ describe('ContractChecks', () => {
     return id;
   };
 
-  /** The first thing that the SDK asks about a contract. */
   const countChecks = (): number =>
     node.requests.filter(({ method }) => method === 'getGenesisHash').length;
 

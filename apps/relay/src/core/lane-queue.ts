@@ -4,10 +4,7 @@ import { SignatureError } from './courier.js';
 import type { DueReceiver } from './delivery-store.js';
 import { LANES, paceOf, type Lane, type SigningBudget } from './lanes.js';
 
-/**
- * Covers worst-case single turn (4s on-chain verify + 3s KMS sign + 5s HTTP timeout = 12s) so slow
- * receivers cannot exhaust worker concurrency slots or trigger false stall lock renewals.
- */
+/** 4 s to verify, 3 s to sign and 5 s to send. */
 const LONGEST_TURN_MS = 12_000;
 const PAUSE_WITHOUT_SIGNATURES_MS = 5_000;
 const LOCK_MS = 15_000;
@@ -27,12 +24,8 @@ export interface LaneQueueOptions {
   readonly onError: (error: Error) => void;
 }
 
-/**
- * Whose turn it is in one lane, for all relays together. What is sent in a turn is up to Postgres,
- * so a turn too many or a lost one does no harm.
- */
+/** Postgres decides what is sent in a turn, so a turn too many or a lost one does no harm. */
 export class LaneQueue {
-  /** With this many to choose from, those that have all their turns cannot keep others out. */
   readonly mostReceivers: number;
   private readonly turnsAhead: number;
   private readonly queue: Queue<Turn>;

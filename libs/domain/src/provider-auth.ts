@@ -1,6 +1,5 @@
 export type AuthHeaders = Readonly<Record<string, string>>;
 
-/** Environment variables that hold a provider key, for example `SOLANA_GRPC_AUTH` or `BASE_RPC_AUTH_2`. */
 export const PROVIDER_AUTH_VARIABLE = /^[A-Z][A-Z0-9_]*_G?RPC_AUTH(?:_\d+)?$/;
 
 const HEADER_LINE = /^\s*([\w.-]+):[ \t]*([\x21-\x7e][\x20-\x7e]*?)\s*$/;

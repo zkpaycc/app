@@ -2,31 +2,20 @@ import type { RegistryClient } from '@zkpay/registry';
 import { CHAIN_FAMILIES } from './families/index.js';
 import type { RpcProviderPool } from './provider-pool.js';
 
-/** A single observed native or token credit within an on-chain transaction. */
 export interface TransactionTransfer {
-  /** CAIP-19 asset identifier. */
   readonly asset: string;
-  /** Canonical recipient address. */
   readonly to: string;
-  /** Canonical sender address, if observable from the transaction. */
   readonly from: string | null;
-  /** Transferred amount in smallest atomic units. */
   readonly amount: bigint;
-  /** Optional source locator (e.g. `'tx'`, `'log:0'`, `'balance'`). */
   readonly source?: string;
 }
 
-/** Pure chain-agnostic snapshot of a single on-chain transaction. */
 export interface Transaction {
-  /** CAIP-2 network identifier. */
   readonly network: string;
   readonly txHash: string;
   readonly status: 'succeeded' | 'failed';
-  /** Whether the transaction satisfies the network's finality/confirmation policy. */
   readonly finalized: boolean;
-  /** Block number, slot, or checkpoint sequence where the transaction landed. */
   readonly blockNumber: bigint;
-  /** Observed value/token credits in this transaction. */
   readonly transfers: readonly TransactionTransfer[];
 }
 
@@ -50,10 +39,6 @@ export interface TransactionReader {
   ): Promise<GetTransactionResult>;
 }
 
-/**
- * Public generic blockchain transaction lookup.
- * Routes strictly through `CHAIN_FAMILIES` with zero chain-specific logic or business concepts.
- */
 export async function getTransaction(
   networkId: string,
   txHash: string,

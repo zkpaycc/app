@@ -42,7 +42,6 @@ interface SignatureStatusValue {
   readonly err: unknown;
 }
 
-/** Pure generic Solana transaction lookup — zero zkpay business logic. */
 export async function getSolanaTransaction({
   network,
   txHash,
@@ -165,8 +164,7 @@ function extractSolanaTransfers(
     const pre = preBalances[i];
     const post = postBalances[i];
     if (account === undefined || pre === undefined || post === undefined) continue;
-    // Account 0 is Solana's transaction fee payer; add back meta.fee so the reported transfer
-    // reflects gross native lamports credited during execution rather than net-of-fee balance.
+    // Account 0 pays the fee, so its balance rose by that much less than it received.
     const delta = BigInt(post) - BigInt(pre) + (i === 0 ? fee : 0n);
     if (delta > 0n) {
       transfers.push({

@@ -3,11 +3,9 @@ import type { CandidateTransfer } from './block-processor.js';
 
 export interface MatchDecision {
   readonly match: 'expected' | 'wrong_network' | 'wrong_asset' | 'unknown_asset';
-  /** The payment the transfer belongs to. An unknown asset belongs to none. */
   readonly digest: Buffer | null;
 }
 
-/** Anybody can make a token of any name, so only the registry tells which ones are real. */
 export function isListed(asset: string, registry: RegistryClient): boolean {
   return registry.getAsset(asset) !== undefined;
 }

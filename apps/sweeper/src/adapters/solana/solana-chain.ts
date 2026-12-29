@@ -11,7 +11,7 @@ import type { SolanaAccount } from './solana-mint.js';
 import { accountsOf, type SweepTransaction } from './solana-transaction.js';
 
 const CONFIRMED = { commitment: 'confirmed' } as const;
-/** Solana `getSignatureStatuses` RPC hard limit per call. */
+/** The limit of `getSignatureStatuses`. */
 const MAX_SIGNATURES_PER_CALL = 256;
 
 interface WithContext<T> {
@@ -67,7 +67,7 @@ export class SolanaChain {
     return { blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) };
   }
 
-  /** Takes at most 100 addresses per call; chunks automatically if more. */
+  /** `getMultipleAccounts` takes at most 100 addresses. */
   async readAccounts(addresses: readonly Address[]): Promise<ReadonlyMap<Address, SolanaAccount>> {
     if (addresses.length === 0) return new Map();
     const result = new Map<Address, SolanaAccount>();
@@ -118,8 +118,8 @@ export class SolanaChain {
   }
 
   /**
-   * The finalized height comes first: a transaction valid only up to a lower height with no status
-   * afterwards can never be mined. Automatically chunks past Solana's 256-signature RPC limit.
+   * The height has to be read first. A transaction that was valid only below it and has no status
+   * afterwards can never be mined.
    */
   async readStatuses(signatures: readonly string[]): Promise<{
     readonly height: bigint;

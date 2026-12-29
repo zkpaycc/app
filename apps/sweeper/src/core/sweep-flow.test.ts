@@ -29,7 +29,7 @@ import { SweepStore } from './sweep-store.js';
 const WALLET = `0x${'22'.repeat(20)}`;
 const WORTH = '2000000';
 
-describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
+describe('NetworkSweeper with the real queue', () => {
   let dataSource: DataSource;
   let redis: Redis;
   let anchor: Buffer;
@@ -117,7 +117,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     return sweeper;
   }
 
-  it('runs EVM batches of 20 strictly one-by-one (concurrency=1) with sequential nonces across 65 busy payments', async () => {
+  it('sweeps 65 EVM payments in batches of 20, one after the other', async () => {
     await pay(65);
     let activeBroadcasts = 0;
     let peakConcurrency = 0;
@@ -199,7 +199,7 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     expect(txs.every((t) => t.status === 'included')).toBe(true);
   });
 
-  it('retries a failing child batch up to 5 times then gives up without blocking subsequent batches', async () => {
+  it('tries a failing batch 5 times, then goes on with the next one', async () => {
     const [poisoned] = await pay(6);
     if (poisoned === undefined) throw new Error('expected payment');
     let poisonedAttempts = 0;
@@ -248,7 +248,6 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
         Promise.resolve({ kind: 'mined', outcome: { txHash: tx?.txHash ?? '', succeeded: true } }),
     };
 
-    // Batch 0 fails with systemic error so BullMQ retries it 5 times; batches 1 & 2 succeed immediately!
     vi.spyOn(adapter, 'getAccountState').mockImplementation((_wallet, _caps, _count, balances) => {
       if (balances.length === 2 && balances.some((b) => b.digest.equals(poisoned.digest))) {
         poisonedAttempts += 1;
@@ -276,7 +275,6 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     expect(poisonedAttempts).toBe(5);
     expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_batch_given_up' }));
 
-    // Batches 1 and 2 (4 healthy payments) were mined; poisoned batch backed off!
     const txs = await dataSource.getRepository(OperatorTxEntity).find();
     expect(txs).toHaveLength(2);
     const poisonedBal = await dataSource
@@ -285,11 +283,11 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
     expect(poisonedBal.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
   });
 
-  it('runs Solana/Sui expiry-chain child jobs in parallel (workerConcurrency=16) while respecting spendable reserve via SpendBudget', async () => {
+  it('sweeps Solana or Sui batches at the same time and never spends more than the wallet has', async () => {
     await pay(16);
     let activeBroadcasts = 0;
     let peakConcurrency = 0;
-    const initialBalance = 1_000n; // Only enough for 10 sweeps of 100 each!
+    const initialBalance = 1_000n;
     const settledCount = async (): Promise<bigint> => {
       const settled = await dataSource.getRepository(OperatorTxEntity).countBy({ status: 'included' });
       return BigInt(settled) * 100n;
@@ -355,14 +353,13 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       { timeout: 15_000 },
     );
 
-    // Proves real parallel execution (> 1 concurrent broadcast) AND zero overspending!
     expect(peakConcurrency).toBeGreaterThan(1);
     expect(initialBalance - (await settledCount())).toBe(0n);
     const txs = await dataSource.getRepository(OperatorTxEntity).find();
     expect(txs).toHaveLength(10);
   });
 
-  it('coordinates adapter-internal Sui single-flight coin consolidation via releaseContext then runs remaining sweeps in parallel with zero failed jobs', async () => {
+  it('merges the gas coins on Sui once, then runs the other sweeps at the same time', async () => {
     await pay(10);
     let coinsInWallet = 5_000n;
     let addressBalance = 0n;
@@ -472,7 +469,6 @@ describe('NetworkSweeper (BullMQ Parent/Child Flow)', () => {
       { timeout: 15_000 },
     );
 
-    // Exactly 1 coin-gas sweep ran (zero equivocation, zero failed retries), then remaining 9 ran in parallel!
     expect(maxCoinSweepConcurrency).toBe(1);
     expect(parallelPeak).toBeGreaterThan(1);
     expect(coinsInWallet).toBe(0n);

@@ -11,10 +11,8 @@ type Checkpoint = Parameters<typeof GrpcTypes.Checkpoint.create>[0];
 
 const NOT_FOUND = 5;
 
-/** A Sui node over real gRPC that serves the checkpoints it is given. */
 export class SuiNode {
   readonly checkpoints = new Map<bigint, GrpcTypes.Checkpoint>();
-  /** The fields that each request for a checkpoint named. */
   readonly askedFields: (readonly string[] | undefined)[] = [];
 
   private constructor(
@@ -36,7 +34,6 @@ export class SuiNode {
     return node;
   }
 
-  /** What `checkpoint` leaves out gets a value of its own. */
   addCheckpoint(sequenceNumber: bigint, checkpoint: Checkpoint = {}): void {
     this.checkpoints.set(
       sequenceNumber,

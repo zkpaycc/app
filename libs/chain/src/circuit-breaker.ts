@@ -2,7 +2,6 @@ const ANSWERS_WATCHED = 20;
 const MOST_FAILURES = 10;
 const PAUSE_MS = 30_000;
 
-/** Pauses calls when 10 of the last 20 failed. Afterwards one at a time finds out if they work again. */
 export class CircuitBreaker {
   private answers: boolean[] = [];
   private pausedUntil: number | undefined;
@@ -13,7 +12,6 @@ export class CircuitBreaker {
     return this.isProbing || performance.now() < this.pausedUntil;
   }
 
-  /** Has to be called before each call. Returns what takes the outcome of that call. */
   begin(): (succeeded: boolean) => void {
     if (this.pausedUntil === undefined) {
       return (succeeded) => {

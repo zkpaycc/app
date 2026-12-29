@@ -16,7 +16,6 @@ export async function getOwnerMerchant(
   return manager.findOneByOrFail(MerchantEntity, { id: merchantId });
 }
 
-/** The one wallet that can sign changes. It is set when the account is created, and never replaced. */
 export async function getOwnerWalletOf(
   manager: EntityManager,
   { merchantId }: OwnerScope,
@@ -43,7 +42,7 @@ export async function updateOwnerMerchant(
   await manager.update(MerchantEntity, { id: merchantId }, { ...change, updatedAt: () => 'now()' });
 }
 
-/** Serializes per-merchant writes that enforce invariants across multiple rows. Belongs in a transaction. */
+/** Belongs in a transaction, because the lock ends with it. */
 export async function lockOwnerMerchant(
   manager: EntityManager,
   { merchantId }: OwnerScope,

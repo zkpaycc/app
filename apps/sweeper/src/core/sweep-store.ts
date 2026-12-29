@@ -20,7 +20,6 @@ import type {
 
 export type { BalanceKey, ClaimedBalance, DueBalance, SweepFailure };
 
-/** After as long as the balance has waited so far, from a minute to a day. */
 const LOOK_AGAIN = `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '1 day')`;
 /** A mined sweep is final by then on every network, and recorded if it moved money. */
 const IN_AN_HOUR = `now() + interval '1 hour'`;
@@ -36,7 +35,6 @@ export type SignedTransaction = Pick<
 export interface Inclusion {
   readonly txHash: string;
   readonly revertReason?: string;
-  /** Balances that the transaction did not move although it worked. */
   readonly failures?: readonly SweepFailure[];
 }
 
@@ -48,7 +46,7 @@ export function inclusionOf(outcome: MinedOutcome): Inclusion {
   };
 }
 
-/** Counts the highest cost of each transaction. Of the versions of a nonce only one is mined. */
+/** Only one of the transactions with the same nonce is mined, so the most expensive one counts. */
 export async function readSpentToday(
   dataSource: DataSource,
   network: string,
@@ -68,11 +66,6 @@ export async function readSpentToday(
   return BigInt(row?.spent ?? 0);
 }
 
-/**
- * Durable Postgres store for the sweeper's queue (`unswept_balances`) and signed transactions
- * (`operator_txs`). Every transaction is stored with its claims before broadcast so a crash or
- * Valkey flush loses no transaction and never sweeps a balance twice at the same time.
- */
 export class SweepStore {
   constructor(
     private readonly dataSource: DataSource,
@@ -81,9 +74,8 @@ export class SweepStore {
   ) {}
 
   /**
-   * Reads the covering index alone for all that is due, and joins tables only for the selected rows.
-   * Reserves up to 80% of slots for fresh balances (`attempts = 0`) and 20% for retries (`attempts > 0`),
-   * filling any unused slots from the other bucket so neither can starve the other.
+   * Fresh balances get 80% of the places and retried ones the rest, so that neither holds up the
+   * other. `due` reads only what the index `unswept_balances_sweepable` includes.
    */
   async listDue(query: {
     readonly thresholds: ReadonlyMap<string, bigint>;
@@ -130,7 +122,6 @@ export class SweepStore {
     return rows.map((row) => ({ ...row, threshold: BigInt(row.threshold) }));
   }
 
-  /** Reloads specific unclaimed balances still at or above threshold (used by BullMQ batch jobs). */
   async listByKeys(
     keys: readonly BalanceKey[],
     thresholds: ReadonlyMap<string, bigint>,
@@ -187,7 +178,6 @@ export class SweepStore {
     });
   }
 
-  /** Finds any currently in-flight transaction(s) already claiming any of `keys`. */
   async findInFlightForKeys(keys: readonly BalanceKey[]): Promise<OperatorTxEntity[]> {
     if (keys.length === 0) return [];
     const rows = await this.dataSource.query<{ readonly id: string }[]>(
@@ -208,7 +198,6 @@ export class SweepStore {
     });
   }
 
-  /** Sums max fee_cap per logical in-flight tx for a wallet (for parallel spendable-funds checks). */
   async readInFlightLoad(
     signerAddress: string,
   ): Promise<{ readonly count: number; readonly feeCaps: bigint }> {
@@ -293,10 +282,6 @@ export class SweepStore {
     );
   }
 
-  /**
-   * The monitor tells what the transaction moved, once it is final. A balance that is still there
-   * later is swept again.
-   */
   async settle(versions: readonly InFlightRecord[], inclusion: Inclusion): Promise<void> {
     const { txHash, revertReason, failures = [] } = inclusion;
     const status = revertReason === undefined ? 'included' : 'reverted';
@@ -324,12 +309,6 @@ export class SweepStore {
     });
   }
 
-  /**
-   * Settles a nonce whose 21k-gas self-cancel transaction was mined.
-   * - Original batch > 1: releases balances and halves `max_batch_size` so any poison item is
-   *   isolated in O(log N) passes without burning attempts on innocent neighbors.
-   * - Original batch == 1: counts a mined failure (`SWEEP_AGAIN`), giving up after 3 tries.
-   */
   async settleCancelled(
     versions: readonly InFlightRecord[],
     cancelTxHash: string,
@@ -370,10 +349,7 @@ export class SweepStore {
     });
   }
 
-  /**
-   * After a reorg the next nonce can be one that we used. Every transaction from there on is under way
-   * again then, with what it sweeps. A failure stays counted, as it is still the same try.
-   */
+  /** After a reorg the next nonce can be a used one. All from there on are then under way again. */
   async reopen(signerAddress: string, nextNonce: bigint): Promise<boolean> {
     const dropped = await this.dataSource.getRepository(OperatorTxEntity).findBy({
       network: this.network,
@@ -424,7 +400,6 @@ export class SweepStore {
     for (const version of versions) this.log('warn', 'sweep_expired', version, { reason });
   }
 
-  /** Expires transactions and applies `LOOK_AGAIN` (1m..1d) backoff to released balances. */
   async expireWithBackoff(versions: readonly InFlightRecord[], reason: string): Promise<void> {
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
@@ -445,11 +420,7 @@ export class SweepStore {
     for (const version of versions) this.log('warn', 'sweep_expired', version, { reason });
   }
 
-  /**
-   * Expires a lifetime-bounded tx (e.g. Solana blockhash): allows 1 immediate retry (at urgent fee
-   * when `last_error` was not already `reason`), then backs off via `LOOK_AGAIN` so persistently
-   * expiring sweeps cannot monopolize slots.
-   */
+  /** The first retry is at once, and `last_error` tells the adapter to offer a higher fee. */
   async expireAfterLifetime(versions: readonly InFlightRecord[], reason: string): Promise<void> {
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
@@ -472,11 +443,6 @@ export class SweepStore {
     for (const version of versions) this.log('warn', 'sweep_expired', version, { reason });
   }
 
-  /**
-   * Expires a tx refused at broadcast:
-   * - Multi-item batch: halves `max_batch_size` and releases immediately for bisection.
-   * - Single-item tx: counts a failure with `LOOK_AGAIN` backoff (no infinite 60s poison loop).
-   */
   async expireForBisection(versions: readonly InFlightRecord[], reason: string): Promise<void> {
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
@@ -513,7 +479,6 @@ export class SweepStore {
     for (const version of versions) this.log('warn', 'sweep_expired', version, { reason });
   }
 
-  /** Halves `max_batch_size` for balances whose batch failed pre-broadcast (e.g. policy error). */
   async markBisect(balances: readonly BalanceKey[], reason: string): Promise<void> {
     if (balances.length <= 1) return;
     const nextCap = Math.ceil(balances.length / 2);
@@ -535,7 +500,6 @@ export class SweepStore {
     });
   }
 
-  /** Quarantines individual balances (stops bot retries and exposes `forward_failed` + error log). */
   async quarantine(failures: readonly SweepFailure[]): Promise<void> {
     if (failures.length === 0) return;
     await this.change(digestsOf(failures), async (manager) => {
@@ -563,10 +527,6 @@ export class SweepStore {
     });
   }
 
-  /**
-   * Called when a BullMQ batch child job exhausts all retries: ensures any remaining unclaimed
-   * balances from that batch back off (`LOOK_AGAIN`) so they don't immediately poison the next tick.
-   */
   async recordBatchExhausted(balances: readonly BalanceKey[], reason: string): Promise<void> {
     if (balances.length === 0) return;
     await this.change(digestsOf(balances), async (manager) => {
@@ -596,7 +556,6 @@ export class SweepStore {
     await this.reschedule(balances, LOOK_AGAIN);
   }
 
-  /** The first of them is the first at the back. */
   async moveToBack(balances: readonly BalanceKey[]): Promise<void> {
     await this.reschedule(balances, `now() + balance.position * interval '1 microsecond'`);
   }
@@ -625,7 +584,6 @@ export class SweepStore {
     });
   }
 
-  /** Takes the locks in the same order as the monitor. */
   private withPaymentsLocked<T>(
     digests: readonly Buffer[],
     write: (manager: EntityManager) => Promise<T>,
@@ -636,7 +594,7 @@ export class SweepStore {
     });
   }
 
-  /** A transaction built again from the same parts has the same hash. It then replaces the expired one. */
+  /** Built again from the same parts, a transaction keeps its hash and replaces the expired one. */
   private async insert(
     manager: EntityManager,
     transaction: SignedTransaction & Partial<OperatorTxEntity>,

@@ -97,7 +97,6 @@ describe('RelayModule', () => {
   const listReceivedIds = (from = receiver): unknown[] =>
     from.received.map(({ headers }) => headers['webhook-id']);
 
-  /** Without a longer limit, only what the relay was told about can come in time. */
   const waitForWebhooks = async (
     count: number,
     timeout = LOOKS_AGAIN_AFTER_MS / 2,

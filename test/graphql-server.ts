@@ -7,7 +7,6 @@ type Variables = Readonly<Record<string, unknown>>;
 
 export interface GraphqlTestServer {
   readonly url: string;
-  /** Gives the data for a query with these variables. */
   answer: (variables: Variables) => object;
   close(): void;
 }

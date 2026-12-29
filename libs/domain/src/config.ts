@@ -93,7 +93,6 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
 });
 
 interface ProviderKeys {
-  /** Request headers per provider auth variable, for example `SOLANA_RPC_AUTH`. */
   readonly providerAuth: Readonly<Record<string, AuthHeaders>>;
 }
 
@@ -141,7 +140,6 @@ export function parseDailyGasFeeCapsJson(
   return out;
 }
 
-/** Every process reads its settings through this, so none can skip what production forbids. */
 function parseEnv<Settings extends z.infer<typeof AnyEnvSchema>>(
   schema: z.ZodType<Settings>,
   env: Environment,

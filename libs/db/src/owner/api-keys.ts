@@ -13,7 +13,6 @@ export async function listOwnerApiKeys(
   });
 }
 
-/** `null` when another key that works already has the prefix. */
 export async function insertOwnerApiKey(
   manager: EntityManager,
   { merchantId }: OwnerScope,
@@ -32,7 +31,6 @@ export async function insertOwnerApiKey(
   return row ?? null;
 }
 
-/** Revoking twice keeps the first time. `false` if the merchant has no such key. */
 export async function revokeOwnerApiKey(
   manager: EntityManager,
   { merchantId }: OwnerScope,

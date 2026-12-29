@@ -4,7 +4,6 @@ import { writeHistory } from './history.js';
 
 const PAYMENTS = Number(process.env['SCALE_PAYMENTS'] ?? 200_000);
 
-/** The live database, a `db-custom-1-3840` with the settings that Cloud SQL gives it. */
 const LIVE_POSTGRES = {
   cpus: 1,
   memoryGb: 3.75,

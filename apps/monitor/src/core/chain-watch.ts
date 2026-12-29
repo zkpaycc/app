@@ -9,7 +9,6 @@ export interface WatchedChain {
   readonly facts: readonly ChainFact[];
 }
 
-/** Checks the facts of every chain now and then once a day, as a fork of a chain can change them. */
 export async function watchChains(
   chains: readonly WatchedChain[],
   logger: StructuredLogger,

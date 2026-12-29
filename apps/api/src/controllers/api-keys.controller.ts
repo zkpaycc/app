@@ -7,13 +7,14 @@ import {
 import { formatUtcSeconds } from '@app/domain';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Req } from '@nestjs/common';
 import type { z } from 'zod';
-import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorators';
 import { createStoredApiKey } from '../auth/create-api-key.js';
-import { CurrentScope, Owner } from '../auth/decorators.js';
+import { CurrentScope, Owner, OWNER_SIGNS } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { notFound } from '../common/refusals.js';
 import { ApiKeyListDto, CreatedApiKeyDto } from '../openapi/account.dto.js';
+import { API_KEY } from '../openapi/examples.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { createApiKeyBody } from '../schemas/api-keys.js';
 import { uuid } from '../schemas/text.js';
@@ -29,7 +30,11 @@ export class ApiKeysController {
   @Owner('owner')
   @Post()
   @HttpCode(201)
-  @ApiOperation({ summary: 'Create an API key, test or live. The secret is shown only this once' })
+  @ApiOperation({
+    summary: 'Create an API key',
+    description:
+      `Creates a key for your server, either for testnets or for mainnets. The whole key is only in this answer. ${OWNER_SIGNS}`,
+  })
   @ApiResponse({ status: 201, type: CreatedApiKeyDto })
   async createApiKey(
     @Req() req: ZkpayRequest,
@@ -55,7 +60,11 @@ export class ApiKeysController {
 
   @Owner('owner', 'staff')
   @Get()
-  @ApiOperation({ summary: 'List your API keys. The secrets are never returned' })
+  @ApiOperation({
+    summary: 'List API keys',
+    description:
+      'Returns every key of your account with its name, prefix and scopes, but never the whole key.',
+  })
   @ApiResponse({ status: 200, type: ApiKeyListDto })
   async listApiKeys(@CurrentScope() scope: OwnerScope): Promise<ApiKeyListDto> {
     const keys = await listOwnerApiKeys(this.runtime.dataSource.manager, scope);
@@ -77,11 +86,15 @@ export class ApiKeysController {
   @Owner('owner')
   @Delete(':id')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Revoke an API key. It stops working immediately' })
-  @ApiResponse({ status: 204 })
+  @ApiOperation({
+    summary: 'Revoke an API key',
+    description: 'The key stops working immediately and for good.',
+  })
+  @ApiParam({ name: 'id', description: 'The id of the API key.' })
+  @ApiResponse({ status: 204, description: 'The key is revoked.' })
   async revokeApiKey(
     @CurrentScope() scope: OwnerScope,
-    @Param('id', { schema: uuid }) id: string,
+    @Param('id', { schema: uuid.meta({ example: API_KEY.id }) }) id: string,
   ): Promise<void> {
     const isKnown = await revokeOwnerApiKey(this.runtime.dataSource.manager, scope, id);
     if (!isKnown) throw notFound('API key');

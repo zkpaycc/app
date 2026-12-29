@@ -8,7 +8,6 @@ import { toHex, toQuantity } from './evm-rpc.js';
 
 const NICKS_PROXY_RUNTIME =
   '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3';
-/** Has coin on every chain, which a node wants to see before it estimates a payment. */
 const FUNDED_SENDER = '0x000000000000000000000000000000000000dEaD';
 /** What a payment to a new account costs at least with EIP-8037, instead of 21,000. */
 const EIP8037_NEW_ACCOUNT_GAS = 180_000n;
@@ -16,7 +15,6 @@ const BLOCKS_BELOW_HEAD = 2;
 
 type FactReader = (pool: RpcProviderPool, expected: unknown) => Promise<unknown>;
 
-/** By the name that the registry has for each. */
 const FACT_READERS: Readonly<Record<string, FactReader>> = {
   nickProxy: readNicksProxy,
   eip8037Rules: hasEip8037Rules,
@@ -60,7 +58,6 @@ async function hasEip8037Rules(pool: RpcProviderPool): Promise<boolean> {
   return gas >= EIP8037_NEW_ACCOUNT_GAS;
 }
 
-/** Returns the expected block unless the blocks around it, or those at the head, contradict it. */
 async function findFirstNativeLogs(pool: RpcProviderPool, expected: unknown): Promise<unknown> {
   const head = Number(
     await pool.jsonRpc('eth_blockNumber', [], { methodClass: 'head' }, toQuantity),

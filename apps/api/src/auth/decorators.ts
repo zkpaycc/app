@@ -15,6 +15,7 @@ import type {
 } from '../common/http.types.js';
 import { noMerchant, unauthorized } from '../common/refusals.js';
 import { ApiErrorEnvelopeDto } from '../openapi/errors.dto.js';
+import { SIGNED_CHANGE } from '../openapi/examples.dto.js';
 
 export const AUTH_ACCESS_META_KEY = 'zkpay:auth:access';
 export const AUTH_SCOPES_META_KEY = 'zkpay:auth:scopes';
@@ -27,7 +28,6 @@ export type RouteAccessMeta =
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'public' } satisfies RouteAccessMeta);
 
-/** Also lets in a wallet that has no merchant yet. */
 export const Session = (): MethodDecorator & ClassDecorator =>
   applyDecorators(
     SetMetadata(AUTH_ACCESS_META_KEY, { mode: 'session' } satisfies RouteAccessMeta),
@@ -39,7 +39,7 @@ export const ApiNeedsAccount = (): MethodDecorator & ClassDecorator =>
     status: 403,
     type: ApiErrorEnvelopeDto,
     description:
-      '`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this',
+      '`no_merchant`: the wallet that signed in has no account yet. `forbidden`: the API key or the role of the wallet does not allow this.',
   });
 
 export const Owner = (...roles: readonly [Role, ...Role[]]): MethodDecorator & ClassDecorator =>
@@ -50,24 +50,27 @@ export const Owner = (...roles: readonly [Role, ...Role[]]): MethodDecorator & C
     ApiNeedsAccount(),
   );
 
-/** An API key needs every one of these scopes. */
 export const Scopes = (...scopes: ApiKeyScope[]): MethodDecorator & ClassDecorator =>
   applyDecorators(SetMetadata(AUTH_SCOPES_META_KEY, scopes), ApiSecurity('apiKey', scopes));
 
 export const OptionalAuth = (scope: ApiKeyScope): MethodDecorator & ClassDecorator =>
   applyDecorators(Public(), ApiSecurity({}), Scopes(scope), ApiSecurity('session'));
 
+export const OWNER_SIGNS = 'The owner wallet has to sign this change, see `POST /v2/auth/actions`.';
+
 export const ActionSignatureHeaders = (): MethodDecorator & ClassDecorator =>
   applyDecorators(
     ApiHeader({
       name: 'x-zkpay-action-nonce',
       required: true,
-      description: 'The `nonce` that `POST /v2/auth/actions` gives you',
+      description: 'The `nonce` from `POST /v2/auth/actions`.',
+      schema: { type: 'string', example: SIGNED_CHANGE.nonce },
     }),
     ApiHeader({
       name: 'x-zkpay-action-signature',
       required: true,
-      description: "The owner wallet's signature of the `text` that `POST /v2/auth/actions` gives you",
+      description: "The owner wallet's signature of the `text` from `POST /v2/auth/actions`.",
+      schema: { type: 'string', example: SIGNED_CHANGE.signature },
     }),
   );
 

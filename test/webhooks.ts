@@ -18,7 +18,6 @@ export async function insertMerchant(dataSource: DataSource): Promise<string> {
   return id;
 }
 
-/** Active, and of a merchant of its own. */
 export async function insertEndpoint(
   dataSource: DataSource,
   change: Partial<WebhookEndpointEntity> = {},
@@ -33,7 +32,6 @@ export async function insertEndpoint(
   return endpoints.findOneByOrFail({ id });
 }
 
-/** A live `destination.changed` that nobody handed out yet. */
 export async function insertEvent(
   dataSource: DataSource,
   { merchantId = null, ...change }: Partial<EventEntity>,
@@ -63,7 +61,6 @@ export async function insertEvent(
   return events.findOneByOrFail({ id: change.id ?? id });
 }
 
-/** Due now, unless it is changed. */
 export async function insertDelivery(
   dataSource: DataSource,
   { seq, type, livemode }: EventEntity,
@@ -82,7 +79,6 @@ export async function insertDelivery(
   return key;
 }
 
-/** The first one, which got no answer, unless it is changed. */
 export function attemptOf(change: Partial<DeliveryAttempt> = {}): DeliveryAttempt {
   return {
     attempt: 1,

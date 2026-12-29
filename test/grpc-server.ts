@@ -11,7 +11,6 @@ export interface GrpcTestServer {
   close(): Promise<void>;
 }
 
-/** A real HTTP/2 server on localhost for testing gRPC clients. */
 export async function startGrpcServer(): Promise<GrpcTestServer> {
   const server = http2.createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

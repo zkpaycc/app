@@ -11,14 +11,7 @@ type CheckoutCallback = (
   done: PoolClient['release'],
 ) => void;
 
-/**
- * A `pg` pool that never hands out a connection that still owes an answer, or that the server or
- * the network dropped while idle.
- *
- * `pg` retires idle connections with a timer and a socket listener. Neither runs while Cloud Run
- * withholds CPU between requests, so the first query afterwards would fail on a closed socket, or
- * hang on one the network forgot. Age and liveness are therefore checked again at checkout.
- */
+/** Cloud Run withholds CPU between requests, so `pg` misses that an idle connection was dropped. */
 export class IdleCheckedPool extends pg.Pool {
   private readonly releasedAt = new WeakMap<PoolClient, number>();
 
@@ -82,10 +75,7 @@ async function answersProbe(client: PoolClient): Promise<boolean> {
   }
 }
 
-/**
- * The deadline yields once to pending I/O, because after a stalled event loop the timer fires
- * before a reply that already reached the socket is read.
- */
+/** After a stalled event loop the timer fires before a reply that already arrived is read. */
 async function answersWithin(reply: Promise<unknown>, limitMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

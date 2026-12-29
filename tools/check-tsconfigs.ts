@@ -13,7 +13,6 @@ const STRICT_FLAGS = [
   'noFallthroughCasesInSwitch',
 ] as const;
 
-/** `strict` turns these on, and a file can still turn each of them off. */
 const PARTS_OF_STRICT = [
   'alwaysStrict',
   'noImplicitAny',
@@ -32,7 +31,6 @@ interface Package {
   readonly dependencies: readonly string[];
 }
 
-/** The options are those of the file together with those of every file it extends. */
 function readTsconfig(file: string): ts.ParsedCommandLine {
   const { config } = ts.readConfigFile(file, (name) => ts.sys.readFile(name)) as { readonly config?: unknown };
   return ts.parseJsonConfigFileContent(config, ts.sys, path.dirname(file));
@@ -58,7 +56,6 @@ function listPackages(rootDir: string): Package[] {
   });
 }
 
-/** Of the packages only: the root references all of them, to build them. */
 function checkReferences(rootDir: string): Violation[] {
   const packages = listPackages(rootDir);
   return packages.flatMap(({ folder, dependencies }) => {

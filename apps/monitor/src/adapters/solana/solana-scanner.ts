@@ -17,7 +17,6 @@ interface RpcTransaction {
   readonly meta: RpcSolanaMeta | null;
 }
 
-/** Comes without instructions. Its keys include the loaded addresses. */
 interface RpcAccountsTransaction extends RpcTransaction {
   readonly transaction: RpcTransaction['transaction'] & {
     readonly accountKeys: readonly { readonly pubkey: string }[];
@@ -28,7 +27,6 @@ type SweepsByTransaction = ReadonlyMap<string, readonly SolanaSweep[]>;
 
 const NO_SWEEPS: SweepsByTransaction = new Map();
 
-/** Reads whole blocks, and those with a program call a second time for their instructions. */
 export class SolanaScanner implements BlockScanner {
   constructor(
     private readonly rpc: SolanaBlockRpc,
@@ -65,7 +63,6 @@ export class SolanaScanner implements BlockScanner {
     );
   }
 
-  /** Settlements show only in the instructions, so the block is read once more with all its details. */
   private readSweeps({ number, hash }: BlockHeader): Promise<SweepsByTransaction> {
     return this.rpc.readBlock(number, 'full', (block: RpcBlock<RpcSolanaTransaction>) => {
       if (block.blockhash !== hash) throw new Error(`The node has another block ${String(number)}`);
@@ -92,7 +89,6 @@ function toHeader(slot: bigint, block: RpcBlock<unknown>): BlockHeader {
   };
 }
 
-/** Nodes leave out what a transaction called when it failed before it ran. */
 function isSuccessful(tx: RpcTransaction): boolean {
   return metaOf(tx).err === null;
 }

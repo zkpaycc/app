@@ -35,7 +35,6 @@ export const RULES: readonly Rule[] = [
   },
 ];
 
-/** What neither `terraform validate` nor the tests in `terraform/live/tests` can see. */
 export function findWeakInfrastructure(rootDir: string): Violation[] {
   return RULES.flatMap(({ files, pattern, message }) =>
     findMatches(rootDir, listFiles(rootDir, ...files), pattern).map(({ file, line, found }) => ({

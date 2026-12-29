@@ -3,9 +3,7 @@ import type { BlockCursor } from './block-cursor.js';
 import type { BlockQueue } from './block-queue.js';
 import type { BlockData, BlockScanner } from './adapter.js';
 
-/** Further behind than this, the blocks in between are left out to be at the tip again. */
 const MAX_BLOCKS_BEHIND = 1_000n;
-/** After this long without a new block the node may be stuck, so the others are asked too. */
 const STALLED_AFTER_MS = 60_000;
 
 export interface BlockFeedOptions {
@@ -14,23 +12,16 @@ export interface BlockFeedOptions {
   readonly cursor: BlockCursor;
   readonly logger: StructuredLogger;
   readonly reorgWindow: bigint;
-  /** Where a network without a cursor starts. The tip when left out. */
   readonly firstBlock?: bigint | undefined;
 }
 
-/**
- * Puts every new height on the queue and never waits for a block to be read. The cursor stays in
- * front of a height that is neither queued nor streamed yet, so a restart goes on from there.
- */
 export class BlockFeed {
   private advancedAt = -Infinity;
   private hasStarted = false;
-  /** What the open stream delivered since it last left out a block. */
   private streamed: { readonly after: bigint; readonly through: bigint } | undefined;
 
   constructor(private readonly options: BlockFeedOptions) {}
 
-  /** Queues the heights up to the tip, or only those that an open stream left out. */
   async poll(): Promise<void> {
     const { streamed } = this;
     const { firstBlock, reorgWindow } = this.options;
@@ -59,7 +50,6 @@ export class BlockFeed {
     this.streamed = undefined;
   }
 
-  /** Where a stream can go on. After a stop or an outage it starts at the present instead. */
   async resumeAfter(): Promise<bigint | undefined> {
     return this.isStalled ? undefined : this.options.cursor.read();
   }
@@ -72,7 +62,6 @@ export class BlockFeed {
     return this.options.scanner.tip(cursor + (this.isStalled ? 1n : 0n));
   }
 
-  /** Returns the height up to which every block is on the queue. */
   private async queueBetween(after: bigint, tip: bigint): Promise<bigint> {
     const { queue } = this.options;
     const room = MAX_BLOCKS_BEHIND - BigInt(await queue.countUnread());

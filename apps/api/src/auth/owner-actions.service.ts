@@ -106,7 +106,7 @@ function challengeKey(nonce: string): string {
   return `action:nonce:${nonce}`;
 }
 
-/** DELETE requests send the signature in headers, because proxies may drop the body of a DELETE. */
+/** A DELETE request signs in its headers, because proxies may drop its body. */
 function readActionSignature(req: ZkpayRequest): {
   readonly nonce: string;
   readonly signature: string;

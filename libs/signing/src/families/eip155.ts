@@ -100,7 +100,7 @@ function addressOf(compressedPublicKey: Uint8Array): Address {
   return publicKeyToAddress(bytesToHex(uncompressed));
 }
 
-/** Of a transaction and its replacement only one is mined, so the second adds only the difference. */
+/** Only one of a transaction and its replacement is mined, so the second adds the difference. */
 function addedCostOf({ gas, maxFeePerGas, replaces }: Eip155SweepRequest): bigint {
   const cost = gas * maxFeePerGas;
   const counted = replaces === undefined ? 0n : replaces.gas * replaces.maxFeePerGas;
@@ -215,10 +215,6 @@ function raisedByAnEighth(price: bigint): bigint {
   return (price * 9n + 7n) / 8n;
 }
 
-/**
- * Replaces a stuck same-nonce transaction with a 0-value 21k-gas self-transfer so the nonce
- * cannot wedge subsequent sweeps. Only adds cost above the replaced transaction's fee cap.
- */
 async function signEip155Cancel(
   ctx: FamilySigningContext,
   request: Eip155CancelRequest,

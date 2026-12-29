@@ -18,7 +18,6 @@ export class TimeLimitedRedis extends Redis {
     });
   }
 
-  /** Copies are made for commands that wait on purpose, so they get more time. */
   override duplicate(override?: Parameters<Duplicate>[0]): ReturnType<Duplicate> {
     return super.duplicate({
       commandTimeout: undefined,

@@ -22,6 +22,7 @@
     "check:images": "node tools/check-images.ts",
     "check:workflows": "node tools/check-workflows.ts",
     "check:terraform": "node tools/check-terraform.ts",
+    "check:paths": "node tools/check-paths.ts",
     "check:unused": "knip && knip --strict --include unlisted",
     "db:migrate": "node dist/main.js migrate",
     "db:migrate:revert": "pnpm --filter @app/db migrate:revert",

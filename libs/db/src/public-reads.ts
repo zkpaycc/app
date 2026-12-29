@@ -17,7 +17,7 @@ export function findPayment(manager: EntityManager, digest: Buffer): Promise<Pay
   return manager.findOneBy(PaymentEntity, { digest });
 }
 
-/** A transaction hash is public, so this names payments by their short code and never by their id. */
+/** A transaction hash is public, so this must never return the id of a payment. */
 export function findArrivals(
   manager: EntityManager,
   network: string,

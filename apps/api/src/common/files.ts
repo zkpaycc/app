@@ -28,7 +28,6 @@ const NEEDS_QUOTES = /[",\r\n]/;
 
 const logger = createLogger('api');
 
-/** A file can take minutes, and the api has only so many requests open at once. */
 export function limitFiles({ merchantId }: OwnerScope, runtime: ApiRuntimeService): Promise<void> {
   return runtime.enforceRateLimit({
     key: `files:${merchantId}`,
@@ -53,7 +52,6 @@ export function fileName(subject: string, { from, to }: FileRange, extension: st
   return `zkpay-${subject}_${day(from)}_${day(to)}.${extension}`;
 }
 
-/** Other requests wait while a page is worked on, so there is one at a time for all files together. */
 export async function* readPages<Row, Next = Place>(
   read: (page: PageRequest<Next>) => Promise<Page<Row, Next>>,
 ): AsyncGenerator<readonly Row[]> {
@@ -89,10 +87,7 @@ export function jsonFile<Row>(
   return sendWhileReading(name, 'application/json; charset=utf-8', toJson(pages));
 }
 
-/**
- * The first part is read before the answer starts, so a request that cannot work gets an error. When
- * a later part fails, the connection breaks, so that nobody takes the short file for a whole one.
- */
+/** Reads the first part before it answers, because a later failure can only break the connection. */
 async function sendWhileReading(
   name: string,
   type: string,
@@ -138,7 +133,6 @@ async function* toJson<Row>(pages: AsyncIterable<readonly Row[]>): AsyncGenerato
   yield before === ',' ? ']}' : `${before}]}`;
 }
 
-/** A spreadsheet runs a cell that starts like a formula, unless there is an apostrophe before it. */
 function toCell(value: Cell): string {
   const text = value === null ? '' : String(value);
   const safe = STARTS_A_FORMULA.test(text) ? `'${text}` : text;

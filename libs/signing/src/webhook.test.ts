@@ -3,7 +3,7 @@ import type { Address, Hex } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalKms, SigningService, type WebhookSignFields } from './index.js';
 
-// Account 0 of Anvil, which signs the example in docs/05-backend/webhooks.md.
+// Account 0 of Anvil, a key that everybody knows.
 const KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const ADDRESS: Address = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const NOW = 1_767_176_551;

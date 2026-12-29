@@ -1,4 +1,4 @@
-/** TypeORM answers an `UPDATE` or `DELETE ... RETURNING` with `[rows, count]`, and all else with the rows. */
+/** TypeORM answers `UPDATE` and `DELETE ... RETURNING` with `[rows, count]`, all else with rows. */
 export function unwrapReturningRows<T>(raw: unknown): T[] {
   if (
     Array.isArray(raw) &&
@@ -11,7 +11,6 @@ export function unwrapReturningRows<T>(raw: unknown): T[] {
   return Array.isArray(raw) ? (raw as T[]) : [];
 }
 
-/** Writes bytes the way Postgres reads them from JSON. */
 export function toByteaText(bytes: Uint8Array): string {
   return `\\x${Buffer.from(bytes).toString('hex')}`;
 }

@@ -14,7 +14,6 @@ import { toHeader, type RpcBlock } from './evm-rpc.js';
 const VALUE_CALLS = new Set(['CALL', 'CREATE', 'CREATE2', 'SELFDESTRUCT']);
 
 interface TracedValue {
-  /** Position in the call tree of the transaction. */
   readonly path: readonly number[];
   readonly from: string;
   readonly to: string;
@@ -45,7 +44,6 @@ interface TracedBlock {
   readonly transactions: readonly TracedTransaction[];
 }
 
-/** Finds native coin that contracts sent, on chains whose logs do not show it. */
 export class EvmTracer implements BlockTracer {
   constructor(
     private readonly network: EvmNetwork,
@@ -88,10 +86,6 @@ export class EvmTracer implements BlockTracer {
   }
 }
 
-/**
- * Returns nothing when the node does not have the block yet. Refuses a trace without some of the
- * transactions, as a missing one can hide a transfer.
- */
 function toTracedBlock([blockAnswer, tracesAnswer]: BatchAnswers<
   [RpcBlock | null, readonly TransactionTrace[] | null]
 >): TracedBlock | null {
@@ -114,7 +108,6 @@ function readCall(txHash: string, trace: TransactionTrace | undefined): CallFram
   return trace.result;
 }
 
-/** Leaves out the call of the transaction itself, whose value the block shows. */
 function* listValues(call: CallFrame, path: readonly number[] = []): Generator<TracedValue> {
   const { type, from, to, value = '0x0', error, calls = [] } = call;
   if (error !== undefined) return;

@@ -8,7 +8,6 @@ import {
 import { unavailable, unprocessable } from '../common/refusals.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
-/** The same wallet on every network of its family. */
 export interface DestinationWallet {
   readonly family: string;
   readonly network: string;
@@ -24,7 +23,6 @@ export interface WalletFields {
 
 const SINGLE_WALLET: WalletFields = { family: 'family', address: 'destination' };
 
-/** Takes a bare address or a CAIP-10 one. A bare address belongs to the family's first network. */
 export function parseWallet(
   family: string,
   input: string,

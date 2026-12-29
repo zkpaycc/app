@@ -24,11 +24,12 @@ import {
   Req,
 } from '@nestjs/common';
 import type { z } from 'zod';
-import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
-import { ActionSignatureHeaders, CurrentScope, Owner } from '../auth/decorators.js';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorators';
+import { ActionSignatureHeaders, CurrentScope, Owner, OWNER_SIGNS } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { notFound } from '../common/refusals.js';
+import { WEBHOOK_ENDPOINT } from '../openapi/examples.dto.js';
 import {
   TestPingDto,
   WebhookEndpointDto,
@@ -57,7 +58,9 @@ export class WebhookEndpointsController {
   @Post()
   @HttpCode(201)
   @ApiOperation({
-    summary: 'Register a webhook endpoint. zkpay verifies it with a signed webhook.ping within 5s',
+    summary: 'Add an endpoint',
+    description:
+      `Adds a webhook endpoint, a URL that your events go to. zkpay sends a signed \`webhook.ping\` to it first, which has 5 seconds to answer 2xx. If it does not, the endpoint is not added and the request fails with \`endpoint_unreachable\`. An account can have 20 endpoints. ${OWNER_SIGNS}`,
   })
   @ApiResponse({ status: 201, type: WebhookEndpointDto })
   async createEndpoint(
@@ -89,7 +92,10 @@ export class WebhookEndpointsController {
 
   @Owner('owner', 'staff')
   @Get()
-  @ApiOperation({ summary: 'List your webhook endpoints with their status' })
+  @ApiOperation({
+    summary: 'List endpoints',
+    description: 'Returns every webhook endpoint with its URL, event types and status.',
+  })
   @ApiResponse({ status: 200, type: WebhookEndpointListDto })
   async listEndpoints(@CurrentScope() scope: OwnerScope): Promise<WebhookEndpointListDto> {
     const endpoints = await listOwnerEndpoints(this.runtime.dataSource.manager, scope);
@@ -98,12 +104,17 @@ export class WebhookEndpointsController {
 
   @Owner('owner')
   @Patch(':id')
-  @ApiOperation({ summary: 'Change the URL or the event types of an endpoint' })
+  @ApiOperation({
+    summary: 'Update an endpoint',
+    description:
+      `Changes the URL, the event types or both. Your events go to the old URL until the new one has answered a signed \`webhook.ping\` with 2xx. If it does not within 5 seconds, the old URL stays and the request fails with \`endpoint_unreachable\`, but new event types are kept. ${OWNER_SIGNS}`,
+  })
+  @ApiParam({ name: 'id', description: 'The id of the webhook endpoint.' })
   @ApiResponse({ status: 200, type: WebhookEndpointDto })
   async changeEndpoint(
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
-    @Param('id', { schema: uuid }) id: string,
+    @Param('id', { schema: uuid.meta({ example: WEBHOOK_ENDPOINT.id }) }) id: string,
     @Body({ schema: changeWebhookEndpointBody })
     { url, types }: z.output<typeof changeWebhookEndpointBody>,
   ): Promise<WebhookEndpointDto> {
@@ -136,13 +147,18 @@ export class WebhookEndpointsController {
   @Owner('owner')
   @Delete(':id')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Delete a webhook endpoint. Nothing more is sent to it' })
+  @ApiOperation({
+    summary: 'Delete an endpoint',
+    description:
+      `Deletes a webhook endpoint. Nothing more is sent to it, not even events that are waiting for another attempt. ${OWNER_SIGNS}`,
+  })
+  @ApiParam({ name: 'id', description: 'The id of the webhook endpoint.' })
   @ActionSignatureHeaders()
-  @ApiResponse({ status: 204 })
+  @ApiResponse({ status: 204, description: 'The endpoint is deleted.' })
   async deleteEndpoint(
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
-    @Param('id', { schema: uuid }) id: string,
+    @Param('id', { schema: uuid.meta({ example: WEBHOOK_ENDPOINT.id }) }) id: string,
   ): Promise<void> {
     await findEndpoint(id, scope, this.runtime);
     const signed = await this.ownerActions.verifyAndConsumeAction(req, 'webhook_endpoint.delete', {
@@ -159,13 +175,15 @@ export class WebhookEndpointsController {
   @Post(':id/ping')
   @HttpCode(202)
   @ApiOperation({
-    summary:
-      'Send a test webhook.ping event. A 2xx answer turns a failing or disabled endpoint back on',
+    summary: 'Ping an endpoint',
+    description:
+      'Tests the endpoint with one signed `webhook.ping`, without retries. A 2xx answer also makes a `failing` endpoint `active` again.',
   })
+  @ApiParam({ name: 'id', description: 'The id of the webhook endpoint.' })
   @ApiResponse({ status: 202, type: TestPingDto })
   async sendTestPing(
     @CurrentScope() scope: OwnerScope,
-    @Param('id', { schema: uuid }) id: string,
+    @Param('id', { schema: uuid.meta({ example: WEBHOOK_ENDPOINT.id }) }) id: string,
   ): Promise<TestPingDto> {
     const ping = await this.runtime.dataSource.transaction((manager) =>
       pingOwnerEndpoint(manager, scope, id),

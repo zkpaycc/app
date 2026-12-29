@@ -144,7 +144,7 @@ describe('the deliveries that are due', () => {
       expect(await take()).toMatchObject({ isLast });
     });
 
-    it('gives a degraded failing endpoint 1 immediate try with isLast=true (0 retries)', async () => {
+    it('gives a failing endpoint one try per event', async () => {
       const degraded = await insertEndpoint(dataSource, {
         status: 'failing',
         failingSince: new Date(),

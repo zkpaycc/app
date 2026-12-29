@@ -4,7 +4,7 @@ import { createPublicClient, custom, type Address, type Hex } from 'viem';
 import type { RpcProviderPool } from '../provider-pool.js';
 import { ContractCallError } from '../rpc-errors.js';
 
-/** The code of a key that acts through a contract, as EIP-7702 defines it, starts with this. */
+/** EIP-7702: the code of an account that delegates to a contract starts with this. */
 const DELEGATION_PREFIX = [0xef, 0x01, 0x00];
 
 export interface SignedText {
@@ -13,12 +13,11 @@ export interface SignedText {
   readonly signature: Hex;
 }
 
-/** Asks the chain, as only the contract knows which signatures it takes. */
 export async function isSignedByContract(
   pool: RpcProviderPool,
   signed: SignedText,
 ): Promise<boolean> {
-  /** Kept here because the client takes any failed call for a wrong signature. */
+  /** Kept here because viem takes any failed call for a wrong signature. */
   const outages: unknown[] = [];
   const request = async ({
     method,

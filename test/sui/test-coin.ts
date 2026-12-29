@@ -10,7 +10,6 @@ export class TestCoin {
   private constructor(
     private readonly network: SuiNetwork,
     readonly type: string,
-    /** The coin object with all that exists of it. */
     readonly supply: string,
     private readonly cap: string,
   ) {

@@ -55,7 +55,6 @@ export function redactLogString(value: string): string {
     );
 }
 
-/** `holders` are the objects that `value` is inside of, the outermost first. */
 function redactInside(holders: readonly object[], value: unknown): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') return redactLogString(value);

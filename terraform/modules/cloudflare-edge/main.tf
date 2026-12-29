@@ -120,7 +120,7 @@ resource "cloudflare_zone_setting" "tls" {
   value      = each.value
 }
 
-# Cloudflare wants a certificate signed by a CA, and the load balancer trusts that CA. Both last 10 years.
+# Cloudflare only takes a certificate that a CA signed.
 resource "tls_private_key" "aop_ca" {
   algorithm   = "ECDSA"
   ecdsa_curve = "P256"

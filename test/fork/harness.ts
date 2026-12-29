@@ -136,7 +136,7 @@ export class EvmForkHarness {
     await this.relay?.stop();
   }
 
-  /** Not while a relay runs, as emptying its tables would lock them in another order than it does. */
+  /** Not while a relay runs, which locks these tables in another order. */
   async reset(): Promise<void> {
     await this.dataSource.query(`
       TRUNCATE TABLE
@@ -201,7 +201,6 @@ export class EvmForkHarness {
     });
   }
 
-  /** Mines one more block first, as a block is final here once another one follows it. */
   async recordBlocksFrom(block: bigint, chain = this.ethereum): Promise<void> {
     await this.redis.del(`zkpay:monitor:cursor:${chain.network}`);
     await chain.mineBlock();
@@ -210,7 +209,6 @@ export class EvmForkHarness {
     await monitor.stop();
   }
 
-  /** Signs with the key of the operator, as long as `change` names no other. */
   createSigning(change: Partial<SigningServiceOptions> = {}): SigningService {
     return new SigningService({ ...signingOptionsWith(this.running.registry), ...change });
   }

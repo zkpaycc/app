@@ -10,7 +10,6 @@ import type { ProviderEntry } from './rpc-config.js';
 const TRIED_AGAIN_AFTER_MS = 10 * 60_000;
 const SINGLE_CALLS_AT_ONCE = 6;
 
-/** Sends calls in one request, or one by one to a provider that takes no batches. */
 export class JsonRpcBatches {
   private readonly refusedAt = new Map<ProviderEntry, number>();
 

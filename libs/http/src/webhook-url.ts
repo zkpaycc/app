@@ -8,7 +8,6 @@ const BLOCKED_HOST_SUFFIXES = ['.local', '.internal', '.localhost', '.home.arpa'
 const LOCAL_RECEIVER: DnsRecord = { address: '127.0.0.1', family: 4 };
 
 export interface WebhookUrlOptions {
-  /** Any port of this machine, also over http. */
   readonly allowLocalhost?: boolean;
 }
 
@@ -39,10 +38,7 @@ export function validateWebhookUrlSyntax(rawUrl: string, options: WebhookUrlOpti
   return url;
 }
 
-/**
- * Asks DNS once and returns the address to connect to, so that a later answer cannot change it.
- * An IPv4 address goes first, as not every way out has IPv6.
- */
+/** Connect to the address this returns. A second lookup could answer with another one. */
 export async function validateAndResolveWebhookUrl(
   rawUrl: string,
   options: ResolveWebhookUrlOptions = {},

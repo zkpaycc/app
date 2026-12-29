@@ -1,9 +1,7 @@
 import type { EntityManager } from 'typeorm';
 
-/** Applies to both registered endpoints and inline payment URLs that have not been deleted/disabled. */
 const IN_USE = `deleted_at IS NULL AND status IN ('active', 'failing')`;
 
-/** Any 2xx immediately heals a failing endpoint back to `active` and clears `failing_since`. */
 export async function recordSuccess(manager: EntityManager, endpointId: string): Promise<void> {
   await manager.query(
     `UPDATE webhook_endpoints SET status = 'active', failing_since = NULL, updated_at = now()
@@ -12,14 +10,6 @@ export async function recordSuccess(manager: EntityManager, endpointId: string):
   );
 }
 
-/**
- * First failure sets `failing_since = now()` (isolating both registered endpoints and inline URLs
- * into the `failing` lane immediately).
- *
- * Once a delivery exhausts its retries (`isGivenUp`) or failures have persisted for 1 hour, the
- * endpoint enters degraded `status = 'failing'` (subsequent events get 1 immediate try with 0
- * retries, and self-heal back to `active` on the first 2xx).
- */
 export async function recordFailure(
   manager: EntityManager,
   endpointId: string,

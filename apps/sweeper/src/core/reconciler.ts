@@ -5,7 +5,7 @@ import type { TrackedTx, TxAdapter } from './adapter.js';
 import { InsufficientFundsError, isSystemicError } from './error-policy.js';
 import { inclusionOf, type SweepStore } from './sweep-store.js';
 
-/** Checked right before every signature so a lost lease or SIGTERM stops new signatures. */
+/** Asked right before every signature, so that nobody signs without the lease or while stopping. */
 export type CanSign = () => boolean;
 
 const DEFAULT_RAISE_FEE_AFTER_MS = 30_000;
@@ -13,10 +13,6 @@ const DEFAULT_STALE_BUMP_AFTER_MS = 90_000;
 const DEFAULT_CANCEL_AFTER_MS = 5 * 60_000;
 const DEFAULT_MAX_BUMP_REFUSALS = 4;
 const DEFAULT_IN_FLIGHT_POLL_MS = 2_000;
-/**
- * Bounded per-attempt watch budget so a permanently un-mineable transaction can never pin a
- * BullMQ worker forever; after this budget elapses the child returns or retries cleanly.
- */
 const DEFAULT_WATCH_TIMEOUT_MS = 180_000;
 
 export interface ReconcilerOptions {
@@ -37,13 +33,6 @@ export interface WatchResult {
   readonly txHash: string;
 }
 
-/**
- * Tracks in-flight transactions to terminal state (mined, reverted, replaced, cancelled, expired).
- *
- * Implements stuck-tx recovery for chains that support replacement/cancel (EVM: 30s market bump ->
- * 90s stale forced bump -> escalating replacement steps -> 5m or 4-refusal 21k self-cancel) while
- * staying strictly bounded via `watchTimeoutMs` so no special case ever pins the system.
- */
 export class InFlightReconciler {
   private readonly raiseFeeAfterMs: number;
   private readonly staleBumpAfterMs: number;
@@ -61,10 +50,6 @@ export class InFlightReconciler {
     this.watchTimeoutMs = options.watchTimeoutMs ?? DEFAULT_WATCH_TIMEOUT_MS;
   }
 
-  /**
-   * Reconciles all in-flight transactions for this network.
-   * Returns `true` if the active `wallet` still has an unresolved transaction in flight.
-   */
   async reconcileWalletInFlight(wallet: string, canSign: CanSign): Promise<boolean> {
     const { store, logger, network } = this.options;
     const inFlight = await store.listInFlight();
@@ -111,9 +96,6 @@ export class InFlightReconciler {
     return activeWalletHasWaiting;
   }
 
-  /**
-   * Polls a single logical transaction until terminal state, shutdown, or `watchTimeoutMs`.
-   */
   async followTxToTerminal(
     wallet: string,
     initialTx: OperatorTxEntity,
@@ -158,10 +140,6 @@ export class InFlightReconciler {
     }
   }
 
-  /**
-   * Reconciles one logical transaction (all active versions sharing a nonce or single id).
-   * Returns `true` if still waiting on-chain, `false` if resolved (mined, cancelled, or expired).
-   */
   async reconcileGroup(
     signer: string,
     versions: readonly TrackedTx[],
@@ -231,7 +209,6 @@ export class InFlightReconciler {
         ? await store.countExpiredReplacements(signer, BigInt(latest.nonce))
         : 0;
 
-    // 1. Self-cancel escape hatch (EVM): unblocks stuck nonce past cancelAfterMs or too many refusals
     const canCancel =
       adapter.capabilities.supportsCancel &&
       adapter.buildCancel !== undefined &&
@@ -253,7 +230,6 @@ export class InFlightReconciler {
       if (cancelled) return true;
     }
 
-    // 2. Fee-bump replacement (market-driven after 30s, or forced stale bump after 90s)
     const canReplace =
       adapter.capabilities.supportsReplacement &&
       adapter.buildReplacement !== undefined &&
@@ -311,7 +287,6 @@ export class InFlightReconciler {
       }
     }
 
-    // 3. Rebroadcast current bytes if adapter says we should
     if (status.shouldResend) {
       await this.resendRaw(latest);
     }

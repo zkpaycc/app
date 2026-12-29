@@ -1,46 +1,77 @@
 import { PAYMENT_STATUSES } from '@app/domain';
 import { ApiProperty } from '#openapi-decorators';
+import { PAYMENT, TRANSFER } from './examples.dto.js';
 import { ApiOpenEnum } from './open-enum.js';
 
 export class ReachedPaymentDto {
-  @ApiProperty({ example: '7W301-Z651K' })
+  @ApiProperty({ example: PAYMENT.ref, description: 'The short code of the payment.' })
   ref!: string;
 
-  @ApiOpenEnum(PAYMENT_STATUSES, { example: 'paid' })
+  @ApiOpenEnum(PAYMENT_STATUSES, {
+    example: PAYMENT.status,
+    description: 'The status of the payment, as in `GET /v2/payments/{id}`.',
+  })
   status!: string;
 
-  @ApiProperty({ example: 'eip155:84532', description: 'Where the payment was asked for' })
+  @ApiProperty({
+    example: PAYMENT.network,
+    description: 'The network that the payment asks to be paid on, as a CAIP-2 id.',
+  })
   network!: string;
 }
 
 export class FoundTransferDto {
-  @ApiProperty({ example: 'eip155:84532' })
+  @ApiProperty({
+    example: TRANSFER.network,
+    description: 'The network of the transaction, as a CAIP-2 id.',
+  })
   network!: string;
 
-  @ApiProperty({ example: '0x5a3f0c1b9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a' })
+  @ApiProperty({
+    example: TRANSFER.tx_hash,
+    description: 'The hash of the transaction.',
+  })
   tx_hash!: string;
 
-  @ApiProperty({ example: 'log:12', description: 'Which transfer of the transaction this is' })
+  @ApiProperty({
+    example: TRANSFER.source,
+    description:
+      'Which transfer of the transaction this is, because one transaction can hold several.',
+  })
   source!: string;
 
-  @ApiProperty({ example: 'eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e' })
+  @ApiProperty({
+    example: TRANSFER.asset,
+    description: 'The asset that arrived, as a CAIP-19 id.',
+  })
   asset!: string;
 
-  @ApiProperty({ example: '10000000' })
+  @ApiProperty({
+    example: TRANSFER.amount,
+    description: 'The amount in the smallest unit of `asset`, as digits.',
+  })
   amount!: string;
 
-  @ApiProperty({ example: 'confirmed' })
+  @ApiProperty({
+    example: TRANSFER.status,
+    description:
+      '`detected`: on the network but not confirmed. `confirmed`: counted. `dropped`: the network undid it before it was confirmed.',
+  })
   status!: string;
 
   @ApiProperty({
     type: ReachedPaymentDto,
     nullable: true,
-    description: '`null` when the transfer reached no payment that we know',
+    description:
+      'The payment that the transfer reached. `null` if zkpay could not match it to one.',
   })
   payment!: ReachedPaymentDto | null;
 }
 
 export class FoundTransferListDto {
-  @ApiProperty({ type: [FoundTransferDto] })
+  @ApiProperty({
+    type: [FoundTransferDto],
+    description: 'The transfers of the transaction. Empty if zkpay recorded none.',
+  })
   data!: readonly FoundTransferDto[];
 }

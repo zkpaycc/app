@@ -28,7 +28,6 @@ import { TestCoin } from './test-coin.js';
 type Payment = Awaited<ReturnType<typeof mintPayment>> & { readonly depositAddress: string };
 
 describe('the Sui monitor on a real network', () => {
-  /** Pays for the sweeps, so that what the bank does leaves their gas alone. */
   const stranger = new Ed25519Keypair();
   const resources = new AsyncDisposableStack();
   let sui: SuiNetwork;
@@ -88,7 +87,6 @@ describe('the Sui monitor on a real network', () => {
     return (payload as SuiUnsignedSweepPayload).transaction;
   }
 
-  /** Runs `change` between building and sending, as a simulation would stop a doomed sweep. */
   async function readAfter(
     transaction: Transaction,
     payments: readonly Payment[],

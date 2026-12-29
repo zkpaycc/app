@@ -18,7 +18,6 @@ interface OnLine<T> {
   readonly value: T;
 }
 
-/** Stores the payments whose ids a file lists, one on a line. One bad line keeps all of them out. */
 export async function storeWatchList({
   filePath,
   dataSource,
@@ -49,7 +48,6 @@ function byDigest(ids: readonly OnLine<ParsedId>[]): Map<string, OnLine<ParsedId
   return new Map(ids.map((id) => [id.value.digest.toString('hex'), id]));
 }
 
-/** Names every line that fails, so that a long list is not fixed one line and restart at a time. */
 async function convertAll<From, To>(
   items: readonly OnLine<From>[],
   convert: (value: From) => To | Promise<To>,

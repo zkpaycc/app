@@ -7,16 +7,12 @@ const PAGE_SIZE = 50_000;
 
 export interface WatchedPayment {
   readonly digest: Buffer;
-  /** The network the payment was asked for on. */
   readonly network: string;
-  /** The asset the payment was asked for in, as CAIP-19. */
   readonly asset: string;
-  /** The deposit address as `payments.watch_address` holds it. */
   readonly address: string;
   readonly addressBytes: Buffer;
 }
 
-/** Finds the payments behind the addresses of a block. Keys are written as `payments` holds them. */
 export interface PaymentLookup extends AddressFeed {
   byAddress(addresses: Iterable<string>): Promise<ReadonlyMap<string, WatchedPayment>>;
 }
@@ -37,7 +33,6 @@ interface PaymentRow {
   readonly deposit_bytes: Buffer;
 }
 
-/** The payments a network's blocks are searched for, read from the `payments` table. */
 export class WatchedPayments implements PaymentLookup {
   private readonly networks: readonly string[];
 
@@ -90,10 +85,6 @@ export class WatchedPayments implements PaymentLookup {
   }
 }
 
-/**
- * A family can have one deposit address on all of its networks, so that a payment can be paid on
- * the wrong one. Money of a testnet never has to do with a live payment.
- */
 function listNetworksPayableOn({ family, network, registry }: WatchedPaymentsOptions): string[] {
   const isShared = FAMILY_SPECS.get(family)?.capabilities.sharedWatchSetAcrossNetworks === true;
   if (!isShared) return [network];

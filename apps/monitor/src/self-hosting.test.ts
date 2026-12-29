@@ -46,7 +46,6 @@ describe('a monitor that somebody else runs', () => {
 
   afterAll(() => resources.disposeAsync());
 
-  /** A node whose newest and final block has one transaction, which pays `to`. */
   function answersPaying(to: string, amount: bigint): JsonRpcTestServer['answers'] {
     const blockHash = `0x${'aa'.repeat(32)}`;
     const transactionHash = `0x${'a1'.repeat(32)}`;
@@ -138,7 +137,6 @@ describe('the example that comes with it', () => {
     await copyFile(fileURLToPath(new URL(`../${from}`, import.meta.url)), join(folder, to));
   }
 
-  /** What Compose makes of the files, without starting anything. */
   async function readProject(): Promise<ComposeProject> {
     const { stdout } = await promisify(execFile)(
       'docker',

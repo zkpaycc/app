@@ -17,7 +17,6 @@ export interface FamilyKeyContext {
 
 export interface FamilySigningContext extends FamilyKeyContext {
   readonly registry: RegistryClient;
-  /** Refuses a transaction whose highest cost is more than the wallet may still spend today. */
   readonly takeFromDailyCap: (network: string, wallet: string, cost: bigint) => Promise<void>;
 }
 
@@ -31,11 +30,9 @@ export interface SigningFamilyDriver<
   readonly family: string;
   readonly keyEnv: FamilySigningKeyEnvSpec;
   getAddress(context: FamilyKeyContext): Promise<Wallet>;
-  /** Refuses with a `SigningPolicyError` whatever does more than sweep to the wallets of its ids. */
+  /** Throws a `SigningPolicyError` for anything but a sweep to the wallets of its ids. */
   signSweep(context: FamilySigningContext, request: Request): Promise<Result>;
-  /** Optional: signs a same-nonce zero-value self-cancel replacement for nonce-based chains. */
   signCancel?(context: FamilySigningContext, request: CancelRequest): Promise<Result>;
-  /** Optional: signs a rescue transfer to the configured `evacuateTo` address. */
   signEvacuate?(
     context: FamilyKeyContext,
     request: EvacuateRequest,

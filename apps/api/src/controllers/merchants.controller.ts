@@ -11,7 +11,7 @@ import { formatAccountDisplay, formatUtcSeconds } from '@app/domain';
 import { Body, Controller, Get, HttpCode, Inject, Patch, Post, Req } from '@nestjs/common';
 import type { z } from 'zod';
 import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
-import { CurrentScope, CurrentSession, Owner, Session } from '../auth/decorators.js';
+import { CurrentScope, CurrentSession, Owner, OWNER_SIGNS, Session } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import { verifiedChainOf } from '../auth/wallet-member.js';
 import type { SessionAuth, ZkpayRequest } from '../common/http.types.js';
@@ -38,7 +38,11 @@ export class MerchantsController {
   @Session()
   @Post('merchants')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Create an account for the wallet you signed in with' })
+  @ApiOperation({
+    summary: 'Create an account',
+    description:
+      'Creates an account for the wallet you signed in with. That wallet becomes the owner for good, and it can belong to one account only.',
+  })
   @ApiResponse({ status: 201, type: MerchantDto })
   async createMerchant(
     @CurrentSession() owner: SessionAuth,
@@ -65,7 +69,11 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('merchants/me')
-  @ApiOperation({ summary: 'Read your account, and whether you signed in as the owner or as staff' })
+  @ApiOperation({
+    summary: 'Get the account',
+    description:
+      'Returns your account, and whether the wallet you signed in with is the owner or staff.',
+  })
   @ApiResponse({ status: 200, type: MerchantDto })
   async getMe(
     @CurrentScope() scope: OwnerScope,
@@ -81,7 +89,10 @@ export class MerchantsController {
 
   @Owner('owner')
   @Patch('merchants/me')
-  @ApiOperation({ summary: 'Change the name of your account' })
+  @ApiOperation({
+    summary: 'Rename the account',
+    description: 'Changes the name of your business, which wallets show when they sign a change.',
+  })
   @ApiResponse({ status: 200, type: MerchantDto })
   async renameMerchant(
     @CurrentScope() scope: OwnerScope,
@@ -95,7 +106,11 @@ export class MerchantsController {
 
   @Owner('owner', 'staff')
   @Get('merchant/settings')
-  @ApiOperation({ summary: 'Read checkout speed, default return links, and underpayment allowance' })
+  @ApiOperation({
+    summary: 'Get payment settings',
+    description:
+      'Returns what new payments start with: the tolerance, the return links and when the checkout page lets a payer return.',
+  })
   @ApiResponse({ status: 200, type: MerchantSettingsDto })
   async getSettings(@CurrentScope() scope: OwnerScope): Promise<MerchantSettingsDto> {
     return toSettingsDto(await getOwnerMerchant(this.runtime.dataSource.manager, scope));
@@ -103,7 +118,11 @@ export class MerchantsController {
 
   @Owner('owner')
   @Patch('merchant/settings')
-  @ApiOperation({ summary: 'Change checkout speed, default return links, or underpayment allowance' })
+  @ApiOperation({
+    summary: 'Update payment settings',
+    description:
+      'Changes the settings you send and keeps the others. They apply to payments you create from now on.',
+  })
   @ApiResponse({ status: 200, type: MerchantSettingsDto })
   async patchSettings(
     @CurrentScope() scope: OwnerScope,
@@ -131,7 +150,9 @@ export class MerchantsController {
   @Post('merchants/me/onboarding')
   @HttpCode(201)
   @ApiOperation({
-    summary: 'Set your destinations, and create starter API keys if you want them, with one signature',
+    summary: 'Set up the account',
+    description:
+      `Adds your first destinations and, if you ask for them, a test key and a live key, all with one signature. It fails with \`destination_already_active\` for a network family that has a destination already. ${OWNER_SIGNS}`,
   })
   @ApiResponse({ status: 201, type: OnboardingDto })
   async completeOnboarding(

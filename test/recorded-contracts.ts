@@ -18,7 +18,6 @@ interface SuiReads {
   readonly getPackage: Readonly<Record<string, { readonly modulesBase64: Readonly<Record<string, string>> }>>;
 }
 
-/** The answers of a node that has the program as it is on devnet, and these other accounts. */
 export function devnetAnswers(
   others: Readonly<Record<string, object>> = {},
 ): JsonRpcTestServer['answers'] {
@@ -40,7 +39,6 @@ export function devnetAnswers(
   };
 }
 
-/** What the GraphQL API says about the objects of the contract on Sui's testnet, by their id. */
 export function suiTestnetObjects(): ReadonlyMap<unknown, object> {
   const { getObject, getPackage } = readRecorded('sui-1/sui_testnet.json') as SuiReads;
   const objects = Object.entries(getObject).map(([address, { type, ownerType, contentsBase64 }]) => {
@@ -73,7 +71,6 @@ const IMMUTABLE_PUBLISH = {
   ],
 };
 
-/** The vectors of the spec hold what the testnets answered to the check of the contract. */
 function readRecorded(file: string): unknown {
   const { cases } = JSON.parse(readFileSync(new URL(file, VECTORS), 'utf8')) as {
     readonly cases: readonly { readonly chainRead: unknown }[];

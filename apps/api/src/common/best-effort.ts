@@ -4,10 +4,7 @@ const BEST_EFFORT_TIMEOUT_MS = 2_000;
 
 const logger = createLogger('api');
 
-/**
- * Finishes optional work before the response goes out, because Cloud Run takes the CPU away once a
- * request ends. A failure is logged and a hang is cut off, so neither can fail or hold the request.
- */
+/** Await it before the response goes out: Cloud Run takes the CPU away once a request ends. */
 export async function bestEffort(
   task: string,
   work: () => Promise<unknown>,

@@ -1,6 +1,13 @@
 import { PAYMENT_KINDS } from '@app/domain';
 import { MAX_ID_TEXT_LENGTH } from '@zkpay/core';
 import { z } from 'zod';
+import {
+  CHECKOUT,
+  DESTINATION_WALLET,
+  PAYMENT,
+  PAYMENT_OWNER,
+  WEBHOOK_ENDPOINT,
+} from '../openapi/examples.dto.js';
 import { isLinkToWebsite } from './return-link.js';
 import { storableText } from './text.js';
 
@@ -68,77 +75,85 @@ const utcSeconds = z.iso
 const fields = z.strictObject({
   id: optional(z.string().min(1).max(MAX_ID_TEXT_LENGTH)).meta({
     description:
-      'An id you created yourself, as the SDK does. It already holds network, asset, amount, destination and quote_expiry, so send it without them',
+      'A payment id you created yourself, for example with the SDK. It already holds `network`, `asset`, `amount`, `destination` and `quote_expiry`, so send it without them.',
+    example: PAYMENT.id,
   }),
   network: optional(z.string().min(1)).meta({
     description:
-      'A network name in lower case, or the CAIP-2 id that payments return. Required without id',
+      'The network to pay on: a lower-case name, or a CAIP-2 id such as `eip155:84532`. Required without `id`.',
     example: 'base-sepolia',
   }),
   asset: optional(z.string().min(1)).meta({
-    description: 'A symbol in any case, or the CAIP-19 id that payments return. Required without id',
+    description:
+      'The asset to pay with: a symbol in upper or lower case, or a CAIP-19 id. Required without `id`.',
     example: 'USDC',
   }),
   amount: optional(z.string(AMOUNT_RULE).regex(/^[1-9][0-9]*$/, AMOUNT_RULE)).meta({
     description:
-      "Digits in the asset's smallest unit, never converted. 10 USDC is 10000000 on Base (6 decimals) and 10000000000000000000 on BNB Smart Chain (18 decimals). Leave it out to accept any amount",
-    example: '10000000',
+      'The amount in the smallest unit of `asset`, as digits. 10 USDC is `10000000` on Base, where it has 6 decimals, and `10000000000000000000` on BNB Smart Chain, where it has 18. Leave it out to let the payer choose the amount.',
+    example: PAYMENT.amount,
   }),
   destination: optional(z.string().trim().min(1)).meta({
     description:
-      'The wallet that receives the money. Required without id if you send no token. With an API key or a sign-in it has to be your active wallet for the network, and you can leave it out',
+      'The address of your wallet, which the money is forwarded to. Required if you send neither a token nor `id`. With an API key or a sign-in it has to be your active destination for the network, which is also the default.',
+    example: DESTINATION_WALLET,
   }),
   quote_expiry: optional(utcSeconds).meta({
-    description: 'When the price stops being valid, in UTC',
+    description:
+      'When the price stops being valid, in UTC and whole seconds, at least 60 seconds from now. Leave it out if the price does not expire.',
     example: '2027-01-31T12:00:00Z',
     pattern: undefined,
   }),
   deposit_address: optional(z.string().min(1)).meta({
     description:
-      'Only with id: the payment address that your own code worked out for it. If ours is different, the payment is refused',
+      'Only with `id`: the payment address that your own code derived from it. If zkpay derives another one, the request fails with `deposit_mismatch`.',
+    example: PAYMENT.deposit_address,
   }),
   kind: optional(z.string().min(1)).meta({
     description:
-      '`single` is paid once and needs an amount. `per_customer` can be paid many times. Left out, it is `single` with an amount and `per_customer` without one',
-    example: 'single',
+      '`single` is a one-time payment and needs an amount. `per_customer` is a payment channel, which can be paid many times. The default is `single` with an amount and `per_customer` without one.',
+    example: PAYMENT.kind,
     enum: [...PAYMENT_KINDS],
   }),
   metadata: optional(notes).meta({
     description:
-      'Notes of your own, as text values. Everyone who has the payment id can read them, your customer included, so leave out personal data',
+      'Notes of your own, as text values: at most 50 entries and 4,096 bytes of JSON. Everyone who has the payment id can read them, including your customer, so leave out personal data.',
+    example: PAYMENT.metadata,
   }),
   reference_id: optional(storableText.max(128)).meta({
     description:
-      'Your own label, such as an order number. Only you can see it, and it is kept only for payments that belong to an account',
+      'Your own label for the payment, such as an order number, at most 128 characters. Only your account can see it. It is not stored if you send no token.',
+    example: PAYMENT_OWNER.reference_id,
   }),
   redirect_url: optional(returnLink).meta({
     description:
-      'An https link to your website (or http://localhost on testnets). Once ready to return, the pay page links back to it',
-    example: 'https://shop.example/thanks',
+      'Where the checkout page sends the payer after paying: an https link to your website, or `http://localhost` on a testnet. The default is `default_redirect_url` from your settings.',
+    example: PAYMENT.redirect_url,
   }),
   cancel_url: optional(returnLink).meta({
     description:
-      'An https link back to your cart or website shown before payment (or http://localhost on testnets)',
-    example: 'https://shop.example/cart',
+      'Where the checkout page sends a payer who goes back without paying: an https link to your website, or `http://localhost` on a testnet. The default is `default_cancel_url` from your settings.',
+    example: CHECKOUT.cancel_url,
   }),
   return_on: optional(z.enum(['detected', 'confirmed'])).meta({
     description:
-      'When checkout lets the payer return: `detected` enables Fast Return on seen, `confirmed` waits for network confirmation',
-    example: 'confirmed',
+      'When the checkout page lets the payer return to `redirect_url`: once the full amount is `detected` or once it is `confirmed`. The default follows `fast_return_mode` from your settings. For payment channels and without a token it is `confirmed`.',
+    example: CHECKOUT.return_on,
   }),
   auto_redirect_seconds: optional(z.int().min(0).max(60)).meta({
     description:
-      'Seconds before checkout navigates back to `redirect_url`. 0 disables automatic redirect',
-    example: 5,
+      'How many seconds the checkout page then waits before it sends the payer to `redirect_url`, from 0 to 60. 0 turns the automatic redirect off. The default comes from your settings, and is 5 without a token.',
+    example: CHECKOUT.auto_redirect_seconds,
   }),
   reuse_channel: optional(z.boolean()).meta({
     description:
-      'For authenticated `per_customer` channel requests with `reference_id`: return an existing matching channel for your active destination instead of creating a new one',
-    example: true,
+      'Send `true` to get the payment channel you already have for the same `reference_id`, network, asset and destination, or a new one if there is none. It needs a token, a `reference_id` and the kind `per_customer`.',
+    example: false,
   }),
   webhook_url: optional(z.string().trim().min(1).max(MAX_URL_LENGTH)).meta({
     description:
-      'Where the events of this payment go if you send no token. With an API key or a sign-in it is refused, because your account has webhook endpoints instead',
+      'Only without a token: the https URL that the events of this payment go to. zkpay sends it a test request first, which it has to answer within 5 seconds. An account uses webhook endpoints instead, see `POST /v2/webhook-endpoints`.',
+    example: WEBHOOK_ENDPOINT.url,
   }),
 });
 

@@ -6,9 +6,7 @@ export interface CandidateTransfer {
   readonly txHash: string;
   readonly source: string;
   readonly payment: WatchedPayment;
-  /** CAIP-10, where the chain tells. */
   readonly from?: string;
-  /** CAIP-19. */
   readonly asset: string;
   readonly amount: bigint;
   readonly method: string;
@@ -38,11 +36,6 @@ export interface BlockProcessorOptions {
   readonly logger: StructuredLogger;
 }
 
-/**
- * Resolves raw chain-agnostic `BlockData` against watched payments in Postgres.
- * Centralizes address lookup, canonical receiving-account verification, and domain mapping
- * so leaf adapters stay 100% free of payment business concepts.
- */
 export class BlockProcessor {
   constructor(private readonly options: BlockProcessorOptions) {}
 

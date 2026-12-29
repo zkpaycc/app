@@ -1,35 +1,44 @@
 import { LOGGED_ATTEMPTS } from '@app/db';
+import { WEBHOOK_ENVELOPE_VERSION } from '@app/domain';
 import { ApiProperty } from '#openapi-decorators';
-
-const EVENT_EXAMPLE = 'evt_01KDSYWEJRNZNVM0JSY01JJQXD';
-const ENDPOINT_EXAMPLE = '9e7d4a52-1c3b-4f0e-8d2a-5b6c7d8e9f01';
-const DELIVERY_EXAMPLE = `${EVENT_EXAMPLE}:${ENDPOINT_EXAMPLE}`;
+import { EVENT, PAYMENT, WEBHOOK_ENDPOINT } from './examples.dto.js';
 
 export class EventDeliveryDto {
-  @ApiProperty({ example: DELIVERY_EXAMPLE })
+  @ApiProperty({
+    example: EVENT.delivery_id,
+    description: 'The id of the delivery: the event id, a colon and the endpoint id.',
+  })
   id!: string;
 
-  @ApiProperty({ example: ENDPOINT_EXAMPLE })
+  @ApiProperty({
+    example: WEBHOOK_ENDPOINT.id,
+    description: 'The id of the webhook endpoint that the event goes to.',
+  })
   endpoint_id!: string;
 
-  @ApiProperty({ example: 2, description: 'The version of the body that the endpoint gets' })
+  @ApiProperty({ example: 2, description: 'The version of the event body that the endpoint gets.' })
   envelope_version!: number;
 
   @ApiProperty({
     example: 'delivered',
     description:
-      '`pending` until an attempt has ended, `retrying` between attempts, and `delivered` or `failed` at the end',
+      '`pending`: no attempt has ended yet. `retrying`: an attempt failed and another one follows. `delivered`: your server answered 2xx. `failed`: zkpay stopped trying.',
   })
   status!: string;
 
-  @ApiProperty({ example: 1, description: 'Also counts those from before you sent it again' })
+  @ApiProperty({
+    example: 1,
+    description:
+      'How many attempts were made, including those from before you sent the event again.',
+  })
   attempt_count!: number;
 
   @ApiProperty({
     type: Number,
     nullable: true,
     example: 204,
-    description: 'What your server answered last. `null` when it did not answer',
+    description:
+      'The HTTP status your server answered the last attempt with. `null` if it did not answer or there was no attempt yet.',
   })
   last_status_code!: number | null;
 
@@ -37,62 +46,97 @@ export class EventDeliveryDto {
     type: String,
     nullable: true,
     example: null,
-    description: 'Why the last attempt failed, such as `http_500` or `timeout`',
+    description:
+      'Why the last attempt failed, such as `http_500` or `timeout`. `null` if it did not fail or there was no attempt yet.',
   })
   last_error!: string | null;
 }
 
 export class EventDto {
-  @ApiProperty({ example: EVENT_EXAMPLE })
+  @ApiProperty({
+    example: EVENT.id,
+    description:
+      'The id of the event, also in the `webhook-id` header. It stays the same when the event is sent again, so use it to skip duplicates.',
+  })
   id!: string;
 
-  @ApiProperty({ example: 'payment.confirmed' })
+  @ApiProperty({
+    example: EVENT.type,
+    description: 'What happened, such as `payment.confirmed`.',
+  })
   type!: string;
 
-  @ApiProperty({ example: '2025-12-31T10:22:31Z' })
+  @ApiProperty({
+    example: EVENT.created_at,
+    description: 'When the event was created, in UTC.',
+  })
   created_at!: string;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    example: 'zkpay1...',
-    description: 'The id of its payment. `null` when the event is not about a payment',
+    example: PAYMENT.id,
+    description:
+      'The id of the payment that the event is about. `null` if it is not about a payment.',
   })
   payment!: string | null;
 
-  @ApiProperty({ type: [EventDeliveryDto], description: 'One for each endpoint that it goes to' })
+  @ApiProperty({
+    type: [EventDeliveryDto],
+    description: 'One entry for each endpoint that the event goes to.',
+  })
   deliveries!: EventDeliveryDto[];
 }
 
 export class EventListDto {
-  @ApiProperty({ type: [EventDto], description: 'Newest first' })
+  @ApiProperty({ type: [EventDto], description: 'Your events, newest first.' })
   data!: EventDto[];
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Send it as `cursor` to get the next page. `null` on the last page.',
+  })
   next_cursor!: string | null;
 }
 
 export class DeliveryAttemptDto {
-  @ApiProperty({ example: 1 })
+  @ApiProperty({ example: 1, description: 'The number of the attempt. The first one is 1.' })
   attempt!: number;
 
-  @ApiProperty({ example: '2025-12-31T10:22:32Z' })
+  @ApiProperty({
+    example: EVENT.attempted_at,
+    description: 'When the attempt was made, in UTC.',
+  })
   at!: string;
 
-  @ApiProperty({ type: Number, nullable: true, example: 204 })
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 204,
+    description: 'The HTTP status your server answered with. `null` if it did not answer.',
+  })
   status_code!: number | null;
 
-  @ApiProperty({ example: 312 })
+  @ApiProperty({ example: 312, description: 'How long the attempt took, in milliseconds.' })
   duration_ms!: number;
 
-  @ApiProperty({ type: String, nullable: true, example: null })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description:
+      'Why the attempt failed, such as `http_500` or `timeout`. `null` if it did not fail.',
+  })
   error!: string | null;
 
   @ApiProperty({
     type: String,
     nullable: true,
-    example: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
-    description: 'The zkpay key that signed it',
+    example: EVENT.signer_address,
+    description:
+      'The address of the zkpay key that signed the event, as in the `webhook-signature` header. `null` if nothing was signed.',
   })
   signer_address!: string | null;
 }
@@ -100,7 +144,7 @@ export class DeliveryAttemptDto {
 export class DetailedDeliveryDto extends EventDeliveryDto {
   @ApiProperty({
     type: [DeliveryAttemptDto],
-    description: `The last ${String(LOGGED_ATTEMPTS)}, oldest first`,
+    description: `The last ${String(LOGGED_ATTEMPTS)} attempts, oldest first.`,
   })
   attempts!: DeliveryAttemptDto[];
 }
@@ -109,20 +153,23 @@ export class EventDetailDto extends EventDto {
   @ApiProperty({
     type: 'object',
     additionalProperties: { type: 'string' },
-    example: { 2: `{"object":"event","id":"${EVENT_EXAMPLE}",...}` },
-    description: 'The exact bytes that we sign and send, by envelope version',
+    example: { [WEBHOOK_ENVELOPE_VERSION]: EVENT.body },
+    description: 'The exact body that zkpay signs and sends, by envelope version.',
   })
   bodies!: Record<string, string>;
 
-  @ApiProperty({ type: [DetailedDeliveryDto] })
+  @ApiProperty({
+    type: [DetailedDeliveryDto],
+    description: 'One entry for each endpoint that the event goes to, with its attempts.',
+  })
   declare deliveries: DetailedDeliveryDto[];
 }
 
 export class ResentEventDto {
   @ApiProperty({
     type: [String],
-    example: [DELIVERY_EXAMPLE],
-    description: 'The ids of the deliveries that started over',
+    example: [EVENT.delivery_id],
+    description: 'The ids of the deliveries that started over.',
   })
   deliveries!: string[];
 }

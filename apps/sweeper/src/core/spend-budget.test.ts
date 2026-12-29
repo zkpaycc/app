@@ -5,7 +5,7 @@ import { SpendBudget } from './spend-budget.js';
 const WALLET = 'wallet-1';
 
 describe('SpendBudget', () => {
-  it('prevents overspending across 16 concurrent callers while holding zero locks across async work', async () => {
+  it('never spends more than the wallet has with 16 callers at once', async () => {
     const budget = new SpendBudget(5_000);
     let onChain = 1_000n;
     let dbInFlight = 0n;
@@ -14,7 +14,6 @@ describe('SpendBudget', () => {
     const results = await Promise.allSettled(
       Array.from({ length: 16 }, async () => {
         const reservation = await budget.reserve(WALLET, 100n, onChain - dbInFlight, readFresh);
-        // Simulate parallel signing + Postgres reserve outside the mutex
         await new Promise((r) => setTimeout(r, 15));
         dbInFlight += 100n;
         reservation.persisted();
@@ -34,7 +33,7 @@ describe('SpendBudget', () => {
     expect(onChain).toBe(0n);
   });
 
-  it('refunds reserved balance cleanly when abort() is called after a signing error', async () => {
+  it('gives the reserved amount back when signing fails', async () => {
     const budget = new SpendBudget(5_000);
     const first = await budget.reserve(WALLET, 100n, 100n);
     first.abort();
@@ -52,13 +51,11 @@ describe('SpendBudget', () => {
     const r1 = await budget.reserve(WALLET, 100n, onChain);
     const r2 = await budget.reserve(WALLET, 100n, onChain);
 
-    // Caller 3 arrives with stale pre-gate initialSpendable=200n after invalidate();
-    // while readFreshSpendable() is mid-flight, r1 commits to DB and calls persisted().
     budget.invalidate();
     const staleRead = vi.fn(async () => {
-      const snapshotBeforeR1Commit = onChain - dbInFlight; // 200n (r1 not in DB yet!)
+      const snapshotBeforeR1Commit = onChain - dbInFlight;
       dbInFlight += 100n;
-      r1.persisted(); // pendingPersist drops from 200n -> 100n mid-read!
+      r1.persisted();
       await Promise.resolve();
       return snapshotBeforeR1Commit;
     });

@@ -8,10 +8,6 @@ import { SolanaBlockRpc } from './solana-rpc.js';
 import { SolanaScanner } from './solana-scanner.js';
 import { SolanaStreamer } from './solana-streamer.js';
 
-/**
- * Pure generic Solana block adapter.
- * Transfers are observed from balance deltas; contract settlements are read from program instructions.
- */
 export function createSolanaAdapter({
   network,
   pool,

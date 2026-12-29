@@ -11,14 +11,11 @@ export interface ReceivedWebhook {
 export interface WebhookReceiver {
   readonly url: string;
   readonly received: readonly ReceivedWebhook[];
-  /** Every connection there ever was, also those that are closed by now. */
   readonly connections: readonly Socket[];
-  /** The status it answers with from now on. `null` for a receiver that never answers. */
   answerWith(status: number | null): void;
   close(): Promise<void>;
 }
 
-/** Takes webhooks over http, and says 204 unless it is told otherwise. */
 export async function startWebhookReceiver(): Promise<WebhookReceiver> {
   const received: ReceivedWebhook[] = [];
   const connections: Socket[] = [];

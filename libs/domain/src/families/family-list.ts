@@ -24,7 +24,6 @@ export class FamilyList<Entry extends OfFamily> {
     return [...this.entries.values()];
   }
 
-  /** Returns a function that takes the family out again. */
   add(entry: Entry): () => void {
     const { family } = entry;
     if (this.entries.has(family)) throw new RangeError(`There is an entry for "${family}" already`);

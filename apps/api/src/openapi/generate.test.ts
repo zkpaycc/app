@@ -1,9 +1,29 @@
 import { readFileSync } from 'node:fs';
 import type { OpenAPIObject } from '@nestjs/swagger';
+import { isAddress } from 'viem';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from './generate.js';
 
-interface Operation {
+interface Texts {
+  readonly summary?: string;
+  readonly description?: string;
+}
+
+interface Schema extends Texts {
+  readonly $ref?: string;
+  readonly items?: Schema;
+  readonly anyOf?: readonly Schema[];
+  readonly allOf?: readonly Schema[];
+  readonly example?: unknown;
+}
+
+interface Parameter extends Texts {
+  readonly name: string;
+  readonly schema: Schema;
+}
+
+interface Operation extends Texts {
+  readonly parameters?: readonly Parameter[];
   readonly security?: Record<string, string[]>[];
   readonly requestBody?: Content;
   readonly responses: Record<string, Content>;
@@ -11,6 +31,11 @@ interface Operation {
 
 interface Content {
   readonly content?: Record<string, { readonly schema?: object }>;
+}
+
+function leadsToSchema({ $ref, items, anyOf = [], allOf = [] }: Schema): boolean {
+  const inner = items === undefined ? [] : [items];
+  return $ref !== undefined || [...inner, ...anyOf, ...allOf].some(leadsToSchema);
 }
 
 function sentencesIn(node: unknown): string[] {
@@ -100,7 +125,7 @@ describe('buildOpenApiDocument', () => {
       {
         url: 'https://api.zkpay.cc',
         description:
-          'The only server. A `zk_test_` key works with test networks, a `zk_live_` key with main networks.',
+          'The only server. A `zk_test_` key works with testnets, a `zk_live_` key with mainnets.',
       },
     ]);
   });
@@ -112,6 +137,73 @@ describe('buildOpenApiDocument', () => {
         ...operation,
       })),
     );
+
+  const listEvents = (): (Operation & { readonly route: string })[] => {
+    const { webhooks } = document as OpenAPIObject & {
+      readonly webhooks: Record<string, Record<string, Operation>>;
+    };
+    return Object.entries(webhooks).flatMap(([route, methods]) =>
+      Object.values(methods).map((operation) => ({ route, ...operation })),
+    );
+  };
+
+  const listFields = (): (Schema & { readonly name: string })[] =>
+    Object.entries(
+      document.components?.schemas as Record<string, { properties?: Record<string, Schema> }>,
+    ).flatMap(([schema, { properties = {} }]) =>
+      Object.entries(properties).map(([name, field]) => ({ name: `${schema}.${name}`, ...field })),
+    );
+
+  it('gives every operation a title that fits in a menu, and every event one short sentence', () => {
+    const ONE_CLAUSE = /^[A-Z][^.,:;]*$/;
+
+    for (const { route, summary } of listOperations()) {
+      expect(summary, route).toMatch(ONE_CLAUSE);
+      expect(summary?.length, route).toBeLessThanOrEqual(40);
+    }
+    for (const { route, summary } of listEvents()) {
+      expect(summary, route).toMatch(/^[^.]+$/);
+      expect(summary?.length, route).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it('explains every operation, parameter and group in whole sentences', () => {
+    for (const { route, description, parameters = [] } of [...listOperations(), ...listEvents()]) {
+      expect(description, route).toMatch(/\.$/);
+      for (const parameter of parameters) {
+        expect(parameter.description, `${route} ${parameter.name}`).toMatch(/\.$/);
+      }
+    }
+    for (const { name, description } of document.tags ?? []) {
+      expect(description, name).toMatch(/\.$/);
+    }
+  });
+
+  it('explains every field that does not lead to a schema of its own', () => {
+    for (const { name, $ref, description } of listFields()) {
+      if ($ref === undefined) expect(description, name).toMatch(/\.$/);
+    }
+  });
+
+  it('shows an example of every parameter and of every field that does not lead to a schema', () => {
+    for (const { route, parameters = [] } of listOperations()) {
+      for (const { name, schema } of parameters) {
+        expect(schema, `${route} ${name}`).toHaveProperty('example');
+      }
+    }
+    for (const { name, ...field } of listFields()) {
+      if (!leadsToSchema(field)) expect(field, name).toHaveProperty('example');
+    }
+  });
+
+  it('shows no address with a wrong checksum, and no key that could work', () => {
+    const text = JSON.stringify(document);
+    const addresses = text.match(/\b0x[0-9a-fA-F]{40}\b/g) ?? [];
+
+    expect(addresses).not.toHaveLength(0);
+    expect(addresses.filter((address) => !isAddress(address))).toEqual([]);
+    expect(text).not.toMatch(/zk_(?:live|test)_\w{8}_\w/);
+  });
 
   const hasSchema = ({ content = {} }: Content): boolean => {
     const types = Object.values(content);

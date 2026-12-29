@@ -1,16 +1,13 @@
 import type { OwnerScope } from './scope.js';
 
-/** In all SQL of the lists, `r` is a row of the table and `g` the group that it is in. */
 export interface GroupedRows {
   readonly table: string;
-  /** What the index of the list has between `merchant_id, livemode` and the order. */
   readonly groups: readonly string[];
-  /** The rows of the list, when its index holds only some of the table. */
   readonly only?: string;
 }
 
 export interface Place {
-  /** Microseconds since 1970, as exact as Postgres stores a time. A JavaScript date would round it. */
+  /** Microseconds since 1970. A JavaScript date would round what Postgres stores. */
   readonly time: string;
   readonly key: string;
 }
@@ -30,7 +27,6 @@ export interface Page<Row, Next = Place> {
   readonly next: Next | null;
 }
 
-/** `found` has one row more than the page when the list goes on, and `places` belong to its rows. */
 export function toPage<Row, Next>(
   found: readonly Row[],
   places: readonly Next[],
@@ -66,7 +62,6 @@ export function rowsOfGroup(rows: GroupedRows, conditions: readonly string[]): s
   return rowsOf(rows, [...isInGroup, ...conditions]);
 }
 
-/** In the index every group is in the order of the list, so only the start of each is read. */
 export function startOfEachGroup(
   rows: GroupedRows,
   onGroup: readonly string[],
@@ -78,7 +73,6 @@ export function startOfEachGroup(
     WHERE ${['true', ...onGroup].join(' AND ')}`;
 }
 
-/** Jumps from one group to the next in the index, so more rows cost no more. */
 function groupsOf(rows: GroupedRows): string {
   const columnsOf = (alias: string) => rows.groups.map((column) => `${alias}.${column}`).join(', ');
   const firstWith = (...conditions: string[]) => `

@@ -22,7 +22,7 @@ export async function checkDestination(
   return result.warnings.map(({ code, message }) => ({ code, message }));
 }
 
-/** An account is paid only where its owner signed for, so a leaked API key cannot redirect money. */
+/** So that a stolen API key cannot redirect money. */
 export async function assertOwnerSignedFor(
   { fields }: DecodedId,
   { family }: AnyFamilyAdapter,

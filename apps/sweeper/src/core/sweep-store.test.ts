@@ -735,7 +735,6 @@ describe('SweepStore', () => {
 
   describe('fair 80/20 fresh-vs-retry scheduling and non-blocking recovery helpers', () => {
     it('gives fresh balances 80% of slots even when many retries have older next_attempt_at', async () => {
-      // Create 15 retried balances with ancient next_attempt_at
       const retries = await Promise.all(Array.from({ length: 15 }, () => pay()));
       await dataSource.query(
         `UPDATE unswept_balances
@@ -745,7 +744,6 @@ describe('SweepStore', () => {
         [retries.map((p) => p.digest)],
       );
 
-      // Create 15 fresh balances with newer next_attempt_at
       const fresh = await Promise.all(Array.from({ length: 15 }, () => pay()));
       await dataSource.query(
         `UPDATE unswept_balances
@@ -763,7 +761,7 @@ describe('SweepStore', () => {
       expect(retryCount).toBe(2);
     });
 
-    it('settles a cancel tx cleanly and releases balances with bisected max_batch_size', async () => {
+    it('frees the balances of a cancelled transaction, with half the batch size', async () => {
       await pay();
       await pay();
       const due = await listDue();
@@ -815,7 +813,7 @@ describe('SweepStore', () => {
       expect((afterSecond?.nextAttemptAt?.getTime() ?? 0)).toBeGreaterThan(Date.now() + 30_000);
     });
 
-    it('quarantine clears next_attempt_at and records forward_failed without throwing', async () => {
+    it('sets a balance aside with no next attempt and records forward_failed', async () => {
       const payment = await pay();
       const due = await listDue();
 

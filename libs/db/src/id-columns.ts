@@ -18,7 +18,7 @@ export interface ResolvedId {
   readonly deposit: Deposit;
 }
 
-/** Leaves out the family and the end of the quote, as an id can hold some that we cannot store. */
+/** Without the family and the end of the quote, as an id can hold some that we cannot store. */
 export function idColumnsOf({ fields, payload, terms }: DecodedId) {
   const digest = Buffer.from(digestOf(payload));
   return {
@@ -35,7 +35,6 @@ export function idColumnsOf({ fields, payload, terms }: DecodedId) {
   } satisfies Partial<PaymentEntity>;
 }
 
-/** The quote must end by `MAX_RFC3339_EPOCH_SECONDS`. */
 export function paymentColumnsOf({ id, network, asset, adapter, deposit }: ResolvedId) {
   const { fields, terms } = id;
   const { caip2, family, testnet } = network;

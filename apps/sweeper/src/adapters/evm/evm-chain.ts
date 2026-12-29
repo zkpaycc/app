@@ -24,7 +24,6 @@ export interface EvmReceipt {
 }
 
 export interface Question extends JsonRpcBatchCall {
-  /** Without it, `0x` is no answer. */
   readonly mayBeEmpty?: true;
 }
 
@@ -42,7 +41,6 @@ export class EvmChain {
     this.finality = finalityOf(registry, network, confirmations);
   }
 
-  /** One node has to answer all of it. That a contract fails is an answer too. */
   async ask<Questions extends Readonly<Record<string, Question>>>(
     methodClass: RpcMethodClass,
     questions: Questions,
@@ -119,7 +117,6 @@ export class EvmChain {
     return null;
   }
 
-  /** Nodes also refuse a transaction that they have already. */
   send(rawTransaction: Hex, txHash: string): Promise<BroadcastResult> {
     return broadcast(this.pool.getProvidersForTransport('json-rpc'), async (provider, signal) => {
       try {

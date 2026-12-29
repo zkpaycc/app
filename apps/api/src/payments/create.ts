@@ -123,7 +123,6 @@ async function getOrCreateChannel(
   };
 }
 
-/** `null` when another request got in between, so its payment can be found now. */
 async function findOrCreate(
   request: PaymentRequest,
   registrant: Registrant,
@@ -189,7 +188,6 @@ async function idFor(
   return 'id' in source ? source.id : mintPaymentId(source.terms, scope, runtime);
 }
 
-/** A payment that nobody or another account registered first is never handed over. */
 function assertSamePayment(
   existing: PaymentEntity,
   { source }: PaymentRequest,

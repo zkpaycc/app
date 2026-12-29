@@ -14,6 +14,7 @@ import {
   ApiBody,
   ApiHeader,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
   getSchemaPath,
@@ -37,6 +38,7 @@ import {
 } from '../auth/decorators.js';
 import type { ZkpayRequest } from '../common/http.types.js';
 import { notFound } from '../common/refusals.js';
+import { DESTINATION_WALLET, PAYMENT, PAYMENT_OWNER } from '../openapi/examples.dto.js';
 import { PaymentListResponseDto, PaymentResponseDto } from '../openapi/payments.dto.js';
 import { createPayment } from '../payments/create.js';
 import { toPaymentFilter } from '../payments/filter.js';
@@ -56,12 +58,17 @@ export class PaymentsController {
   @OptionalAuth('payments:write')
   @ApiNeedsAccount()
   @Post()
-  @ApiOperation({ summary: 'Create a payment from plain terms, or register an id you created yourself' })
+  @ApiOperation({
+    summary: 'Create a payment',
+    description:
+      'Send plain terms and zkpay creates the id, or send an `id` you created yourself. The terms are the `network`, the `asset` and the `amount` you want to be paid. The answer holds the payment address and a `checkout_url` for your customer. Without a token, send your wallet as `destination` too.',
+  })
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
     description:
-      'Any text of your own, for example the order number. For 24 hours the same key gives you the same payment, so a request that broke off can be sent again',
+      'Any text of your own, such as an order number: 1 to 255 ASCII characters. For 24 hours, the same key with the same body returns the same payment, so you can send a request again if it broke off. With another body it fails with `idempotency_conflict`.',
+    schema: { type: 'string', example: PAYMENT_OWNER.reference_id },
   })
   @ApiBody({
     schema: { $ref: getSchemaPath('RegisterPaymentRequestDto') },
@@ -69,25 +76,25 @@ export class PaymentsController {
       terms: {
         summary: '10 test USDC on Base Sepolia, paid to your wallet',
         description:
-          'It works as it is without a token. With an API key or a sign-in, `destination` has to be a wallet you signed for in the dashboard, or leave it out',
+          'It works as it is without a token. With an API key or a sign-in, `destination` has to be your active destination, or you leave it out.',
         value: {
           network: 'base-sepolia',
           asset: 'USDC',
           amount: '10000000',
-          destination: '0x1111111111111111111111111111111111111111',
+          destination: DESTINATION_WALLET,
         } satisfies z.input<typeof createPaymentBody>,
       },
     },
   })
-  @ApiResponse({ status: 201, type: PaymentResponseDto, description: 'The payment is new' })
+  @ApiResponse({ status: 201, type: PaymentResponseDto, description: 'The payment is new.' })
   @ApiResponse({
     status: 200,
     type: PaymentResponseDto,
-    description: 'The payment exists already, and nothing about it changed',
+    description: 'The payment existed already, and nothing about it changed.',
     headers: {
       'Idempotent-Replayed': {
-        description: '`true` when the Idempotency-Key led to the payment',
-        schema: { type: 'string' },
+        description: '`true` if the `Idempotency-Key` led to the payment.',
+        schema: { type: 'string', example: 'true' },
       },
     },
   })
@@ -113,7 +120,11 @@ export class PaymentsController {
   @Owner('owner', 'staff')
   @Scopes('payments:read')
   @Get()
-  @ApiOperation({ summary: 'List your payments. An API key sees only its own mode, live or test' })
+  @ApiOperation({
+    summary: 'List payments',
+    description:
+      'Returns your payments, newest first. A payment has to match every filter you send. An API key only reads its own mode, test or live.',
+  })
   @ApiResponse({ status: 200, type: PaymentListResponseDto })
   async listPayments(
     @CurrentScope() scope: OwnerScope,
@@ -133,14 +144,24 @@ export class PaymentsController {
 
   @OptionalAuth('payments:read')
   @Get(':id')
-  @ApiOperation({ summary: 'Read a payment by its id' })
+  @ApiOperation({
+    summary: 'Get a payment',
+    description:
+      'Returns the payment and what has arrived for it so far. Anyone who has the id can read it, but only your own account gets the `owner` part.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The payment id, which starts with `zkpay1`.',
+    schema: { type: 'string', example: PAYMENT.id },
+  })
   @ApiHeader({
     name: 'If-None-Match',
     required: false,
-    description: 'The ETag of the answer you have. If nothing changed since, you get a 304 without a body',
+    description: 'The `ETag` of the answer you have. If nothing changed since, you get a 304 without a body.',
+    schema: { type: 'string', example: 'W/"8e6-DM3PHmZOzPpkzXNg8/IBVH7sjYM"' },
   })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
-  @ApiResponse({ status: 304, description: 'Nothing changed since the answer with this ETag' })
+  @ApiResponse({ status: 304, description: 'Nothing changed since the answer with this `ETag`.' })
   async getPayment(
     @Req() req: ZkpayRequest,
     @Res({ passthrough: true }) res: Response,
@@ -160,7 +181,16 @@ export class PaymentsController {
   @Scopes('payments:write')
   @Post(':id/resolution')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Note how you closed a payment by hand: marked as paid or ignored' })
+  @ApiOperation({
+    summary: 'Resolve a payment',
+    description:
+      'Closes a payment by hand: `marked_paid` or `ignored` notes how you dealt with it yourself. It is only a note: it moves no money, sends no event and does not change `status`. The `exception` filter leaves the payment out from then on.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The payment id, which starts with `zkpay1`.',
+    schema: { type: 'string', example: PAYMENT.id },
+  })
   @ApiResponse({ status: 200, type: PaymentResponseDto })
   async setResolution(
     @CurrentScope() scope: OwnerScope,

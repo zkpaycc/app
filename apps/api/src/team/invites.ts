@@ -56,7 +56,6 @@ export async function keepInvite(
   await keepOnce(redis, inviteKey(invite.id), invite, INVITE_TTL_SECONDS);
 }
 
-/** Another wallet's invite looks the same as one that does not exist. */
 export async function readInvite(
   id: string,
   { family, address }: Pick<SessionAuth, 'family' | 'address'>,

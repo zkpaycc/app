@@ -44,7 +44,6 @@ export interface SweepEconomicsOptions {
   readonly registry: RegistryClient;
   readonly redis: Redis;
   readonly margin: number;
-  /** Without them every sweep counts as worth its cost, which is right on a testnet. */
   readonly prices?: DualSourcePriceReader | undefined;
   readonly logger: StructuredLogger;
 }

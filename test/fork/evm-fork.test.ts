@@ -46,13 +46,11 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(webhookReceiver.rejected).toEqual([]);
   });
 
-  /** A block is final here once another one follows it. */
   async function confirmNewBlocks(): Promise<void> {
     await ethereum.mineBlock();
     await monitor.runOnce();
   }
 
-  /** The first pass sends what is due, the second one sees that it was mined. */
   async function forwardDue(): Promise<OperatorTxEntity[]> {
     const sweeper = harness.createSweeper();
     await sweeper.runPassOnce();
@@ -523,7 +521,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     const [sent] = await harness.listForwards();
     expect(sent).toMatchObject({ status: 'broadcast' });
 
-    // The process died after the node took the transaction, before it could store that.
     await harness.dataSource.query(
       `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL`,
     );
@@ -568,7 +565,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('drops a stale payment.seen webhook via on-chain verification if its block reorgs out before delivery', async () => {
+  it('sends no payment.seen for a block that a reorg removed', async () => {
     const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
     await confirmNewBlocks();
     await harness.stopRelay();
@@ -579,7 +576,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       .getRepository(EventEntity)
       .findOneByOrFail({ type: 'payment.seen' });
 
-    // Reorg the unseen block out BEFORE relay gets a chance to deliver the webhook
     await ethereum.rpc('anvil_reorg', [1, []]);
     await ethereum.mineBlock();
     await harness.startRelay();
@@ -608,7 +604,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     const confirmed = await harness.dataSource
       .getRepository(EventEntity)
       .findOneByOrFail({ type: 'payment.confirmed' });
-    // Corrupt the stored event amount to 10x the actual on-chain transfer before relay delivers it
     await harness.dataSource.query(
       `UPDATE events SET data = jsonb_set(data, '{transfer,amount}', '"1000000000"') WHERE seq = $1`,
       [confirmed.seq],
@@ -645,7 +640,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       receivedConfirmed: '0',
     });
 
-    // Only 1 confirmation deep -> must remain seen
     await ethereum.mineBlock();
     await monitor.runOnce();
     expect(await harness.readPayment(payment)).toMatchObject({
@@ -653,7 +647,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       receivedConfirmed: '0',
     });
 
-    // 2 confirmations deep -> now confirmed & paid
     await ethereum.mineBlock();
     await monitor.runOnce();
     expect(await harness.readPayment(payment)).toMatchObject({

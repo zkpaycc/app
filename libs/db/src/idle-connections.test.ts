@@ -7,7 +7,6 @@ import { UnreliableNetwork } from '../../../test/unreliable-network.js';
 import { createAppDataSource } from './data-source.js';
 import { createIdleRetiringRedisClient, createRedisClient } from './redis-clients.js';
 
-/** Blocks timers and socket events, which is what losing the CPU between requests looks like. */
 function freezeEventLoop(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }

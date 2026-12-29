@@ -5,7 +5,6 @@ import type { PaymentEntity, TransferEntity } from './entities/index.js';
 export interface CountedPayment {
   readonly payment: PaymentEntity;
   readonly goal: Goal | undefined;
-  /** In the totals of the payment already. */
   readonly changed: readonly TransferEntity[];
 }
 
@@ -15,10 +14,7 @@ interface PaidPayment {
   readonly lowest: bigint;
 }
 
-/**
- * Blocks become final in any order, so an older arrival can complete a payment, or show that it was
- * complete before the time that is stored.
- */
+/** Blocks become final in any order, so an older arrival can move the time back. */
 export async function updatePaidAt(
   manager: EntityManager,
   counted: readonly CountedPayment[],
@@ -36,7 +32,6 @@ function toUndated({ payment, goal, changed }: CountedPayment): PaidPayment[] {
   return isDated ? [] : [{ digest, received, lowest: goal.lowest }];
 }
 
-/** Reads back from the newest arrival, so it costs nothing that many came before. */
 async function readPaidAt(
   manager: EntityManager,
   paid: readonly PaidPayment[],

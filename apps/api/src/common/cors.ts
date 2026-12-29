@@ -5,7 +5,6 @@ import type {
 } from '@nestjs/common/interfaces/external/cors-options.interface.js';
 import type { Request } from 'express';
 
-/** None of these needs a key or a session. */
 const OPEN_TO_ANY_SITE: readonly (readonly [method: string, path: RegExp])[] = [
   ['POST', /^\/v2\/payments$/],
   ['GET', /^\/v2\/payments\/[^/]+$/],

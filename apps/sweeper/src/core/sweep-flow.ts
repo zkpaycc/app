@@ -58,16 +58,6 @@ export interface NetworkSweeperOptions {
   readonly logger: StructuredLogger;
 }
 
-/**
- * Per-network sweeper backed by BullMQ Parent/Child (`FlowProducer`):
- * - Repeatable `tick` scheduler (default 5 minutes) plans batches from Postgres.
- * - Parent `run` job tracks all child batch jobs (`ignoreDependencyOnFailure: true`) and
- *   immediately triggers a follow-up tick when a busy backlog remains in Postgres.
- * - Child `batch` jobs execute on a dedicated per-network worker whose concurrency comes from
- *   `adapter.capabilities.workerConcurrency` (1 for EVM sequential nonces; 16 for Solana/Sui),
- *   retrying up to `maxBatchAttempts` (5) times before giving up cleanly so a failing batch
- *   can never block subsequent batches.
- */
 export class NetworkSweeper {
   readonly runsQueueName: string;
   readonly batchesQueueName: string;
@@ -104,7 +94,6 @@ export class NetworkSweeper {
     this.batchesQueue.on('error', onQueueError);
   }
 
-  /** Starts Valkey lease renewal, BullMQ workers, and the repeatable 5-minute scheduler. */
   start(): void {
     if (this.started) return;
     this.started = true;
@@ -172,7 +161,6 @@ export class NetworkSweeper {
       });
   }
 
-  /** Stops workers gracefully, closes BullMQ queues, and releases the Valkey lease. */
   async stop(): Promise<void> {
     this.stopping.abort();
     const forceCloseRuns = this.runsRedis !== undefined && this.runsRedis.status !== 'ready';
@@ -194,9 +182,6 @@ export class NetworkSweeper {
     await this.options.lease.release().catch(() => {});
   }
 
-  /**
-   * Triggers a single immediate scheduler tick through BullMQ (useful for tests and manual drains).
-   */
   async triggerTick(jobId?: string): Promise<void> {
     await this.runsQueue.add(
       'tick',
@@ -209,15 +194,11 @@ export class NetworkSweeper {
     );
   }
 
-  /**
-   * Deterministic single-pass execution without BullMQ polling delays (used by unit & fork tests).
-   */
   async runPassOnce(): Promise<void> {
     if (!(await this.options.lease.renew())) return;
     await this.options.engine.runPassOnce(this.canSign);
   }
 
-  /** Returns pending/active/delayed child batch job count (for observability & tests). */
   async countPendingBatches(): Promise<number> {
     return this.batchesQueue.getJobCountByTypes('wait', 'active', 'delayed');
   }
@@ -236,7 +217,6 @@ export class NetworkSweeper {
     const { lease, engine, network, logger } = this.options;
     if (!(await lease.renew())) return { batchCount: 0 };
 
-    // Do not overlap runs while a previous run's child batches are still draining
     const pendingBatches = await this.countPendingBatches();
     if (pendingBatches > 0) {
       return { batchCount: 0 };
@@ -294,8 +274,8 @@ export class NetworkSweeper {
         signal: this.stopping.signal,
       });
     } catch (error) {
-      // BullMQ increments attemptsMade after the processor throws, so attemptsMade + 1 is this attempt.
-      // Await handleBatchExhausted before throwing so Postgres backoff commits before the parent run wakes up!
+      // BullMQ counts an attempt only after the processor throws.
+      // Stored before the throw, which lets the parent job run and look for what is due.
       if (job.attemptsMade + 1 >= (job.opts.attempts ?? this.maxBatchAttempts)) {
         await engine
           .handleBatchExhausted(deserializeKeys(job.data.keys), error)
@@ -326,7 +306,6 @@ export class NetworkSweeper {
       failed_batches: failedBatches,
     });
 
-    // If a busy backlog still has due balances in Postgres, trigger the next tick immediately
     if (!this.stopping.signal.aborted && (await this.options.lease.renew())) {
       const thresholds = await economics.readThresholds();
       if (await store.hasMoreDue(thresholds, anchors)) {
@@ -336,7 +315,6 @@ export class NetworkSweeper {
     return summary;
   }
 
-  /** Keeps the Valkey lease alive while long batches or runs execute. */
   private keepLease(): Promise<void> {
     const { network, lease, logger } = this.options;
     return repeat(() => lease.renew(), {

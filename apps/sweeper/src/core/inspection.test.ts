@@ -57,7 +57,7 @@ describe('inspectBalances', () => {
     });
   }
 
-  it('separates ready sweeps, simulation failures, and skipped/postponed balances', async () => {
+  it('tells balances that are ready from the ones that fail in a simulation and the ones to skip', async () => {
     const [good, bad, early] = dueBalances(3) as [TransferItem, TransferItem, TransferItem];
 
     const result = await run([good, bad, early], (balance) => {
@@ -85,7 +85,7 @@ describe('inspectBalances', () => {
     expect(result.postponed).toEqual([balance]);
   });
 
-  it('postpones only the balance that threw and logs sweep_not_simulated', async () => {
+  it('postpones only the balance whose simulation threw, and logs it', async () => {
     const [first, unclear, last] = dueBalances(3) as [TransferItem, TransferItem, TransferItem];
 
     const result = await run([first, unclear, last], (balance) =>
@@ -108,7 +108,7 @@ describe('inspectBalances', () => {
     ]);
   });
 
-  it('SWP-18: returns after the 15s pass limit with the 1 ready sweep when 49 hang, leaving unstarted due', async () => {
+  it('stops after 15 seconds with the one sweep that is ready, postpones the ones it started and leaves the rest due', async () => {
     const balances = dueBalances(50);
     const fast = balances[3];
     expect(fast).toBeDefined();
@@ -123,13 +123,11 @@ describe('inspectBalances', () => {
     await vi.advanceTimersByTimeAsync(15_000);
     const result = await inspecting;
 
-    // Fast balance succeeded immediately; hanging started ones were postponed; unstarted stay untouched!
     expect(result.ready.map(({ item }) => item)).toEqual([fast]);
     expect(result.failures).toEqual([]);
     expect(result.postponed.length).toBeGreaterThanOrEqual(8);
     expect(result.postponed.length).toBeLessThan(49);
     expect(result.unstarted.length).toBe(50 - 1 - result.postponed.length);
-    // Unstarted balances were never asked and are NOT in postponed
     for (const untouched of result.unstarted) {
       expect(asked).not.toContain(untouched);
       expect(result.postponed).not.toContain(untouched);

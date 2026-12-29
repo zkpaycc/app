@@ -1,7 +1,6 @@
 import type { StructuredLogger } from '@app/domain';
 import type { LoggerService } from '@nestjs/common';
 
-/** Leaves out what Nest tells about each route at every start. */
 export function nestLogInto(logger: StructuredLogger): LoggerService {
   return {
     log: () => {},

@@ -8,12 +8,9 @@ import { ALL_V2_MIGRATIONS } from './migrations/index.js';
 const CONNECT_TIMEOUT_MS = 10_000;
 const KEEP_ALIVE_IDLE_MS = 10_000;
 const IDLE_TRANSACTION_TIMEOUT_MS = 60_000;
-/** Lets Postgres stop a slow statement itself, which keeps the connection usable. */
+/** Lets Postgres stop a slow statement itself first, which keeps the connection usable. */
 const ANSWER_GRACE_MS = 1_000;
-/**
- * For an SSD and one CPU. By default Postgres plans for a spinning disk and spare CPUs, and then
- * reads whole tables instead of their indexes.
- */
+/** For an SSD and one CPU. The defaults make Postgres read whole tables instead of indexes. */
 const PLANNER_OPTIONS = '-c random_page_cost=1.1 -c max_parallel_workers_per_gather=0';
 
 export function createAppDataSource(

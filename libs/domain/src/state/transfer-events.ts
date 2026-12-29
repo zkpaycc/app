@@ -4,7 +4,6 @@ import { projectSettlement, projectTransfer, type TransferRow } from '../project
 import { goalOf, type PaymentTerms, type Received } from './payment-state.js';
 
 export interface PaymentSoFar {
-  /** In hex. */
   readonly digest: string;
   readonly terms: PaymentTerms;
   readonly received: Received;

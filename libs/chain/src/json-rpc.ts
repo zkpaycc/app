@@ -11,7 +11,6 @@ import {
 
 const OK = 200;
 const TOO_MANY_REQUESTS = 429;
-/** How providers turn down a batch: bad request, method not allowed, content too large. */
 const BATCH_REFUSALS: readonly number[] = [400, 405, 413];
 
 export interface JsonRpcBatchCall {
@@ -56,7 +55,6 @@ export async function askJsonRpc<T>(
   return readAnswer(provider.name, status, body);
 }
 
-/** Resolves to nothing when the provider takes no batches. */
 export async function askJsonRpcBatch<T>(
   provider: ProviderEntry,
   calls: readonly JsonRpcBatchCall[],

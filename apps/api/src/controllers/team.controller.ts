@@ -9,12 +9,13 @@ import {
 import { formatAccountDisplay, formatUtcSeconds } from '@app/domain';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Req } from '@nestjs/common';
 import type { z } from 'zod';
-import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorators';
 import {
   ActionSignatureHeaders,
   CurrentScope,
   CurrentSession,
   Owner,
+  OWNER_SIGNS,
   Session,
 } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
@@ -26,6 +27,7 @@ import {
   TeamWalletDto,
   TeamWalletListDto,
 } from '../openapi/account.dto.js';
+import { INVITE, TEAM_WALLET } from '../openapi/examples.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import { acceptInviteBody, inviteWalletBody } from '../schemas/team.js';
 import { uuid } from '../schemas/text.js';
@@ -43,7 +45,10 @@ export class TeamController {
 
   @Owner('owner', 'staff')
   @Get('merchants/me/wallets')
-  @ApiOperation({ summary: 'List the wallets that can sign in to your account' })
+  @ApiOperation({
+    summary: 'List team members',
+    description: 'Returns the wallets that can sign in to your account: the owner and the staff.',
+  })
   @ApiResponse({ status: 200, type: TeamWalletListDto })
   async listWallets(@CurrentScope() scope: OwnerScope): Promise<TeamWalletListDto> {
     const wallets = await listOwnerWallets(this.runtime.dataSource.manager, scope);
@@ -53,7 +58,11 @@ export class TeamController {
   @Owner('owner')
   @Post('merchants/me/wallets')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Invite a staff wallet. The invite works once, within 24 hours' })
+  @ApiOperation({
+    summary: 'Invite a team member',
+    description:
+      `Creates an invite for one staff wallet, with a link for the person who owns it. It works once, within 24 hours. Staff can work with payments but cannot change the account. ${OWNER_SIGNS}`,
+  })
   @ApiResponse({ status: 201, type: CreatedWalletInviteDto })
   async inviteWallet(
     @Req() req: ZkpayRequest,
@@ -85,13 +94,20 @@ export class TeamController {
   @Owner('owner')
   @Delete('merchants/me/wallets/:id')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Remove a staff wallet' })
+  @ApiOperation({
+    summary: 'Remove a team member',
+    description: `Removes a staff wallet. It loses access to your account immediately. ${OWNER_SIGNS}`,
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The id of the wallet, from `GET /v2/merchants/me/wallets`.',
+  })
   @ActionSignatureHeaders()
-  @ApiResponse({ status: 204 })
+  @ApiResponse({ status: 204, description: 'The wallet is removed.' })
   async removeWallet(
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
-    @Param('id', { schema: uuid }) id: string,
+    @Param('id', { schema: uuid.meta({ example: TEAM_WALLET.id }) }) id: string,
   ): Promise<void> {
     await findRemovable(scope, id, this.runtime);
     const signed = await this.ownerActions.verifyAndConsumeAction(req, 'wallet.remove', {
@@ -106,7 +122,15 @@ export class TeamController {
 
   @Session()
   @Get('wallet-invites/:id')
-  @ApiOperation({ summary: 'Read an invite for the wallet you signed in with' })
+  @ApiOperation({
+    summary: 'Get an invite',
+    description: 'Returns the invite with the text to sign. Only the invited wallet can read it.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The id of the invite.',
+    schema: { type: 'string', example: INVITE.id },
+  })
   @ApiResponse({ status: 200, type: ReceivedWalletInviteDto })
   async getWalletInvite(
     @CurrentSession() invited: SessionAuth,
@@ -125,7 +149,16 @@ export class TeamController {
   @Session()
   @Post('wallet-invites/:id/accept')
   @HttpCode(201)
-  @ApiOperation({ summary: 'Accept an invite. The invited wallet signs it' })
+  @ApiOperation({
+    summary: 'Accept an invite',
+    description:
+      'Adds the wallet you signed in with to the account as staff. Sign the `text` of the invite with it first.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'The id of the invite.',
+    schema: { type: 'string', example: INVITE.id },
+  })
   @ApiResponse({ status: 201, type: TeamWalletDto })
   async acceptWalletInvite(
     @CurrentSession() invited: SessionAuth,

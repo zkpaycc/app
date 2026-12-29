@@ -7,7 +7,6 @@ interface RpcBlockId {
 }
 
 export interface RpcBlock<Transaction> extends RpcBlockId {
-  /** In seconds since 1970. */
   readonly blockTime: number;
   readonly transactions: readonly Transaction[];
 }
@@ -20,7 +19,6 @@ export interface SolanaReadOptions {
 }
 
 const LIVE_READ: SolanaReadOptions = { commitment: 'confirmed', methodClass: 'block' };
-/** Proofs have their own circuit breaker, so a node that cannot give one still serves new blocks. */
 const PROOF_READ: SolanaReadOptions = { commitment: 'finalized', methodClass: 'finality' };
 
 const BLOCK_READS = {
@@ -40,7 +38,7 @@ export class SolanaBlockRpc {
     );
   }
 
-  /** An empty list can come from a node that lags, so it only counts when no other node knows more. */
+  /** A lagging node can answer with an empty list, so it counts only when no other knows more. */
   listSlots(from: bigint, to: bigint, options = LIVE_READ): Promise<readonly bigint[]> {
     const { commitment, methodClass } = options;
     return this.pool.jsonRpc(
@@ -51,7 +49,6 @@ export class SolanaBlockRpc {
     );
   }
 
-  /** The block's place in the chain at the requested commitment level. */
   readFinalBlockId(slot: bigint, options: SolanaReadOptions = PROOF_READ): Promise<RpcBlockId> {
     return this.getBlock(slot, 'none', options, (block: RpcBlockId) => block);
   }
