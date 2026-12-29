@@ -19,7 +19,6 @@ export interface CreateSweeperOptions {
   readonly registry: RegistryClient;
   readonly pool: RpcProviderPool;
   readonly signing: SigningService;
-  readonly confirmations?: number | undefined;
   readonly margin: number;
   readonly pollMs: number;
   readonly batchSize?: number | undefined;
@@ -47,7 +46,6 @@ export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSwee
     pool,
     registry,
     signing,
-    confirmations: options.confirmations,
     logger,
   });
   const engine = new SweepEngine({

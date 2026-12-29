@@ -75,6 +75,7 @@ export class BlockStore {
   }
 
   async *pendingBlocks(height: bigint): AsyncGenerator<readonly BlockId[]> {
+    if (height < 0n) return;
     let below = height + 1n;
     let blocks: readonly BlockId[];
     do {

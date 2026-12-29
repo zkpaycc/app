@@ -1,4 +1,5 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
+import { nativeAssetId } from '@zkpay/core';
 import { SUI_NATIVE_COIN_TYPE, normalizeSuiAddress } from '@zkpay/sdk/sui';
 import { finalityOf } from '../finality.js';
 import { GrpcChannels, GrpcStatusError } from '../grpc/channels.js';
@@ -28,11 +29,10 @@ export async function getSuiTransaction({
   txHash,
   pool,
   registry,
-  confirmations,
   signal,
 }: GetTransactionContext): Promise<GetTransactionResult> {
   const { caip2 } = network;
-  const finality = finalityOf(registry, caip2, confirmations);
+  const finality = finalityOf(registry, caip2);
 
   const withSignal = (providerSignal: AbortSignal): AbortSignal =>
     signal === undefined ? providerSignal : AbortSignal.any([providerSignal, signal]);
@@ -86,7 +86,7 @@ export async function getSuiTransaction({
     : null;
 
   let finalized = checkpoint !== undefined;
-  if (finalized && finality.depth > 1n) {
+  if (finalized && finality.depth > 0n) {
     const headBlock = await readSuiCheckpointHeight(pool, withSignal);
     finalized = headBlock >= blockNumber + finality.depth;
   }
@@ -103,7 +103,7 @@ export async function getSuiTransaction({
         : (gasUsed.computationCost ?? 0n) +
           (gasUsed.storageCost ?? 0n) -
           (gasUsed.storageRebate ?? 0n);
-    const nativeAsset = `${caip2}/slip44:784`;
+    const nativeAsset = registry.getNativeAsset(caip2)?.id ?? nativeAssetId('sui', caip2) ?? `${caip2}/slip44:784`;
     let gasAdjusted = false;
 
     for (const change of executed.balanceChanges) {
@@ -180,6 +180,6 @@ function toFullCoinType(coinType: string): string {
 function encodeSuiCoinCaip19(network: string, coinType: string): string {
   const fullType = toFullCoinType(coinType);
   return fullType === NATIVE_COIN_TYPE
-    ? `${network}/slip44:784`
+    ? (nativeAssetId('sui', network) ?? `${network}/slip44:784`)
     : `${network}/coin:${encodeURIComponent(fullType)}`;
 }

@@ -10,17 +10,16 @@ export class SolanaFinality implements FinalityProver {
     private readonly network: string,
     private readonly rpc: SolanaBlockRpc,
     private readonly registry: RegistryClient,
-    private readonly confirmations?: number,
   ) {}
 
   async readFinalChain(atLeast: bigint): Promise<FinalChain> {
-    const { tag, depth } = finalityOf(this.registry, this.network, this.confirmations);
+    const { tag, depth } = finalityOf(this.registry, this.network);
     const readOptions: SolanaReadOptions = {
       commitment: depth > 0n || tag === 'confirmed' ? 'confirmed' : 'finalized',
       methodClass: 'finality',
     };
     const tip = await this.rpc.readSlot(readOptions, atLeast + depth);
-    const height = tip > depth ? tip - depth : 0n;
+    const height = tip >= depth ? tip - depth : -1n;
     return { height, hashAt: (slot) => this.readFinalHash(slot, readOptions) };
   }
 

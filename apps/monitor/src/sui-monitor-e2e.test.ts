@@ -83,23 +83,33 @@ describe('the monitor on Sui', () => {
   });
 
   function startMonitor(
-    options: { readonly firstBlock?: bigint; readonly confirmations?: number } = {},
+    options: { readonly firstBlock?: bigint; readonly depth?: number } = {},
   ): ChainMonitor {
     const pool = new RpcProviderPool({
       network: NETWORK,
       providers: [providerAt(node.url, { transport: 'grpc' })],
     });
+    const effectiveRegistry =
+      options.depth === undefined
+        ? registry
+        : createRegistryClient({
+            ...registry.getSnapshot(),
+            networks: registry.getSnapshot().networks.map((network) =>
+              network.caip2 === NETWORK
+                ? { ...network, finality: { kind: 'depth', value: options.depth ?? 0, reorgWindow: 32 } }
+                : network,
+            ),
+          });
     const adapter = createSuiAdapter({
       network: NETWORK,
       pool,
-      registry,
-      confirmations: options.confirmations,
+      registry: effectiveRegistry,
     });
     monitor = new ChainMonitor({
       adapter,
       dataSource,
       redis,
-      registry,
+      registry: effectiveRegistry,
       firstBlock: options.firstBlock ?? 10n,
       pollIntervalMs: 25,
       retryDelayMs: 25,
@@ -325,7 +335,7 @@ describe('the monitor on Sui', () => {
     });
   });
 
-  it('waits for configured confirmations depth override before confirming', async () => {
+  it('waits for registry depth finality before confirming', async () => {
     const { deposit, digest } = await registerDeposit(SUI_ASSET, 500_000_000n);
     node.addCheckpoint(10n, {
       transactions: [
@@ -340,7 +350,7 @@ describe('the monitor on Sui', () => {
     });
     node.addCheckpoint(11n);
 
-    const mon = startMonitor({ firstBlock: 10n, confirmations: 2 });
+    const mon = startMonitor({ firstBlock: 10n, depth: 2 });
     await mon.runOnce();
     expect(await readPayment(digest)).toMatchObject({
       status: 'seen',

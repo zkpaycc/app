@@ -6,6 +6,7 @@ import type { FinalityProver } from '../../core/adapter.js';
 import { KnownHeaders } from '../../core/known-headers.js';
 import { EvmFinality } from './evm-finality.js';
 
+const BSC = 'eip155:56';
 const ETHEREUM = 'eip155:1';
 const HEADERS_PER_ROUND = 1_200;
 
@@ -41,9 +42,9 @@ describe('EvmFinality', () => {
     [node, backup] = await Promise.all([startJsonRpcServer(), startJsonRpcServer()]);
     known = new KnownHeaders();
     finality = new EvmFinality(
-      ETHEREUM,
+      BSC,
       new RpcProviderPool({
-        network: ETHEREUM,
+        network: BSC,
         providers: [providerAt(node.url), providerAt(backup.url, { name: 'backup' })],
       }),
       registry,
@@ -248,7 +249,7 @@ describe('EvmFinality', () => {
 
   describe('under another finality policy', () => {
     function useFinality(policy: object | undefined): void {
-      const network = registry.getNetwork(ETHEREUM);
+      const network = registry.getNetwork(BSC);
       vi.spyOn(registry, 'getNetwork').mockReturnValue(
         network && policy && { ...network, finality: { ...network.finality, ...policy } },
       );
@@ -262,6 +263,29 @@ describe('EvmFinality', () => {
 
       expect(chain.height).toBe(100n);
       expect(await chain.hashAt(100n)).toBe(hashAt(100n));
+      expect(node.requests[0]?.params[0]).toBe('latest');
+    });
+
+    it('returns -1n when head is below confirmation depth', async () => {
+      useFinality({ kind: 'depth', value: 100 });
+      serve(node, 50n);
+
+      const chain = await finality.readFinalChain(0n, known);
+
+      expect(chain.height).toBe(-1n);
+    });
+
+    it('uses depth 6 on Ethereum mainnet by default', async () => {
+      const ethFinality = new EvmFinality(
+        ETHEREUM,
+        new RpcProviderPool({ network: ETHEREUM, providers: [providerAt(node.url)] }),
+        registry,
+      );
+      serve(node, 106n);
+
+      const chain = await ethFinality.readFinalChain(1n, known);
+
+      expect(chain.height).toBe(100n);
       expect(node.requests[0]?.params[0]).toBe('latest');
     });
 

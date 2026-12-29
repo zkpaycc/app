@@ -1,3 +1,4 @@
+import { nativeAssetId } from '@zkpay/core';
 import type {
   BlockData,
   BlockHeader,
@@ -92,7 +93,9 @@ export class SolanaRecordReader {
   }
 
   private assetId(token: SolanaToken | null): string {
-    return token === null ? `${this.network}/slip44:501` : `${this.network}/token:${token.mint}`;
+    return token === null
+      ? (nativeAssetId('solana', this.network) ?? `${this.network}/slip44:501`)
+      : `${this.network}/token:${token.mint}`;
   }
 }
 

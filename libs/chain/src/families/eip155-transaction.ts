@@ -1,3 +1,4 @@
+import { nativeAssetId } from '@zkpay/core';
 import { EIP7708_SYSTEM_ADDRESS } from '@zkpay/sdk/evm';
 import { getAddress, isHex, type Hex } from 'viem';
 import { finalityOf } from '../finality.js';
@@ -37,16 +38,11 @@ export async function getEip155Transaction({
   txHash,
   pool,
   registry,
-  confirmations,
   signal,
 }: GetTransactionContext): Promise<GetTransactionResult> {
   const { caip2 } = network;
-  const finality = finalityOf(registry, caip2, confirmations);
-  const nativeAsset =
-    registry
-      .getSnapshot()
-      .assets.find((asset) => asset.network === caip2 && asset.standard === 'native')?.id ??
-    `${caip2}/slip44:60`;
+  const finality = finalityOf(registry, caip2);
+  const nativeAsset = registry.getNativeAsset(caip2)?.id ?? nativeAssetId('eip155', caip2) ?? `${caip2}/slip44:60`;
 
   const withSignal = (providerSignal: AbortSignal): AbortSignal =>
     signal === undefined ? providerSignal : AbortSignal.any([providerSignal, signal]);

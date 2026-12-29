@@ -184,7 +184,6 @@ export interface AdapterOptions {
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
   readonly signing: SigningService;
-  readonly confirmations?: number | undefined;
   readonly logger: StructuredLogger;
 }
 

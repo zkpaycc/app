@@ -151,10 +151,7 @@ describe('webhooks from the API to the receiver', () => {
         [family === 'sui' ? { name: 'sui-test', url: rpc.url, transport: 'grpc' } : providerAt(rpc.url)],
       ]),
     );
-    const rpcConfig = JSON.stringify({
-      confirmations: { [NETWORK]: 6 },
-      networks,
-    });
+    const rpcConfig = JSON.stringify({ networks });
     relay = await startRelay({
       dataSource: api.dataSource,
       redis: api.redis,
@@ -257,7 +254,7 @@ describe('webhooks from the API to the receiver', () => {
   }
 
   describe('a payment that the chain confirms', () => {
-    it('reaches the endpoint with a signature that the SDK accepts, after 6 confirmations', async () => {
+    it('reaches the endpoint with a signature that the SDK accepts, after 100 confirmations', async () => {
       const receiver = await openReceiver();
       await bootRelay();
       await registerMerchantEndpoint(receiver.url);
@@ -275,7 +272,7 @@ describe('webhooks from the API to the receiver', () => {
         digest: Buffer.from(created.digest, 'hex'),
       });
       const txHash = `0x${'11'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
 
       const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
@@ -340,7 +337,7 @@ describe('webhooks from the API to the receiver', () => {
           result: { transactionHash: revertedTx, blockNumber: '0x64', status: '0x0', logs: [] },
         },
         eth_getTransactionByHash: { result: null },
-        eth_blockNumber: { result: '0x6a' },
+        eth_blockNumber: { result: '0xc8' },
       };
       const evReverted = await enqueuePaymentEvent('payment.confirmed', revertedTx, {
         digest: payment.digest,
@@ -358,7 +355,7 @@ describe('webhooks from the API to the receiver', () => {
       });
 
       const mismatchTx = `0x${'44'.repeat(32)}`;
-      configureValidTransferRpc(mismatchTx, payment.depositAddress, 100n, '0x64', '0x6a');
+      configureValidTransferRpc(mismatchTx, payment.depositAddress, 100n, '0x64', '0xc8');
       const evMismatch = await enqueuePaymentEvent('payment.confirmed', mismatchTx, {
         digest: payment.digest,
         amount: '25000000',
@@ -410,7 +407,7 @@ describe('webhooks from the API to the receiver', () => {
         await api.dataSource.manager.findOneByOrFail(WebhookEndpointEntity, { id: endpointId }),
       ).toMatchObject({ status: 'active', failingSince: null });
 
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
       await api.dataSource.query(
         `UPDATE webhook_deliveries SET next_attempt_at = now() WHERE event_seq = $1`,
         [event.seq],
@@ -440,7 +437,7 @@ describe('webhooks from the API to the receiver', () => {
 
       const txHash = `0x${'66'.repeat(32)}`;
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
       const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
       });
@@ -465,7 +462,7 @@ describe('webhooks from the API to the receiver', () => {
       receiver.answerWith(500);
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
       const txHash = `0x${'77'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
 
       const first = await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,
@@ -597,7 +594,7 @@ describe('webhooks from the API to the receiver', () => {
       const badTxHash = `0x${'88'.repeat(32)}`;
       const badPayment = await insertPayment(api.dataSource, { merchantId: badMerchant.id });
       const sharedDeposit = badPayment.depositAddress;
-      configureValidTransferRpc(badTxHash, sharedDeposit, 25_000_000n, '0x64', '0x6a');
+      configureValidTransferRpc(badTxHash, sharedDeposit, 25_000_000n, '0x64', '0xc8');
 
       for (let i = 0; i < 3; i += 1) {
         await enqueuePaymentEvent('payment.confirmed', badTxHash, {
@@ -658,7 +655,7 @@ describe('webhooks from the API to the receiver', () => {
 
       const txHash = `0x${'77'.repeat(32)}`;
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x6a');
+      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
 
       await enqueuePaymentEvent('payment.confirmed', txHash, {
         digest: payment.digest,

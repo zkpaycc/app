@@ -80,9 +80,8 @@ export class RelayModule implements ProcessModule {
   ): TransactionReader {
     const client = registry.client;
     const pools = new Map<string, RpcProviderPool>();
-    const confirmationsByNetwork = new Map<string, number>();
     const resolved = resolveProviders(this.config, listServedNetworks(client));
-    for (const { network, providers, confirmations } of resolved) {
+    for (const { network, providers } of resolved) {
       pools.set(
         network.caip2,
         createProviderPool({
@@ -92,11 +91,8 @@ export class RelayModule implements ProcessModule {
           logger,
         }),
       );
-      if (confirmations !== undefined) {
-        confirmationsByNetwork.set(network.caip2, confirmations);
-      }
     }
-    return createTransactionReader({ registry: client, pools, confirmationsByNetwork });
+    return createTransactionReader({ registry: client, pools });
   }
 
   private createLiveUpdates(

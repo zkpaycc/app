@@ -115,7 +115,6 @@ export interface BlockAdapterOptions {
   readonly network: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
-  readonly confirmations?: number | undefined;
 }
 
 export interface BlockAdapterFactory {

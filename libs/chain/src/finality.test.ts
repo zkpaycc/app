@@ -33,9 +33,9 @@ describe('finalityOf', () => {
     });
   });
 
-  it('prefers an explicit confirmations override over the registry tag', () => {
+  it('uses registry finality directly for a known network', () => {
     const registry = createRegistryClient(getSnapshot());
-    expect(finalityOf(registry, NETWORK, 6)).toEqual({ tag: 'latest', depth: 6n });
+    expect(finalityOf(registry, NETWORK)).toEqual({ tag: 'latest', depth: 6n });
   });
 
   it.each([

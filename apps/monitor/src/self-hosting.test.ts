@@ -47,27 +47,40 @@ describe('a monitor that somebody else runs', () => {
   afterAll(() => resources.disposeAsync());
 
   function answersPaying(to: string, amount: bigint): JsonRpcTestServer['answers'] {
-    const blockHash = `0x${'aa'.repeat(32)}`;
+    const hashOf = (height: number): string => `0x${height.toString(16).padStart(64, '0')}`;
     const transactionHash = `0x${'a1'.repeat(32)}`;
-    const block = {
-      number: '0x1',
-      hash: blockHash,
-      parentHash: `0x${'99'.repeat(32)}`,
-      timestamp: '0x69460000',
-      transactions: [{ hash: transactionHash, from: PAYER, to: USDC, value: '0x0' }],
-    };
     const log = {
       address: USDC,
       topics: [ERC20_TRANSFER_TOPIC, pad(PAYER as Hex), pad(to as Hex)],
       data: encodeAbiParameters([{ type: 'uint256' }], [amount]),
     };
-    const receipt = { transactionHash, blockHash, from: PAYER, status: '0x1', logs: [log] };
+    const receipt = {
+      transactionHash,
+      blockHash: hashOf(1),
+      from: PAYER,
+      status: '0x1',
+      logs: [log],
+    };
+    let tip = 1;
+    const blockAt = (height: number) => ({
+      number: `0x${height.toString(16)}`,
+      hash: hashOf(height),
+      parentHash: hashOf(height - 1),
+      timestamp: '0x69460000',
+      transactions:
+        height === 1 ? [{ hash: transactionHash, from: PAYER, to: USDC, value: '0x0' }] : [],
+    });
+    const heightForTag = (tag: string): number => (tag === 'latest' ? tip : Number(BigInt(tag)));
     return {
       eth_chainId: { result: '0xaa36a7' },
-      eth_blockNumber: { result: '0x1' },
-      eth_getBlockByNumber: { result: block },
-      eth_getBlockByHash: { result: block },
-      eth_getBlockReceipts: { result: [receipt] },
+      eth_blockNumber: () => ({ result: `0x${tip.toString(16)}` }),
+      eth_getBlockByNumber: (tag: string) => ({ result: blockAt(heightForTag(tag)) }),
+      eth_getBlockByHash: (hash: string) => ({ result: blockAt(Number(BigInt(hash))) }),
+      eth_getBlockReceipts: (tag: string) => {
+        const height = heightForTag(tag);
+        if (height === 1) tip = 7;
+        return { result: height === 1 ? [receipt] : [] };
+      },
     };
   }
 

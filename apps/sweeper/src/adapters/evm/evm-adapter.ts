@@ -80,12 +80,12 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
   private readonly factory: Address;
 
   constructor(private readonly options: AdapterOptions) {
-    const { network, registry, pool, confirmations } = options;
+    const { network, registry, pool } = options;
     this.network = network;
     const deployment = registry.getSchemeDeployment(network, 'eip155/1');
     if (deployment === undefined) throw new Error(`No factory contract is known for ${network}`);
     this.factory = getAddress(deployment.anchor);
-    this.chain = new EvmChain(network, registry, pool, confirmations);
+    this.chain = new EvmChain(network, registry, pool);
   }
 
   getSignerAddress(): Promise<string> {

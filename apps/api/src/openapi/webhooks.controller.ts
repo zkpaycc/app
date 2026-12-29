@@ -51,7 +51,7 @@ export class WebhooksDocsController {
   @ApiOperation({
     summary: 'The payment is paid and confirmed',
     description:
-      'A one-time payment sends this once, also if it was paid after `quote_expiry`: its `status` is `paid_late` then. A payment channel sends it for each confirmed transfer, and `data.transfer` is the one to credit. What confirmed means depends on the network. On Base, a confirmed transfer is final about 20 minutes later: https://docs.zkpay.cc/glossary.',
+      'A one-time payment sends this once, also if it was paid after `quote_expiry`: its `status` is `paid_late` then. A payment channel sends it for each confirmed transfer, and `data.transfer` is the one to credit. What confirmed means depends on the network. Ethereum waits for 6 blocks and Base waits for 100 blocks before confirming, and those transfers become final after L1 finality (about 13 to 19 minutes later); BNB Smart Chain, Solana and Sui wait for native finality. See https://docs.zkpay.cc/glossary.',
   })
   @ApiBody({ type: PaymentWebhookEnvelopeDto })
   @ApiResponse({ status: 204, description: TAKEN })

@@ -337,14 +337,43 @@ describe('Sui adapter', () => {
     expect(node.askedFields).toEqual([['sequence_number', 'digest']]);
   });
 
-  it('respects numeric confirmations depth override on finality', async () => {
+  it('respects numeric registry depth finality and returns -1n when tip is below depth', async () => {
+    const snapshot = registry.getSnapshot();
+    const depthRegistry = createRegistryClient({
+      ...snapshot,
+      networks: snapshot.networks.map((network) =>
+        network.caip2 === NETWORK
+          ? { ...network, finality: { kind: 'depth', value: 2, reorgWindow: 32 } }
+          : network,
+      ),
+    });
     adapter.close?.();
-    adapter = createSuiAdapter({ network: NETWORK, pool, registry, confirmations: 2 });
+    adapter = createSuiAdapter({ network: NETWORK, pool, registry: depthRegistry });
     node.addCheckpoint(10n);
 
     const final = await adapter.finality.readFinalChain(8n, { headerAt: () => undefined });
-
     expect(final.height).toBe(8n);
+
+    const tooEarly = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
+    expect(tooEarly.height).toBe(8n);
+  });
+
+  it('returns -1n on depth finality when tip is below depth', async () => {
+    const snapshot = registry.getSnapshot();
+    const depthRegistry = createRegistryClient({
+      ...snapshot,
+      networks: snapshot.networks.map((network) =>
+        network.caip2 === NETWORK
+          ? { ...network, finality: { kind: 'depth', value: 100, reorgWindow: 128 } }
+          : network,
+      ),
+    });
+    adapter.close?.();
+    adapter = createSuiAdapter({ network: NETWORK, pool, registry: depthRegistry });
+    node.addCheckpoint(10n);
+
+    const final = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
+    expect(final.height).toBe(-1n);
   });
 
   it('delivers the checkpoints of the live stream', async () => {

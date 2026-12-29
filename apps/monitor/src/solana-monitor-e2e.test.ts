@@ -147,24 +147,34 @@ describe('the monitor on Solana', () => {
   function startMonitor(
     options: {
       readonly firstBlock?: bigint;
-      readonly confirmations?: number;
+      readonly depth?: number;
       readonly grpcUrl?: string;
     } = {},
   ): ChainMonitor {
     const logger = createLogger('test', {
       sink: (line) => logs.push(JSON.parse(line) as Record<string, unknown>),
     });
+    const effectiveRegistry =
+      options.depth === undefined
+        ? registry
+        : createRegistryClient({
+            ...registry.getSnapshot(),
+            networks: registry.getSnapshot().networks.map((network) =>
+              network.caip2 === NETWORK
+                ? { ...network, finality: { kind: 'depth', value: options.depth ?? 0, reorgWindow: 64 } }
+                : network,
+            ),
+          });
     const adapter = createSolanaAdapter({
       network: NETWORK,
       pool: chain.pool(options.grpcUrl === undefined ? undefined : { grpcUrl: options.grpcUrl }),
-      registry,
-      confirmations: options.confirmations,
+      registry: effectiveRegistry,
     });
     monitor = new ChainMonitor({
       adapter,
       dataSource,
       redis,
-      registry,
+      registry: effectiveRegistry,
       firstBlock: options.firstBlock ?? 100n,
       pollIntervalMs: 25,
       retryDelayMs: 25,
@@ -309,12 +319,12 @@ describe('the monitor on Solana', () => {
     ]);
   });
 
-  it('waits for configured confirmations depth override before confirming', async () => {
+  it('waits for registry depth finality before confirming', async () => {
     const { deposit, digest } = await registerPayment(SOL, 1_500_000n);
 
     chain.addBlock(100, [await vm.run([vm.transferSol(deposit.address, 1_500_000n)])]);
     chain.addBlock(101);
-    const mon = startMonitor({ firstBlock: 100n, confirmations: 2 });
+    const mon = startMonitor({ firstBlock: 100n, depth: 2 });
 
     await mon.runOnce();
     expect(await readPayment(digest)).toMatchObject({

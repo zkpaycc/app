@@ -12,7 +12,6 @@ export function createSolanaAdapter({
   network,
   pool,
   registry,
-  confirmations,
 }: BlockAdapterOptions): BlockAdapter {
   const rpc = new SolanaBlockRpc(pool);
   const records = new SolanaRecordReader(network);
@@ -21,7 +20,7 @@ export function createSolanaAdapter({
     family: 'solana',
     network,
     scanner: new SolanaScanner(rpc, records, programIds),
-    finality: new SolanaFinality(network, rpc, registry, confirmations),
+    finality: new SolanaFinality(network, rpc, registry),
     isCanonicalReceivingAccount(transfer) {
       if (transfer.accountRef === undefined) return true;
       return isCanonicalSolanaAccount({
