@@ -1,6 +1,7 @@
 import {
   activateOwnerDestination,
   findActiveOwnerDestination,
+  lockOwnerMerchant,
   recordDestinationChange,
   replaceOwnerDestination,
   retireOwnerDestination,
@@ -30,6 +31,7 @@ export async function applyDestinationSet(
   { wallet, replaced }: DestinationPlan,
   signed: SignedAction,
 ): Promise<PinnedWallet> {
+  await lockOwnerMerchant(manager, scope);
   const current = await findActiveOwnerDestination(manager, scope, wallet.family);
   if ((current?.id ?? null) !== (replaced?.id ?? null)) {
     throw activeChanged('destination');

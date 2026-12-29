@@ -1,6 +1,7 @@
 import { IsNull, type EntityManager } from 'typeorm';
 import { WebhookEndpointEntity } from '../entities/index.js';
 import { closeDeliveries, openPing, pingReceiverOf, type Ping } from '../webhook-deliveries.js';
+import { lockOwnerMerchant } from './merchant.js';
 import type { OwnerScope } from './scope.js';
 
 const MAX_ENDPOINTS = 20;
@@ -32,10 +33,11 @@ export async function getOwnerEndpoint(
 /** `null` when the merchant has too many already. */
 export async function insertOwnerEndpoint(
   manager: EntityManager,
-  { merchantId }: OwnerScope,
+  scope: OwnerScope,
   { url, types }: Pick<WebhookEndpointEntity, 'url' | 'types'>,
 ): Promise<WebhookEndpointEntity | null> {
-  await manager.query('SELECT FROM merchants WHERE id = $1 FOR NO KEY UPDATE', [merchantId]);
+  const { merchantId } = scope;
+  await lockOwnerMerchant(manager, scope);
   const count = await manager.countBy(WebhookEndpointEntity, { merchantId, deletedAt: IsNull() });
   if (count >= MAX_ENDPOINTS) return null;
   return manager.save(WebhookEndpointEntity, { merchantId, url, types, status: 'verifying' });

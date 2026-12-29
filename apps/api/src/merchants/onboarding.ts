@@ -1,6 +1,7 @@
 import {
   findActiveOwnerDestination,
   insertMerchantAction,
+  lockOwnerMerchant,
   type OwnerScope,
   type SignedAction,
 } from '@app/db';
@@ -25,6 +26,7 @@ export async function applyOnboarding(
   },
   signed: SignedAction,
 ): Promise<OnboardingDto> {
+  await lockOwnerMerchant(manager, scope);
   const destinations: OnboardedDestinationDto[] = [];
   for (const [index, wallet] of setup.wallets.entries()) {
     const field = fieldsOfFirst(index).address;
