@@ -8,7 +8,6 @@ export interface GetTransactionContext {
   readonly txHash: string;
   readonly pool: RpcProviderPool;
   readonly registry: RegistryClient;
-  readonly confirmations?: number | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 

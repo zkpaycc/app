@@ -1,3 +1,4 @@
+import { nativeAssetId } from '@zkpay/core';
 import { finalityOf } from '../finality.js';
 import { callJsonRpc } from '../json-rpc.js';
 import type { GetTransactionResult, TransactionTransfer } from '../transaction.js';
@@ -47,16 +48,11 @@ export async function getSolanaTransaction({
   txHash,
   pool,
   registry,
-  confirmations,
   signal,
 }: GetTransactionContext): Promise<GetTransactionResult> {
   const { caip2 } = network;
-  const finality = finalityOf(registry, caip2, confirmations);
-  const nativeAsset =
-    registry
-      .getSnapshot()
-      .assets.find((asset) => asset.network === caip2 && asset.standard === 'native')?.id ??
-    `${caip2}/slip44:501`;
+  const finality = finalityOf(registry, caip2);
+  const nativeAsset = registry.getNativeAsset(caip2)?.id ?? nativeAssetId('solana', caip2) ?? `${caip2}/slip44:501`;
 
   const withSignal = (providerSignal: AbortSignal): AbortSignal =>
     signal === undefined ? providerSignal : AbortSignal.any([providerSignal, signal]);

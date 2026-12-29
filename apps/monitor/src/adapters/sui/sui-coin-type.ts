@@ -1,3 +1,4 @@
+import { nativeAssetId } from '@zkpay/core';
 import { SUI_NATIVE_COIN_TYPE, normalizeSuiAddress } from '@zkpay/sdk/sui';
 
 const NATIVE_COIN_TYPE = toFullCoinType(SUI_NATIVE_COIN_TYPE);
@@ -13,6 +14,6 @@ export function toFullCoinType(coinType: string): string {
 export function encodeSuiCoinCaip19(network: string, coinType: string): string {
   const fullType = toFullCoinType(coinType);
   return fullType === NATIVE_COIN_TYPE
-    ? `${network}/slip44:784`
+    ? (nativeAssetId('sui', network) ?? `${network}/slip44:784`)
     : `${network}/coin:${encodeURIComponent(fullType)}`;
 }

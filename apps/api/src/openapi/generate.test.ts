@@ -303,7 +303,7 @@ describe('buildOpenApiDocument', () => {
 
   it('never calls a confirmed payment final, and says how long that takes on Base', () => {
     expect(sentencesIn(document).filter((text) => /\bfinal\b/i.test(text))).toEqual([
-      expect.stringContaining('On Base, a confirmed transfer is final about 20 minutes later'),
+      expect.stringContaining('become final after L1 finality'),
     ]);
   });
 

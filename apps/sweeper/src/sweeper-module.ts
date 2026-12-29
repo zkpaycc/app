@@ -83,7 +83,7 @@ export class SweeperModule implements ProcessModule {
   }
 
   private startNetwork(
-    { network, providers, confirmations }: NetworkProviders,
+    { network, providers }: NetworkProviders,
     { dataSource, redis, registry, instanceId, logger }: ModuleContext,
     signing: SigningService,
   ): void {
@@ -96,7 +96,6 @@ export class SweeperModule implements ProcessModule {
       registry: registry.client,
       pool: createProviderPool({ network, providers, logger }),
       signing,
-      confirmations,
       margin: this.config.SWEEPER_MARGIN,
       pollMs: this.config.SWEEPER_POLL_MS,
       batchSize: this.config.SWEEPER_BATCH_SIZE,

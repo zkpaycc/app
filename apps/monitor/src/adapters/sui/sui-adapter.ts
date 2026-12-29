@@ -12,7 +12,6 @@ export function createSuiAdapter({
   network,
   pool,
   registry,
-  confirmations,
 }: BlockAdapterOptions): BlockAdapter {
   const client = new SuiCheckpointClient(pool);
   const records = new SuiRecordReader(network, registry);
@@ -23,9 +22,9 @@ export function createSuiAdapter({
   };
   const finality: FinalityProver = {
     readFinalChain: async (atLeast) => {
-      const { depth } = finalityOf(registry, network, confirmations);
+      const { depth } = finalityOf(registry, network);
       const tip = await client.readTip(atLeast + depth);
-      const height = tip > depth ? tip - depth : 0n;
+      const height = tip >= depth ? tip - depth : -1n;
       return {
         height,
         hashAt: (checkpoint) => client.readDigest(checkpoint),

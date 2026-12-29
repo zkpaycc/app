@@ -65,7 +65,7 @@ export class MonitorModule implements ProcessModule {
   }
 
   private openNetwork(
-    { network, providers, confirmations }: NetworkProviders,
+    { network, providers }: NetworkProviders,
     { registry, logger }: ModuleContext,
   ): WatchedNetwork {
     const family = MONITOR_FAMILIES.get(network.family);
@@ -76,7 +76,6 @@ export class MonitorModule implements ProcessModule {
       family,
       pool,
       registry: registry.client,
-      ...(confirmations !== undefined && { confirmations }),
     };
   }
 

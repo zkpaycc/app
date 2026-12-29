@@ -1,3 +1,4 @@
+import { DEFAULT_ENDPOINTS } from '@zkpay/registry';
 import { z } from 'zod';
 import { parseProviderAuth, type AuthHeaders } from './provider-auth.js';
 import { assertNoPublicSecret } from './secrets-guard.js';
@@ -42,13 +43,13 @@ const LocalWebhooksSchema = z
 const ApiEnvSchema = BaseEnvSchema.extend({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 bytes'),
-  JWT_ISSUER: z.url('JWT_ISSUER must be a valid URL').default('https://api.zkpay.cc'),
+  JWT_ISSUER: z.url('JWT_ISSUER must be a valid URL').default(DEFAULT_ENDPOINTS.api),
   JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(43200),
   IP_HASH_PEPPER: z
     .string()
     .regex(/^(?:[0-9a-f]{2}){32,}$/i, 'IP_HASH_PEPPER must be at least 32 random bytes in hex'),
-  PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default('https://pay.zkpay.cc'),
-  CORS_ORIGINS: z.string().default('https://pay.zkpay.cc,https://app.zkpay.cc'),
+  PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default(DEFAULT_ENDPOINTS.pay),
+  CORS_ORIGINS: z.string().default(`${DEFAULT_ENDPOINTS.pay},${DEFAULT_ENDPOINTS.dashboard}`),
   ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
   ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
 });

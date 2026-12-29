@@ -27,7 +27,6 @@ export type GetTransactionResult =
 export interface TransactionLookupContext {
   readonly registry: RegistryClient;
   readonly getPool: (network: string) => RpcProviderPool | undefined;
-  readonly confirmations?: number | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -44,7 +43,7 @@ export async function getTransaction(
   txHash: string,
   context: TransactionLookupContext,
 ): Promise<GetTransactionResult> {
-  const { registry, getPool, confirmations, signal } = context;
+  const { registry, getPool, signal } = context;
   const network = registry.getNetwork(networkId);
   if (network === undefined) {
     return { status: 'unavailable', reason: `unknown_network:${networkId}` };
@@ -63,7 +62,6 @@ export async function getTransaction(
       txHash,
       pool,
       registry,
-      confirmations,
       signal,
     });
   } catch (error) {
@@ -78,20 +76,17 @@ export async function getTransaction(
 export interface CreateTransactionReaderOptions {
   readonly registry: RegistryClient;
   readonly pools: ReadonlyMap<string, RpcProviderPool>;
-  readonly confirmationsByNetwork?: ReadonlyMap<string, number> | undefined;
 }
 
 export function createTransactionReader({
   registry,
   pools,
-  confirmationsByNetwork,
 }: CreateTransactionReaderOptions): TransactionReader {
   return {
     getTransaction(network, txHash, signal) {
       return getTransaction(network, txHash, {
         registry,
         getPool: (caip2) => pools.get(caip2),
-        confirmations: confirmationsByNetwork?.get(network),
         signal,
       });
     },

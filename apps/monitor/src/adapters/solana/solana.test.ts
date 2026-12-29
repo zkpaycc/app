@@ -64,12 +64,22 @@ describe('Solana adapter', () => {
   const newDeposit = async (): Promise<ZkpayDeposit> =>
     vm.deposit(await newWallet(), new Uint8Array(32).fill(nextDigest++));
   const tokenAsset = (mint: Mint): string => `${NETWORK}/token:${mint.address}`;
-  const newAdapter = (confirmations?: number): BlockAdapter =>
+  const registryWithDepth = (depth: number, reorgWindow = Math.max(64, depth)) => {
+    const snapshot = registry.client.getSnapshot();
+    return createRegistryClient({
+      ...snapshot,
+      networks: snapshot.networks.map((network) =>
+        network.caip2 === NETWORK
+          ? { ...network, finality: { kind: 'depth', value: depth, reorgWindow } }
+          : network,
+      ),
+    });
+  };
+  const newAdapter = (customRegistry = registry.client): BlockAdapter =>
     createSolanaAdapter({
       network: NETWORK,
       pool: chain.pool(),
-      registry: registry.client,
-      ...(confirmations !== undefined && { confirmations }),
+      registry: customRegistry,
     });
 
   const matchBlock = (
@@ -688,8 +698,8 @@ describe('Solana adapter', () => {
       await expect(finalHash(100n)).rejects.toThrow();
     });
 
-    it('uses confirmed commitment and confirmation depth when confirmations override is set', async () => {
-      const { finality } = newAdapter(2);
+    it('uses confirmed commitment and confirmation depth under registry depth finality', async () => {
+      const { finality } = newAdapter(registryWithDepth(2));
       const finalChain = await finality.readFinalChain(0n, { headerAt: () => undefined });
 
       expect(finalChain.height).toBe(102n);
@@ -701,6 +711,13 @@ describe('Solana adapter', () => {
           params: [100, { commitment: 'confirmed', transactionDetails: 'none' }],
         },
       ]);
+    });
+
+    it('returns -1n when slot is below registry depth', async () => {
+      const { finality } = newAdapter(registryWithDepth(200, 256));
+      const finalChain = await finality.readFinalChain(0n, { headerAt: () => undefined });
+
+      expect(finalChain.height).toBe(-1n);
     });
   });
 

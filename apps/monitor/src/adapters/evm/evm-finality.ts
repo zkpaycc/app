@@ -20,11 +20,10 @@ export class EvmFinality implements FinalityProver {
     private readonly network: string,
     private readonly pool: RpcProviderPool,
     private readonly registry: RegistryClient,
-    private readonly confirmations?: number,
   ) {}
 
   async readFinalChain(atLeast: bigint, known: HeaderLookup): Promise<FinalChain> {
-    const { tag, depth } = finalityOf(this.registry, this.network, this.confirmations);
+    const { tag, depth } = finalityOf(this.registry, this.network);
     const head = await this.pool.jsonRpc(
       'eth_getBlockByNumber',
       [tag, false],
@@ -38,7 +37,8 @@ export class EvmFinality implements FinalityProver {
     if (head === null) throw new Error(`No node of ${this.network} has a "${tag}" block`);
     const { pool, earlierWalks } = this;
     const walk = new ParentWalk(head, { pool, known, earlierWalks });
-    return { height: head.number - depth, hashAt: (height) => walk.hashAt(height) };
+    const height = head.number >= depth ? head.number - depth : -1n;
+    return { height, hashAt: (blockHeight) => walk.hashAt(blockHeight) };
   }
 }
 

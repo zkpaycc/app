@@ -5,17 +5,7 @@ export interface Finality {
   readonly depth: bigint;
 }
 
-export function finalityOf(
-  registry: RegistryClient,
-  network: string,
-  confirmations?: number,
-): Finality {
-  if (confirmations !== undefined) {
-    if (!Number.isInteger(confirmations) || confirmations < 0) {
-      throw new Error(`Invalid confirmation depth ${String(confirmations)} for ${network}`);
-    }
-    return { tag: 'latest', depth: BigInt(confirmations) };
-  }
+export function finalityOf(registry: RegistryClient, network: string): Finality {
   const finality = registry.getNetwork(network)?.finality;
   if (finality?.kind === 'tag' && typeof finality.value === 'string') {
     return { tag: finality.value, depth: 0n };

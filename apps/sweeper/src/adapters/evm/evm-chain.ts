@@ -36,9 +36,8 @@ export class EvmChain {
     network: string,
     registry: RegistryClient,
     private readonly pool: RpcProviderPool,
-    confirmations?: number,
   ) {
-    this.finality = finalityOf(registry, network, confirmations);
+    this.finality = finalityOf(registry, network);
   }
 
   async ask<Questions extends Readonly<Record<string, Question>>>(

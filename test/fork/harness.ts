@@ -188,12 +188,23 @@ export class EvmForkHarness {
   createMonitor(
     firstBlock: bigint,
     chain = this.ethereum,
-    confirmations?: number,
+    depth?: number,
   ): ChainMonitor {
     const { network } = chain;
-    const { registry } = this.running;
+    const baseRegistry = this.running.registry;
+    const registry =
+      depth === undefined
+        ? baseRegistry
+        : createRegistryClient({
+            ...baseRegistry.getSnapshot(),
+            networks: baseRegistry.getSnapshot().networks.map((entry) =>
+              entry.caip2 === network
+                ? { ...entry, finality: { kind: 'depth', value: depth, reorgWindow: Math.max(64, depth) } }
+                : entry,
+            ),
+          });
     return new ChainMonitor({
-      adapter: createEvmAdapter({ network, pool: createPool(chain), registry, confirmations }),
+      adapter: createEvmAdapter({ network, pool: createPool(chain), registry }),
       dataSource: this.dataSource,
       redis: this.redis,
       registry,

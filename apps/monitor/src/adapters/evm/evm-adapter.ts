@@ -8,7 +8,6 @@ export function createEvmAdapter({
   network: id,
   pool,
   registry,
-  confirmations,
 }: BlockAdapterOptions): BlockAdapter {
   const network = new EvmNetwork(id, registry);
   const canTrace = pool.providers.some(({ capabilities }) => capabilities.trace);
@@ -16,7 +15,7 @@ export function createEvmAdapter({
     family: 'eip155',
     network: id,
     scanner: new EvmScanner(network, pool),
-    finality: new EvmFinality(id, pool, registry, confirmations),
+    finality: new EvmFinality(id, pool, registry),
     ...(canTrace ? { tracer: new EvmTracer(network, pool) } : {}),
   };
 }

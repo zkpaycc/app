@@ -625,7 +625,7 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     expect(webhookReceiver.eventsOf(payment.id).filter(({ type }) => type === 'payment.confirmed')).toEqual([]);
   });
 
-  it('waits for configured confirmations depth override before confirming a payment', async () => {
+  it('waits for registry depth finality before confirming a payment', async () => {
     await monitor.stop();
     const firstBlock = await ethereum.nextBlockNumber();
     monitor = harness.createMonitor(firstBlock, ethereum, 2);

@@ -81,7 +81,6 @@ describe('getTransaction', () => {
       const reader = createTransactionReader({
         registry,
         pools: new Map([[ETH, pool]]),
-        confirmationsByNetwork: new Map([[ETH, 6]]),
       });
 
       const result = await reader.getTransaction(ETH, TX_HASH);
@@ -125,7 +124,6 @@ describe('getTransaction', () => {
       const result = await getTransaction(ETH, TX_HASH, {
         registry,
         getPool: () => pool,
-        confirmations: 6,
       });
 
       expect(result).toMatchObject({
@@ -146,7 +144,6 @@ describe('getTransaction', () => {
       const result = await getTransaction(ETH, TX_HASH, {
         registry,
         getPool: () => pool,
-        confirmations: 6,
       });
 
       expect(result).toMatchObject({
@@ -164,7 +161,6 @@ describe('getTransaction', () => {
       const result = await getTransaction(ETH, TX_HASH, {
         registry,
         getPool: () => pool,
-        confirmations: 6,
       });
 
       expect(result).toEqual({ status: 'not_found', headBlock: 200n });
