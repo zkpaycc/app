@@ -31,3 +31,11 @@ export async function updateOwnerMerchant(
 ): Promise<void> {
   await manager.update(MerchantEntity, { id: merchantId }, { ...change, updatedAt: () => 'now()' });
 }
+
+/** Serializes per-merchant writes that enforce invariants across multiple rows. Belongs in a transaction. */
+export async function lockOwnerMerchant(
+  manager: EntityManager,
+  { merchantId }: OwnerScope,
+): Promise<void> {
+  await manager.query('SELECT FROM merchants WHERE id = $1 FOR NO KEY UPDATE', [merchantId]);
+}

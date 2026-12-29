@@ -20,10 +20,12 @@ import { sendDuring } from '../../../../test/concurrent-writers.js';
 const NEW_WALLET = `0x${'22'.repeat(20)}`;
 const UNKNOWN_WALLET = `0x${'33'.repeat(20)}`;
 const SOLANA_WALLET = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
+const OTHER_SOLANA_WALLET = 'US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx';
 const USDC_ON_SEPOLIA = 'eip155:84532/erc20:0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 
 interface ListedDestination {
   readonly id: string;
+  readonly family: string;
   readonly destination: string;
   readonly status: string;
   readonly owner_signature: string;
@@ -348,6 +350,18 @@ describe('destinations', () => {
       expect(await pinAtOnce([change, change])).toEqual([201, 409]);
 
       expect((await readHistory()).changes).toHaveLength(2);
+    });
+
+    it('lets only one wallet be added when two are sent at the same time for an open family', async () => {
+      const changes = [SOLANA_WALLET, OTHER_SOLANA_WALLET].map((destination) => ({
+        family: 'solana',
+        destination,
+      }));
+
+      expect(await pinAtOnce(changes)).toEqual([201, 409]);
+
+      const solanaActive = (await list('active')).filter(({ family }) => family === 'solana');
+      expect(solanaActive).toHaveLength(1);
     });
 
     it('puts a retired one back in use, and payers are no longer warned', async () => {
