@@ -250,8 +250,8 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
     const evidence =
       profile === 'osaka'
-        ? { method: 'trace', source: 'trace:0' }
-        : { method: 'eip7708', source: expect.stringMatching(/^log:\d+$/) as unknown };
+        ? { source: 'trace:0' }
+        : { source: expect.stringMatching(/^log:\d+$/) as unknown };
     expect(await harness.listTransfers('in')).toMatchObject([
       { amount: '100000000000000000', status: 'confirmed', ...evidence },
     ]);

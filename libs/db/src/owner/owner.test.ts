@@ -28,7 +28,9 @@ describe('what a merchant can read', () => {
   });
 
   beforeEach(async () => {
-    const [own, other] = await dataSource.getRepository(MerchantEntity).save([{}, {}]);
+    const [own, other] = await dataSource
+      .getRepository(MerchantEntity)
+      .save([{ displayName: 'Own Ltd' }, { displayName: 'Other Ltd' }]);
     const merchantId = own?.id ?? '';
     live = await insertForwarded(merchantId, true);
     test = await insertForwarded(merchantId, false);

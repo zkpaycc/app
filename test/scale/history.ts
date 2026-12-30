@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   DestinationEntity,
+  MerchantActionEntity,
   MerchantEntity,
   OperatorTxEntity,
   PaymentEntity,
@@ -43,21 +44,33 @@ export async function writeHistory(dataSource: DataSource, count: number): Promi
 
 async function writeMerchants(dataSource: DataSource): Promise<void> {
   const ids = Array.from({ length: MERCHANTS }, (_, index) => merchantIdOf(index));
-  await dataSource.getRepository(MerchantEntity).insert(ids.map((id) => ({ id })));
+  await dataSource
+    .getRepository(MerchantEntity)
+    .insert(ids.map((id, i) => ({ id, displayName: `Merchant ${String(i)}` })));
   await dataSource
     .getRepository(WebhookEndpointEntity)
     .insert(ids.map((merchantId) => ({ merchantId, url: 'https://example.com/webhooks' })));
-  const { family, network, livemode, destination, destinationCaip10: caip10 } = paymentOf();
-  await dataSource.getRepository(DestinationEntity).insert(
+  const actions = await dataSource.getRepository(MerchantActionEntity).save(
     ids.map((merchantId) => ({
       merchantId,
-      family,
+      account: `eip155:1:0x${'11'.repeat(20)}`,
+      action: 'destination.set',
+      params: {},
+      origin: 'https://dashboard.example.com',
+      signedText: 'seed',
+      signature: '0x',
+    })),
+  );
+  const { network, livemode, destination, destinationCaip10: caip10 } = paymentOf();
+  await dataSource.getRepository(DestinationEntity).insert(
+    ids.map((merchantId, i) => ({
+      merchantId,
       network,
       livemode,
       destination,
       caip10,
       status: 'active',
-      ownerSignature: '0x',
+      activatedActionId: actions[i]?.id ?? '',
     })),
   );
 }

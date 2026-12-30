@@ -9,6 +9,7 @@ import {
   type OwnerScope,
   type SignedAction,
 } from '@app/db';
+import { familyFromNetwork } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import {
   activeChanged,
@@ -58,11 +59,6 @@ export async function pinWallet(
   signed: SignedAction,
   { replacedCaip10, field }: { readonly replacedCaip10: string | null; readonly field: string },
 ): Promise<PinnedWallet> {
-  const pinned = await activateOwnerDestination(manager, scope, {
-    ...wallet,
-    ownerSignature: signed.signature,
-  });
-  if (pinned === null) throw alreadyActive(field, wallet.networkName);
   const { id: changeId } = await recordDestinationChange(manager, signed, {
     action: replacedCaip10 === null ? 'add' : 'change',
     family: wallet.family,
@@ -71,20 +67,25 @@ export async function pinWallet(
     old: replacedCaip10,
     new: wallet.caip10,
   });
+  const pinned = await activateOwnerDestination(manager, scope, {
+    ...wallet,
+    activatedActionId: changeId,
+  });
+  if (pinned === null) throw alreadyActive(field, wallet.networkName);
   return { wallet, ...pinned, changeId };
 }
 
 export async function applyDestinationRetire(
   manager: EntityManager,
   scope: OwnerScope,
-  { id, family, network, livemode, caip10 }: DestinationEntity,
+  { id, network, livemode, caip10 }: DestinationEntity,
   signed: SignedAction,
 ): Promise<{ readonly retiredAt: Date; readonly changeId: string }> {
   const retired = await retireOwnerDestination(manager, scope, id);
   if (retired === null) throw alreadyRetired();
   const { id: changeId } = await recordDestinationChange(manager, signed, {
     action: 'retire',
-    family,
+    family: familyFromNetwork(network),
     network,
     livemode,
     old: caip10,

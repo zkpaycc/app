@@ -94,7 +94,7 @@ export class OwnerActionsService {
       merchantId,
       account: session.account,
       action,
-      ...canonical,
+      params: canonical.params,
       origin: challenge.origin,
       signedText: challenge.text,
       signature,

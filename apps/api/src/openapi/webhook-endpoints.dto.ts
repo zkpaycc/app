@@ -47,14 +47,6 @@ export class WebhookEndpointDto {
   failing_since!: string | null;
 
   @ApiProperty({
-    type: String,
-    nullable: true,
-    example: null,
-    description: 'Always `null`, because zkpay does not disable endpoints.',
-  })
-  disabled_at!: string | null;
-
-  @ApiProperty({
     example: WEBHOOK_ENDPOINT.created_at,
     description: 'When the endpoint was added, in UTC.',
   })

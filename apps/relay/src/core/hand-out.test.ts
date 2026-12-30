@@ -59,7 +59,6 @@ describe('handOutEvents', () => {
 
   it.each<[string, Partial<WebhookEndpointEntity>]>([
     ['did not answer a ping yet', { status: 'verifying' }],
-    ['is disabled', { status: 'disabled' }],
     ['is deleted', { deletedAt: new Date() }],
     ['wants other events', { types: ['payment.confirmed'] }],
   ])('leaves out an endpoint that %s', async (_case, change) => {

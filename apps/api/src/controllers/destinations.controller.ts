@@ -4,7 +4,7 @@ import {
   listOwnerDestinations,
   type OwnerScope,
 } from '@app/db';
-import { formatPaymentRefWithHyphen, formatUtcSeconds } from '@app/domain';
+import { familyFromNetwork, formatPaymentRefWithHyphen, formatUtcSeconds } from '@app/domain';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import { encodeId } from '@zkpay/core';
 import type { z } from 'zod';
@@ -64,7 +64,7 @@ export class DestinationsController {
     return {
       data: destinations.map((destination) => ({
         id: destination.id,
-        family: destination.family,
+        family: familyFromNetwork(destination.network),
         network: destination.network,
         livemode: destination.livemode,
         destination: destination.caip10,
@@ -182,7 +182,7 @@ export class DestinationsController {
     );
     return {
       id,
-      family: destination.family,
+      family: familyFromNetwork(destination.network),
       network: destination.network,
       livemode: destination.livemode,
       destination: destination.caip10,

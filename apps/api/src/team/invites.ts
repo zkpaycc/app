@@ -12,7 +12,7 @@ const INVITE_TTL_SECONDS = 86_400;
 
 export interface WalletInvite extends InvitedWallet {
   readonly id: string;
-  readonly merchant: { readonly id: string; readonly displayName: string | null };
+  readonly merchant: { readonly id: string; readonly displayName: string };
   readonly addedActionId: string;
   readonly text: string;
   readonly origin: string;

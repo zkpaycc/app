@@ -107,7 +107,7 @@ export class WebhookEndpointsController {
   @ApiOperation({
     summary: 'Update an endpoint',
     description:
-      `Changes the URL, the event types or both. Your events go to the old URL until the new one has answered a signed \`webhook.ping\` with 2xx. If it does not within 5 seconds, the old URL stays and the request fails with \`endpoint_unreachable\`, but new event types are kept. ${OWNER_SIGNS}`,
+      `Changes the URL, the event types or both. Your events go to the old URL and event types until the new URL has answered a signed \`webhook.ping\` with 2xx. If it does not within 5 seconds, the old URL and event types stay and the request fails with \`endpoint_unreachable\`. ${OWNER_SIGNS}`,
   })
   @ApiParam({ name: 'id', description: 'The id of the webhook endpoint.' })
   @ApiResponse({ status: 200, type: WebhookEndpointDto })

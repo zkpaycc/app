@@ -28,7 +28,6 @@ interface ShownEndpoint {
   readonly status: string;
   readonly types: readonly string[] | null;
   readonly failing_since: string | null;
-  readonly disabled_at: string | null;
 }
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -113,7 +112,6 @@ describe('webhook endpoints', () => {
         status: 'active',
         types: ['payment.confirmed', 'payment.seen'],
         failing_since: null,
-        disabled_at: null,
         created_at: expect.any(String) as string,
         updated_at: expect.any(String) as string,
       });
@@ -194,15 +192,34 @@ describe('webhook endpoints', () => {
       expect(receiver.received).toEqual([]);
     });
 
-    it('stays with the old URL when the new one refuses the ping', async () => {
-      const { id } = await addActive();
+    it('stays with the old URL and old event types when the new URL refuses the ping', async () => {
+      const { id } = await addActive({ types: ['payment.seen'] });
       next.answerWith(500);
 
-      expect((await refusalOf(change(id, { url: next.url }), 422)).code).toBe(
-        'endpoint_unreachable',
+      expect(
+        (await refusalOf(change(id, { url: next.url, types: ['payment.confirmed'] }), 422)).code,
+      ).toBe('endpoint_unreachable');
+
+      expect(await list()).toMatchObject([
+        { url: receiver.url, pending_url: null, types: ['payment.seen'] },
+      ]);
+    });
+
+    it('switches URL and event types atomically once the new URL answers the ping', async () => {
+      const { id } = await addActive({ types: ['payment.seen'] });
+
+      const changed = await bodyOf<ShownEndpoint>(
+        change(id, { url: next.url, types: ['payment.confirmed'] }),
+        200,
       );
 
-      expect(await list()).toMatchObject([{ url: receiver.url, pending_url: null }]);
+      expect(changed).toMatchObject({
+        id,
+        url: next.url,
+        pending_url: null,
+        types: ['payment.confirmed'],
+        status: 'active',
+      });
     });
 
     it('changes the event types without a ping', async () => {
@@ -322,12 +339,11 @@ describe('webhook endpoints', () => {
     const sendPing = (id: string): Promise<{ event_id: string }> =>
       bodyOf(merchant.owner.post(`/v2/webhook-endpoints/${id}/ping`), 202);
 
-    it('turns a disabled endpoint back on', async () => {
+    it('turns a failing endpoint back on', async () => {
       const failed = new Date('2026-01-01T00:00:00Z');
       const { id } = await addActive({
-        status: 'disabled',
+        status: 'failing',
         failingSince: failed,
-        disabledAt: failed,
       });
 
       const answer = await sendPing(id);
@@ -338,9 +354,7 @@ describe('webhook endpoints', () => {
         status: 'queued',
       });
       await eventually(async () => {
-        expect(await list()).toMatchObject([
-          { status: 'active', failing_since: null, disabled_at: null },
-        ]);
+        expect(await list()).toMatchObject([{ status: 'active', failing_since: null }]);
       });
       expect(receiver.received[0]?.headers['webhook-id']).toBe(answer.event_id);
     });

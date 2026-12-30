@@ -30,7 +30,6 @@ export interface PaymentRow {
   readonly status: string;
   readonly amountStatus: string;
   readonly settlementStatus: string;
-  readonly destinationRetiredAt: Date | null;
   readonly toleranceBps: number;
   readonly receivedConfirmed: string;
   readonly receivedPending: string;
@@ -117,6 +116,7 @@ export interface PayerPaymentProjection {
 export function projectPayment(
   payment: PaymentRow,
   transfers: readonly TransferRow[],
+  destinationRetiredAt: Date | null = null,
 ): PayerPaymentProjection {
   const { family, network } = payment;
   const listed = transfers.toSorted(compareAge);
@@ -139,7 +139,7 @@ export function projectPayment(
     status: payment.status,
     amount_status: payment.amountStatus,
     settlement_status: payment.settlementStatus,
-    destination_retired_at: formatOptionalTime(payment.destinationRetiredAt),
+    destination_retired_at: formatOptionalTime(destinationRetiredAt),
     tolerance_bps: payment.toleranceBps,
     received: { confirmed: payment.receivedConfirmed, pending: payment.receivedPending },
     transfers: listed.filter(({ direction }) => direction === 'in').map(projectTransfer),

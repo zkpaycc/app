@@ -168,7 +168,9 @@ describe('BlockStore', () => {
     const insertForNewMerchant = async (
       change: Partial<PaymentEntity> = {},
     ): Promise<PaymentEntity> => {
-      const { id: merchantId } = await dataSource.getRepository(MerchantEntity).save({});
+      const { id: merchantId } = await dataSource
+        .getRepository(MerchantEntity)
+        .save({ displayName: 'Sweep Ltd' });
       return insertPayment(dataSource, { merchantId, ...change });
     };
 
@@ -203,25 +205,17 @@ describe('BlockStore', () => {
       expect(await readConfirmedSweep(payment)).toBeNull();
 
       await store.confirm({ number: 100n, hash: 'old' });
-      expect(await readConfirmedSweep(payment)).toMatchObject({
-        merchantId: payment.merchantId,
-        livemode: true,
+      const confirmed = await readConfirmedSweep(payment);
+      expect(confirmed).toMatchObject({
+        digest: payment.digest,
+        amount: '99',
+        feeAmount: '1',
+        status: 'confirmed',
       });
+      expect(confirmed?.confirmedAt).not.toBeNull();
     });
 
-    it('has the mode of its payment', async () => {
-      const payment = await insertForNewMerchant({ livemode: false });
-
-      await store.save(block(100n, 'old', sweepOf(payment)), at(1));
-      await store.confirm({ number: 100n, hash: 'old' });
-
-      expect(await readConfirmedSweep(payment)).toMatchObject({
-        merchantId: payment.merchantId,
-        livemode: false,
-      });
-    });
-
-    it('changes the merchant when its transaction sweeps another payment after a reorg', async () => {
+    it('changes the payment when its transaction sweeps another payment after a reorg', async () => {
       const [before, after] = [await insertForNewMerchant(), await insertForNewMerchant()];
 
       await store.save(block(100n, 'old', sweepOf(before)), at(1));
@@ -229,7 +223,10 @@ describe('BlockStore', () => {
       await store.confirm({ number: 100n, hash: 'new' });
 
       expect(await readConfirmedSweep(before)).toBeNull();
-      expect(await readConfirmedSweep(after)).toMatchObject({ merchantId: after.merchantId });
+      expect(await readConfirmedSweep(after)).toMatchObject({
+        digest: after.digest,
+        status: 'confirmed',
+      });
     });
   });
 });

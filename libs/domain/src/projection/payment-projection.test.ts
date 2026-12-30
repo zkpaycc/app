@@ -54,7 +54,7 @@ describe('projectPayment', () => {
   });
 
   it('says when the merchant stopped using the wallet', () => {
-    const payment = projectPayment({ ...GOLDEN_PAYMENT_ROW, destinationRetiredAt: at(5) }, []);
+    const payment = projectPayment(GOLDEN_PAYMENT_ROW, [], at(5));
 
     expect(payment.destination_retired_at).toBe('2026-01-01T00:00:05Z');
   });

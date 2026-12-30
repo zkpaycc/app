@@ -105,6 +105,15 @@ describe('SsrfSafeClient', () => {
       expect(hosts).toEqual(['a.example.com']);
     });
 
+    it('omits TLS servername for a local IP literal when allowLocalhost is enabled', async () => {
+      await client.post({ ...MESSAGE, url: 'https://127.0.0.1:4199/hook' });
+
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]?.host).toBe('127.0.0.1');
+      expect(attempts[0]?.port).toBe(4199);
+      expect(attempts[0]?.servername).toBe('');
+    });
+
     it('opens no connection when the host has a private address', async () => {
       addresses['a.example.com'] = '10.20.0.3';
 

@@ -47,17 +47,33 @@ export async function updateOwnerEndpoint(
   id: string,
   { url, types }: EndpointChange,
 ): Promise<WebhookEndpointEntity | null> {
-  await manager
+  const qb = manager
     .createQueryBuilder()
     .update(WebhookEndpointEntity)
-    .set({
-      ...(url === undefined ? {} : { pendingUrl: () => 'nullif(:url, url)' }),
+    .where('id = :id AND merchant_id = :merchantId AND deleted_at IS NULL')
+    .setParameters({ id, merchantId: scope.merchantId });
+  if (url === undefined) {
+    qb.set({
       ...(types === undefined ? {} : { types }),
       updatedAt: () => 'now()',
-    })
-    .where('id = :id AND merchant_id = :merchantId AND deleted_at IS NULL')
-    .setParameters({ id, merchantId: scope.merchantId, url })
-    .execute();
+    });
+  } else if (types === undefined) {
+    qb.set({
+      pendingUrl: () => 'nullif(:url, url)',
+      pendingTypes: null,
+      pendingTypesSet: false,
+      updatedAt: () => 'now()',
+    }).setParameter('url', url);
+  } else {
+    qb.set({
+      types: () => 'CASE WHEN url = :url THEN :types::text[] ELSE types END',
+      pendingUrl: () => 'nullif(:url, url)',
+      pendingTypes: () => 'CASE WHEN url <> :url THEN :types::text[] ELSE NULL END',
+      pendingTypesSet: () => '(url <> :url)',
+      updatedAt: () => 'now()',
+    }).setParameters({ url, types });
+  }
+  await qb.execute();
   return getOwnerEndpoint(manager, scope, id);
 }
 
@@ -83,7 +99,7 @@ export async function deleteOwnerEndpoint(
   const { affected } = await manager.update(
     WebhookEndpointEntity,
     { ...condition, id, merchantId, deletedAt: IsNull() },
-    { deletedAt: () => 'now()', status: 'disabled', updatedAt: () => 'now()' },
+    { deletedAt: () => 'now()', updatedAt: () => 'now()' },
   );
   if (affected !== 1) return false;
   await closeDeliveries(manager, [id, pingReceiverOf(id)]);
@@ -105,7 +121,8 @@ export async function clearPendingEndpointUrl(
   url: string,
 ): Promise<void> {
   await manager.query(
-    `UPDATE webhook_endpoints SET pending_url = NULL, updated_at = now()
+    `UPDATE webhook_endpoints
+     SET pending_url = NULL, pending_types = NULL, pending_types_set = false, updated_at = now()
      WHERE id = $1 AND merchant_id = $2 AND pending_url = $3 AND deleted_at IS NULL`,
     [id, merchantId, url],
   );

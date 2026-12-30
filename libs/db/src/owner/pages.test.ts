@@ -21,7 +21,9 @@ describe('a page of a list', () => {
   });
 
   beforeEach(async () => {
-    ({ id: merchantId } = await dataSource.getRepository(MerchantEntity).save({}));
+    ({ id: merchantId } = await dataSource
+      .getRepository(MerchantEntity)
+      .save({ displayName: 'Pages Ltd' }));
     scope = createOwnerScope({ merchantId, role: 'owner', via: 'session' });
   });
 

@@ -4,6 +4,7 @@ import { arrivalAt, insertPayment, recordTransfers, sweepOf } from '../../../tes
 import { openEmptyDatabase } from '../../../test/stores.js';
 import {
   DestinationEntity,
+  MerchantActionEntity,
   MerchantEntity,
   PaymentEntity,
   viewPayments,
@@ -100,16 +101,26 @@ describe('viewPayments', () => {
     const RETIRED_AT = new Date('2026-02-01T00:00:00Z');
 
     beforeEach(async () => {
-      const { id: merchantId } = await dataSource.getRepository(MerchantEntity).save({});
+      const { id: merchantId } = await dataSource
+        .getRepository(MerchantEntity)
+        .save({ displayName: 'Retired Ltd' });
+      const action = await dataSource.getRepository(MerchantActionEntity).save({
+        merchantId,
+        account: `eip155:1:0x${'11'.repeat(20)}`,
+        action: 'destination.set',
+        params: {},
+        origin: 'https://dashboard.example.com',
+        signedText: 'test',
+        signature: '0x',
+      });
       payment = await insertPayment(dataSource, { merchantId });
       await dataSource.getRepository(DestinationEntity).insert({
         merchantId,
-        family: payment.family,
         network: payment.network,
         livemode: payment.livemode,
         destination: payment.destination,
         caip10: payment.destinationCaip10,
-        ownerSignature: '0x',
+        activatedActionId: action.id,
         status: 'retired',
         updatedAt: RETIRED_AT,
       });
@@ -128,7 +139,9 @@ describe('viewPayments', () => {
     });
 
     it("is not marked on another merchant's payment to the same wallet", async () => {
-      const { id: merchantId } = await dataSource.getRepository(MerchantEntity).save({});
+      const { id: merchantId } = await dataSource
+        .getRepository(MerchantEntity)
+        .save({ displayName: 'Other Ltd' });
 
       expect(await show(await insertPayment(dataSource, { merchantId }))).toMatchObject([
         { destination_retired_at: null },

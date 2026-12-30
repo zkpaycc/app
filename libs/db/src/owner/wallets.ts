@@ -39,8 +39,8 @@ export async function linkWallet(
 ): Promise<LinkedWallet | null> {
   const [row] = await manager.query<Pick<LinkedWallet, 'id' | 'addedAt'>[]>(
     `INSERT INTO merchant_wallets
-       (merchant_id, family, address, verified_chain, role, link_signature, added_action_id, joined_action_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (merchant_id, family, address, verified_chain, role, added_action_id, joined_action_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (family, address) WHERE removed_at IS NULL DO NOTHING
      RETURNING id, added_at AS "addedAt"`,
     [
@@ -49,7 +49,6 @@ export async function linkWallet(
       wallet.address,
       wallet.verifiedChain,
       wallet.role,
-      wallet.linkSignature,
       wallet.addedActionId,
       wallet.joinedActionId,
     ],

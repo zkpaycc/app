@@ -266,11 +266,8 @@ describe('events of a merchant', () => {
       expect(await listTargets()).toMatchObject([{ wasSent: true, isInProgress }]);
     });
 
-    it.each<[string, Partial<WebhookEndpointEntity>]>([
-      ['disabled', { status: 'disabled' }],
-      ['deleted', { status: 'disabled', deletedAt: new Date() }],
-    ])('know that an endpoint they went to is %s', async (_case, change) => {
-      const endpoint = await addEndpoint(change);
+    it('knows that a deleted endpoint it went to is inactive', async () => {
+      const endpoint = await addEndpoint({ deletedAt: new Date() });
       await insertDelivery(dataSource, event, endpoint, {
         status: 'delivered',
         attempts: 1,
@@ -300,7 +297,7 @@ describe('events of a merchant', () => {
     });
 
     it('do not go to a deleted endpoint that never got them', async () => {
-      await addEndpoint({ status: 'disabled', deletedAt: new Date() });
+      await addEndpoint({ deletedAt: new Date() });
 
       expect(await listTargets()).toEqual([]);
     });

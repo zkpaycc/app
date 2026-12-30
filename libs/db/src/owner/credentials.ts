@@ -5,7 +5,7 @@ export interface WalletMember {
   readonly role: string;
   readonly verifiedChain: string | null;
   readonly merchantId: string;
-  readonly displayName: string | null;
+  readonly displayName: string;
 }
 
 export async function findWalletMember(

@@ -295,7 +295,7 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
 
       expect(await harness.listForwards()).toMatchObject([
         { txHash: forward.txHash, status: 'broadcast' },
-        { signerAddress: privateKeyToAddress(key), status: 'broadcast' },
+        { signerAddress: privateKeyToAddress(key).toLowerCase(), status: 'broadcast' },
       ]);
     });
   });
