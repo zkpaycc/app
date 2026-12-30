@@ -248,6 +248,7 @@ describe('signing a Solana sweep', () => {
           ]),
         ],
         ['it with one account less', changing((accounts) => accounts.slice(0, 5))],
+        ['it through another program', (call) => ({ ...call, programAddress: randomAddress() })],
         ['it with Create, which fails for an open account', withData(0)],
         ['it with Create in its form without data', withData()],
         ['it with RecoverNested', withData(2)],

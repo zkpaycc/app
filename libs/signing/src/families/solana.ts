@@ -153,7 +153,7 @@ function assertReadableBudget({ data = new Uint8Array() }: Instruction): void {
   }
 }
 
-/** The program pays no merchant without a token account, so each token sweep may open it once. */
+/** The program pays no merchant without a token account, so what the token sweeps pay may be opened once. */
 function assertOpeningsOnly(
   calls: readonly Instruction[],
   sweeps: readonly Sweep[],
