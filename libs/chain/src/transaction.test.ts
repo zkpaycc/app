@@ -246,6 +246,44 @@ describe('getTransaction', () => {
       expect(result).toEqual({ status: 'not_found', headBlock: 420n });
     });
 
+    it('reads a version 1 transaction, which nodes refuse to clients that do not ask for it', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: (_signature: string, options: { maxSupportedTransactionVersion?: number }) =>
+          options.maxSupportedTransactionVersion === 1
+            ? {
+                result: {
+                  slot: 300,
+                  version: 1,
+                  transaction: {
+                    message: { accountKeys: [{ pubkey: SOL_SENDER }, { pubkey: SOL_DEPOSIT }] },
+                  },
+                  meta: {
+                    err: null,
+                    fee: 5_000,
+                    preBalances: [5_000_000, 0],
+                    postBalances: [3_995_000, 1_000_000],
+                  },
+                },
+              }
+            : {
+                error: {
+                  code: -32015,
+                  message: 'Transaction version (1) is not supported by the requesting client.',
+                },
+              },
+        getSignatureStatuses: {
+          result: { value: [{ slot: 300, confirmationStatus: 'finalized', err: null }] },
+        },
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { transfers: [{ to: SOL_DEPOSIT, amount: 1_000_000n }] },
+      });
+    });
+
     it('uses /token:<mint> for Token-2022 and resolves v0 loadedAddresses', async () => {
       const ALT_DEPOSIT = '3Bxs4h24hyamTj9cjR2p8y4qW1i2mG2iW3Bxs4h24hya';
       const { pool } = await openJsonPool(SOL, {

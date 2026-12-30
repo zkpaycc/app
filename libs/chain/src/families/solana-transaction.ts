@@ -68,7 +68,7 @@ export async function getSolanaTransaction({
       callJsonRpc<SolanaRpcTransaction | null>(
         provider,
         'getTransaction',
-        [txHash, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }],
+        [txHash, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }],
         withSignal(providerSignal),
       ),
   );
