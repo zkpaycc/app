@@ -76,7 +76,7 @@ export class PaymentsController {
       terms: {
         summary: '10 test USDC on Base Sepolia, paid to your wallet',
         description:
-          'Works as it is without a token. With an API key or a sign-in, leave `destination` out so your account uses its active destination from the dashboard.',
+          'Works as it is without a token. With an API key or a sign-in, leave `destination` out: your account always uses its active destination from the dashboard.',
         value: {
           network: 'base-sepolia',
           asset: 'USDC',

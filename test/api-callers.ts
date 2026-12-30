@@ -36,6 +36,8 @@ export interface TestMerchant {
   readonly owner: TestSession;
   readonly testKey: Caller;
   readonly liveKey: Caller;
+  readonly testApiKey: string;
+  readonly liveApiKey: string;
   readonly destinationIds: readonly string[];
 }
 
@@ -118,15 +120,17 @@ export class ApiCallers {
       }),
       201,
     );
-    const keyOf = (testMode: boolean): Caller =>
-      this.withHeaders({
-        Authorization: `Bearer ${keys.find((key) => key.test_mode === testMode)?.key ?? ''}`,
-      });
+    const testApiKey = keys.find((key) => key.test_mode)?.key ?? '';
+    const liveApiKey = keys.find((key) => !key.test_mode)?.key ?? '';
+    const keyOf = (apiKey: string): Caller =>
+      this.withHeaders({ Authorization: `Bearer ${apiKey}` });
     return {
       id,
       owner,
-      testKey: keyOf(true),
-      liveKey: keyOf(false),
+      testKey: keyOf(testApiKey),
+      liveKey: keyOf(liveApiKey),
+      testApiKey,
+      liveApiKey,
       destinationIds: destinations.map((destination) => destination.id),
     };
   }
