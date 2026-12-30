@@ -147,7 +147,6 @@ export async function storeOrReuseChannel(
     readonly destination: Buffer;
   },
   payment: NewPayment,
-  beforeStoring: () => Promise<void>,
   webhookUrl?: string,
 ): Promise<
   | { readonly payment: PaymentEntity; readonly outcome: 'created' }
@@ -169,7 +168,6 @@ export async function storeOrReuseChannel(
       webhookUrl === undefined ? undefined : await readWebhookUrl(manager, existing.digest);
     return { payment: existing, outcome: 'found', existingWebhookUrl };
   }
-  await beforeStoring();
   await manager
     .createQueryBuilder()
     .insert()

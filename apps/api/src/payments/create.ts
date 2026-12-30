@@ -95,6 +95,7 @@ async function getOrCreateChannel(
   const adapter = findAdapter(decoded, runtime);
   const checked = await checkNewPayment({ decoded, adapter }, request, registrant, runtime);
 
+  await claimForChannel(key, id);
   const stored = await runtime.dataSource.transaction((manager) =>
     storeOrReuseChannel(
       manager,
@@ -107,7 +108,6 @@ async function getOrCreateChannel(
         destination,
       },
       checked.payment,
-      () => claimForChannel(key, id),
       request.webhookUrl,
     ),
   );

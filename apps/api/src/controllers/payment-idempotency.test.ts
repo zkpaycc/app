@@ -237,12 +237,25 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
       expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
     });
 
-    it('is refused for another customer', async () => {
+    it('is refused for another customer, who may have a channel already', async () => {
+      const [withChannel, withoutChannel] = ['cust_2', 'cust_3'].map((id) => ({
+        ...CHANNEL,
+        reference_id: id,
+      }));
+      await create(merchant.testKey, withChannel, 'another-key');
       await create(merchant.testKey, CHANNEL);
 
-      const forAnother = send(merchant.testKey, { ...CHANNEL, reference_id: 'cust_2' });
+      for (const request of [withChannel, withoutChannel]) {
+        const refusal = await refusalOf(send(merchant.testKey, request), 409);
+        expect(refusal.code).toBe('idempotency_conflict');
+      }
+    });
 
-      expect((await refusalOf(forAnother, 409)).code).toBe('idempotency_conflict');
+    it('is used up by a channel that existed before, too', async () => {
+      await create(merchant.testKey, CHANNEL, 'another-key');
+      await bodyOf(send(merchant.testKey, CHANNEL), 200);
+
+      await refusalOf(send(merchant.testKey), 409);
     });
   });
 
