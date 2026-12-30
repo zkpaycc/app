@@ -199,7 +199,7 @@ describe('events of a merchant', () => {
     expect(await getOwnerEvent(dataSource.manager, keyOf(false), test.id)).toBeNull();
   });
 
-  it('do not show what went to the URL that an anonymous caller gave', async () => {
+  it('shows deliveries for a per-payment webhook_url of the merchant', async () => {
     const { digest } = await insertPayment(dataSource, { merchantId });
     const event = await insertEvent(dataSource, { merchantId, digest });
     const inline = await insertEndpoint(dataSource, { merchantId: null, paymentDigest: digest });
@@ -207,7 +207,7 @@ describe('events of a merchant', () => {
 
     const found = await getOwnerEvent(dataSource.manager, scope, event.id);
 
-    expect(found?.deliveries).toEqual([]);
+    expect(found?.deliveries).toMatchObject([{ endpointId: inline.id, attempts: 1 }]);
   });
 
   it('stay with their merchant', async () => {
@@ -245,7 +245,14 @@ describe('events of a merchant', () => {
       const endpoint = await addEndpoint();
 
       expect(await listTargets()).toEqual([
-        { endpointId: endpoint.id, isActive: true, wasSent: false, isInProgress: false },
+        {
+          endpointId: endpoint.id,
+          receiver: receiverOf(endpoint),
+          isActive: true,
+          wasSent: false,
+          isInProgress: false,
+          isPaymentOverride: false,
+        },
       ]);
     });
 
@@ -273,6 +280,25 @@ describe('events of a merchant', () => {
       expect(await listTargets()).toMatchObject([{ isActive: false, wasSent: true }]);
     });
 
+    it('marks per-payment override endpoints as isPaymentOverride', async () => {
+      const { digest } = await insertPayment(dataSource, { merchantId });
+      const paymentEvent = await insertEvent(dataSource, { merchantId, digest });
+      const dashboardEndpoint = await addEndpoint();
+      const inline = await insertEndpoint(dataSource, { merchantId: null, paymentDigest: digest });
+
+      const targets = await listResendTargets(dataSource.manager, scope, paymentEvent.seq);
+      expect(targets).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ endpointId: dashboardEndpoint.id, isPaymentOverride: false }),
+          expect.objectContaining({
+            endpointId: inline.id,
+            receiver: receiverOf(inline),
+            isPaymentOverride: true,
+          }),
+        ]),
+      );
+    });
+
     it('do not go to a deleted endpoint that never got them', async () => {
       await addEndpoint({ status: 'disabled', deletedAt: new Date() });
 
@@ -280,8 +306,11 @@ describe('events of a merchant', () => {
     });
 
     it('wake the relay', async () => {
-      const { id } = await addEndpoint();
-      const resend = () => resendOwnerEvent(dataSource.manager, event.seq, [id]);
+      const endpoint = await addEndpoint();
+      const resend = () =>
+        resendOwnerEvent(dataSource.manager, event.seq, [
+          { endpointId: endpoint.id, receiver: receiverOf(endpoint) },
+        ]);
 
       expect(await countWakeUps(resend)).toBe(1);
     });
@@ -290,7 +319,11 @@ describe('events of a merchant', () => {
       const endpoint = await addEndpoint();
       const key = { eventSeq: event.seq, endpointId: endpoint.id };
 
-      expect(await resendOwnerEvent(dataSource.manager, event.seq, [endpoint.id])).toEqual([key]);
+      expect(
+        await resendOwnerEvent(dataSource.manager, event.seq, [
+          { endpointId: endpoint.id, receiver: receiverOf(endpoint) },
+        ]),
+      ).toEqual([key]);
 
       const delivery = await readDelivery(dataSource, key);
       expect(delivery).toMatchObject({ receiver: receiverOf(endpoint), status: 'pending' });

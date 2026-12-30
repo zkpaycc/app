@@ -359,12 +359,13 @@ describe('registering a payment id', () => {
     it.each<[string, () => Caller]>([
       ['a key', () => merchant.testKey],
       ['a sign-in', () => merchant.owner],
-    ])('is refused with %s, which has webhook endpoints instead', async (_name, caller) => {
-      expect(await refusalOf(send({ webhook_url: receiver.url }, caller()), 422)).toMatchObject({
-        code: 'webhook_url_requires_endpoint',
-        param: 'webhook_url',
-      });
-      expect(await stored()).toBeNull();
+    ])('overrides dashboard endpoints for that payment when set with %s', async (_name, caller) => {
+      await register({ webhook_url: receiver.url }, caller());
+
+      expect(await endpoints()).toMatchObject([
+        { url: receiver.url, merchantId: null, status: 'active' },
+      ]);
+      expect(receiver.received[0]?.headers['x-zkpay-probe']).toBe('1');
     });
 
     it('counts only for the request that creates the payment', async () => {

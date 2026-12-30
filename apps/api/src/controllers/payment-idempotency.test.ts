@@ -45,8 +45,11 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
     await api.close();
   });
 
-  const send = (caller: Caller, body: Body = TERMS, key = KEY) =>
-    caller.post('/v2/payments', body).set('Idempotency-Key', key);
+  const send = (caller: Caller, body?: Body, key = KEY) => {
+    const isAccount =
+      caller === merchant.testKey || caller === merchant.liveKey || caller === merchant.owner;
+    return caller.post('/v2/payments', body ?? (isAccount ? PRICE : TERMS)).set('Idempotency-Key', key);
+  };
 
   const create = (caller: Caller, body?: Body, key?: string): Promise<Created> =>
     bodyOf<Created>(send(caller, body, key), 201);
@@ -124,7 +127,7 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
   it('is refused with another request', async () => {
     await create(merchant.testKey);
 
-    const refusal = await refusalOf(send(merchant.testKey, { ...TERMS, amount: '1' }), 409);
+    const refusal = await refusalOf(send(merchant.testKey, { ...PRICE, amount: '1' }), 409);
 
     expect(refusal.code).toBe('idempotency_conflict');
   });
@@ -143,13 +146,13 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
 
   it('counts for one merchant in one mode, and apart for the dashboard', async () => {
     const other = await api.openMerchant();
-    const onMainnet = { ...TERMS, network: 'base' };
+    const onMainnet = { ...PRICE, network: 'base' };
 
     const ids = [
       await create(merchant.testKey),
       await create(merchant.liveKey, onMainnet),
       await create(merchant.owner),
-      await create(other.testKey),
+      await create(other.testKey, PRICE),
       await create(api.anonymous),
     ].map(({ id }) => id);
 

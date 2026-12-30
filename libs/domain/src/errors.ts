@@ -14,10 +14,12 @@ export const API_ERROR_CODES = Object.freeze({
   destinationInvalid: 'destination_invalid',
   destinationRejectsNative: 'destination_rejects_native',
   destinationNotPinned: 'destination_not_pinned',
+  destinationManagedByAccount: 'destination_managed_by_account',
   destinationAlreadyActive: 'destination_already_active',
   destinationAlreadyRetired: 'destination_already_retired',
   kindNotSupported: 'kind_not_supported',
   webhookUrlNotAllowed: 'webhook_url_not_allowed',
+  /** Retained in API_ERROR_CODES for OpenAPI compatibility; webhook_url now overrides account endpoints per payment. */
   webhookUrlRequiresEndpoint: 'webhook_url_requires_endpoint',
   endpointUnreachable: 'endpoint_unreachable',
   tooManyEndpoints: 'too_many_endpoints',

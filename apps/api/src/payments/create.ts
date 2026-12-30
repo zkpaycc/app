@@ -108,6 +108,7 @@ async function getOrCreateChannel(
       },
       checked.payment,
       () => key.claim(id),
+      request.webhookUrl,
     ),
   );
   if (stored === null) {
@@ -118,7 +119,11 @@ async function getOrCreateChannel(
     outcome: stored.outcome,
     warnings:
       stored.outcome === 'found'
-        ? []
+        ? warnOfIgnoredFields(stored.payment, request, {
+            scope,
+            isReplay: false,
+            storedWebhookUrl: stored.existingWebhookUrl,
+          })
         : [...checked.warnings, ...warningsAbout(stored.payment, request, scope)],
   };
 }
@@ -163,7 +168,7 @@ async function findOrCreate(
 }
 
 async function assertAccountMayCreate(
-  { webhookUrl }: PaymentRequest,
+  request: PaymentRequest,
   { merchantId }: OwnerScope,
   runtime: ApiRuntimeService,
 ): Promise<void> {
@@ -172,12 +177,14 @@ async function assertAccountMayCreate(
     limit: 600,
     windowSeconds: 60,
   });
-  if (webhookUrl === undefined) return;
-  throw unprocessable(
-    API_ERROR_CODES.webhookUrlRequiresEndpoint,
-    'webhook_url is for requests without a token. Your account has webhook endpoints instead: add one with POST /v2/webhook-endpoints.',
-    'webhook_url',
-  );
+  if ('terms' in request.source && request.source.terms.destination !== undefined) {
+    throw new ApiDomainError(
+      409,
+      API_ERROR_CODES.destinationManagedByAccount,
+      'destination cannot be set when authenticated. Your account uses its active destination from the dashboard.',
+      { param: 'destination' },
+    );
+  }
 }
 
 async function idFor(

@@ -55,7 +55,17 @@ async function listTargets(
   return manager.query<Target[]>(
     `SELECT e.seq AS "eventSeq", w.id, w.merchant_id AS "merchantId", w.url
      FROM events e
-     JOIN webhook_endpoints w ON w.merchant_id = e.merchant_id OR w.payment_digest = e.digest
+     JOIN webhook_endpoints w ON (
+       w.payment_digest = e.digest
+       OR (
+         w.merchant_id = e.merchant_id
+         AND NOT EXISTS (
+           SELECT 1 FROM webhook_endpoints o
+           WHERE o.payment_digest = e.digest
+             AND o.deleted_at IS NULL
+         )
+       )
+     )
      WHERE e.seq = ANY($1) AND e.type <> $2
        AND w.deleted_at IS NULL AND w.status IN ('active', 'failing')
        AND (w.types IS NULL OR e.type = ANY(w.types))

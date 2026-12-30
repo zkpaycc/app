@@ -6,7 +6,7 @@ import {
   type DeliveryAttempt,
   type WebhookDeliveryEntity,
 } from '../entities/index.js';
-import { openDeliveries, wakeRelay, type DeliveryKey } from '../webhook-deliveries.js';
+import { openDeliveries, receiverOf, wakeRelay, type DeliveryKey } from '../webhook-deliveries.js';
 import { readableModes, toPage, type Page, type PageRequest } from './pages.js';
 import type { OwnerScope } from './scope.js';
 
@@ -33,9 +33,11 @@ export interface EventFilter {
 
 export interface ResendTarget {
   readonly endpointId: string;
+  readonly receiver: string;
   readonly isActive: boolean;
   readonly wasSent: boolean;
   readonly isInProgress: boolean;
+  readonly isPaymentOverride: boolean;
 }
 
 const WHOLE_LOG = 'd.attempt_log';
@@ -97,28 +99,52 @@ export async function listResendTargets(
   { merchantId }: OwnerScope,
   eventSeq: string,
 ): Promise<ResendTarget[]> {
-  return manager.query<ResendTarget[]>(
+  const rows = await manager.query<
+    {
+      readonly endpointId: string;
+      readonly merchantId: string | null;
+      readonly url: string;
+      readonly isActive: boolean;
+      readonly wasSent: boolean;
+      readonly isInProgress: boolean;
+    }[]
+  >(
     `SELECT e.id AS "endpointId",
+            e.merchant_id AS "merchantId",
+            e.url,
             e.deleted_at IS NULL AND e.status <> 'disabled' AS "isActive",
             d.event_seq IS NOT NULL AS "wasSent",
             d.next_attempt_at IS NOT NULL AS "isInProgress"
      FROM webhook_endpoints e
      LEFT JOIN webhook_deliveries d ON d.endpoint_id = e.id AND d.event_seq = $2
-     WHERE e.merchant_id = $1 AND (e.deleted_at IS NULL OR d.event_seq IS NOT NULL)
+     WHERE (
+       e.merchant_id = $1 AND (e.deleted_at IS NULL OR d.event_seq IS NOT NULL)
+     ) OR (
+       e.payment_digest = (SELECT digest FROM events WHERE seq = $2 AND merchant_id = $1)
+       AND (e.deleted_at IS NULL OR d.event_seq IS NOT NULL)
+     )
      ORDER BY e.created_at, e.id
      FOR SHARE OF e`,
     [merchantId, eventSeq],
   );
+  return rows.map(({ endpointId, merchantId: owner, url, isActive, wasSent, isInProgress }) => ({
+    endpointId,
+    receiver: receiverOf({ id: endpointId, merchantId: owner, url }),
+    isActive,
+    wasSent,
+    isInProgress,
+    isPaymentOverride: owner === null,
+  }));
 }
 
 export async function resendOwnerEvent(
   manager: EntityManager,
   eventSeq: string,
-  endpointIds: readonly string[],
+  targets: readonly Pick<ResendTarget, 'endpointId' | 'receiver'>[],
 ): Promise<DeliveryKey[]> {
   const opened = await openDeliveries(
     manager,
-    endpointIds.map((endpointId) => ({ eventSeq, endpointId, receiver: endpointId })),
+    targets.map(({ endpointId, receiver }) => ({ eventSeq, endpointId, receiver })),
   );
   await wakeRelay(manager);
   return opened;
@@ -153,7 +179,9 @@ async function addDeliveries(
     `SELECT d.event_seq AS "eventSeq", d.endpoint_id AS "endpointId", d.status, d.attempts,
             ${log} AS "attemptLog"
      FROM webhook_deliveries d
-     JOIN webhook_endpoints e ON e.id = d.endpoint_id AND e.merchant_id = $1
+     JOIN events ev ON ev.seq = d.event_seq
+     JOIN webhook_endpoints e ON e.id = d.endpoint_id
+       AND (e.merchant_id = $1 OR (e.payment_digest = ev.digest AND ev.merchant_id = $1))
      WHERE d.event_seq = ANY($2)
      ORDER BY e.created_at, e.id`,
     [merchantId, events.map(({ seq }) => seq)],

@@ -44,7 +44,7 @@
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
-            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`, `webhook_url_requires_endpoint`.",
+            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`, `webhook_url_requires_endpoint`.",
             "example": "invalid_id",
             "type": "string",
             "x-known-values": [
@@ -56,6 +56,7 @@
               "destination_already_active",
               "destination_already_retired",
               "destination_invalid",
+              "destination_managed_by_account",
               "destination_not_pinned",
               "destination_rejects_native",
               "endpoint_inactive",
@@ -2892,7 +2893,7 @@
             "type": "string"
           },
           "destination": {
-            "description": "The address of your wallet, which the money is forwarded to. Required if you send neither a token nor `id`. With an API key or a sign-in it has to be your active destination for the network, which is also the default.",
+            "description": "The address of your wallet, which the money is forwarded to. Required when you send neither a token nor `id`. With an API key or a sign-in, leave it out: authenticated accounts always use their active destination from the dashboard, and sending `destination` fails with `409 destination_managed_by_account`.",
             "example": "0x1111111111111111111111111111111111111111",
             "minLength": 1,
             "type": "string"
@@ -2963,7 +2964,7 @@
             "type": "boolean"
           },
           "webhook_url": {
-            "description": "Only without a token: the https URL that the events of this payment go to. zkpay sends it a test request first, which it has to answer within 5 seconds. An account uses webhook endpoints instead, see `POST /v2/webhook-endpoints`.",
+            "description": "Optional https URL that receives the events of this payment (or new payment channel). With an API key or a sign-in, setting it overrides your dashboard webhook endpoints for this payment only; leaving it out uses your dashboard endpoints. zkpay sends it a test request first, which has to answer within 5 seconds.",
             "example": "https://shop.example/webhooks/zkpay",
             "maxLength": 2048,
             "minLength": 1,
@@ -3901,7 +3902,7 @@
             "application/json": {
               "examples": {
                 "terms": {
-                  "description": "It works as it is without a token. With an API key or a sign-in, `destination` has to be your active destination, or you leave it out.",
+                  "description": "Works as it is without a token. With an API key or a sign-in, leave `destination` out so your account uses its active destination from the dashboard.",
                   "summary": "10 test USDC on Base Sepolia, paid to your wallet",
                   "value": {
                     "amount": "10000000",

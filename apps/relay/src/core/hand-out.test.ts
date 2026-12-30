@@ -95,6 +95,35 @@ describe('handOutEvents', () => {
     ]);
   });
 
+  it('sends a payment with a per-payment webhook_url only to that URL, not dashboard endpoints', async () => {
+    const dashboard = await insertEndpoint(dataSource, { merchantId });
+    const overriddenPayment = await insertPayment(dataSource, { merchantId });
+    const normalPayment = await insertPayment(dataSource, { merchantId });
+    const inline = await insertEndpoint(dataSource, {
+      merchantId: null,
+      paymentDigest: overriddenPayment.digest,
+    });
+    const overriddenEvent = await insertEvent(dataSource, {
+      merchantId,
+      digest: overriddenPayment.digest,
+    });
+    const normalEvent = await insertEvent(dataSource, {
+      merchantId,
+      digest: normalPayment.digest,
+    });
+    const accountEvent = await insertEvent(dataSource, { merchantId });
+
+    await handOutEvents(dataSource, 10);
+
+    expect(await listDeliveries()).toEqual(
+      [
+        `${overriddenEvent.seq} ${inline.id}`,
+        `${normalEvent.seq} ${dashboard.id}`,
+        `${accountEvent.seq} ${dashboard.id}`,
+      ].toSorted(),
+    );
+  });
+
   it('sends nobody a webhook about what only open checkouts are told', async () => {
     const { digest } = await insertPayment(dataSource, { merchantId });
     await insertEndpoint(dataSource, { merchantId });

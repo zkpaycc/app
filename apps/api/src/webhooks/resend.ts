@@ -30,11 +30,11 @@ export async function chooseEndpoints(
   manager: EntityManager,
   scope: OwnerScope,
   { eventSeq, endpointId }: Resend,
-): Promise<string[]> {
+): Promise<ResendTarget[]> {
   const asked = askedFor(await listResendTargets(manager, scope, eventSeq), endpointId);
   const active = asked.filter(({ isActive }) => isActive);
   const ready = active.filter(({ isInProgress }) => !isInProgress);
-  if (ready.length > 0) return ready.map((target) => target.endpointId);
+  if (ready.length > 0) return ready;
   if (active.length > 0) throw deliveryInProgress();
   if (asked.length === 0 && endpointId === undefined) throw notFound('Webhook endpoint');
   throw new ApiDomainError(
@@ -49,7 +49,9 @@ function askedFor(targets: ResendTarget[], endpointId: string | undefined): Rese
     return targets.filter((target) => target.endpointId === endpointId);
   }
   const before = targets.filter(({ wasSent }) => wasSent);
-  return before.length > 0 ? before : targets;
+  if (before.length > 0) return before;
+  const overrides = targets.filter(({ isPaymentOverride }) => isPaymentOverride);
+  return overrides.length > 0 ? overrides : targets;
 }
 
 function deliveryInProgress(): ApiDomainError {
