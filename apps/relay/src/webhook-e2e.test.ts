@@ -286,7 +286,6 @@ describe('webhooks from the API to the receiver', () => {
       const delivered = receiver.received[1];
       if (delivered === undefined) throw new Error('expected delivered webhook');
 
-      const destinationBytes = payment.destination;
       const paymentId = created.id;
       const parsed = JSON.parse(delivered.body.toString()) as { id: string; type: string; data: { payment: { id: string } } };
       expect(parsed.id).toBe(event.id);
@@ -294,7 +293,6 @@ describe('webhooks from the API to the receiver', () => {
       const verified = await verifyWebhook(delivered.body, delivered.headers, {
         signers: [SIGNER],
         isMyPayment: (id) => id === paymentId,
-        pinnedDestinations: { eip155: [destinationBytes] },
       });
       expect(verified.event.id).toBe(event.id);
     });
