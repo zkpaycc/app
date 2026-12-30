@@ -223,6 +223,7 @@ describe('the monitor on Solana', () => {
 
     const sweepTx = await vm.run([
       vm.sweepNative(solPayment.deposit),
+      vm.createTokenAccount(tokenPayment.deposit.destination, usdc),
       vm.sweepToken(tokenPayment.deposit, usdc),
     ]);
     chain.addBlock(101, [sweepTx]);
@@ -239,13 +240,15 @@ describe('the monitor on Solana', () => {
     });
   });
 
-  it('counts pay_native and pay_token as paid and forwarded at once, with nothing left to sweep', async () => {
+  it('counts payments that reach the merchant at once as forwarded, with nothing left to sweep', async () => {
     const solPayment = await registerPayment(SOL, 2_000_000n);
     const tokenPayment = await registerPayment(tokenAsset(usdc), 1_000_000n);
     await vm.run(vm.payToken(vm.payerAddress, usdc, 2_000_000n));
 
     const directTx = await vm.run([
-      vm.payNative(solPayment.deposit, 2_000_000n),
+      vm.transferSol(solPayment.deposit.address, 2_000_000n),
+      vm.sweepNative(solPayment.deposit),
+      vm.createTokenAccount(tokenPayment.deposit.destination, usdc),
       vm.payTokenDirect(tokenPayment.deposit, usdc, 1_000_000n),
     ]);
     chain.addBlock(100, [directTx]);

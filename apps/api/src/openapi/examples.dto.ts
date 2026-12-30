@@ -160,7 +160,7 @@ export const TRANSFER = {
   amount: '10000000',
   from: `${NETWORK}:0x2222222222222222222222222222222222222222`,
   status: 'confirmed',
-  block_number: '77729130',
+  block_number: '78601347',
   block_time: '2026-12-28T14:21:34Z',
   match: 'expected',
 } as const satisfies PayerTransferProjection;
@@ -177,14 +177,14 @@ export const FORWARD = {
 } as const satisfies PayerSettlementProjection;
 
 export const PAYMENT = {
-  id: 'zkpay1qgqszqcpfg6pgs343k6zu7tghlntnr83mmjga6xkcyqlw9q3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyd3627ehlpggldhwt28aa04udl8qy2qxm9a2wzzc4pxvd88j225rmprrreaealqyqucj6qqamuucx',
-  digest: '90b023655539336d8901a1d2cdacdddcb0ff608436ad5c507d11147ecb700d3c',
-  ref: 'J2R26-SAN74',
+  id: 'zkpay1qgqszqcpfg6pfnsqyu0sgwy7dgsty28mws8wn4w8730tq9q3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyd3627ehlpggldhwt28aa04udl8qy2qxm9a2wzzc4pxvd88j225rmprrreaealqyqucj6qqfgn0wj',
+  digest: 'b8d6c3bb180f42e1772477b47138a70d129d118b8bd04759ffce22bf494dd85e',
+  ref: 'Q3BC7-ERR1X',
   scheme: 'eip155/1',
   network: NETWORK,
-  anchor: `${NETWORK}:0x42358db42e7968Bfe6B98Cf1DEe48ee8D6c101f7`,
+  anchor: `${NETWORK}:0xcE00271F04389E6A20b228Fb740EE9d5c7f45EB0`,
   destination: `${NETWORK}:${DESTINATION_WALLET}`,
-  deposit_address: '0xB20Ef9B74Ce4FE638D368ab05D6cCF42F124C787',
+  deposit_address: '0x3D48e63483705D78F8D5bbe44bEb35757bc19aBB',
   asset: USDC,
   amount: '10000000',
   quote_expiry: null,
@@ -220,8 +220,8 @@ export const PAYMENT_OWNER = {
 } as const;
 
 export const CHANNEL = {
-  id: 'zkpay1qgqszqcpfg6pgs343k6zu7tghlntnr83mmjga6xkcyqlw9q3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyv0ckkg3u8vd7w38hg2nzympkxxqy2qxm9a2wzzc4pxvd88j225rmprrreaealq934d8k',
-  ref: 'EDA94-BDFND',
+  id: 'zkpay1qgqszqcpfg6pfnsqyu0sgwy7dgsty28mws8wn4w8730tq9q3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyv0ckkg3u8vd7w38hg2nzympkxxqy2qxm9a2wzzc4pxvd88j225rmprrreaealq6ypgdn',
+  ref: 'MR7D8-7H883',
   reference_id: 'Counter 1',
   created_at: '2026-12-28T15:00:00Z',
 } as const;

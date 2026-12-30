@@ -147,7 +147,7 @@ export async function storeOrReuseChannel(
     readonly destination: Buffer;
   },
   payment: NewPayment,
-  claimKey: () => Promise<boolean>,
+  beforeStoring: () => Promise<void>,
   webhookUrl?: string,
 ): Promise<
   | { readonly payment: PaymentEntity; readonly outcome: 'created' }
@@ -156,28 +156,20 @@ export async function storeOrReuseChannel(
       readonly outcome: 'found';
       readonly existingWebhookUrl: string | null | undefined;
     }
-  | null
 > {
-  await lockMerchantChannelKey(manager, scope.merchantId, key.referenceId);
-  const fullKey = { merchantId: scope.merchantId, ...key };
-  const findFound = async (existing: PaymentEntity) => {
+  const { merchantId } = scope;
+  await lockMerchantChannelKey(manager, merchantId, key.referenceId);
+  const existing = await findReusableChannel(manager, {
+    merchantId,
+    anchor: payment.anchor,
+    ...key,
+  });
+  if (existing !== null) {
     const existingWebhookUrl =
-      webhookUrl === undefined
-        ? undefined
-        : ((
-            await manager.findOneBy(WebhookEndpointEntity, {
-              paymentDigest: existing.digest,
-              deletedAt: IsNull(),
-            })
-          )?.url ?? null);
-    return { payment: existing, outcome: 'found' as const, existingWebhookUrl };
-  };
-  const existing = await findReusableChannel(manager, fullKey);
-  if (existing !== null) return findFound(existing);
-  if (!(await claimKey())) {
-    const winner = await findReusableChannel(manager, fullKey);
-    return winner === null ? null : findFound(winner);
+      webhookUrl === undefined ? undefined : await readWebhookUrl(manager, existing.digest);
+    return { payment: existing, outcome: 'found', existingWebhookUrl };
   }
+  await beforeStoring();
   await manager
     .createQueryBuilder()
     .insert()
@@ -191,12 +183,21 @@ export async function storeOrReuseChannel(
   return { payment: saved, outcome: 'created' };
 }
 
+async function readWebhookUrl(manager: EntityManager, paymentDigest: Buffer): Promise<string | null> {
+  const endpoint = await manager.findOneBy(WebhookEndpointEntity, {
+    paymentDigest,
+    deletedAt: IsNull(),
+  });
+  return endpoint?.url ?? null;
+}
+
 async function findReusableChannel(
   manager: EntityManager,
   key: {
     readonly merchantId: string;
     readonly livemode: boolean;
     readonly network: string;
+    readonly anchor: Buffer;
     readonly asset: string;
     readonly referenceId: string;
     readonly destination: Buffer;
@@ -208,6 +209,7 @@ async function findReusableChannel(
       `p.merchant_id = :merchantId
        AND p.kind = 'per_customer'
        AND p.network = :network
+       AND p.anchor = :anchor
        AND p.asset = :asset
        AND p.reference_id = :referenceId
        AND p.destination = :destination`,

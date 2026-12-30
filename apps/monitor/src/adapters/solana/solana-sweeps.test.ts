@@ -31,6 +31,11 @@ describe('readSolanaSweeps', () => {
   const newWallet = async (): Promise<Address> => (await generateKeyPairSigner()).address;
   const newDeposit = (destination: Address): ZkpayDeposit =>
     vm.deposit(destination, new Uint8Array(32).fill(nextDigest++));
+  const newDepositForUsdc = async (): Promise<ZkpayDeposit> => {
+    const created = newDeposit(await newWallet());
+    await vm.run([vm.createTokenAccount(created.destination, usdc)]);
+    return created;
+  };
   const read = (tx: RpcTransaction, programIds = [PROGRAM_ID]): SolanaSweep[] =>
     readSolanaSweeps(toSolanaTransaction(tx), new Set(programIds));
 
@@ -41,7 +46,7 @@ describe('readSolanaSweeps', () => {
   });
 
   beforeEach(async () => {
-    deposit = newDeposit(await newWallet());
+    deposit = await newDepositForUsdc();
   });
 
   it('runs the program the SDK verifies', () => {
@@ -66,9 +71,15 @@ describe('readSolanaSweeps', () => {
   });
 
   it('reads a token sweep, ignoring the transfers that create the merchant account', async () => {
+    deposit = newDeposit(await newWallet());
     await vm.run(vm.payToken(deposit.address, usdc, 1_000_000n));
 
-    expect(read(await vm.run([vm.sweepToken(deposit, usdc)]))).toEqual([
+    const tx = await vm.run([
+      vm.createTokenAccount(deposit.destination, usdc),
+      vm.sweepToken(deposit, usdc),
+    ]);
+
+    expect(read(tx)).toEqual([
       {
         kind: 'swept',
         deposit: deposit.address,
@@ -82,7 +93,10 @@ describe('readSolanaSweeps', () => {
 
   it('reports no fee when the treasury has no token account', async () => {
     const mint = await vm.createMint();
-    await vm.run(vm.payToken(deposit.address, mint, 1_000_000n));
+    await vm.run([
+      vm.createTokenAccount(deposit.destination, mint),
+      ...vm.payToken(deposit.address, mint, 1_000_000n),
+    ]);
 
     expect(read(await vm.run([vm.sweepToken(deposit, mint)]))).toMatchObject([
       { kind: 'swept', merchantAmount: 1_000_000n, feeAmount: 0n },
@@ -93,6 +107,7 @@ describe('readSolanaSweeps', () => {
     const mint = await vm.createTransferFeeMint(100);
     await vm.run([
       vm.createTokenAccount(vm.treasury, mint),
+      vm.createTokenAccount(deposit.destination, mint),
       ...vm.payToken(deposit.address, mint, 1_000_000n),
     ]);
 
@@ -107,9 +122,10 @@ describe('readSolanaSweeps', () => {
   });
 
   it('reads a sweep of a mint with a transfer hook', async () => {
-    const { mint, extras } = await vm.createHookMint(deposit);
+    const { mint, extras } = await vm.createHookMint();
     await vm.run([
       vm.createTokenAccount(vm.treasury, mint),
+      vm.createTokenAccount(deposit.destination, mint),
       ...vm.payToken(deposit.address, mint, 1_000_000n),
     ]);
 
@@ -137,7 +153,7 @@ describe('readSolanaSweeps', () => {
   });
 
   it('keeps sweeps of several deposits in one transaction apart', async () => {
-    const other = newDeposit(await newWallet());
+    const other = await newDepositForUsdc();
     await vm.run([
       ...vm.payToken(deposit.address, usdc, 1_000_000n),
       ...vm.payToken(other.address, usdc, 400_000n),
@@ -165,7 +181,7 @@ describe('readSolanaSweeps', () => {
     const sweep = vm.sweepToken(deposit, usdc);
     const table = vm.createLookupTable(
       await newWallet(),
-      (sweep.accounts ?? []).slice(1).map((account) => account.address),
+      (sweep.accounts ?? []).map((account) => account.address),
     );
 
     const tx = await vm.run([sweep], table);
@@ -297,13 +313,13 @@ describe('readSolanaSweeps', () => {
     });
 
     it('refuses a sweep that does not list its token program', () => {
-      const cut = editInstruction((accounts) => accounts.slice(0, 7));
+      const cut = editInstruction((accounts) => accounts.slice(0, 6));
 
       expect(() => readSolanaSweeps(cut, new Set([PROGRAM_ID]))).toThrow(/does not list/);
     });
 
     it('refuses a transfer out of an account the sweep does not name', () => {
-      const elsewhere = editInstruction((accounts) => accounts.with(2, accounts[0] ?? 0));
+      const elsewhere = editInstruction((accounts) => accounts.with(1, accounts[0] ?? 0));
 
       expect(() => readSolanaSweeps(elsewhere, new Set([PROGRAM_ID]))).toThrow(/another account/);
     });
@@ -353,25 +369,29 @@ describe('readSolanaSweeps', () => {
       ]);
     });
 
-    it('reports tokens paid and held in one transaction because the merchant account is frozen', async () => {
-      await vm.run([
-        vm.createTokenAccount(deposit.destination, usdc),
-        vm.freeze(deposit.destination, usdc),
-      ]);
+    it.each(['transferToken', 'transferTokenUnchecked', 'mintTo'] as const)(
+      'reports tokens paid by %s and held in one transaction because the merchant account is frozen',
+      async (pay) => {
+        await vm.run([
+          ...vm.payToken(vm.payerAddress, usdc, 1_000_000n),
+          vm.freeze(deposit.destination, usdc),
+        ]);
 
-      const tx = await vm.run([
-        ...vm.payToken(deposit.address, usdc, 1_000_000n),
-        vm.sweepToken(deposit, usdc),
-      ]);
+        const tx = await vm.run([
+          vm.createTokenAccount(deposit.address, usdc),
+          vm[pay](deposit.address, usdc, 1_000_000n),
+          vm.sweepToken(deposit, usdc),
+        ]);
 
-      expect(loggedDeferral(tx)).toBe(true);
-      expect(read(tx)).toMatchObject([
-        { kind: 'deferred', token: { mint: usdc.address }, amountHeld: 1_000_000n },
-      ]);
-    });
+        expect(loggedDeferral(tx)).toBe(true);
+        expect(read(tx)).toMatchObject([
+          { kind: 'deferred', token: { mint: usdc.address }, amountHeld: 1_000_000n },
+        ]);
+      },
+    );
 
     it('reports nothing for an empty deposit, a missing token account or a single unit', async () => {
-      const oneUnit = newDeposit(await newWallet());
+      const oneUnit = await newDepositForUsdc();
       await vm.run(vm.payToken(oneUnit.address, usdc, 1n));
 
       const tx = await vm.run([

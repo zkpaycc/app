@@ -107,13 +107,10 @@ async function getOrCreateChannel(
         destination,
       },
       checked.payment,
-      () => key.claim(id),
+      () => claimForChannel(key, id),
       request.webhookUrl,
     ),
   );
-  if (stored === null) {
-    throw unavailable(new Error('Channel creation collided with another request'));
-  }
   return {
     payment: stored.payment,
     outcome: stored.outcome,
@@ -126,6 +123,11 @@ async function getOrCreateChannel(
           })
         : [...checked.warnings, ...warningsAbout(stored.payment, request, scope)],
   };
+}
+
+/** Refuses a key that another request used. The id behind it doesn't matter, because the customer names the channel. */
+async function claimForChannel(key: IdempotencyKey, id: string): Promise<void> {
+  if (!(await key.claim(id))) await key.read();
 }
 
 async function findOrCreate(

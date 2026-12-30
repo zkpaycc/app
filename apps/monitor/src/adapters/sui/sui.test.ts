@@ -78,7 +78,7 @@ const PAYMENT: readonly Input[] = [
   pure(MERCHANT),
   pure(bcs.byteVector().serialize(DIGEST).toBytes()),
 ];
-const SWEEP_COINS = { name: 'sweep_coins', inputs: [...PARTIES, ...PAYMENT] };
+const SWEEP_COINS = { name: 'sweep_coins', inputs: [...PARTIES, {}, ...PAYMENT] };
 const SWEEP_BALANCE = {
   name: 'sweep_balance',
   inputs: [...PARTIES, { objectId: CLOCK }, ...PAYMENT],
@@ -293,11 +293,11 @@ describe('Sui adapter', () => {
       ]);
     });
 
-    it('are read from a sweep of the address balance alone', async () => {
-      const { sweepFacts } = await read({
-        ...calling(SWEEP_BALANCE),
-        ...failedWith(denied(DEPOSIT)),
-      });
+    it.each([
+      ['the coins', SWEEP_COINS],
+      ['the address balance', SWEEP_BALANCE],
+    ])('are read from a sweep of %s alone', async (_, call) => {
+      const { sweepFacts } = await read({ ...calling(call), ...failedWith(denied(DEPOSIT)) });
       expect(sweepFacts).toHaveLength(1);
     });
 
@@ -320,9 +320,9 @@ describe('Sui adapter', () => {
       ['another function was called', { ...SWEEP_COINS, name: 'create_registry' }],
       ['another coin was swept', { ...SWEEP_COINS, coinType: SUI }],
       ['another registry was named', replacing(0, { objectId: SENDER })],
-      ['another merchant was named', replacing(2, pure(bytesOf(0x34)))],
-      ['another digest was named', replacing(3, pure(Uint8Array.of(32, ...bytesOf(0x45))))],
-      ['the merchant came from another call', replacing(2, {})],
+      ['another merchant was named', replacing(3, pure(bytesOf(0x34)))],
+      ['another digest was named', replacing(4, pure(Uint8Array.of(32, ...bytesOf(0x45))))],
+      ['the merchant came from another call', replacing(3, {})],
     ])('are not assumed when %s', async (_, call, error = denied(undefined)) => {
       const { sweepFacts } = await read({ ...calling(call), ...failedWith(error) });
       expect(sweepFacts).toEqual([]);

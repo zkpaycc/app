@@ -1,5 +1,4 @@
 import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
   SYSTEM_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
@@ -17,15 +16,21 @@ import type { SolanaHolding } from './solana-account.js';
 
 const SWEEP_NATIVE = 0;
 const SWEEP_TOKEN = 1;
-const PAY_NATIVE = 2;
-const PAY_TOKEN = 3;
+const PAY_TOKEN = 2;
 const DIGEST_LENGTH = 32;
 const SWEEP_DATA_LENGTH = 1 + DIGEST_LENGTH;
 const PAY_DATA_LENGTH = 1 + DIGEST_LENGTH + 8;
 
 const SYSTEM_TRANSFER = 2;
 const SYSTEM_TRANSFER_LENGTH = 12;
+const TOKEN_TRANSFER = 3;
+const TOKEN_MINT_TO = 7;
 const TOKEN_TRANSFER_CHECKED = 12;
+const RECEIVER_INDEX: Readonly<Record<number, number>> = {
+  [TOKEN_TRANSFER]: 1,
+  [TOKEN_MINT_TO]: 1,
+  [TOKEN_TRANSFER_CHECKED]: 2,
+};
 
 const SMALLEST_SWEPT_BALANCE = 2n;
 
@@ -96,18 +101,15 @@ export function readSolanaSweeps(
   const deferrals = new Map<string, Deferral>();
 
   for (const [index, call] of calls.entries()) {
-    const paid = readSystemTransfer(call);
-    if (paid !== null) {
-      leastHeld.lamports.set(paid.to, (leastHeld.lamports.get(paid.to) ?? 0n) + paid.amount);
-    }
+    addTransfer(leastHeld.lamports, readSystemTransfer(call));
+    addTransfer(leastHeld.tokens, readTokenTransfer(call));
 
     const target = programIds.has(call.programId) ? readSweepTarget(call) : null;
     if (target === null) continue;
 
     const { holding } = target;
     const asset = holding.token === null ? 'lamports' : 'tokens';
-    const children = directChildren(calls, index);
-    const [toMerchant, toTreasury] = transfersOut(target, children);
+    const [toMerchant, toTreasury] = transfersOut(target, directChildren(calls, index));
 
     if (toMerchant !== undefined) {
       const feeAmount = toTreasury?.amount ?? 0n;
@@ -133,16 +135,19 @@ export function readSolanaSweeps(
     }
 
     if (target.expectedAmount !== undefined) continue;
+    const amountFound = leastHeld[asset].get(holding.account) ?? 0n;
     const amountHeld = finalBalances[asset].get(holding.account) ?? 0n;
-    const foundFunds =
-      (leastHeld[asset].get(holding.account) ?? 0n) >= SMALLEST_SWEPT_BALANCE ||
-      preparedMerchantAccount(children);
-    if (foundFunds && amountHeld >= SMALLEST_SWEPT_BALANCE) {
+    if (amountFound >= SMALLEST_SWEPT_BALANCE && amountHeld >= SMALLEST_SWEPT_BALANCE) {
       deferrals.set(holding.account, { ...holding, kind: 'deferred', amountHeld });
     }
   }
 
   return [...sweeps, ...deferrals.values()];
+}
+
+function addTransfer(balances: Map<string, bigint>, transfer: Transfer | null): void {
+  if (transfer === null) return;
+  balances.set(transfer.to, (balances.get(transfer.to) ?? 0n) + transfer.amount);
 }
 
 function listCalls(tx: SolanaTransaction): Call[] {
@@ -187,7 +192,7 @@ function readSweepTarget(call: Call): SweepTarget | null {
       return { holding: { deposit, account: deposit, token: null }, sourceAccount: deposit };
     }
     if (disc === SWEEP_TOKEN) {
-      const [, deposit, account, mint, destination, , , program] = call.accounts;
+      const [deposit, account, mint, destination, , , program] = call.accounts;
       if (account === undefined || mint === undefined || program === undefined) {
         throw new Error('Solana token sweep does not list all of its accounts');
       }
@@ -199,37 +204,23 @@ function readSweepTarget(call: Call): SweepTarget | null {
     }
     return null;
   }
-  if (data.length === PAY_DATA_LENGTH) {
+  if (disc === PAY_TOKEN && data.length === PAY_DATA_LENGTH) {
+    const [, deposit, payerTokenAccount, mint, destination, , , program] = call.accounts;
+    if (payerTokenAccount === undefined || mint === undefined || program === undefined) {
+      throw new Error('Solana token payment does not list all of its accounts');
+    }
     const digest = data.subarray(1, 1 + DIGEST_LENGTH);
-    const expectedAmount = dataView(data).getBigUint64(1 + DIGEST_LENGTH, true);
-    if (disc === PAY_NATIVE) {
-      const [payer, deposit, destination] = call.accounts;
-      if (payer === undefined || !isDepositOf(call.programId, deposit, destination, digest)) {
-        return null;
-      }
-      return {
-        holding: { deposit, account: deposit, token: null },
-        sourceAccount: payer,
-        expectedAmount,
-      };
-    }
-    if (disc === PAY_TOKEN) {
-      const [, deposit, payerTokenAccount, mint, destination, , , program] = call.accounts;
-      if (payerTokenAccount === undefined || mint === undefined || program === undefined) {
-        throw new Error('Solana token payment does not list all of its accounts');
-      }
-      if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
-      const depositAta = deriveSolanaAta(
-        decodeSolanaPubkeyRaw(deposit),
-        decodeSolanaPubkeyRaw(program),
-        decodeSolanaPubkeyRaw(mint),
-      ).address;
-      return {
-        holding: { deposit, account: depositAta, token: { mint, program } },
-        sourceAccount: payerTokenAccount,
-        expectedAmount,
-      };
-    }
+    if (!isDepositOf(call.programId, deposit, destination, digest)) return null;
+    const depositAta = deriveSolanaAta(
+      decodeSolanaPubkeyRaw(deposit),
+      decodeSolanaPubkeyRaw(program),
+      decodeSolanaPubkeyRaw(mint),
+    ).address;
+    return {
+      holding: { deposit, account: depositAta, token: { mint, program } },
+      sourceAccount: payerTokenAccount,
+      expectedAmount: dataView(data).getBigUint64(1 + DIGEST_LENGTH, true),
+    };
   }
   return null;
 }
@@ -270,18 +261,13 @@ function readSystemTransfer(call: Call): Transfer | null {
   return { from, to, amount: data.getBigUint64(4, true) };
 }
 
-function readTokenTransfer(call: Call): Transfer | null {
-  if (call.programId !== TOKEN_PROGRAM_ID && call.programId !== TOKEN_2022_PROGRAM_ID) return null;
-  const [from, , to] = call.accounts;
-  if (call.data?.[0] !== TOKEN_TRANSFER_CHECKED || from === undefined || to === undefined) {
-    return null;
-  }
-  return { from, to, amount: dataView(call.data).getBigUint64(1, true) };
-}
-
-/** The program creates the merchant's token account only once it has found tokens to move. */
-function preparedMerchantAccount(children: readonly Call[]): boolean {
-  return children.some((call) => call.programId === ASSOCIATED_TOKEN_PROGRAM_ID);
+function readTokenTransfer({ programId, accounts, data }: Call): Transfer | null {
+  if (programId !== TOKEN_PROGRAM_ID && programId !== TOKEN_2022_PROGRAM_ID) return null;
+  const receiver = RECEIVER_INDEX[data?.[0] ?? 0];
+  if (data === null || receiver === undefined) return null;
+  const { 0: from, [receiver]: to } = accounts;
+  if (from === undefined || to === undefined) return null;
+  return { from, to, amount: dataView(data).getBigUint64(1, true) };
 }
 
 function dataView(data: Uint8Array): DataView {

@@ -28,11 +28,9 @@ type Command = Program['commands'][number];
 type MoveCall = NonNullable<Command['MoveCall']>;
 type Argument = MoveCall['arguments'][number];
 
-/** Where each sweep function takes the registry, the destination and the digest. */
-const SWEEP_ARGUMENTS: Readonly<Partial<Record<string, readonly number[]>>> = {
-  sweep_coins: [0, 2, 3],
-  sweep_balance: [0, 3, 4],
-};
+const SWEEP_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
+/** Where both take the registry, the destination and the digest. */
+const SWEEP_ARGUMENTS = [0, 3, 4];
 const SEND_FUNDS = `${normalizeSuiAddress('0x2')}::coin::send_funds`;
 
 export const suiSigningDriver: SigningFamilyDriver<SuiSweepRequest, string> = {
@@ -131,17 +129,16 @@ function paysOurWallet({ MoveCall: call }: Command, program: Program): boolean {
 
 function parseSweep(call: MoveCall, program: Program, packageId: string): string {
   const { package: called, module, function: name } = call;
-  const positions = SWEEP_ARGUMENTS[name];
   const isOurs =
     called === normalizeSuiAddress(packageId) && module === schemeConstants().registryModule;
-  if (!isOurs || positions === undefined) {
+  if (!isOurs || !SWEEP_FUNCTIONS.has(name)) {
     throw new SigningPolicyError(
       'disallowed_sui_function',
       `The transaction calls ${nameOf(call)}`,
     );
   }
   return keyOf(
-    positions.map((position) => {
+    SWEEP_ARGUMENTS.map((position) => {
       const input = inputOf(program, call.arguments[position]);
       return input?.Object?.SharedObject?.objectId ?? input?.Pure?.bytes;
     }),

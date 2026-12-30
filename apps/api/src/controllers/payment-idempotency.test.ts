@@ -206,6 +206,46 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
     expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
   });
 
+  describe('with reuse_channel', () => {
+    const CHANNEL = {
+      network: 'base-sepolia',
+      asset: 'USDC',
+      kind: 'per_customer',
+      reference_id: 'cust_1',
+      reuse_channel: true,
+    };
+
+    it('gives a new channel once we use another contract', async () => {
+      const old = await create(merchant.testKey, CHANNEL);
+      await payments().update(
+        { digest: Buffer.from(old.digest, 'hex') },
+        { anchor: Buffer.alloc(20, 0x42) },
+      );
+
+      const renewed = await create(merchant.testKey, CHANNEL);
+
+      expect(renewed.id).not.toBe(old.id);
+      expect(await bodyOf(send(merchant.testKey, CHANNEL), 200)).toMatchObject({ id: renewed.id });
+    });
+
+    it('opens the channel later when the first one was never stored', async () => {
+      const lost = await create(merchant.testKey, CHANNEL);
+      await payments().delete({ digest: Buffer.from(lost.digest, 'hex') });
+
+      await create(merchant.testKey, CHANNEL);
+
+      expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
+    });
+
+    it('is refused for another customer', async () => {
+      await create(merchant.testKey, CHANNEL);
+
+      const forAnother = send(merchant.testKey, { ...CHANNEL, reference_id: 'cust_2' });
+
+      expect((await refusalOf(forAnother, 409)).code).toBe('idempotency_conflict');
+    });
+  });
+
   it('is kept for a day', async () => {
     await create(merchant.testKey);
 

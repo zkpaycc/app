@@ -1,8 +1,7 @@
 import {
   address,
-  appendTransactionMessageInstruction,
+  appendTransactionMessageInstructions,
   compileTransaction,
-  createNoopSigner,
   createTransactionMessage,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
@@ -20,7 +19,11 @@ import {
   type TransactionWithBlockhashLifetime,
 } from '@solana/kit';
 import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/sdk/solana';
-import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/solana/sweep';
+import {
+  getCreateAssociatedTokenIdempotentInstruction,
+  getSweepNativeInstruction,
+  getSweepTokenInstruction,
+} from '@zkpay/sdk/solana/sweep';
 import type { TransferItem as DueBalance } from '../../core/adapter.js';
 import type { ComputeBudget } from './solana-fees.js';
 
@@ -33,7 +36,7 @@ export interface SweepParties {
 }
 
 export interface SweepCall {
-  readonly instruction: Instruction;
+  readonly instructions: readonly Instruction[];
   readonly opens: Address | null;
 }
 
@@ -57,7 +60,7 @@ export function sweepCoin(
     },
     { programAddress: program },
   );
-  return { instruction, opens: null };
+  return { instructions: [instruction], opens: null };
 }
 
 export function sweepToken(
@@ -73,14 +76,21 @@ export function sweepToken(
     );
     return address(account);
   };
+  const merchant = address(formatSolanaAddress(destination));
   const destinationAta = accountOf(destination);
-  const instruction = getSweepTokenInstruction(
+  const opening = getCreateAssociatedTokenIdempotentInstruction({
+    payer: wallet,
+    ata: destinationAta,
+    owner: merchant,
+    mint,
+    tokenProgram,
+  });
+  const sweep = getSweepTokenInstruction(
     {
-      sweeper: createNoopSigner(wallet),
       deposit: address(depositAddress),
       depositTokenAccount: accountOf(parseSolanaAddress(depositAddress)),
       mint,
-      destination: address(formatSolanaAddress(destination)),
+      destination: merchant,
       destinationAta,
       treasuryAta: accountOf(parseSolanaAddress(treasury)),
       tokenProgram,
@@ -88,11 +98,11 @@ export function sweepToken(
     },
     { programAddress: program },
   );
-  return { instruction, opens: destinationAta };
+  return { instructions: [opening, sweep], opens: destinationAta };
 }
 
 export function compileSweep(
-  { instruction }: SweepCall,
+  { instructions }: SweepCall,
   options: {
     readonly wallet: Address;
     readonly lifetime: BlockhashLifetimeConstraint;
@@ -106,7 +116,7 @@ export function compileSweep(
     (message) => setTransactionMessageLifetimeUsingBlockhash(lifetime, message),
     (message) => setTransactionMessageComputeUnitLimit(budget.units, message),
     (message) => setTransactionMessageComputeUnitPrice(budget.price, message),
-    (message) => appendTransactionMessageInstruction(instruction, message),
+    (message) => appendTransactionMessageInstructions(instructions, message),
     compileTransaction,
   );
 }
