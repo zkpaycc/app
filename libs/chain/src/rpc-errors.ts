@@ -32,6 +32,16 @@ export class ContractCallError extends NodeRefusedError {
   override readonly name = 'ContractCallError';
 }
 
+export class UnsupportedTransactionVersionError extends NodeRefusedError {
+  override readonly name = 'UnsupportedTransactionVersionError';
+}
+
+export function isDeterministicRefusal(error: unknown): boolean {
+  return (
+    error instanceof ContractCallError || error instanceof UnsupportedTransactionVersionError
+  );
+}
+
 interface RateLimitDetails {
   readonly retryAfterMs?: number | undefined;
   readonly methodOnly?: boolean;
@@ -59,11 +69,20 @@ const CONTRACT_FAILURES =
 const RATE_LIMITS =
   /rate.?limit|request limit|limit exceeded|too many requests|throttl|request rate|compute units per second/i;
 
+const UNSUPPORTED_TRANSACTION_VERSION_CODE = -32015;
+const UNSUPPORTED_TRANSACTION_VERSION = /transaction version.*not supported/i;
+
 /** In this order: an internal error, a node behind the others, and one without old transactions. */
 const ERRORS_OF_THE_NODE: readonly unknown[] = [-32603, -32005, -32011];
 
 export function isContractFailure({ code, message }: RpcErrorObject): boolean {
   return code === 3 || CONTRACT_FAILURES.test(message);
+}
+
+function isUnsupportedTransactionVersion({ code, message }: RpcErrorObject): boolean {
+  return (
+    code === UNSUPPORTED_TRANSACTION_VERSION_CODE && UNSUPPORTED_TRANSACTION_VERSION.test(message)
+  );
 }
 
 /** The text decides, as Solana nodes use the codes of some rate limits for other errors. */
@@ -75,6 +94,7 @@ export function isRateLimit(error: RpcErrorObject): boolean {
 export function toError(error: RpcErrorObject): Error {
   if (isContractFailure(error)) return new ContractCallError(error.message);
   const text = describeError(error);
+  if (isUnsupportedTransactionVersion(error)) return new UnsupportedTransactionVersionError(text);
   return ERRORS_OF_THE_NODE.includes(error.code) ? new Error(text) : new NodeRefusedError(text);
 }
 

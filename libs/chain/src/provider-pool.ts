@@ -7,7 +7,11 @@ import {
   type RpcMethodClass,
 } from './provider.js';
 import type { ProviderEntry, ProviderTransport } from './rpc-config.js';
-import { AllProvidersFailedError, ContractCallError, ReadOnlyProviderError } from './rpc-errors.js';
+import {
+  AllProvidersFailedError,
+  ReadOnlyProviderError,
+  isDeterministicRefusal,
+} from './rpc-errors.js';
 
 const MOST_CALLS_IN_A_BATCH = 24;
 /** Below this, the order of the configuration counts for more than speed. */
@@ -80,7 +84,7 @@ export class RpcProviderPool {
         if (!isInconclusive(value)) return value;
         inconclusive.push(value);
       } catch (error) {
-        if (error instanceof ContractCallError) throw error;
+        if (isDeterministicRefusal(error)) throw error;
         errors.push(describeFailure(member, error));
       }
     }

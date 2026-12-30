@@ -13,6 +13,7 @@ import {
 } from '../../../test/grpc-server.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { providerAt } from '../../../test/provider-at.js';
+import { SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION } from './families/index.js';
 import { RpcProviderPool } from './provider-pool.js';
 import { createTransactionReader, getTransaction } from './transaction.js';
 
@@ -172,6 +173,11 @@ describe('getTransaction', () => {
     const SOL_DEPOSIT = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
     const SOL_SENDER = '11111111111111111111111111111111';
     const MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
+    const SECOND_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+
+    const finalizedStatus = (slot: number, err: unknown = null) => ({
+      result: { value: [{ slot, confirmationStatus: 'finalized', err }] },
+    });
 
     it('extracts SOL and SPL balance credits and reads finalized commitment status', async () => {
       const { pool } = await openJsonPool(SOL, {
@@ -180,11 +186,12 @@ describe('getTransaction', () => {
             slot: 300,
             transaction: {
               message: {
-                accountKeys: [{ pubkey: SOL_SENDER }, { pubkey: SOL_DEPOSIT }],
+                accountKeys: [SOL_SENDER, SOL_DEPOSIT],
               },
             },
             meta: {
               err: null,
+              fee: 5_000,
               preBalances: [5_000_000, 0],
               postBalances: [3_995_000, 1_000_000],
               preTokenBalances: [],
@@ -200,9 +207,7 @@ describe('getTransaction', () => {
             },
           },
         },
-        getSignatureStatuses: {
-          result: { value: [{ slot: 300, confirmationStatus: 'finalized', err: null }] },
-        },
+        getSignatureStatuses: finalizedStatus(300),
       });
 
       const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
@@ -246,22 +251,38 @@ describe('getTransaction', () => {
       expect(result).toEqual({ status: 'not_found', headBlock: 420n });
     });
 
-    it('reads a version 1 transaction, which nodes refuse to clients that do not ask for it', async () => {
+    it('reads a version 1 transaction with json encoding and the shared max version constant', async () => {
+      const seenOptions: unknown[] = [];
       const { pool } = await openJsonPool(SOL, {
-        getTransaction: (_signature: string, options: { maxSupportedTransactionVersion?: number }) =>
-          options.maxSupportedTransactionVersion === 1
+        getTransaction: (_signature: string, options: { maxSupportedTransactionVersion?: number }) => {
+          seenOptions.push(options);
+          return options.maxSupportedTransactionVersion === 1
             ? {
                 result: {
                   slot: 300,
                   version: 1,
                   transaction: {
-                    message: { accountKeys: [{ pubkey: SOL_SENDER }, { pubkey: SOL_DEPOSIT }] },
+                    message: {
+                      accountKeys: [SOL_SENDER, SOL_DEPOSIT],
+                      transactionConfig: { computeUnitLimit: 200_000, priorityFee: 324 },
+                    },
                   },
                   meta: {
                     err: null,
-                    fee: 5_000,
+                    fee: 5_324,
+                    loadedAddresses: { writable: [], readonly: [] },
                     preBalances: [5_000_000, 0],
-                    postBalances: [3_995_000, 1_000_000],
+                    postBalances: [3_994_676, 1_000_000],
+                    preTokenBalances: [],
+                    postTokenBalances: [
+                      {
+                        accountIndex: 1,
+                        mint: MINT,
+                        owner: SOL_DEPOSIT,
+                        programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+                        uiTokenAmount: { amount: '7000000' },
+                      },
+                    ],
                   },
                 },
               }
@@ -270,29 +291,42 @@ describe('getTransaction', () => {
                   code: -32015,
                   message: 'Transaction version (1) is not supported by the requesting client.',
                 },
-              },
-        getSignatureStatuses: {
-          result: { value: [{ slot: 300, confirmationStatus: 'finalized', err: null }] },
+              };
         },
+        getSignatureStatuses: finalizedStatus(300),
       });
 
       const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
 
+      expect(seenOptions).toEqual([
+        {
+          encoding: 'json',
+          maxSupportedTransactionVersion: SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
+          commitment: 'confirmed',
+        },
+      ]);
       expect(result).toMatchObject({
         status: 'found',
-        transaction: { transfers: [{ to: SOL_DEPOSIT, amount: 1_000_000n }] },
+        transaction: {
+          transfers: [
+            { asset: `${SOL}/slip44:501`, to: SOL_DEPOSIT, amount: 1_000_000n },
+            { asset: `${SOL}/token:${MINT}`, to: SOL_DEPOSIT, amount: 7_000_000n },
+          ],
+        },
       });
     });
 
-    it('uses /token:<mint> for Token-2022 and resolves v0 loadedAddresses', async () => {
+    it('uses /token:<mint> for Token-2022 and resolves v0 loadedAddresses from json encoding', async () => {
       const ALT_DEPOSIT = '3Bxs4h24hyamTj9cjR2p8y4qW1i2mG2iW3Bxs4h24hya';
       const { pool } = await openJsonPool(SOL, {
         getTransaction: {
           result: {
             slot: 310,
-            transaction: { message: { accountKeys: [{ pubkey: SOL_SENDER }] } },
+            version: 0,
+            transaction: { message: { accountKeys: [SOL_SENDER] } },
             meta: {
               err: null,
+              fee: 5_000,
               loadedAddresses: { writable: [ALT_DEPOSIT], readonly: [] },
               preBalances: [5_000_000, 0],
               postBalances: [3_995_000, 1_000_000],
@@ -309,9 +343,7 @@ describe('getTransaction', () => {
             },
           },
         },
-        getSignatureStatuses: {
-          result: { value: [{ slot: 310, confirmationStatus: 'finalized', err: null }] },
-        },
+        getSignatureStatuses: finalizedStatus(310),
       });
 
       const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
@@ -344,6 +376,323 @@ describe('getTransaction', () => {
       });
     });
 
+    it('returns unavailable on a future unsupported version (-32015) without pausing the provider', async () => {
+      const { server, pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          error: {
+            code: -32015,
+            message: 'Transaction version (2) is not supported by the requesting client.',
+          },
+        },
+      });
+
+      for (let i = 0; i < 12; i += 1) {
+        expect(await getTransaction(SOL, SIG, { registry, getPool: () => pool })).toMatchObject({
+          status: 'unavailable',
+        });
+      }
+
+      server.answers = {
+        getTransaction: {
+          result: {
+            slot: 315,
+            version: 1,
+            transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+            meta: {
+              err: null,
+              fee: 5_000,
+              preBalances: [5_000_000, 0],
+              postBalances: [3_995_000, 1_000_000],
+              preTokenBalances: [],
+              postTokenBalances: [],
+            },
+          },
+        },
+        getSignatureStatuses: finalizedStatus(315),
+      };
+
+      expect(await getTransaction(SOL, SIG, { registry, getPool: () => pool })).toMatchObject({
+        status: 'found',
+        transaction: {
+          blockNumber: 315n,
+          transfers: [{ to: SOL_DEPOSIT, amount: 1_000_000n }],
+        },
+      });
+    });
+
+    it.each([
+      ['meta is null', { slot: 316, transaction: { message: { accountKeys: [SOL_SENDER] } }, meta: null }],
+      [
+        'meta.err is missing',
+        {
+          slot: 316,
+          transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+          meta: {
+            fee: 5_000,
+            preBalances: [5_000_000, 0],
+            postBalances: [3_995_000, 1_000_000],
+            preTokenBalances: [],
+            postTokenBalances: [],
+          },
+        },
+      ],
+      [
+        'preBalances length mismatches accounts (e.g. missing loadedAddresses)',
+        {
+          slot: 316,
+          transaction: { message: { accountKeys: [SOL_SENDER] } },
+          meta: {
+            err: null,
+            fee: 5_000,
+            preBalances: [5_000_000, 0],
+            postBalances: [3_995_000, 1_000_000],
+            preTokenBalances: [],
+            postTokenBalances: [],
+          },
+        },
+      ],
+      [
+        'postTokenBalances is null',
+        {
+          slot: 316,
+          transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+          meta: {
+            err: null,
+            fee: 5_000,
+            preBalances: [5_000_000, 0],
+            postBalances: [3_995_000, 1_000_000],
+            preTokenBalances: [],
+            postTokenBalances: null,
+          },
+        },
+      ],
+      [
+        'a postTokenBalances entry lacks owner',
+        {
+          slot: 316,
+          transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+          meta: {
+            err: null,
+            fee: 5_000,
+            preBalances: [5_000_000, 0],
+            postBalances: [3_995_000, 1_000_000],
+            preTokenBalances: [],
+            postTokenBalances: [
+              {
+                accountIndex: 1,
+                mint: MINT,
+                uiTokenAmount: { amount: '100' },
+              },
+            ],
+          },
+        },
+      ],
+    ])('fails over to the next provider when %s', async (_reason, malformed) => {
+      const broken = await startJsonRpcServer();
+      const healthy = await startJsonRpcServer();
+      jsonServers.push(broken, healthy);
+      broken.answers = { getTransaction: { result: malformed } };
+      healthy.answers = {
+        getTransaction: {
+          result: {
+            slot: 316,
+            transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+            meta: {
+              err: null,
+              fee: 5_000,
+              preBalances: [5_000_000, 0],
+              postBalances: [3_995_000, 1_000_000],
+              preTokenBalances: [],
+              postTokenBalances: [],
+            },
+          },
+        },
+        getSignatureStatuses: finalizedStatus(316),
+      };
+      const pool = new RpcProviderPool({
+        network: SOL,
+        providers: [providerAt(broken.url, { name: 'broken' }), providerAt(healthy.url, { name: 'healthy' })],
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: {
+          status: 'succeeded',
+          finalized: true,
+          blockNumber: 316n,
+          transfers: [{ to: SOL_DEPOSIT, amount: 1_000_000n }],
+        },
+      });
+    });
+
+    it('fails over when the first provider lags on finality and rejects slot mismatches', async () => {
+      const txResult = {
+        slot: 317,
+        transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+        meta: {
+          err: null,
+          fee: 5_000,
+          preBalances: [5_000_000, 0],
+          postBalances: [3_995_000, 1_000_000],
+          preTokenBalances: [],
+          postTokenBalances: [],
+        },
+      };
+
+      const laggingNull = await startJsonRpcServer();
+      const laggingConfirmed = await startJsonRpcServer();
+      const caughtUp = await startJsonRpcServer();
+      jsonServers.push(laggingNull, laggingConfirmed, caughtUp);
+
+      laggingNull.answers = {
+        getTransaction: { result: txResult },
+        getSignatureStatuses: { result: { value: [null] } },
+      };
+      laggingConfirmed.answers = {
+        getTransaction: { result: txResult },
+        getSignatureStatuses: { result: { value: [{ slot: 317, confirmationStatus: 'confirmed', err: null }] } },
+      };
+      caughtUp.answers = {
+        getTransaction: { result: txResult },
+        getSignatureStatuses: finalizedStatus(317),
+      };
+
+      const pool = new RpcProviderPool({
+        network: SOL,
+        providers: [
+          providerAt(laggingNull.url, { name: 'lagging-null' }),
+          providerAt(laggingConfirmed.url, { name: 'lagging-confirmed' }),
+          providerAt(caughtUp.url, { name: 'caught-up' }),
+        ],
+      });
+      expect(await getTransaction(SOL, SIG, { registry, getPool: () => pool })).toMatchObject({
+        status: 'found',
+        transaction: { finalized: true, blockNumber: 317n },
+      });
+
+      const { pool: mismatchedPool } = await openJsonPool(SOL, {
+        getTransaction: { result: txResult },
+        getSignatureStatuses: finalizedStatus(318),
+      });
+      expect(await getTransaction(SOL, SIG, { registry, getPool: () => mismatchedPool })).toMatchObject({
+        status: 'found',
+        transaction: { finalized: false, blockNumber: 317n },
+      });
+    });
+
+    it('keys preTokenBalances by accountIndex and mint so a reused account does not corrupt deltas', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 319,
+            transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+            meta: {
+              err: null,
+              fee: 5_000,
+              preBalances: [5_000_000, 0],
+              postBalances: [4_995_000, 0],
+              preTokenBalances: [
+                {
+                  accountIndex: 1,
+                  mint: MINT,
+                  owner: SOL_DEPOSIT,
+                  uiTokenAmount: { amount: '1000000' },
+                },
+              ],
+              postTokenBalances: [
+                {
+                  accountIndex: 1,
+                  mint: SECOND_MINT,
+                  owner: SOL_DEPOSIT,
+                  uiTokenAmount: { amount: '250000' },
+                },
+              ],
+            },
+          },
+        },
+        getSignatureStatuses: finalizedStatus(319),
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: {
+          transfers: [
+            {
+              asset: `${SOL}/token:${SECOND_MINT}`,
+              to: SOL_DEPOSIT,
+              from: SOL_SENDER,
+              amount: 250_000n,
+              source: 'token-balance',
+            },
+          ],
+        },
+      });
+    });
+
+    it('accepts whale lamport balances above Number.MAX_SAFE_INTEGER', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 319,
+            transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+            meta: {
+              err: null,
+              fee: 5_000,
+              preBalances: [10_000_000_000_000_000, 0],
+              postBalances: [10_000_000_000_000_000, 0],
+              preTokenBalances: [],
+              postTokenBalances: [],
+            },
+          },
+        },
+        getSignatureStatuses: finalizedStatus(319),
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: {
+          status: 'succeeded',
+          finalized: true,
+          transfers: [{ to: SOL_SENDER, amount: 5_000n, source: 'balance' }],
+        },
+      });
+    });
+
+    it('reports failed Solana transactions with no transfers', async () => {
+      const { pool } = await openJsonPool(SOL, {
+        getTransaction: {
+          result: {
+            slot: 319,
+            transaction: { message: { accountKeys: [SOL_SENDER, SOL_DEPOSIT] } },
+            meta: {
+              err: { InstructionError: [0, { Custom: 1 }] },
+            },
+          },
+        },
+        getSignatureStatuses: finalizedStatus(319, { InstructionError: [0, { Custom: 1 }] }),
+      });
+
+      const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
+
+      expect(result).toEqual({
+        status: 'found',
+        transaction: {
+          network: SOL,
+          txHash: SIG,
+          status: 'failed',
+          finalized: true,
+          blockNumber: 319n,
+          transfers: [],
+        },
+      });
+    });
+
     it('adds meta.fee back for account 0 so fee-payer receipts reflect gross SOL credited', async () => {
       const { pool } = await openJsonPool(SOL, {
         getTransaction: {
@@ -351,7 +700,7 @@ describe('getTransaction', () => {
             slot: 320,
             transaction: {
               message: {
-                accountKeys: [{ pubkey: SOL_DEPOSIT }, { pubkey: SOL_SENDER }],
+                accountKeys: [SOL_DEPOSIT, SOL_SENDER],
               },
             },
             meta: {
@@ -359,12 +708,12 @@ describe('getTransaction', () => {
               fee: 5_278,
               preBalances: [1_000_000_000, 10_000_000],
               postBalances: [1_009_944_722, 0],
+              preTokenBalances: [],
+              postTokenBalances: [],
             },
           },
         },
-        getSignatureStatuses: {
-          result: { value: [{ slot: 320, confirmationStatus: 'finalized', err: null }] },
-        },
+        getSignatureStatuses: finalizedStatus(320),
       });
 
       const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
@@ -392,7 +741,7 @@ describe('getTransaction', () => {
             slot: 321,
             transaction: {
               message: {
-                accountKeys: [{ pubkey: SOL_DEPOSIT }, { pubkey: SOL_SENDER }],
+                accountKeys: [SOL_DEPOSIT, SOL_SENDER],
               },
             },
             meta: {
@@ -400,12 +749,12 @@ describe('getTransaction', () => {
               fee: 5_000,
               preBalances: [1_000_000, 10_000],
               postBalances: [997_000, 8_000],
+              preTokenBalances: [],
+              postTokenBalances: [],
             },
           },
         },
-        getSignatureStatuses: {
-          result: { value: [{ slot: 321, confirmationStatus: 'finalized', err: null }] },
-        },
+        getSignatureStatuses: finalizedStatus(321),
       });
 
       const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });
@@ -432,7 +781,7 @@ describe('getTransaction', () => {
             slot: 322,
             transaction: {
               message: {
-                accountKeys: [{ pubkey: SOL_SENDER }, { pubkey: SOL_DEPOSIT }],
+                accountKeys: [SOL_SENDER, SOL_DEPOSIT],
               },
             },
             meta: {
@@ -440,12 +789,12 @@ describe('getTransaction', () => {
               fee: 5_000,
               preBalances: [1_000_000, 0],
               postBalances: [995_000, 0],
+              preTokenBalances: [],
+              postTokenBalances: [],
             },
           },
         },
-        getSignatureStatuses: {
-          result: { value: [{ slot: 322, confirmationStatus: 'finalized', err: null }] },
-        },
+        getSignatureStatuses: finalizedStatus(322),
       });
 
       const result = await getTransaction(SOL, SIG, { registry, getPool: () => pool });

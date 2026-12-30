@@ -1,4 +1,8 @@
-import { AccountFilter, RegistryProvider } from '@app/chain';
+import {
+  AccountFilter,
+  RegistryProvider,
+  SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
+} from '@app/chain';
 import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
 import { createRegistryClient } from '@zkpay/registry';
@@ -668,7 +672,15 @@ describe('Solana adapter', () => {
         { method: 'getSlot', params: [{ commitment: 'finalized' }] },
         {
           method: 'getBlock',
-          params: [100, { commitment: 'finalized', transactionDetails: 'none' }],
+          params: [
+            100,
+            {
+              commitment: 'finalized',
+              encoding: 'json',
+              transactionDetails: 'none',
+              maxSupportedTransactionVersion: SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
+            },
+          ],
         },
       ]);
     });

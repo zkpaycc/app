@@ -153,6 +153,28 @@ describe('RpcProviderPool', () => {
       expect(second.requests).toEqual([]);
     });
 
+    it('asks nobody else for an unsupported transaction version (-32015), and does not pause the provider', async () => {
+      first.answers = {
+        getTransaction: {
+          error: {
+            code: -32015,
+            message: 'Transaction version (2) is not supported by the requesting client.',
+          },
+        },
+      };
+      const pool = newPool();
+
+      await failTimes(25, () => pool.jsonRpc('getTransaction', [], BLOCK));
+
+      expect(first.requests).toHaveLength(25);
+      expect(second.requests).toEqual([]);
+
+      first.answers = { getTransaction: { result: 'ok' } };
+      expect(await pool.jsonRpc('getTransaction', [], BLOCK)).toBe('ok');
+      expect(first.requests).toHaveLength(26);
+      expect(second.requests).toEqual([]);
+    });
+
     it('refuses to send anything that writes', async () => {
       const pool = newPool();
       const send = { method: 'eth_sendRawTransaction', params: ['0x00'] };

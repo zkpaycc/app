@@ -1,4 +1,9 @@
-import { reachesHeight, type RpcMethodClass, type RpcProviderPool } from '@app/chain';
+import {
+  SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
+  reachesHeight,
+  type RpcMethodClass,
+  type RpcProviderPool,
+} from '@app/chain';
 
 interface RpcBlockId {
   readonly blockhash: string;
@@ -86,7 +91,7 @@ export class SolanaBlockRpc {
           encoding: 'json',
           transactionDetails,
           rewards: false,
-          maxSupportedTransactionVersion: 1,
+          maxSupportedTransactionVersion: SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
         },
       ],
       { methodClass },
