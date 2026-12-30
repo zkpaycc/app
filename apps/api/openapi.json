@@ -30,7 +30,7 @@
           },
           "text": {
             "description": "The exact text that the owner wallet signs.",
-            "example": "zkpay: add a destination\n\nMerchant: Acme Ltd (7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e)\nOrigin: https://app.zkpay.cc\nNetwork family: eip155\nNew destination: 0x1111111111111111111111111111111111111111\nApplies to: new ids only; issued ids keep paying their own destination\nNonce: a38caa2e82d26142e6ec0f4bda813be4\nIssued At: 2026-12-27T09:04:30Z",
+            "example": "zkpay: add a destination\n\nMerchant: Acme Ltd (7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e)\nOrigin: https://app.zkpay.cc\nMode: test\nNetwork: Base Sepolia (eip155:84532)\nNew destination: 0x1111111111111111111111111111111111111111\nApplies to: new ids only; issued ids keep paying their own destination\nNonce: a38caa2e82d26142e6ec0f4bda813be4\nIssued At: 2026-12-27T09:04:30Z",
             "type": "string"
           }
         },
@@ -44,7 +44,7 @@
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
-            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`, `webhook_url_requires_endpoint`.",
+            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`.",
             "example": "invalid_id",
             "type": "string",
             "x-known-values": [
@@ -88,8 +88,7 @@
               "unsupported_family",
               "unsupported_scheme",
               "wallet_already_linked",
-              "webhook_url_not_allowed",
-              "webhook_url_requires_endpoint"
+              "webhook_url_not_allowed"
             ]
           },
           "details": {
@@ -235,7 +234,7 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "types": {
@@ -382,7 +381,7 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "name": {
@@ -483,7 +482,7 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "types": {
@@ -665,7 +664,7 @@
       "DestinationChangeItemDto": {
         "properties": {
           "action": {
-            "description": "`add`: the first active wallet of its family. `change`: a wallet that takes the place of another. `retire`: a wallet that takes no more new payments.",
+            "description": "`add`: the first active wallet on this network. `change`: a wallet that takes the place of another on this network. `retire`: a wallet that takes no more new payments on this network.",
             "enum": [
               "add",
               "change",
@@ -689,9 +688,19 @@
             "example": "d41a6f83-2b7c-4e95-b8d0-3c9e5f1a7b62",
             "type": "string"
           },
+          "livemode": {
+            "description": "`true` for a mainnet destination change, `false` for a testnet destination change.",
+            "example": false,
+            "type": "boolean"
+          },
+          "network": {
+            "description": "The network that changed, as a CAIP-2 id.",
+            "example": "eip155:84532",
+            "type": "string"
+          },
           "new": {
             "description": "The wallet that new payments go to, as a CAIP-10 account id. `null` for `retire`.",
-            "example": "eip155:1:0x1111111111111111111111111111111111111111",
+            "example": "eip155:84532:0x1111111111111111111111111111111111111111",
             "type": [
               "string",
               "null"
@@ -715,6 +724,8 @@
           "id",
           "action",
           "family",
+          "network",
+          "livemode",
           "old",
           "new",
           "signed_by",
@@ -795,8 +806,8 @@
             "type": "string"
           },
           "destination": {
-            "description": "Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.",
-            "example": "eip155:1:0x1111111111111111111111111111111111111111",
+            "description": "Your wallet for this network, as a CAIP-10 account id.",
+            "example": "eip155:84532:0x1111111111111111111111111111111111111111",
             "type": "string"
           },
           "family": {
@@ -809,9 +820,19 @@
             "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
             "type": "string"
           },
+          "livemode": {
+            "description": "`true` for a mainnet destination, `false` for a testnet destination.",
+            "example": false,
+            "type": "boolean"
+          },
+          "network": {
+            "description": "The network that this destination receives payments on, as a CAIP-2 id.",
+            "example": "eip155:84532",
+            "type": "string"
+          },
           "owner_signature": {
             "description": "The owner wallet's signature of `signed_text`.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "signed_by": {
@@ -824,14 +845,14 @@
           },
           "signed_text": {
             "description": "The text that the owner wallet signed, so that you can check the signature yourself.",
-            "example": "zkpay: add a destination\n\nMerchant: Acme Ltd (7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e)\nOrigin: https://app.zkpay.cc\nNetwork family: eip155\nNew destination: 0x1111111111111111111111111111111111111111\nApplies to: new ids only; issued ids keep paying their own destination\nNonce: a38caa2e82d26142e6ec0f4bda813be4\nIssued At: 2026-12-27T09:04:30Z",
+            "example": "zkpay: add a destination\n\nMerchant: Acme Ltd (7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e)\nOrigin: https://app.zkpay.cc\nMode: test\nNetwork: Base Sepolia (eip155:84532)\nNew destination: 0x1111111111111111111111111111111111111111\nApplies to: new ids only; issued ids keep paying their own destination\nNonce: a38caa2e82d26142e6ec0f4bda813be4\nIssued At: 2026-12-27T09:04:30Z",
             "type": [
               "string",
               "null"
             ]
           },
           "status": {
-            "description": "`active`: new payments can go to it. `replaced`: another wallet took its place. `retired`: you retired it. Payments that already pay the wallet keep paying it in every case.",
+            "description": "`active`: new payments on this network can go to it. `replaced`: another wallet took its place on this network. `retired`: you retired it on this network. Payments that already pay the wallet keep paying it in every case.",
             "example": "active",
             "type": "string"
           },
@@ -844,6 +865,8 @@
         "required": [
           "id",
           "family",
+          "network",
+          "livemode",
           "destination",
           "status",
           "owner_signature",
@@ -1531,7 +1554,7 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "address": {
@@ -1767,9 +1790,9 @@
       },
       "OnboardedDestinationDto": {
         "properties": {
-          "caip10": {
-            "description": "Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.",
-            "example": "eip155:1:0x1111111111111111111111111111111111111111",
+          "destination": {
+            "description": "Your wallet for this network, as a CAIP-10 account id.",
+            "example": "eip155:84532:0x1111111111111111111111111111111111111111",
             "type": "string"
           },
           "family": {
@@ -1782,6 +1805,16 @@
             "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
             "type": "string"
           },
+          "livemode": {
+            "description": "`true` for a mainnet destination, `false` for a testnet destination.",
+            "example": false,
+            "type": "boolean"
+          },
+          "network": {
+            "description": "The network that this destination receives payments on, as a CAIP-2 id.",
+            "example": "eip155:84532",
+            "type": "string"
+          },
           "status": {
             "description": "Always `active`, so new payments can go to it.",
             "example": "active",
@@ -1791,7 +1824,9 @@
         "required": [
           "id",
           "family",
-          "caip10",
+          "network",
+          "livemode",
+          "destination",
           "status"
         ],
         "type": "object"
@@ -1829,7 +1864,7 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "create_starter_keys": {
@@ -1839,38 +1874,38 @@
             "type": "boolean"
           },
           "destinations": {
-            "description": "Your wallets, at most one for each network family.",
+            "description": "Your wallets, at most one for each network.",
             "example": [
               {
                 "destination": "0x1111111111111111111111111111111111111111",
-                "family": "eip155"
+                "network": "eip155:84532"
               }
             ],
             "items": {
               "additionalProperties": false,
               "properties": {
                 "destination": {
-                  "description": "The address of your wallet. It takes payments on every network of its family.",
+                  "description": "The address of your wallet for this network.",
                   "example": "0x1111111111111111111111111111111111111111",
                   "maxLength": 200,
                   "minLength": 1,
                   "type": "string"
                 },
-                "family": {
-                  "description": "The network family, such as `eip155` for EVM networks, `solana` or `sui`.",
-                  "example": "eip155",
-                  "maxLength": 32,
+                "network": {
+                  "description": "A network name (such as `base` or `base-sepolia`) or CAIP-2 id (such as `eip155:8453`).",
+                  "example": "eip155:84532",
+                  "maxLength": 64,
                   "minLength": 1,
                   "type": "string"
                 }
               },
               "required": [
-                "family",
+                "network",
                 "destination"
               ],
               "type": "object"
             },
-            "maxItems": 10,
+            "maxItems": 20,
             "minItems": 1,
             "type": "array"
           }
@@ -2686,8 +2721,8 @@
             "type": "string"
           },
           "destination": {
-            "description": "Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.",
-            "example": "eip155:1:0x1111111111111111111111111111111111111111",
+            "description": "Your wallet for this network, as a CAIP-10 account id.",
+            "example": "eip155:84532:0x1111111111111111111111111111111111111111",
             "type": "string"
           },
           "family": {
@@ -2700,6 +2735,16 @@
             "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
             "type": "string"
           },
+          "livemode": {
+            "description": "`true` for a mainnet destination, `false` for a testnet destination.",
+            "example": false,
+            "type": "boolean"
+          },
+          "network": {
+            "description": "The network that this destination receives payments on, as a CAIP-2 id.",
+            "example": "eip155:84532",
+            "type": "string"
+          },
           "status": {
             "description": "Always `active`, so new payments can go to it.",
             "example": "active",
@@ -2709,10 +2754,27 @@
         "required": [
           "id",
           "family",
+          "network",
+          "livemode",
           "destination",
           "status",
           "change_id",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "PinnedDestinationListDto": {
+        "properties": {
+          "data": {
+            "description": "The destinations that were added or updated.",
+            "items": {
+              "$ref": "#/components/schemas/PinnedDestinationDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
         ],
         "type": "object"
       },
@@ -3051,7 +3113,7 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           }
         },
@@ -3070,11 +3132,11 @@
                 "$ref": "#/components/schemas/ChannelPaymentsDto"
               }
             ],
-            "description": "Your payment channels that still pay this wallet. A payment id can never change its destination, so replace these wherever you show them."
+            "description": "Your payment channels on this network that still pay this wallet. A payment id can never change its destination, so replace these wherever you show them."
           },
           "destination": {
             "description": "The wallet you retired, as a CAIP-10 account id.",
-            "example": "eip155:1:0x1111111111111111111111111111111111111111",
+            "example": "eip155:84532:0x1111111111111111111111111111111111111111",
             "type": "string"
           },
           "family": {
@@ -3085,6 +3147,16 @@
           "id": {
             "description": "The id of the destination.",
             "example": "0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b",
+            "type": "string"
+          },
+          "livemode": {
+            "description": "`true` for a mainnet destination, `false` for a testnet destination.",
+            "example": false,
+            "type": "boolean"
+          },
+          "network": {
+            "description": "The network that this destination was retired on, as a CAIP-2 id.",
+            "example": "eip155:84532",
             "type": "string"
           },
           "retired_at": {
@@ -3101,6 +3173,8 @@
         "required": [
           "id",
           "family",
+          "network",
+          "livemode",
           "destination",
           "status",
           "retired_at",
@@ -3190,26 +3264,35 @@
           },
           "action_signature": {
             "description": "The owner wallet's signature of the `text` from `POST /v2/auth/actions`. You can send it in the `X-Zkpay-Action-Signature` header instead.",
-            "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+            "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
           "destination": {
-            "description": "The address of your wallet. It takes payments on every network of its family.",
+            "description": "The address of your wallet for the selected network or networks.",
             "example": "0x1111111111111111111111111111111111111111",
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
           },
-          "family": {
-            "description": "The network family, such as `eip155` for EVM networks, `solana` or `sui`.",
-            "example": "eip155",
-            "maxLength": 32,
-            "minLength": 1,
-            "type": "string"
+          "networks": {
+            "description": "One or more distinct networks in the same family and mode (all mainnets or all testnets).",
+            "example": [
+              "eip155:84532"
+            ],
+            "items": {
+              "description": "A network name (such as `base` or `base-sepolia`) or CAIP-2 id (such as `eip155:8453`).",
+              "example": "eip155:84532",
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
           }
         },
         "required": [
-          "family",
+          "networks",
           "destination"
         ],
         "type": "object"
@@ -4379,7 +4462,7 @@
             "name": "x-zkpay-action-signature",
             "required": true,
             "schema": {
-              "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+              "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
               "type": "string"
             }
           }
@@ -5391,7 +5474,7 @@
     },
     "/v2/merchants/me/onboarding": {
       "post": {
-        "description": "Adds your first destinations and, if you ask for them, a test key and a live key, all with one signature. It fails with `destination_already_active` for a network family that has a destination already. The owner wallet has to sign this change, see `POST /v2/auth/actions`.",
+        "description": "Adds your first per-network destinations and, if you ask for them, a test key and a live key, all with one signature. It fails with `destination_already_active` for a network that has a destination already. The owner wallet has to sign this change, see `POST /v2/auth/actions`.",
         "operationId": "MerchantsController_completeOnboarding",
         "parameters": [],
         "requestBody": {
@@ -5460,7 +5543,7 @@
     },
     "/v2/destinations": {
       "get": {
-        "description": "Returns every wallet you signed for, with the text and the signature, so that you can check them yourself.",
+        "description": "Returns every wallet you signed for, with the text and the signature, so that you can check them yourself. Filter by `livemode`, `network` or `status`.",
         "operationId": "DestinationsController_listDestinations",
         "parameters": [
           {
@@ -5476,6 +5559,30 @@
                 "retired"
               ],
               "example": "active",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` for mainnet destinations only, `false` for testnet destinations only.",
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "description": "`true` for mainnet destinations only, `false` for testnet destinations only.",
+              "example": true,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only destinations for this network (name or CAIP-2 id).",
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "description": "Only destinations for this network (name or CAIP-2 id).",
+              "example": "eip155:84532",
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             }
           }
@@ -5532,7 +5639,7 @@
         ]
       },
       "post": {
-        "description": "Adds your wallet for a network family, or puts it in the place of the one that is there. It takes effect immediately for new payments. Payments you already created keep paying the wallet they were created with. The owner wallet has to sign this change, see `POST /v2/auth/actions`.",
+        "description": "Sets your wallet for one or more networks in the same family and mode (all mainnets or all testnets), replacing any active wallet on those networks. It takes effect immediately for new payments. Payments you already created keep paying the wallet they were created with. The owner wallet has to sign this change, see `POST /v2/auth/actions`.",
         "operationId": "DestinationsController_setDestination",
         "parameters": [],
         "requestBody": {
@@ -5550,7 +5657,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PinnedDestinationDto"
+                  "$ref": "#/components/schemas/PinnedDestinationListDto"
                 }
               }
             },
@@ -5593,7 +5700,7 @@
             ]
           }
         ],
-        "summary": "Set a destination",
+        "summary": "Set destinations",
         "tags": [
           "Account"
         ]
@@ -5603,7 +5710,19 @@
       "get": {
         "description": "Returns every change to your destinations: the wallet that was added, replaced or retired, who signed it and when.",
         "operationId": "DestinationsController_listDestinationChanges",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "`true` for mainnet destinations only, `false` for testnet destinations only.",
+            "in": "query",
+            "name": "livemode",
+            "required": false,
+            "schema": {
+              "description": "`true` for mainnet destinations only, `false` for testnet destinations only.",
+              "example": true,
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5658,7 +5777,7 @@
     },
     "/v2/destinations/{id}/retire": {
       "post": {
-        "description": "New payments can no longer go to this wallet, and the checkout page of existing ones shows a warning. Those still pay it, because a payment id cannot change, so the answer lists the payment channels to replace. The owner wallet has to sign this change, see `POST /v2/auth/actions`.",
+        "description": "New payments on this network can no longer go to this wallet, and the checkout page of existing ones on this network shows a warning. Those still pay it, because a payment id cannot change, so the answer lists the payment channels to replace. The owner wallet has to sign this change, see `POST /v2/auth/actions`.",
         "operationId": "DestinationsController_retireDestination",
         "parameters": [
           {
@@ -6081,7 +6200,7 @@
             "name": "x-zkpay-action-signature",
             "required": true,
             "schema": {
-              "example": "0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c",
+              "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
               "type": "string"
             }
           }

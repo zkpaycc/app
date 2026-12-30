@@ -5,57 +5,82 @@ import {
   validateDestination,
   type DestinationValidation,
 } from '@app/domain';
+import type { Network } from '@zkpay/registry';
+import { SdkConfigError } from '@zkpay/sdk';
+import { resolveNetwork } from '@zkpay/sdk/mint';
 import { unavailable, unprocessable } from '../common/refusals.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
 export interface DestinationWallet {
   readonly family: string;
   readonly network: string;
+  readonly networkName: string;
+  readonly livemode: boolean;
   readonly address: string;
   readonly destination: Buffer;
   readonly caip10: string;
 }
 
 export interface WalletFields {
-  readonly family: string;
+  readonly network: string;
   readonly address: string;
 }
 
-const SINGLE_WALLET: WalletFields = { family: 'family', address: 'destination' };
+const SINGLE_WALLET: WalletFields = { network: 'networks', address: 'destination' };
 
-export function parseWallet(
-  family: string,
+export function resolveDestinationNetwork(
+  input: string,
+  runtime: ApiRuntimeService,
+  param: string,
+): Network {
+  try {
+    return resolveNetwork(runtime.registry.client, input);
+  } catch (error) {
+    if (!(error instanceof SdkConfigError)) throw error;
+    throw invalidWallet(error.message, param);
+  }
+}
+
+export function parseWalletForNetwork(
+  networkInput: string,
   input: string,
   runtime: ApiRuntimeService,
   fields = SINGLE_WALLET,
 ): DestinationWallet {
-  const adapter = runtime.registry.adapterSet.getByFamily(family);
-  const [firstNetwork] = runtime.registry.client.listNetworks({ family });
-  if (adapter === undefined || firstNetwork === undefined) {
+  const network = resolveDestinationNetwork(networkInput, runtime, fields.network);
+  const adapter = runtime.registry.adapterSet.getByFamily(network.family);
+  if (adapter === undefined) {
     throw new ApiDomainError(
       422,
       API_ERROR_CODES.unsupportedFamily,
-      `"${family}" is not a kind of network zkpay supports.`,
-      { param: fields.family },
+      `"${network.family}" is not a kind of network zkpay supports.`,
+      { param: fields.network },
     );
   }
 
-  const { chain, address } = splitChain(input, family);
-  const network = chain === null ? firstNetwork : runtime.registry.client.getNetwork(chain);
-  if (network === undefined) {
-    throw invalidWallet(`zkpay does not know the network ${String(chain)}.`, fields);
+  const { chain, address } = splitChain(input, network.family);
+  if (chain !== null && chain !== network.caip2) {
+    throw invalidWallet(
+      `destination is on ${chain}, but network is ${network.caip2}.`,
+      fields.address,
+    );
   }
 
   let bytes: Uint8Array;
   try {
     bytes = adapter.parseAddress(address);
   } catch (error) {
-    throw invalidWallet(error instanceof Error ? error.message : 'This is not an address.', fields);
+    throw invalidWallet(
+      error instanceof Error ? error.message : 'This is not an address.',
+      fields.address,
+    );
   }
   const display = adapter.formatAddress(bytes, networkRefOf(network));
   return {
-    family,
+    family: network.family,
     network: network.caip2,
+    networkName: network.name,
+    livemode: !network.testnet,
     address: display,
     destination: Buffer.from(bytes),
     caip10: `${network.caip2}:${display}`,
@@ -63,31 +88,29 @@ export function parseWallet(
 }
 
 export async function assertWalletAccepted(
-  { family, destination }: DestinationWallet,
+  wallet: DestinationWallet,
   runtime: ApiRuntimeService,
   fields = SINGLE_WALLET,
 ): Promise<void> {
-  const adapter = runtime.registry.adapterSet.getByFamily(family);
-  const open = runtime.registry.client
-    .listNetworks({ family })
-    .map((network) => ({ network, reader: runtime.getReader(network.caip2) }))
-    .filter(({ reader }) => reader !== undefined);
-  if (adapter === undefined || open.length === 0) {
+  const adapter = runtime.registry.adapterSet.getByFamily(wallet.family);
+  const network = runtime.registry.client.getNetwork(wallet.network);
+  const reader = runtime.getReader(wallet.network);
+  if (adapter === undefined || network === undefined || reader === undefined) {
     throw new ApiDomainError(
       422,
       API_ERROR_CODES.networkNotActive,
-      `No ${family} network is open for payments yet.`,
+      `${wallet.networkName} is not open for payments yet.`,
       { param: fields.address },
     );
   }
 
-  const results = await Promise.all(
-    open.map((target) => validateDestination({ ...target, adapter, destination })),
-  );
-  const refused = results.find(({ status }) => status === 'refused');
-  for (const result of refused === undefined ? results : [refused]) {
-    assertDestinationAccepted(result, fields.address);
-  }
+  const result = await validateDestination({
+    destination: wallet.destination,
+    network,
+    adapter,
+    reader,
+  });
+  assertDestinationAccepted(result, fields.address);
 }
 
 export function assertDestinationAccepted(
@@ -110,6 +133,6 @@ function splitChain(
     : { chain: null, address: input };
 }
 
-function invalidWallet(message: string, { address }: WalletFields): ApiDomainError {
-  return new ApiDomainError(422, API_ERROR_CODES.destinationInvalid, message, { param: address });
+function invalidWallet(message: string, param: string): ApiDomainError {
+  return new ApiDomainError(422, API_ERROR_CODES.destinationInvalid, message, { param });
 }

@@ -30,8 +30,10 @@ describe('the destinations of a merchant', () => {
     await dataSource.getRepository(DestinationEntity).deleteAll();
     const added = await activateOwnerDestination(dataSource.manager, owner, {
       family: 'eip155',
+      network: 'eip155:8453',
+      livemode: true,
       destination: Buffer.alloc(20, 1),
-      caip10: `eip155:1:0x${'01'.repeat(20)}`,
+      caip10: `eip155:8453:0x${'01'.repeat(20)}`,
       ownerSignature: '0x',
     });
     id = added?.id ?? '';

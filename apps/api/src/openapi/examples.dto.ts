@@ -80,20 +80,23 @@ export const SIGNED_CHANGE = {
     '',
     `Merchant: ${ACCOUNT.display_name} (${ACCOUNT.id})`,
     `Origin: ${SITE}`,
-    'Network family: eip155',
+    'Mode: test',
+    'Network: Base Sepolia (eip155:84532)',
     `New destination: ${DESTINATION_WALLET}`,
     'Applies to: new ids only; issued ids keep paying their own destination',
     `Nonce: ${CHANGE_NONCE}`,
     'Issued At: 2026-12-27T09:04:30Z',
   ].join('\n'),
   signature:
-    '0x3eb4c609742ba9139968a0157f12ee5572bfcdabf9f3e654d447c8ee2f668f1f675da9e5f9f199c34ef9d8de61bbcaba69082bc59192111747c74d5e41800c911c',
+    '0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b',
   expires_at: '2026-12-27T09:09:30Z',
 } as const;
 
 export const DESTINATION = {
   id: '0b6f7c1e-3a2d-4e5f-8a9b-1c2d3e4f5a6b',
-  destination: `eip155:1:${DESTINATION_WALLET}`,
+  network: NETWORK,
+  livemode: false,
+  destination: `${NETWORK}:${DESTINATION_WALLET}`,
   change_id: 'd41a6f83-2b7c-4e95-b8d0-3c9e5f1a7b62',
   event_id: 'evt_01MAVBXZSCBT9T1NXZ1XN5YJV0',
   created_at: '2026-12-27T09:05:00Z',

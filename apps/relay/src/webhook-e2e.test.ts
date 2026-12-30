@@ -728,7 +728,7 @@ describe('webhooks from the API to the receiver', () => {
     }
 
     async function rotateActiveDestination(destination: string): Promise<void> {
-      const params = { family: 'eip155', destination };
+      const params = { networks: ['base-sepolia'], destination };
       const signed = await merchant.owner.sign('destination.set', params);
       await bodyOf(merchant.owner.post('/v2/destinations', { ...params, ...signed }), 201);
       await wakeRelay(api.dataSource.manager);
@@ -771,6 +771,15 @@ describe('webhooks from the API to the receiver', () => {
       await rotateActiveDestination(ROTATED_WALLET);
       await eventually(() => {
         expect(deliveredEventsOf(dashboardReceiver, 'destination.changed')).toHaveLength(1);
+      });
+      const changed = deliveredEventsOf(dashboardReceiver, 'destination.changed')[0];
+      if (changed === undefined) throw new Error('expected destination.changed');
+      const changedBody = JSON.parse(changed.body.toString()) as {
+        data?: { change?: { network?: string; livemode?: boolean } };
+      };
+      expect(changedBody.data?.change).toMatchObject({
+        network: 'eip155:84532',
+        livemode: false,
       });
       expect(deliveredEventsOf(overrideReceiver, 'destination.changed')).toHaveLength(0);
     });

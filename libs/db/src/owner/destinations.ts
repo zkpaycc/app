@@ -15,6 +15,8 @@ import type { OwnerScope } from './scope.js';
 export interface ListedDestination {
   readonly id: string;
   readonly family: string;
+  readonly network: string;
+  readonly livemode: boolean;
   readonly caip10: string;
   readonly status: string;
   readonly ownerSignature: string;
@@ -24,8 +26,16 @@ export interface ListedDestination {
   readonly updatedAt: Date;
 }
 
+export interface DestinationFilters {
+  readonly status?: string | undefined;
+  readonly livemode?: boolean | undefined;
+  readonly network?: string | undefined;
+}
+
 export interface SignedWallet {
   readonly family: string;
+  readonly network: string;
+  readonly livemode: boolean;
   readonly destination: Buffer;
   readonly caip10: string;
   readonly ownerSignature: string;
@@ -34,10 +44,11 @@ export interface SignedWallet {
 export async function listOwnerDestinations(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  status?: string,
+  filters: DestinationFilters = {},
 ): Promise<ListedDestination[]> {
   return manager.query<ListedDestination[]>(
-    `SELECT d.id, d.family, d.caip10, d.status, d.owner_signature AS "ownerSignature",
+    `SELECT d.id, d.family, d.network, d.livemode, d.caip10, d.status,
+            d.owner_signature AS "ownerSignature",
             signed.signed_text AS "signedText", signed.account AS "signedBy",
             d.created_at AS "createdAt", d.updated_at AS "updatedAt"
      FROM destinations d
@@ -46,9 +57,12 @@ export async function listOwnerDestinations(
        WHERE a.merchant_id = d.merchant_id AND a.signature = d.owner_signature
        LIMIT 1
      ) AS signed ON true
-     WHERE d.merchant_id = $1 AND ($2::text IS NULL OR d.status = $2)
+     WHERE d.merchant_id = $1
+       AND ($2::text IS NULL OR d.status = $2)
+       AND ($3::boolean IS NULL OR d.livemode = $3)
+       AND ($4::text IS NULL OR d.network = $4)
      ORDER BY d.created_at DESC, d.id DESC`,
-    [merchantId, status ?? null],
+    [merchantId, filters.status ?? null, filters.livemode ?? null, filters.network ?? null],
   );
 }
 
@@ -63,27 +77,27 @@ export async function getOwnerDestination(
 export async function findOwnerDestination(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  { family, destination }: Pick<SignedWallet, 'family' | 'destination'>,
+  { network, destination }: Pick<SignedWallet, 'network' | 'destination'>,
 ): Promise<DestinationEntity | null> {
-  return manager.findOneBy(DestinationEntity, { merchantId, family, destination });
+  return manager.findOneBy(DestinationEntity, { merchantId, network, destination });
 }
 
 export async function findActiveOwnerDestination(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  family: string,
+  network: string,
 ): Promise<DestinationEntity | null> {
-  return manager.findOneBy(DestinationEntity, { merchantId, family, status: 'active' });
+  return manager.findOneBy(DestinationEntity, { merchantId, network, status: 'active' });
 }
 
 export async function findActiveWallet(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  family: string,
+  network: string,
 ): Promise<Buffer | null> {
   const active = await manager.findOne(DestinationEntity, {
     select: { id: true, destination: true },
-    where: { merchantId, family, status: 'active' },
+    where: { merchantId, network, status: 'active' },
   });
   return active?.destination ?? null;
 }
@@ -91,30 +105,32 @@ export async function findActiveWallet(
 export async function listOwnerDestinationChanges(
   manager: EntityManager,
   { merchantId }: OwnerScope,
+  livemode?: boolean,
 ): Promise<(MerchantActionEntity & { readonly change: DestinationChange })[]> {
-  const actions = await manager
+  const qb = manager
     .createQueryBuilder(MerchantActionEntity, 'a')
-    .where('a.merchant_id = :merchantId AND a.change IS NOT NULL', { merchantId })
-    .orderBy('a.created_at', 'DESC')
-    .addOrderBy('a.id', 'DESC')
-    .getMany();
+    .where('a.merchant_id = :merchantId AND a.change IS NOT NULL', { merchantId });
+  if (livemode !== undefined) {
+    qb.andWhere("(a.change->>'livemode')::boolean = :livemode", { livemode });
+  }
+  const actions = await qb.orderBy('a.created_at', 'DESC').addOrderBy('a.id', 'DESC').getMany();
   return actions as (MerchantActionEntity & { change: DestinationChange })[];
 }
 
 export async function activateOwnerDestination(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  { family, destination, caip10, ownerSignature }: SignedWallet,
+  { family, network, livemode, destination, caip10, ownerSignature }: SignedWallet,
 ): Promise<{ readonly id: string; readonly createdAt: Date } | null> {
   const [row] = await manager.query<{ id: string; createdAt: Date }[]>(
-    `INSERT INTO destinations (merchant_id, family, destination, caip10, status, owner_signature)
-     VALUES ($1, $2, $3, $4, 'active', $5)
-     ON CONFLICT (merchant_id, family, destination) DO UPDATE
+    `INSERT INTO destinations (merchant_id, family, network, livemode, destination, caip10, status, owner_signature)
+     VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)
+     ON CONFLICT (merchant_id, network, destination) DO UPDATE
        SET status = 'active', caip10 = excluded.caip10, updated_at = now(),
            owner_signature = excluded.owner_signature
        WHERE destinations.status <> 'active'
      RETURNING id, created_at AS "createdAt"`,
-    [merchantId, family, destination, caip10, ownerSignature],
+    [merchantId, family, network, livemode, destination, caip10, ownerSignature],
   );
   return row ?? null;
 }
@@ -162,7 +178,7 @@ export async function recordDestinationChange(
     id: generateEventId(),
     type: 'destination.changed',
     merchantId: signed.merchantId,
-    livemode: true,
+    livemode: change.livemode,
     dedupeKey: `destination.changed:${action.id}`,
     data: {
       merchant_id: signed.merchantId,
@@ -186,12 +202,12 @@ export interface ChannelPayments {
 export async function listChannelPaymentsTo(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  { family, destination }: Pick<SignedWallet, 'family' | 'destination'>,
+  { network, destination }: Pick<SignedWallet, 'network' | 'destination'>,
   limit: number,
 ): Promise<ChannelPayments> {
   const [newest, total] = await manager
     .createQueryBuilder(PaymentEntity, 'p')
-    .where('p.merchant_id = :merchantId AND p.family = :family', { merchantId, family })
+    .where('p.merchant_id = :merchantId AND p.network = :network', { merchantId, network })
     .andWhere("p.destination = :destination AND p.kind = 'per_customer'", { destination })
     .orderBy('p.created_at', 'DESC')
     .limit(limit)

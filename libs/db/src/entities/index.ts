@@ -128,6 +128,12 @@ export class DestinationEntity {
   @Column({ type: 'text' })
   family!: string;
 
+  @Column({ type: 'text' })
+  network!: string;
+
+  @Column({ type: 'boolean' })
+  livemode!: boolean;
+
   @Column({ type: 'bytea' })
   destination!: Buffer;
 
@@ -314,7 +320,7 @@ export class PaymentEntity {
     type: 'timestamptz',
     query: (payment) => `
       SELECT d.updated_at FROM destinations d
-      WHERE d.merchant_id = ${payment}.merchant_id AND d.family = ${payment}.family
+      WHERE d.merchant_id = ${payment}.merchant_id AND d.network = ${payment}.network
         AND d.destination = ${payment}.destination AND d.status = 'retired'`,
   })
   readonly destinationRetiredAt!: Date | null;

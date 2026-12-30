@@ -34,7 +34,7 @@ describe('checkout settings, Fast Return and reused channels', () => {
   }
 
   async function pinEvmDestination(address: string): Promise<void> {
-    const params = { family: 'eip155', destination: address };
+    const params = { networks: ['base-sepolia'], destination: address };
     await bodyOf(
       merchant.owner.post('/v2/destinations', {
         ...params,

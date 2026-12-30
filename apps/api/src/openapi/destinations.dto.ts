@@ -13,16 +13,27 @@ export class DestinationDto {
   family!: string;
 
   @ApiProperty({
+    example: DESTINATION.network,
+    description: 'The network that this destination receives payments on, as a CAIP-2 id.',
+  })
+  network!: string;
+
+  @ApiProperty({
+    example: DESTINATION.livemode,
+    description: '`true` for a mainnet destination, `false` for a testnet destination.',
+  })
+  livemode!: boolean;
+
+  @ApiProperty({
     example: DESTINATION.destination,
-    description:
-      'Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.',
+    description: 'Your wallet for this network, as a CAIP-10 account id.',
   })
   destination!: string;
 
   @ApiProperty({
     example: 'active',
     description:
-      '`active`: new payments can go to it. `replaced`: another wallet took its place. `retired`: you retired it. Payments that already pay the wallet keep paying it in every case.',
+      '`active`: new payments on this network can go to it. `replaced`: another wallet took its place on this network. `retired`: you retired it on this network. Payments that already pay the wallet keep paying it in every case.',
   })
   status!: string;
 
@@ -99,9 +110,20 @@ export class PinnedDestinationDto {
   family!: string;
 
   @ApiProperty({
+    example: DESTINATION.network,
+    description: 'The network that this destination receives payments on, as a CAIP-2 id.',
+  })
+  network!: string;
+
+  @ApiProperty({
+    example: DESTINATION.livemode,
+    description: '`true` for a mainnet destination, `false` for a testnet destination.',
+  })
+  livemode!: boolean;
+
+  @ApiProperty({
     example: DESTINATION.destination,
-    description:
-      'Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.',
+    description: 'Your wallet for this network, as a CAIP-10 account id.',
   })
   destination!: string;
 
@@ -119,6 +141,14 @@ export class PinnedDestinationDto {
     description: 'When the destination was first added, in UTC.',
   })
   created_at!: string;
+}
+
+export class PinnedDestinationListDto {
+  @ApiProperty({
+    type: [PinnedDestinationDto],
+    description: 'The destinations that were added or updated.',
+  })
+  data!: PinnedDestinationDto[];
 }
 
 export class ChannelPaymentDto {
@@ -174,6 +204,18 @@ export class RetiredDestinationDto {
   family!: string;
 
   @ApiProperty({
+    example: DESTINATION.network,
+    description: 'The network that this destination was retired on, as a CAIP-2 id.',
+  })
+  network!: string;
+
+  @ApiProperty({
+    example: DESTINATION.livemode,
+    description: '`true` for a mainnet destination, `false` for a testnet destination.',
+  })
+  livemode!: boolean;
+
+  @ApiProperty({
     example: DESTINATION.destination,
     description: 'The wallet you retired, as a CAIP-10 account id.',
   })
@@ -197,7 +239,7 @@ export class RetiredDestinationDto {
   @ApiProperty({
     type: ChannelPaymentsDto,
     description:
-      'Your payment channels that still pay this wallet. A payment id can never change its destination, so replace these wherever you show them.',
+      'Your payment channels on this network that still pay this wallet. A payment id can never change its destination, so replace these wherever you show them.',
   })
   channel_payments!: ChannelPaymentsDto;
 }

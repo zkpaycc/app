@@ -38,7 +38,7 @@ export class DestinationChangeItemDto {
     enum: ['add', 'change', 'retire'],
     example: 'add',
     description:
-      '`add`: the first active wallet of its family. `change`: a wallet that takes the place of another. `retire`: a wallet that takes no more new payments.',
+      '`add`: the first active wallet on this network. `change`: a wallet that takes the place of another on this network. `retire`: a wallet that takes no more new payments on this network.',
   })
   action!: 'add' | 'change' | 'retire';
 
@@ -47,6 +47,18 @@ export class DestinationChangeItemDto {
     description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
   })
   family!: string;
+
+  @ApiProperty({
+    example: DESTINATION.network,
+    description: 'The network that changed, as a CAIP-2 id.',
+  })
+  network!: string;
+
+  @ApiProperty({
+    example: DESTINATION.livemode,
+    description: '`true` for a mainnet destination change, `false` for a testnet destination change.',
+  })
+  livemode!: boolean;
 
   @ApiProperty({
     type: String,

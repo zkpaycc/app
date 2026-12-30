@@ -64,7 +64,7 @@ export async function checkNewPayment(
   assertKindFits(request.kind, decoded);
 
   const warnings = await checkDestination(decoded, adapter, network, blame, runtime);
-  if (scope !== null) await assertOwnerSignedFor(decoded, adapter, scope, blame, runtime);
+  if (scope !== null) await assertOwnerSignedFor(decoded, network, scope, blame, runtime);
 
   const deposit = await adapter.deriveDeposit(decoded, anchor);
   assertSameDeposit(source, deposit.raw, adapter);

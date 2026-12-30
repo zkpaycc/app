@@ -1,8 +1,12 @@
 import { z } from 'zod';
 import { INVITE, STAFF_WALLET } from '../openapi/examples.dto.js';
 import { signedBy } from './actions.js';
-import { family } from './destinations.js';
 import { oneLine, uuid } from './text.js';
+
+const family = oneLine(32).meta({
+  description: 'The network family, such as `eip155` for EVM networks, `solana` or `sui`.',
+  example: 'eip155',
+});
 
 export const walletLink = z.strictObject({
   family,

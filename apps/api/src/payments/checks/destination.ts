@@ -25,17 +25,20 @@ export async function checkDestination(
 /** So that a stolen API key cannot redirect money. */
 export async function assertOwnerSignedFor(
   { fields }: DecodedId,
-  { family }: AnyFamilyAdapter,
+  network: Network,
   scope: OwnerScope,
   blame: Blame,
   { dataSource }: ApiRuntimeService,
 ): Promise<void> {
   const destination = Buffer.from(fields.destination);
-  const wallet = await findOwnerDestination(dataSource.manager, scope, { family, destination });
+  const wallet = await findOwnerDestination(dataSource.manager, scope, {
+    network: network.caip2,
+    destination,
+  });
   if (wallet?.status === 'active') return;
   throw unprocessable(
     API_ERROR_CODES.destinationNotPinned,
-    'This payment goes to a wallet that you did not sign for in the dashboard.',
+    `This payment goes to a wallet that you did not sign for on ${network.name} in the dashboard.`,
     blame('destination'),
   );
 }

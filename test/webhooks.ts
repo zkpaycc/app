@@ -50,6 +50,8 @@ export async function insertEvent(
         id: '00000000-0000-4000-8000-000000000001',
         action: 'add',
         family: 'eip155',
+        network: 'eip155:8453',
+        livemode: true,
         old: null,
         new: `eip155:8453:0x${'11'.repeat(20)}`,
         signed_by: `eip155:8453:0x${'22'.repeat(20)}`,

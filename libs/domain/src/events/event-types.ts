@@ -29,6 +29,8 @@ export interface PaymentEventData {
 export interface DestinationChange {
   readonly action: 'add' | 'change' | 'retire';
   readonly family: string;
+  readonly network: string;
+  readonly livemode: boolean;
   readonly old: string | null;
   readonly new: string | null;
 }

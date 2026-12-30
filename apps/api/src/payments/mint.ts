@@ -7,7 +7,7 @@ import { mintId } from '@zkpay/sdk/mint';
 import { invalidRequest } from '../common/input.js';
 import { unprocessable } from '../common/refusals.js';
 import { findNetwork } from '../common/registry-names.js';
-import { parseWallet } from '../destinations/wallet.js';
+import { parseWalletForNetwork } from '../destinations/wallet.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import type { PaymentTerms } from '../schemas/create-payment.js';
 
@@ -76,17 +76,14 @@ function findAsset(name: string, network: Network, { registry }: ApiRuntimeServi
 }
 
 function parseWalletOn(network: Network, address: string, runtime: ApiRuntimeService): Buffer {
-  const wallet = parseWallet(network.family, address, runtime);
-  if (!address.includes(':') || wallet.network === network.caip2) return wallet.destination;
-  throw unprocessable(
-    API_ERROR_CODES.destinationInvalid,
-    `destination is on ${wallet.network}, but network is ${network.caip2}.`,
-    'destination',
-  );
+  return parseWalletForNetwork(network.caip2, address, runtime, {
+    network: 'network',
+    address: 'destination',
+  }).destination;
 }
 
 async function chooseOwnWallet(
-  { family, name }: Network,
+  { caip2, name }: Network,
   scope: OwnerScope | null,
   { dataSource }: ApiRuntimeService,
 ): Promise<Buffer> {
@@ -96,7 +93,7 @@ async function chooseOwnWallet(
       'destination',
     );
   }
-  const wallet = await findActiveWallet(dataSource.manager, scope, family);
+  const wallet = await findActiveWallet(dataSource.manager, scope, caip2);
   if (wallet === null) {
     throw unprocessable(
       API_ERROR_CODES.destinationNotPinned,

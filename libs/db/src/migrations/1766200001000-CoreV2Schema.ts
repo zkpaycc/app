@@ -97,18 +97,20 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
         id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
         merchant_id     uuid        NOT NULL REFERENCES merchants(id),
         family          text        NOT NULL,
+        network         text        NOT NULL,
+        livemode        boolean     NOT NULL,
         destination     bytea       NOT NULL,
         caip10          text        NOT NULL,
         status          text        NOT NULL CHECK (status IN ('active', 'replaced', 'retired')),
         owner_signature text        NOT NULL,
         created_at      timestamptz NOT NULL DEFAULT now(),
         updated_at      timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT destinations_one_per_wallet UNIQUE (merchant_id, family, destination)
+        CONSTRAINT destinations_one_per_wallet UNIQUE (merchant_id, network, destination)
       )
     `);
     await queryRunner.query(`
-      CREATE UNIQUE INDEX destinations_one_active_per_family
-        ON destinations (merchant_id, family)
+      CREATE UNIQUE INDEX destinations_one_active_per_network
+        ON destinations (merchant_id, network)
         WHERE status = 'active'
     `);
 
