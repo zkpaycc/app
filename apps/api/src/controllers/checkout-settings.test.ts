@@ -1,3 +1,4 @@
+import { WebhookEndpointEntity } from '@app/db';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   WALLET,
@@ -8,6 +9,7 @@ import {
   type TestApi,
   type TestMerchant,
 } from '../../../../test/api.js';
+import { startWebhookReceiver } from '../../../../test/webhook-receiver.js';
 
 const SECOND_WALLET = `0x${'22'.repeat(20)}`;
 
@@ -159,6 +161,62 @@ describe('checkout settings, Fast Return and reused channels', () => {
     );
     expect(rotated['id']).not.toBe((first.body as Body)['id']);
     expect(String(rotated['destination']).toLowerCase()).toContain(SECOND_WALLET.toLowerCase());
+  });
+
+  it('stores webhook_url on a new reused channel and warns only when reused with a different webhook_url', async () => {
+    const receiver = await startWebhookReceiver();
+    const other = await startWebhookReceiver();
+    try {
+      const requestBody = {
+        network: 'base-sepolia',
+        asset: 'USDC',
+        kind: 'per_customer',
+        reference_id: 'cust_reuse_hook',
+        reuse_channel: true,
+        webhook_url: receiver.url,
+      };
+      const created = await bodyOf<Body>(merchant.owner.post('/v2/payments', requestBody), 201);
+      const endpoints = await api.dataSource
+        .getRepository(WebhookEndpointEntity)
+        .findBy({ paymentDigest: Buffer.from(String(created['digest']), 'hex') });
+      expect(endpoints).toMatchObject([{ url: receiver.url, merchantId: null, status: 'active' }]);
+
+      const sameHook = await bodyOf<Body>(merchant.owner.post('/v2/payments', requestBody), 200);
+      expect(sameHook['id']).toBe(created['id']);
+      expect(sameHook['warnings']).toEqual([]);
+
+      const diffHook = await bodyOf<Body>(
+        merchant.owner.post('/v2/payments', { ...requestBody, webhook_url: other.url }),
+        200,
+      );
+      expect(diffHook['id']).toBe(created['id']);
+      expect(diffHook['warnings']).toMatchObject([
+        { code: 'fields_ignored', message: expect.stringContaining('webhook_url') as string },
+      ]);
+
+      const withoutHookBody = {
+        network: 'base-sepolia',
+        asset: 'USDC',
+        kind: 'per_customer',
+        reference_id: 'cust_reuse_no_hook',
+        reuse_channel: true,
+      };
+      const createdWithoutHook = await bodyOf<Body>(
+        merchant.owner.post('/v2/payments', withoutHookBody),
+        201,
+      );
+      const addedHook = await bodyOf<Body>(
+        merchant.owner.post('/v2/payments', { ...withoutHookBody, webhook_url: other.url }),
+        200,
+      );
+      expect(addedHook['id']).toBe(createdWithoutHook['id']);
+      expect(addedHook['warnings']).toMatchObject([
+        { code: 'fields_ignored', message: expect.stringContaining('webhook_url') as string },
+      ]);
+    } finally {
+      await receiver.close();
+      await other.close();
+    }
   });
 
   it('rejects invalid reuse_channel combinations', async () => {

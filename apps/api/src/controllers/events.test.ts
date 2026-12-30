@@ -386,6 +386,20 @@ describe('events', () => {
       );
     });
 
+    it('go only to a per-payment override when an event went nowhere yet', async () => {
+      await addEndpoint();
+      const { digest } = await insertPayment(api.dataSource, { merchantId: merchant.id });
+      const inline = await insertEndpoint(api.dataSource, {
+        merchantId: null,
+        paymentDigest: digest,
+      });
+      const event = await addEvent({ digest });
+
+      const { deliveries } = await bodyOf<{ deliveries: string[] }>(resend(event), 202);
+
+      expect(deliveries).toEqual([`${event.id}:${inline.id}`]);
+    });
+
     it('go to one endpoint alone when it is named, also to a new one', async () => {
       const [went, added] = [await addEndpoint(), await addEndpoint()];
       const event = await addEvent();

@@ -95,7 +95,7 @@ const fields = z.strictObject({
   }),
   destination: optional(z.string().trim().min(1)).meta({
     description:
-      'The address of your wallet, which the money is forwarded to. Required if you send neither a token nor `id`. With an API key or a sign-in it has to be your active destination for the network, which is also the default.',
+      'The address of your wallet, which the money is forwarded to. Required when you send neither a token nor `id`. With an API key or a sign-in, leave it out: authenticated accounts always use their active destination from the dashboard, and sending `destination` fails with `409 destination_managed_by_account`.',
     example: DESTINATION_WALLET,
   }),
   quote_expiry: optional(utcSeconds).meta({
@@ -152,7 +152,7 @@ const fields = z.strictObject({
   }),
   webhook_url: optional(z.string().trim().min(1).max(MAX_URL_LENGTH)).meta({
     description:
-      'Only without a token: the https URL that the events of this payment go to. zkpay sends it a test request first, which it has to answer within 5 seconds. An account uses webhook endpoints instead, see `POST /v2/webhook-endpoints`.',
+      'Optional https URL that receives the events of this payment (or new payment channel). With an API key or a sign-in, setting it overrides your dashboard webhook endpoints for this payment only; leaving it out uses your dashboard endpoints. zkpay sends it a test request first, which has to answer within 5 seconds.',
     example: WEBHOOK_ENDPOINT.url,
   }),
 });

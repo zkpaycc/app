@@ -1,6 +1,6 @@
 import type { PaymentException, PaymentResolution } from '@app/domain';
-import type { EntityManager } from 'typeorm';
-import { PaymentEntity } from '../entities/index.js';
+import { IsNull, type EntityManager } from 'typeorm';
+import { PaymentEntity, WebhookEndpointEntity } from '../entities/index.js';
 import {
   PLACE_TIME,
   conditionsFor,
@@ -148,14 +148,35 @@ export async function storeOrReuseChannel(
   },
   payment: NewPayment,
   claimKey: () => Promise<boolean>,
-): Promise<{ readonly payment: PaymentEntity; readonly outcome: 'created' | 'found' } | null> {
+  webhookUrl?: string,
+): Promise<
+  | { readonly payment: PaymentEntity; readonly outcome: 'created' }
+  | {
+      readonly payment: PaymentEntity;
+      readonly outcome: 'found';
+      readonly existingWebhookUrl: string | null | undefined;
+    }
+  | null
+> {
   await lockMerchantChannelKey(manager, scope.merchantId, key.referenceId);
   const fullKey = { merchantId: scope.merchantId, ...key };
+  const findFound = async (existing: PaymentEntity) => {
+    const existingWebhookUrl =
+      webhookUrl === undefined
+        ? undefined
+        : ((
+            await manager.findOneBy(WebhookEndpointEntity, {
+              paymentDigest: existing.digest,
+              deletedAt: IsNull(),
+            })
+          )?.url ?? null);
+    return { payment: existing, outcome: 'found' as const, existingWebhookUrl };
+  };
   const existing = await findReusableChannel(manager, fullKey);
-  if (existing !== null) return { payment: existing, outcome: 'found' };
+  if (existing !== null) return findFound(existing);
   if (!(await claimKey())) {
     const winner = await findReusableChannel(manager, fullKey);
-    return winner === null ? null : { payment: winner, outcome: 'found' };
+    return winner === null ? null : findFound(winner);
   }
   await manager
     .createQueryBuilder()
@@ -163,6 +184,9 @@ export async function storeOrReuseChannel(
     .into(PaymentEntity)
     .values(payment)
     .execute();
+  if (webhookUrl !== undefined) {
+    await manager.insert(WebhookEndpointEntity, { paymentDigest: payment.digest, url: webhookUrl });
+  }
   const saved = await manager.findOneByOrFail(PaymentEntity, { digest: payment.digest });
   return { payment: saved, outcome: 'created' };
 }

@@ -40,8 +40,22 @@ export function warningsAbout(
 export function warnOfIgnoredFields(
   payment: PaymentEntity,
   request: PaymentRequest,
-  { scope, isReplay }: { readonly scope: OwnerScope | null; readonly isReplay: boolean },
+  {
+    scope,
+    isReplay,
+    storedWebhookUrl,
+  }: {
+    readonly scope: OwnerScope | null;
+    readonly isReplay: boolean;
+    readonly storedWebhookUrl?: string | null | undefined;
+  },
 ): PaymentWarning[] {
+  const webhookIgnored =
+    request.webhookUrl === undefined || isReplay
+      ? false
+      : storedWebhookUrl === undefined
+        ? true
+        : request.webhookUrl !== storedWebhookUrl;
   const ignored = [
     ...(differs(request.kind, payment.kind) ? ['kind'] : []),
     ...(differs(request.metadata, payment.metadata) ? ['metadata'] : []),
@@ -52,7 +66,7 @@ export function warnOfIgnoredFields(
     ...(differs(request.autoRedirectSeconds, payment.autoRedirectSeconds)
       ? ['auto_redirect_seconds']
       : []),
-    ...(request.webhookUrl === undefined || isReplay ? [] : ['webhook_url']),
+    ...(webhookIgnored ? ['webhook_url'] : []),
   ];
   if (ignored.length === 0) return [];
   return [

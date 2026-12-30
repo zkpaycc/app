@@ -113,7 +113,6 @@ describe('destinations', () => {
       merchant.testKey.post('/v2/payments', {
         network: 'base-sepolia',
         asset: 'USDC',
-        destination: WALLET,
         ...terms,
       }),
       201,
@@ -394,7 +393,7 @@ describe('destinations', () => {
       const channel = await createPayment({ reference_id: 'Counter 1' });
       const account = await createPayment({ kind: 'per_customer', reference_id: 'Customer 7' });
       await pin({ destination: NEW_WALLET });
-      await createPayment({ destination: NEW_WALLET });
+      await createPayment();
 
       const answer = await retire(walletId);
 

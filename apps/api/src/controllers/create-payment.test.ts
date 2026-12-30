@@ -79,8 +79,9 @@ describe('creating a payment from its terms', () => {
       ...wallet,
     });
 
-  it.each(everyone)('puts the wallet, the asset and the exact amount in the id: %s', async (_name, caller) => {
-    const payment = await create(TERMS, caller());
+  it.each(everyone)('puts the wallet, the asset and the exact amount in the id: %s', async (name, caller) => {
+    const body = name === 'no token' ? TERMS : PRICE;
+    const payment = await create(body, caller());
 
     const { fields, terms } = decodeId(payment.id);
     expect(Buffer.from(fields.destination).toString('hex')).toBe(WALLET.slice(2));
@@ -199,8 +200,9 @@ describe('creating a payment from its terms', () => {
   it.each([
     '25.00', 25_000_000, '0', '-1', '1e6', '', ' 25', '025', '0x19', (2n ** 256n).toString(),
   ])('refuses the amount %j for every caller', async (amount) => {
-    for (const [, caller] of everyone) {
-      const refusal = await refusalOf(send({ ...TERMS, amount }, caller()), 400);
+    for (const [name, caller] of everyone) {
+      const base = name === 'no token' ? TERMS : PRICE;
+      const refusal = await refusalOf(send({ ...base, amount }, caller()), 400);
 
       expect(refusal).toMatchObject({ code: 'invalid_request', param: 'amount' });
     }
@@ -259,7 +261,7 @@ describe('creating a payment from its terms', () => {
     });
   });
 
-  it.each(members)('refuses a wallet that the owner did not sign for: %s', async (_name, caller) => {
+  it.each(members)('refuses destination when authenticated: %s', async (_name, caller) => {
     await sign({
       family: 'eip155',
       destination: Buffer.from('33'.repeat(20), 'hex'),
@@ -268,9 +270,9 @@ describe('creating a payment from its terms', () => {
     });
     const before = await countPayments();
 
-    for (const destination of [OTHER_WALLET, `0x${'33'.repeat(20)}`]) {
-      expect(await refusalOf(send({ ...PRICE, destination }, caller()), 422)).toMatchObject({
-        code: 'destination_not_pinned',
+    for (const destination of [WALLET, OTHER_WALLET, `0x${'33'.repeat(20)}`]) {
+      expect(await refusalOf(send({ ...PRICE, destination }, caller()), 409)).toMatchObject({
+        code: 'destination_managed_by_account',
         param: 'destination',
       });
     }
@@ -310,10 +312,10 @@ describe('creating a payment from its terms', () => {
     ['test', () => merchant.testKey, () => merchant.liveKey, 'base'],
     ['live', () => merchant.liveKey, () => merchant.testKey, 'base-sepolia'],
   ])('keeps a %s key on its own networks', async (_mode, wrong, right, network) => {
-    const refusal = await refusalOf(send({ ...TERMS, network }, wrong()), 403);
+    const refusal = await refusalOf(send({ ...PRICE, network }, wrong()), 403);
 
     expect(refusal).toMatchObject({ code: 'forbidden', details: { reason: 'key_mode_mismatch' } });
-    await create({ ...TERMS, network }, right());
+    await create({ ...PRICE, network }, right());
   });
 
   describe('warnings', () => {
@@ -332,9 +334,8 @@ describe('creating a payment from its terms', () => {
     });
 
     it('say when reference_id is dropped because there is no account', async () => {
-      const labelled = { ...TERMS, reference_id: 'ORD-1' };
-      const kept = await create(labelled, merchant.testKey);
-      const dropped = await create(labelled);
+      const kept = await create({ ...PRICE, reference_id: 'ORD-1' }, merchant.testKey);
+      const dropped = await create({ ...TERMS, reference_id: 'ORD-1' });
 
       expect(codesOf(kept)).toEqual([]);
       expect(codesOf(dropped)).toEqual(['reference_id_not_stored']);
@@ -370,19 +371,19 @@ describe('creating a payment from its terms', () => {
   });
 
   it('takes 600 requests a minute from one merchant, whatever comes of them', async () => {
-    const refused = { ...TERMS, webhook_url: 'https://shop.example/hook' };
+    const refused = { ...PRICE, destination: OTHER_WALLET };
     const sendMany = (count: number) =>
-      Promise.all(Array.from({ length: count }, () => refusalOf(send(refused, merchant.testKey), 422)));
+      Promise.all(Array.from({ length: count }, () => refusalOf(send(refused, merchant.testKey), 409)));
     for (let sent = 0; sent < 600; sent += 50) await sendMany(50);
 
-    expect((await refusalOf(send(TERMS, merchant.testKey), 429)).code).toBe('rate_limited');
-    await create(TERMS, (await api.openMerchant()).testKey);
+    expect((await refusalOf(send(PRICE, merchant.testKey), 429)).code).toBe('rate_limited');
+    await create(PRICE, (await api.openMerchant()).testKey);
   });
 
   it('gives a merchant the tolerance that the account has now', async () => {
     await bodyOf(merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 }), 200);
 
-    expect(await create(TERMS, merchant.testKey)).toMatchObject({ tolerance_bps: 150 });
+    expect(await create(PRICE, merchant.testKey)).toMatchObject({ tolerance_bps: 150 });
     expect(await create(TERMS)).toMatchObject({ tolerance_bps: 0 });
   });
 });
