@@ -264,6 +264,8 @@ describe('creating a payment from its terms', () => {
   it.each(members)('refuses destination when authenticated: %s', async (_name, caller) => {
     await sign({
       family: 'eip155',
+      network: 'eip155:1',
+      livemode: true,
       destination: Buffer.from('33'.repeat(20), 'hex'),
       caip10: `eip155:1:0x${'33'.repeat(20)}`,
       status: 'retired',
@@ -289,7 +291,7 @@ describe('creating a payment from its terms', () => {
   });
 
   it('replaces the previous active destination when setting a new one', async () => {
-    const params = { family: 'eip155', destination: OTHER_WALLET };
+    const params = { networks: [SEPOLIA], destination: OTHER_WALLET };
     await bodyOf(
       merchant.owner.post('/v2/destinations', {
         ...params,
@@ -361,6 +363,8 @@ describe('creating a payment from its terms', () => {
 
     await sign({
       family: 'solana',
+      network: SOLANA_DEVNET,
+      livemode: false,
       destination: Buffer.from(parseSolanaAddress(SOLANA_WALLET)),
       caip10: `${SOLANA_DEVNET}:${SOLANA_WALLET}`,
     });

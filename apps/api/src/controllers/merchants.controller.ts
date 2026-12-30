@@ -152,7 +152,7 @@ export class MerchantsController {
   @ApiOperation({
     summary: 'Set up the account',
     description:
-      `Adds your first destinations and, if you ask for them, a test key and a live key, all with one signature. It fails with \`destination_already_active\` for a network family that has a destination already. ${OWNER_SIGNS}`,
+      `Adds your first per-network destinations and, if you ask for them, a test key and a live key, all with one signature. It fails with \`destination_already_active\` for a network that has a destination already. ${OWNER_SIGNS}`,
   })
   @ApiResponse({ status: 201, type: OnboardingDto })
   async completeOnboarding(

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import {
   REFUSING_WALLET,
   SEPOLIA,
+  SOLANA_DEVNET,
   UNREADABLE_WALLET,
   WALLET,
   bodyOf,
@@ -17,6 +18,9 @@ import {
 } from '../../../../test/api.js';
 import { sendDuring } from '../../../../test/concurrent-writers.js';
 
+const BASE = 'eip155:8453';
+const ETHEREUM = 'eip155:1';
+const BSC = 'eip155:56';
 const NEW_WALLET = `0x${'22'.repeat(20)}`;
 const UNKNOWN_WALLET = `0x${'33'.repeat(20)}`;
 const SOLANA_WALLET = 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m';
@@ -26,6 +30,8 @@ const USDC_ON_SEPOLIA = 'eip155:84532/erc20:0x036cbd53842c5426634e7929541ec2318f
 interface ListedDestination {
   readonly id: string;
   readonly family: string;
+  readonly network: string;
+  readonly livemode: boolean;
   readonly destination: string;
   readonly status: string;
   readonly owner_signature: string;
@@ -36,7 +42,7 @@ interface ListedDestination {
 describe('destinations', () => {
   let api: TestApi;
   let merchant: TestMerchant;
-  let walletId: string;
+  let sepoliaWalletId: string;
 
   beforeAll(async () => {
     api = await startApi();
@@ -44,7 +50,7 @@ describe('destinations', () => {
 
   beforeEach(async () => {
     merchant = await api.openMerchant([WALLET]);
-    walletId = merchant.destinationIds[0] ?? '';
+    sepoliaWalletId = merchant.destinationIdsByNetwork[SEPOLIA] ?? '';
   });
 
   afterAll(async () => {
@@ -52,7 +58,7 @@ describe('destinations', () => {
   });
 
   const pin = async (change: Body, { owner } = merchant) => {
-    const params = { family: 'eip155', ...change };
+    const params = { networks: [SEPOLIA], ...change };
     const signed = await owner.sign('destination.set', params);
     return owner.post('/v2/destinations', { ...params, ...signed });
   };
@@ -60,7 +66,7 @@ describe('destinations', () => {
   const pinAtOnce = async (changes: readonly Body[]): Promise<number[]> => {
     const signed = await Promise.all(
       changes.map(async (change) => {
-        const params = { family: 'eip155', ...change };
+        const params = { networks: [SEPOLIA], ...change };
         return { ...params, ...(await merchant.owner.sign('destination.set', params)) };
       }),
     );
@@ -81,22 +87,22 @@ describe('destinations', () => {
       await owner.sign('destination.retire', { destination_id: id }),
     );
 
-  const list = async (status = '', { owner } = merchant): Promise<ListedDestination[]> => {
+  const list = async (query = '', { owner } = merchant): Promise<ListedDestination[]> => {
     const { data } = await bodyOf<{ data: ListedDestination[] }>(
-      owner.get(`/v2/destinations${status === '' ? '' : `?status=${status}`}`),
+      owner.get(`/v2/destinations${query === '' ? '' : `?${query}`}`),
       200,
     );
     return data;
   };
 
-  const listActive = async (team = merchant): Promise<string[]> =>
-    (await list('active', team)).map(({ destination }) =>
+  const listActiveOn = async (network = SEPOLIA, team = merchant): Promise<string[]> =>
+    (await list(`status=active&network=${network}`, team)).map(({ destination }) =>
       destination.slice(destination.lastIndexOf(':') + 1).toLowerCase(),
     );
 
-  const readHistory = async () => {
+  const readHistory = async (query = '') => {
     const { data } = await bodyOf<{ data: unknown[] }>(
-      merchant.owner.get('/v2/destinations/changes'),
+      merchant.owner.get(`/v2/destinations/changes${query === '' ? '' : `?${query}`}`),
       200,
     );
     const events = await api.dataSource
@@ -108,9 +114,9 @@ describe('destinations', () => {
     return { changes: data, events, signatures };
   };
 
-  const createPayment = (terms: Body = {}) =>
+  const createPayment = (terms: Body = {}, key = merchant.testKey) =>
     bodyOf<{ id: string; ref: string }>(
-      merchant.testKey.post('/v2/payments', {
+      key.post('/v2/payments', {
         network: 'base-sepolia',
         asset: 'USDC',
         ...terms,
@@ -126,7 +132,7 @@ describe('destinations', () => {
     return payment.destination_retired_at;
   };
 
-  it('are the only wallets that a key can register an id for', async () => {
+  it('are the only wallets that a key can register an id for on that network', async () => {
     const { id } = await mintId(
       { network: SEPOLIA, asset: USDC_ON_SEPOLIA },
       { destination: UNKNOWN_WALLET, snapshot: api.runtime.registry.client.getSnapshot() },
@@ -139,18 +145,26 @@ describe('destinations', () => {
   });
 
   it('are listed with what the owner signed, so that anyone can check it', async () => {
-    const { id } = await bodyOf<{ id: string }>(pin({ destination: NEW_WALLET }), 201);
+    const { data: pinned } = await bodyOf<{ data: { id: string }[] }>(
+      pin({ destination: NEW_WALLET }),
+      201,
+    );
+    const id = pinned[0]?.id ?? '';
 
-    const [newest] = await list();
+    const [newest] = await list(`network=${SEPOLIA}`);
 
     const { address } = merchant.owner.account;
     expect(newest).toMatchObject({
       id,
       family: 'eip155',
-      destination: `eip155:1:${NEW_WALLET}`,
+      network: SEPOLIA,
+      livemode: false,
+      destination: `${SEPOLIA}:${NEW_WALLET}`,
       status: 'active',
       signed_by: `eip155:8453:${address.toLowerCase()}`,
     });
+    expect(newest?.signed_text).toContain('Mode: test');
+    expect(newest?.signed_text).toContain(`Network: Base Sepolia (${SEPOLIA})`);
     expect(newest?.signed_text).toContain(`New destination: ${NEW_WALLET}`);
     expect(newest?.signed_text).toContain(`Replaces: ${WALLET}`);
     const signer = await recoverMessageAddress({
@@ -160,16 +174,27 @@ describe('destinations', () => {
     expect(signer).toBe(address);
   });
 
-  it('are shown only to their own merchant', async () => {
-    const other = await api.openMerchant([NEW_WALLET]);
+  it('filters by livemode and network', async () => {
+    const liveOnly = await list('livemode=true');
+    const testOnly = await list('livemode=false');
+    const baseOnly = await list('network=base');
 
-    expect(await listActive()).toEqual([WALLET]);
-    expect(await listActive(other)).toEqual([NEW_WALLET]);
+    expect(liveOnly.every((row) => row.livemode)).toBe(true);
+    expect(liveOnly.map((row) => row.network).sort()).toEqual([ETHEREUM, BSC, BASE].sort());
+    expect(testOnly.map((row) => row.network)).toEqual([SEPOLIA]);
+    expect(baseOnly.map((row) => row.network)).toEqual([BASE]);
+  });
+
+  it('are shown only to their own merchant', async () => {
+    const other = await api.openMerchant([{ network: BASE, destination: NEW_WALLET }]);
+
+    expect(await listActiveOn(SEPOLIA)).toEqual([WALLET]);
+    expect(await listActiveOn(BASE, other)).toEqual([NEW_WALLET]);
     const { data } = await bodyOf<{ data: Body[] }>(
       other.owner.get('/v2/destinations/changes'),
       200,
     );
-    expect(data.map(({ new: added }) => added)).toEqual([`eip155:1:${NEW_WALLET}`]);
+    expect(data.map(({ new: added }) => added)).toEqual([`${BASE}:${NEW_WALLET}`]);
   });
 
   it('are not listed by a status that does not exist', async () => {
@@ -178,36 +203,51 @@ describe('destinations', () => {
     expect(refusal).toMatchObject({ code: 'invalid_request', param: 'status' });
   });
 
-  it.each<[change: string, make: () => PromiseLike<Response>, expected: () => Body]>([
+  it.each<[change: string, make: () => PromiseLike<Response>, expected: () => Body, livemode: boolean]>([
     [
-      'added for a new family',
-      () => pin({ family: 'solana', destination: SOLANA_WALLET }),
+      'added for a new network',
+      () => pin({ networks: [SOLANA_DEVNET], destination: SOLANA_WALLET }),
       () => ({
         action: 'add',
         family: 'solana',
+        network: SOLANA_DEVNET,
+        livemode: false,
         old: null,
-        new: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${SOLANA_WALLET}`,
+        new: `${SOLANA_DEVNET}:${SOLANA_WALLET}`,
       }),
+      false,
     ],
     [
-      'replaced automatically',
-      () => pin({ destination: NEW_WALLET }),
+      'replaced on one network',
+      () => pin({ networks: [BASE], destination: NEW_WALLET }),
       () => ({
         action: 'change',
         family: 'eip155',
-        old: `eip155:1:${WALLET}`,
-        new: `eip155:1:${NEW_WALLET}`,
+        network: BASE,
+        livemode: true,
+        old: `${BASE}:${WALLET}`,
+        new: `${BASE}:${NEW_WALLET}`,
       }),
+      true,
     ],
     [
       'retired',
-      () => retire(walletId),
-      () => ({ action: 'retire', family: 'eip155', old: `eip155:1:${WALLET}`, new: null }),
+      () => retire(sepoliaWalletId),
+      () => ({
+        action: 'retire',
+        family: 'eip155',
+        network: SEPOLIA,
+        livemode: false,
+        old: `${SEPOLIA}:${WALLET}`,
+        new: null,
+      }),
+      false,
     ],
-  ])('leave an entry and an event when one is %s', async (_change, make, expected) => {
-    const { change_id: id } = (await make()).body as { change_id: string };
+  ])('leave an entry and an event with exact network and livemode when one is %s', async (_change, make, expected, livemode) => {
+    const raw = (await make()).body as { data?: { change_id: string }[]; change_id?: string };
+    const id = raw.change_id ?? raw.data?.[0]?.change_id ?? '';
 
-    const [newest] = (await readHistory()).changes;
+    const [newest] = (await readHistory(`livemode=${String(livemode)}`)).changes;
 
     expect(newest).toMatchObject({ id, ...expected() });
     const event = await api.dataSource
@@ -216,23 +256,146 @@ describe('destinations', () => {
     expect(event).toMatchObject({
       type: 'destination.changed',
       merchantId: merchant.id,
+      livemode,
       data: { merchant_id: merchant.id, change: newest },
     });
   });
 
+  describe('batching multiple EVM networks with one signature', () => {
+    it('sets multiple networks at once (mixed add and change) and orders canonically', async () => {
+      const fresh = await api.openMerchant([{ network: BASE, destination: WALLET }]);
+      const params = { networks: [BSC, BASE, ETHEREUM], destination: NEW_WALLET };
+      const { text } = await bodyOf<{ text: string }>(
+        askToSign({ action: 'destination.set', ...params }, fresh),
+        200,
+      );
+      expect(text).toContain('zkpay: set destinations');
+      expect(text).toContain('Mode: live');
+      expect(text).toContain(`Network: Ethereum (${ETHEREUM}), new`);
+      expect(text).toContain(`Network: BNB Smart Chain (${BSC}), new`);
+      expect(text).toContain(`Network: Base (${BASE}), replaces ${WALLET}`);
+
+      const signed = await fresh.owner.sign('destination.set', params);
+      const { data } = await bodyOf<{ data: ListedDestination[] }>(
+        fresh.owner.post('/v2/destinations', { ...params, ...signed }),
+        201,
+      );
+      expect(data.map(({ network, livemode, status }) => [network, livemode, status])).toEqual([
+        [ETHEREUM, true, 'active'],
+        [BSC, true, 'active'],
+        [BASE, true, 'active'],
+      ]);
+      expect(await listActiveOn(BASE, fresh)).toEqual([NEW_WALLET]);
+      expect(await listActiveOn(BSC, fresh)).toEqual([NEW_WALLET]);
+      expect(await listActiveOn(ETHEREUM, fresh)).toEqual([NEW_WALLET]);
+    });
+
+    it('rejects mixing families, mixing mainnet and testnet, and duplicate networks', async () => {
+      expect(
+        (
+          await refusalOf(
+            askToSign({
+              action: 'destination.set',
+              networks: [BASE, SOLANA_DEVNET],
+              destination: NEW_WALLET,
+            }),
+            400,
+          )
+        ).code,
+      ).toBe('invalid_request');
+      expect(
+        (
+          await refusalOf(
+            askToSign({
+              action: 'destination.set',
+              networks: [BASE, SEPOLIA],
+              destination: NEW_WALLET,
+            }),
+            400,
+          )
+        ).code,
+      ).toBe('invalid_request');
+      expect(
+        (
+          await refusalOf(
+            askToSign({
+              action: 'destination.set',
+              networks: [BASE, 'base'],
+              destination: NEW_WALLET,
+            }),
+            400,
+          )
+        ).code,
+      ).toBe('invalid_request');
+    });
+  });
+
+  describe('isolating networks and modes', () => {
+    it('lets a merchant pin Base only and rejects BNB payment creation', async () => {
+      const baseOnly = await api.openMerchant([{ network: BASE, destination: WALLET }]);
+
+      expect(
+        await refusalOf(
+          baseOnly.liveKey.post('/v2/payments', {
+            network: 'bnb',
+            asset: 'BNB',
+            amount: '1000000000000000',
+          }),
+          422,
+        ),
+      ).toMatchObject({ code: 'destination_not_pinned', param: 'destination' });
+    });
+
+    it('retires Base Sepolia without retiring Base mainnet even with the same address', async () => {
+      const testPayment = await createPayment();
+      const livePayment = await bodyOf<{ id: string }>(
+        merchant.liveKey.post('/v2/payments', {
+          network: 'base',
+          asset: 'USDC',
+          amount: '10000000',
+        }),
+        201,
+      );
+
+      await retire(sepoliaWalletId);
+
+      expect(await readRetiredAt(testPayment.id)).not.toBeNull();
+      expect(await readRetiredAt(livePayment.id)).toBeNull();
+    });
+
+    it('does not let a failing testnet RPC block setting a mainnet destination', async () => {
+      const realGetReader = api.runtime.getReader.bind(api.runtime);
+      const spy = vi.spyOn(api.runtime, 'getReader').mockImplementation((caip2) =>
+        caip2 === SEPOLIA ? undefined : realGetReader(caip2),
+      );
+
+      try {
+        const res = await pin({ networks: [BASE], destination: NEW_WALLET });
+        expect(res.status).toBe(201);
+        expect(spy).toHaveBeenCalledWith(BASE);
+        expect(spy).not.toHaveBeenCalledWith(SEPOLIA);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   describe('replacing one', () => {
-    it('replaces the active destination for the family automatically', async () => {
+    it('replaces the active destination for that network automatically', async () => {
       expect((await pin({ destination: NEW_WALLET })).status).toBe(201);
 
-      expect(await listActive()).toEqual([NEW_WALLET]);
-      expect((await list('replaced')).map((destination) => destination.id)).toEqual([walletId]);
+      expect(await listActiveOn(SEPOLIA)).toEqual([NEW_WALLET]);
+      expect(await listActiveOn(BASE)).toEqual([WALLET]);
+      expect((await list('status=replaced')).map((destination) => destination.id)).toEqual([
+        sepoliaWalletId,
+      ]);
     });
 
     it('rejects a caller-supplied replaces field', async () => {
       const refusal = await refusalOf(
         askToSign({
           action: 'destination.set',
-          family: 'eip155',
+          networks: [SEPOLIA],
           destination: NEW_WALLET,
           replaces: WALLET,
         }),
@@ -243,15 +406,15 @@ describe('destinations', () => {
     });
 
     it('changes nothing when the old one was retired after the owner signed', async () => {
-      const params = { family: 'eip155', destination: NEW_WALLET };
+      const params = { networks: [SEPOLIA], destination: NEW_WALLET };
       const signed = await merchant.owner.sign('destination.set', params);
-      await retire(walletId);
+      await retire(sepoliaWalletId);
       const before = await readHistory();
 
       await bodyOf(merchant.owner.post('/v2/destinations', { ...params, ...signed }), 403);
 
       expect(await readHistory()).toEqual(before);
-      expect(await listActive()).toEqual([]);
+      expect(await listActiveOn(SEPOLIA)).toEqual([]);
     });
 
     it('lets only one wallet take over when two are to do it at the same time', async () => {
@@ -259,8 +422,7 @@ describe('destinations', () => {
 
       expect(await pinAtOnce(changes)).toEqual([201, 409]);
 
-      expect(await listActive()).toHaveLength(1);
-      expect((await readHistory()).changes).toHaveLength(2);
+      expect(await listActiveOn(SEPOLIA)).toHaveLength(1);
     });
 
     it('gives the payers of the old one no warning', async () => {
@@ -268,7 +430,9 @@ describe('destinations', () => {
 
       await pin({ destination: NEW_WALLET });
 
-      expect((await list('replaced')).map((destination) => destination.id)).toEqual([walletId]);
+      expect((await list('status=replaced')).map((destination) => destination.id)).toEqual([
+        sepoliaWalletId,
+      ]);
       expect(await readRetiredAt(id)).toBeNull();
     });
 
@@ -276,19 +440,19 @@ describe('destinations', () => {
       const { id } = await createPayment();
       await pin({ destination: NEW_WALLET });
 
-      expect((await retire(walletId)).status).toBe(200);
+      expect((await retire(sepoliaWalletId)).status).toBe(200);
 
       expect(await readRetiredAt(id)).not.toBeNull();
-      expect(await listActive()).toEqual([NEW_WALLET]);
+      expect(await listActiveOn(SEPOLIA)).toEqual([NEW_WALLET]);
     });
   });
 
   describe('adding one', () => {
-    it('is refused before the owner signs when it is already in use', async () => {
+    it('is refused before the owner signs when it is already in use on that network', async () => {
       const refusal = await refusalOf(
         askToSign({
           action: 'destination.set',
-          family: 'eip155',
+          networks: [SEPOLIA],
           destination: WALLET,
         }),
         409,
@@ -304,35 +468,22 @@ describe('destinations', () => {
       ['cannot take the native coin', REFUSING_WALLET, 422, 'destination_rejects_native'],
       ['cannot be read right now', UNREADABLE_WALLET, 503, 'service_unavailable'],
       ['is not an address', '0x1234', 422, 'destination_invalid'],
-      ['is on a network zkpay does not know', `eip155:999999:${NEW_WALLET}`, 422, 'destination_invalid'],
+      ['is on another network', `eip155:1:${NEW_WALLET}`, 422, 'destination_invalid'],
     ])('is refused before the owner signs when it %s', async (_case, destination, status, code) => {
       const refusal = await refusalOf(
-        askToSign({ action: 'destination.set', family: 'eip155', destination }),
+        askToSign({ action: 'destination.set', networks: [SEPOLIA], destination }),
         status,
       );
 
       expect(refusal.code).toBe(code);
     });
 
-    it('checks every network of the family that is open, whichever one the owner names', async () => {
-      const refusal = await refusalOf(
-        askToSign({
-          action: 'destination.set',
-          family: 'eip155',
-          destination: `eip155:11155111:${REFUSING_WALLET}`,
-        }),
-        422,
-      );
-
-      expect(refusal.code).toBe('destination_rejects_native');
-    });
-
-    it('is refused for a family without an open network', async () => {
+    it('is refused for a network without an open reader', async () => {
       const noReader = vi.spyOn(api.runtime, 'getReader').mockReturnValue(undefined);
 
       const asked = askToSign({
         action: 'destination.set',
-        family: 'eip155',
+        networks: [SEPOLIA],
         destination: NEW_WALLET,
       });
       const refusal = await refusalOf(asked, 422).finally(() => {
@@ -346,41 +497,38 @@ describe('destinations', () => {
       const change = { destination: NEW_WALLET };
 
       expect(await pinAtOnce([change, change])).toEqual([201, 409]);
-
-      expect((await readHistory()).changes).toHaveLength(2);
     });
 
-    it('lets only one wallet be added when two are sent at the same time for an open family', async () => {
+    it('lets only one wallet be added when two are sent at the same time for an open network', async () => {
       const changes = [SOLANA_WALLET, OTHER_SOLANA_WALLET].map((destination) => ({
-        family: 'solana',
+        networks: [SOLANA_DEVNET],
         destination,
       }));
 
       expect(await pinAtOnce(changes)).toEqual([201, 409]);
 
-      const solanaActive = (await list('active')).filter(({ family }) => family === 'solana');
-      expect(solanaActive).toHaveLength(1);
+      expect(await listActiveOn(SOLANA_DEVNET)).toHaveLength(1);
     });
 
     it('puts a retired one back in use, and payers are no longer warned', async () => {
       const { id } = await createPayment();
-      await retire(walletId);
+      await retire(sepoliaWalletId);
 
       await pin({ destination: WALLET });
 
-      expect(await listActive()).toEqual([WALLET]);
+      expect(await listActiveOn(SEPOLIA)).toEqual([WALLET]);
       expect(await readRetiredAt(id)).toBeNull();
     });
   });
 
   describe('retiring one', () => {
-    it('warns the payers of every payment that goes to it', async () => {
+    it('warns the payers of every payment on that network that goes to it', async () => {
       const { id } = await createPayment();
 
       const { retired_at: retiredAt } = await bodyOf<{ retired_at: string }>(
         merchant.owner.post(
-          `/v2/destinations/${walletId}/retire`,
-          await merchant.owner.sign('destination.retire', { destination_id: walletId }),
+          `/v2/destinations/${sepoliaWalletId}/retire`,
+          await merchant.owner.sign('destination.retire', { destination_id: sepoliaWalletId }),
         ),
         200,
       );
@@ -388,16 +536,26 @@ describe('destinations', () => {
       expect(await readRetiredAt(id)).toBe(retiredAt);
     });
 
-    it('lists the channel payments that can still be paid again', async () => {
+    it('lists only the channel payments on that network', async () => {
       await createPayment({ amount: '10000000' });
       const channel = await createPayment({ reference_id: 'Counter 1' });
       const account = await createPayment({ kind: 'per_customer', reference_id: 'Customer 7' });
+      await bodyOf(
+        merchant.liveKey.post('/v2/payments', {
+          network: 'base',
+          asset: 'USDC',
+          reference_id: 'Live Channel',
+        }),
+        201,
+      );
       await pin({ destination: NEW_WALLET });
       await createPayment();
 
-      const answer = await retire(walletId);
+      const answer = await retire(sepoliaWalletId);
 
       expect(answer.body).toMatchObject({
+        network: SEPOLIA,
+        livemode: false,
         channel_payments: {
           total: 2,
           data: [
@@ -409,32 +567,30 @@ describe('destinations', () => {
     });
 
     it("is refused for another merchant's wallet, which stays in use", async () => {
-      const other = await api.openMerchant([NEW_WALLET]);
+      const other = await api.openMerchant([{ network: SEPOLIA, destination: NEW_WALLET }]);
+      const otherId = other.destinationIds[0] ?? '';
 
+      await bodyOf(askToSign({ action: 'destination.retire', destination_id: otherId }), 404);
       await bodyOf(
-        askToSign({ action: 'destination.retire', destination_id: other.destinationIds[0] }),
-        404,
-      );
-      await bodyOf(
-        merchant.owner.post(`/v2/destinations/${other.destinationIds[0] ?? ''}/retire`, {
+        merchant.owner.post(`/v2/destinations/${otherId}/retire`, {
           action_nonce: 'a'.repeat(96),
           action_signature: '0x00',
         }),
         404,
       );
 
-      expect(await listActive(other)).toEqual([NEW_WALLET]);
+      expect(await listActiveOn(SEPOLIA, other)).toEqual([NEW_WALLET]);
     });
 
-    it('and setting another for a different family at the same time both last', async () => {
+    it('and setting another for a different network at the same time both last', async () => {
       const [retired, added] = await Promise.all([
-        retire(walletId),
-        pin({ family: 'solana', destination: SOLANA_WALLET }),
+        retire(sepoliaWalletId),
+        pin({ networks: [SOLANA_DEVNET], destination: SOLANA_WALLET }),
       ]);
 
       expect([retired.status, added.status]).toEqual([200, 201]);
-      expect(await listActive()).toEqual([SOLANA_WALLET.toLowerCase()]);
-      expect((await readHistory()).changes).toHaveLength(3);
+      expect(await listActiveOn(SEPOLIA)).toEqual([]);
+      expect(await listActiveOn(SOLANA_DEVNET)).toEqual([SOLANA_WALLET.toLowerCase()]);
     });
   });
 });

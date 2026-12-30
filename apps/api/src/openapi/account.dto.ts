@@ -221,11 +221,22 @@ export class OnboardedDestinationDto {
   family!: string;
 
   @ApiProperty({
-    example: DESTINATION.destination,
-    description:
-      'Your wallet, as a CAIP-10 account id. It takes payments on every network of its family, not only on the one in this id.',
+    example: DESTINATION.network,
+    description: 'The network that this destination receives payments on, as a CAIP-2 id.',
   })
-  caip10!: string;
+  network!: string;
+
+  @ApiProperty({
+    example: DESTINATION.livemode,
+    description: '`true` for a mainnet destination, `false` for a testnet destination.',
+  })
+  livemode!: boolean;
+
+  @ApiProperty({
+    example: DESTINATION.destination,
+    description: 'Your wallet for this network, as a CAIP-10 account id.',
+  })
+  destination!: string;
 
   @ApiProperty({ example: 'active', description: 'Always `active`, so new payments can go to it.' })
   status!: string;

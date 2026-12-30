@@ -12,17 +12,19 @@ import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorator
 import { CurrentScope, Owner, OWNER_SIGNS } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import type { ZkpayRequest } from '../common/http.types.js';
+import { findNetwork } from '../common/registry-names.js';
 import { applyDestinationRetire, applyDestinationSet } from '../destinations/apply.js';
 import { findRetirable, planDestinationSet } from '../destinations/plan.js';
 import {
   DestinationChangeListDto,
   DestinationListDto,
-  PinnedDestinationDto,
+  PinnedDestinationListDto,
   RetiredDestinationDto,
 } from '../openapi/destinations.dto.js';
 import { DESTINATION } from '../openapi/examples.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import {
+  listDestinationChangesQuery,
   listDestinationsQuery,
   retireDestinationBody,
   setDestinationBody,
@@ -44,22 +46,27 @@ export class DestinationsController {
   @ApiOperation({
     summary: 'List destinations',
     description:
-      'Returns every wallet you signed for, with the text and the signature, so that you can check them yourself.',
+      'Returns every wallet you signed for, with the text and the signature, so that you can check them yourself. Filter by `livemode`, `network` or `status`.',
   })
   @ApiResponse({ status: 200, type: DestinationListDto })
   async listDestinations(
     @CurrentScope() scope: OwnerScope,
-    @Query({ schema: listDestinationsQuery }) { status }: z.output<typeof listDestinationsQuery>,
+    @Query({ schema: listDestinationsQuery })
+    { status, livemode, network }: z.output<typeof listDestinationsQuery>,
   ): Promise<DestinationListDto> {
-    const destinations = await listOwnerDestinations(
-      this.runtime.dataSource.manager,
-      scope,
+    const resolvedNetwork =
+      network === undefined ? undefined : findNetwork(network, this.runtime).caip2;
+    const destinations = await listOwnerDestinations(this.runtime.dataSource.manager, scope, {
       status,
-    );
+      livemode,
+      network: resolvedNetwork,
+    });
     return {
       data: destinations.map((destination) => ({
         id: destination.id,
         family: destination.family,
+        network: destination.network,
+        livemode: destination.livemode,
         destination: destination.caip10,
         status: destination.status,
         owner_signature: destination.ownerSignature,
@@ -82,13 +89,21 @@ export class DestinationsController {
   @ApiResponse({ status: 200, type: DestinationChangeListDto })
   async listDestinationChanges(
     @CurrentScope() scope: OwnerScope,
+    @Query({ schema: listDestinationChangesQuery })
+    { livemode }: z.output<typeof listDestinationChangesQuery>,
   ): Promise<DestinationChangeListDto> {
-    const actions = await listOwnerDestinationChanges(this.runtime.dataSource.manager, scope);
+    const actions = await listOwnerDestinationChanges(
+      this.runtime.dataSource.manager,
+      scope,
+      livemode,
+    );
     return {
       data: actions.map(({ id, change, account, createdAt }) => ({
         id,
         action: change.action,
         family: change.family,
+        network: change.network,
+        livemode: change.livemode,
         old: change.old,
         new: change.new,
         signed_by: account,
@@ -102,16 +117,16 @@ export class DestinationsController {
   @Post()
   @HttpCode(201)
   @ApiOperation({
-    summary: 'Set a destination',
+    summary: 'Set destinations',
     description:
-      `Adds your wallet for a network family, or puts it in the place of the one that is there. It takes effect immediately for new payments. Payments you already created keep paying the wallet they were created with. ${OWNER_SIGNS}`,
+      `Sets your wallet for one or more networks in the same family and mode (all mainnets or all testnets), replacing any active wallet on those networks. It takes effect immediately for new payments. Payments you already created keep paying the wallet they were created with. ${OWNER_SIGNS}`,
   })
-  @ApiResponse({ status: 201, type: PinnedDestinationDto })
+  @ApiResponse({ status: 201, type: PinnedDestinationListDto })
   async setDestination(
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
     @Body({ schema: setDestinationBody }) change: z.output<typeof setDestinationBody>,
-  ): Promise<PinnedDestinationDto> {
+  ): Promise<PinnedDestinationListDto> {
     const plan = await planDestinationSet(change, scope, this.runtime);
     const signed = await this.ownerActions.verifyAndConsumeAction(
       req,
@@ -122,12 +137,16 @@ export class DestinationsController {
       applyDestinationSet(manager, scope, plan, signed),
     );
     return {
-      id: pinned.id,
-      family: plan.wallet.family,
-      destination: plan.wallet.caip10,
-      status: 'active',
-      change_id: pinned.changeId,
-      created_at: formatUtcSeconds(pinned.createdAt),
+      data: pinned.map((item) => ({
+        id: item.id,
+        family: item.wallet.family,
+        network: item.wallet.network,
+        livemode: item.wallet.livemode,
+        destination: item.wallet.caip10,
+        status: 'active',
+        change_id: item.changeId,
+        created_at: formatUtcSeconds(item.createdAt),
+      })),
     };
   }
 
@@ -137,7 +156,7 @@ export class DestinationsController {
   @ApiOperation({
     summary: 'Retire a destination',
     description:
-      `New payments can no longer go to this wallet, and the checkout page of existing ones shows a warning. Those still pay it, because a payment id cannot change, so the answer lists the payment channels to replace. ${OWNER_SIGNS}`,
+      `New payments on this network can no longer go to this wallet, and the checkout page of existing ones on this network shows a warning. Those still pay it, because a payment id cannot change, so the answer lists the payment channels to replace. ${OWNER_SIGNS}`,
   })
   @ApiParam({ name: 'id', description: 'The id of the destination.' })
   @ApiResponse({ status: 200, type: RetiredDestinationDto })
@@ -164,6 +183,8 @@ export class DestinationsController {
     return {
       id,
       family: destination.family,
+      network: destination.network,
+      livemode: destination.livemode,
       destination: destination.caip10,
       status: 'retired',
       retired_at: formatUtcSeconds(retiredAt),

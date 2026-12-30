@@ -30,13 +30,20 @@ export async function applyOnboarding(
   const destinations: OnboardedDestinationDto[] = [];
   for (const [index, wallet] of setup.wallets.entries()) {
     const field = fieldsOfFirst(index).address;
-    const active = await findActiveOwnerDestination(manager, scope, wallet.family);
-    if (active !== null) throw alreadyActive(field);
+    const active = await findActiveOwnerDestination(manager, scope, wallet.network);
+    if (active !== null) throw alreadyActive(field, wallet.networkName);
     const { id } = await pinWallet(manager, scope, wallet, signed, {
       replacedCaip10: null,
       field,
     });
-    destinations.push({ id, family: wallet.family, caip10: wallet.caip10, status: 'active' });
+    destinations.push({
+      id,
+      family: wallet.family,
+      network: wallet.network,
+      livemode: wallet.livemode,
+      destination: wallet.caip10,
+      status: 'active',
+    });
   }
   return {
     destinations,

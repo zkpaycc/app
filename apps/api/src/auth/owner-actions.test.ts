@@ -101,10 +101,11 @@ describe('owner actions', () => {
       ],
       [
         'destination.set',
-        () => ({ family: 'eip155', destination: NEW_WALLET }),
+        () => ({ networks: ['base-sepolia'], destination: NEW_WALLET }),
         'change your destination',
         () => [
-          'Network family: eip155',
+          'Mode: test',
+          'Network: Base Sepolia (eip155:84532)',
           `New destination: ${NEW_WALLET}`,
           `Replaces: ${WALLET}`,
           'Applies to: new ids only; issued ids keep paying their own destination',
@@ -112,21 +113,25 @@ describe('owner actions', () => {
       ],
       [
         'destination.retire',
-        () => ({ destination_id: merchant.destinationIds[0] }),
+        () => ({ destination_id: merchant.destinationIdsByNetwork['eip155:84532'] }),
         'retire a destination',
-        () => ['Network family: eip155', `Destination: ${WALLET}`],
+        () => [
+          'Mode: test',
+          'Network: Base Sepolia (eip155:84532)',
+          `Destination: ${WALLET}`,
+        ],
       ],
       [
         'onboarding.setup',
         () => ({
           destinations: [
-            { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+            { network: 'solana-devnet', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
           ],
           create_starter_keys: true,
         }),
         'add your destinations',
         () => [
-          'Destination (solana): GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m',
+          'Destination (Solana Devnet, solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1): GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m',
           'Starter API keys: test + live (payments:read, payments:write)',
         ],
       ],

@@ -31,6 +31,12 @@ export interface TestSession extends Caller {
   sign(action: string, params: Body): Promise<ActionSignature>;
 }
 
+export type MerchantDestinationInput =
+  | string
+  | { readonly network: string; readonly destination: string };
+
+const DEFAULT_EVM_NETWORKS = ['eip155:84532', 'eip155:8453', 'eip155:1', 'eip155:56'] as const;
+
 export interface TestMerchant {
   readonly id: string;
   readonly owner: TestSession;
@@ -39,6 +45,7 @@ export interface TestMerchant {
   readonly testApiKey: string;
   readonly liveApiKey: string;
   readonly destinationIds: readonly string[];
+  readonly destinationIdsByNetwork: Readonly<Record<string, string>>;
 }
 
 export interface Refusal {
@@ -100,18 +107,23 @@ export class ApiCallers {
     };
   }
 
-  async openMerchant(wallets: readonly string[] = [WALLET]): Promise<TestMerchant> {
+  async openMerchant(wallets: readonly MerchantDestinationInput[] = [WALLET]): Promise<TestMerchant> {
     const owner = await this.signIn();
     const { id } = await bodyOf<{ id: string }>(
       owner.post('/v2/merchants', { display_name: 'Acme Ltd' }),
       201,
     );
+    const entries = wallets.flatMap((entry) =>
+      typeof entry === 'string'
+        ? DEFAULT_EVM_NETWORKS.map((network) => ({ network, destination: entry }))
+        : [entry],
+    );
     const setup = {
-      destinations: wallets.map((destination) => ({ family: 'eip155', destination })),
+      destinations: entries,
       create_starter_keys: true,
     };
     const { destinations, api_keys: keys } = await bodyOf<{
-      destinations: { id: string }[];
+      destinations: { id: string; network: string }[];
       api_keys: { key: string; test_mode: boolean }[];
     }>(
       owner.post('/v2/merchants/me/onboarding', {
@@ -132,6 +144,9 @@ export class ApiCallers {
       testApiKey,
       liveApiKey,
       destinationIds: destinations.map((destination) => destination.id),
+      destinationIdsByNetwork: Object.fromEntries(
+        destinations.map((destination) => [destination.network, destination.id]),
+      ),
     };
   }
 

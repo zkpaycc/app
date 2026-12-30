@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { ACCOUNT, CHECKOUT, DESTINATION_WALLET, PAYMENT } from '../openapi/examples.dto.js';
+import { ACCOUNT, CHECKOUT, DESTINATION, DESTINATION_WALLET, PAYMENT } from '../openapi/examples.dto.js';
 import { signedBy } from './actions.js';
-import { destinationSet } from './destinations.js';
+import { networkInput } from './destinations.js';
 import { isLinkToWebsite } from './return-link.js';
 import { oneLine } from './text.js';
 
-const MAX_FIRST_WALLETS = 10;
+const MAX_FIRST_WALLETS = 20;
+const MAX_ADDRESS_LENGTH = 200;
 const MAX_URL_LENGTH = 2_048;
 
 const displayName = oneLine(120).meta({
@@ -85,14 +86,22 @@ export const settingsBody = z
   })
   .meta({ id: 'MerchantSettingsRequestDto' });
 
+const onboardingDestination = z.strictObject({
+  network: networkInput,
+  destination: oneLine(MAX_ADDRESS_LENGTH).meta({
+    description: 'The address of your wallet for this network.',
+    example: DESTINATION_WALLET,
+  }),
+});
+
 export const onboardingSetup = z.strictObject({
   destinations: z
-    .array(destinationSet.pick({ family: true, destination: true }))
+    .array(onboardingDestination)
     .min(1)
     .max(MAX_FIRST_WALLETS)
     .meta({
-      description: 'Your wallets, at most one for each network family.',
-      example: [{ family: 'eip155', destination: DESTINATION_WALLET }],
+      description: 'Your wallets, at most one for each network.',
+      example: [{ network: DESTINATION.network, destination: DESTINATION_WALLET }],
     }),
   create_starter_keys: z.boolean().default(false).meta({
     description: 'Send `true` to also create one test key and one live key, both with every scope.',

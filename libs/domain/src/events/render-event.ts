@@ -136,6 +136,8 @@ const renderDestinationChange = renderObject<DestinationChangeData>({
     id: json,
     action: json,
     family: json,
+    network: json,
+    livemode: json,
     old: json,
     new: json,
     signed_by: json,

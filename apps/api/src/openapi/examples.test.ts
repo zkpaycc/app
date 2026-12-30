@@ -23,7 +23,7 @@ const { ACCOUNT, CHECKOUT, DESTINATION, EVENT, FORWARD, INVITE, PAYMENT, SIGN_IN
 
 const PUBLIC_TEST_WORDS = 'test test test test test test test test test test test junk';
 const SOMETHING = expect.any(String) as unknown;
-const NEW_DESTINATION = { family: 'eip155', destination: examples.DESTINATION_WALLET };
+const NEW_DESTINATION = { networks: [PAYMENT.network], destination: examples.DESTINATION_WALLET };
 const NEW_STAFF = { family: 'eip155', address: examples.STAFF_WALLET, role: 'staff' };
 
 describe('the examples of the API reference', () => {
@@ -128,13 +128,14 @@ describe('the examples of the API reference', () => {
   });
 
   it('show what the api answers for the payment, once it is paid and forwarded', async () => {
-    const destination = await bodyOf(
+    const { data } = await bodyOf<{ data: { destination: string }[] }>(
       owner.post('/v2/destinations', {
         ...NEW_DESTINATION,
         ...(await owner.sign('destination.set', NEW_DESTINATION)),
       }),
       201,
     );
+    const destination = data[0];
     await bodyOf(
       owner.patch('/v2/merchant/settings', { tolerance_bps: PAYMENT.tolerance_bps }),
       200,

@@ -224,7 +224,7 @@ describe('a merchant account', () => {
     });
 
     const walletsOf = (...addresses: readonly string[]) =>
-      addresses.map((destination) => ({ family: 'eip155', destination }));
+      addresses.map((destination) => ({ network: 'base-sepolia', destination }));
 
     const askToSetUp = (params: Body) =>
       owner.post('/v2/auth/actions', { action: 'onboarding.setup', params });
@@ -240,11 +240,11 @@ describe('a merchant account', () => {
       return data.length;
     };
 
-    it('that pins its wallet per family and creates a key for each mode', async () => {
+    it('that pins its wallet per network and creates a key for each mode', async () => {
       const answer = await setUp({
         destinations: [
-          { family: 'eip155', destination: WALLET },
-          { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+          { network: 'base', destination: WALLET },
+          { network: 'solana-devnet', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
         ],
         create_starter_keys: true,
       });
@@ -252,10 +252,18 @@ describe('a merchant account', () => {
       expect(answer.status).toBe(201);
       expect(answer.body).toMatchObject({
         destinations: [
-          { family: 'eip155', caip10: `eip155:1:${WALLET}`, status: 'active' },
+          {
+            family: 'eip155',
+            network: 'eip155:8453',
+            livemode: true,
+            destination: `eip155:8453:${WALLET}`,
+            status: 'active',
+          },
           {
             family: 'solana',
-            caip10: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m',
+            network: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+            livemode: false,
+            destination: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m',
             status: 'active',
           },
         ],
@@ -268,9 +276,9 @@ describe('a merchant account', () => {
         owner.get('/v2/destinations/changes'),
         200,
       );
-      expect(changes.map(({ action, new: added }) => [action, added]).sort()).toEqual([
-        ['add', `eip155:1:${WALLET}`],
-        ['add', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m'],
+      expect(changes.map(({ action, network, livemode, new: added }) => [action, network, livemode, added]).sort()).toEqual([
+        ['add', 'eip155:8453', true, `eip155:8453:${WALLET}`],
+        ['add', 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', false, 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m'],
       ]);
     });
 
@@ -294,8 +302,8 @@ describe('a merchant account', () => {
     it('that pins every wallet or none', async () => {
       const params = {
         destinations: [
-          { family: 'solana', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
-          { family: 'eip155', destination: WALLET },
+          { network: 'solana-devnet', destination: 'GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m' },
+          { network: 'base-sepolia', destination: WALLET },
         ],
       };
       const signed = await owner.sign('onboarding.setup', params);
@@ -316,10 +324,10 @@ describe('a merchant account', () => {
     it.each([
       ['no wallet', [], 400, 'params.destinations'],
       [
-        'two wallets for the same family',
+        'two wallets for the same network',
         walletsOf(WALLET, SECOND_WALLET),
         400,
-        'params.destinations[1].destination',
+        'params.destinations[1].network',
       ],
       [
         'a wallet that cannot take the native coin',
@@ -334,10 +342,10 @@ describe('a merchant account', () => {
         'params.destinations[0].destination',
       ],
       [
-        'a family it does not know',
-        [{ family: 'doge', destination: WALLET }],
+        'a network it does not know',
+        [{ network: 'doge-mainnet', destination: WALLET }],
         422,
-        'params.destinations[0].family',
+        'params.destinations[0].network',
       ],
     ])('but not with %s', async (_case, destinations, status, param) => {
       expect(await refusalOf(askToSetUp({ destinations }), status)).toMatchObject({ param });
@@ -356,7 +364,7 @@ describe('a merchant account', () => {
       const getReader = vi.spyOn(api.runtime, 'getReader');
 
       const refusal = await refusalOf(
-        askToSetUp({ destinations: walletsOf(...Array.from({ length: 11 }, () => WALLET)) }),
+        askToSetUp({ destinations: walletsOf(...Array.from({ length: 21 }, () => WALLET)) }),
         400,
       );
 
