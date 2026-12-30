@@ -87,6 +87,7 @@ function toTransactionInfo({ transaction, meta }: RpcTransaction): TransactionIn
         })),
       })),
       innerInstructionsNone: false,
+      logMessages: [...meta.logMessages],
       preTokenBalances: meta.preTokenBalances.map(toTokenBalance),
       postTokenBalances: meta.postTokenBalances.map(toTokenBalance),
       loadedWritableAddresses: meta.loadedAddresses.writable.map(base58.decode),

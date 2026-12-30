@@ -409,6 +409,15 @@ export class SolanaVm {
     };
   }
 
+  /** One call inside the `Batch` instruction of the token program. */
+  viaBatch({ programAddress, accounts = [], data = new Uint8Array() }: Instruction): Instruction {
+    return {
+      programAddress,
+      accounts,
+      data: Uint8Array.of(255, accounts.length, data.length, ...data),
+    };
+  }
+
   viaCpi(instruction: Instruction): Instruction {
     return {
       programAddress: CPI_PROXY,

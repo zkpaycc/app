@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { generateKeyPairSigner, type Address } from '@solana/kit';
+import { generateKeyPairSigner, type Address, type Instruction } from '@solana/kit';
 import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
@@ -369,9 +369,14 @@ describe('readSolanaSweeps', () => {
       ]);
     });
 
-    it.each(['transferToken', 'transferTokenUnchecked', 'mintTo'] as const)(
-      'reports tokens paid by %s and held in one transaction because the merchant account is frozen',
-      async (pay) => {
+    const waysToPay = [
+      ['a transfer', (pay: Instruction) => pay],
+      ['a batch of the token program', (pay: Instruction) => vm.viaBatch(pay)],
+    ] as const;
+
+    it.each(waysToPay)(
+      'reports tokens that arrive by %s and stay because the merchant account is frozen',
+      async (_way, wrap) => {
         await vm.run([
           ...vm.payToken(vm.payerAddress, usdc, 1_000_000n),
           vm.freeze(deposit.destination, usdc),
@@ -379,7 +384,7 @@ describe('readSolanaSweeps', () => {
 
         const tx = await vm.run([
           vm.createTokenAccount(deposit.address, usdc),
-          vm[pay](deposit.address, usdc, 1_000_000n),
+          wrap(vm.transferToken(deposit.address, usdc, 1_000_000n)),
           vm.sweepToken(deposit, usdc),
         ]);
 
@@ -389,6 +394,27 @@ describe('readSolanaSweeps', () => {
         ]);
       },
     );
+
+    it('reports all that is held when more arrives after the sweep', async () => {
+      await vm.run([...vm.payToken(deposit.address, usdc, 1_000_000n), vm.freeze(deposit.destination, usdc)]);
+
+      const tx = await vm.run([
+        vm.sweepToken(deposit, usdc),
+        vm.mintTo(deposit.address, usdc, 200_000n),
+      ]);
+
+      expect(loggedDeferral(tx)).toBe(true);
+      expect(read(tx)).toMatchObject([{ kind: 'deferred', amountHeld: 1_200_000n }]);
+    });
+
+    it('reports nothing when the issuer of the token takes the held tokens back', async () => {
+      await vm.run([...vm.payToken(deposit.address, usdc, 1_000_000n), vm.freeze(deposit.address, usdc)]);
+      const held = await vm.run([vm.sweepToken(deposit, usdc)]);
+      const takenBack = { ...held, meta: { ...held.meta, postTokenBalances: [] } };
+
+      expect(read(held)).toMatchObject([{ kind: 'deferred' }]);
+      expect(read(takenBack)).toEqual([]);
+    });
 
     it('reports nothing for an empty deposit, a missing token account or a single unit', async () => {
       const oneUnit = await newDepositForUsdc();
@@ -416,15 +442,82 @@ describe('readSolanaSweeps', () => {
       expect(read(tx)).toEqual([]);
     });
 
-    it('reports nothing when the deposit is paid after the empty sweep', async () => {
+    it.each(waysToPay)(
+      'reports nothing when SOL and tokens arrive after the empty sweep, by %s',
+      async (_way, wrap) => {
+        await vm.run(vm.payToken(vm.payerAddress, usdc, 1_000_000n));
+
+        const tx = await vm.run([
+          vm.sweepNative(deposit),
+          vm.sweepToken(deposit, usdc),
+          vm.transferSol(deposit.address, 2_000_000n),
+          vm.createTokenAccount(deposit.address, usdc),
+          wrap(vm.transferToken(deposit.address, usdc, 1_000_000n)),
+        ]);
+
+        expect(loggedDeferral(tx)).toBe(false);
+        expect(read(tx)).toEqual([]);
+      },
+    );
+
+    it('reports the tokens that are held after an empty sweep of the SOL', async () => {
+      await vm.run([
+        ...vm.payToken(deposit.address, usdc, 1_000_000n),
+        vm.freeze(deposit.destination, usdc),
+      ]);
+
       const tx = await vm.run([
         vm.sweepNative(deposit),
         vm.sweepToken(deposit, usdc),
         vm.transferSol(deposit.address, 2_000_000n),
-        ...vm.payToken(deposit.address, usdc, 1_000_000n),
       ]);
 
-      expect(loggedDeferral(tx)).toBe(false);
+      expect(read(tx)).toMatchObject([{ kind: 'deferred', token: { mint: usdc.address } }]);
+    });
+
+    it('reports the tokens that are held next to a direct payment', async () => {
+      await vm.run([
+        ...vm.payToken(vm.payerAddress, usdc, 1_000_000n),
+        ...vm.payToken(deposit.address, usdc, 400_000n),
+        vm.freeze(deposit.address, usdc),
+      ]);
+
+      const tx = await vm.run([
+        vm.sweepToken(deposit, usdc),
+        vm.payTokenDirect(deposit, usdc, 1_000_000n),
+      ]);
+
+      expect(read(tx)).toMatchObject([
+        { kind: 'swept', merchantAmount: 995_000n, feeAmount: 5_000n },
+        { kind: 'deferred', amountHeld: 400_000n },
+      ]);
+    });
+
+    it('ignores a record that the calling program wrote', async () => {
+      const smallPayment = vm.transferSol(deposit.address, vm.rentMinimum);
+      const held = await vm.run([smallPayment, vm.sweepNative(deposit)]);
+      const record = held.meta.logMessages.find((line) => line.startsWith('Program data: ')) ?? '';
+      const other = newDeposit(await newWallet());
+      const empty = await vm.run([
+        vm.viaCpi(vm.sweepNative(other)),
+        vm.transferSol(other.address, 2_000_000n),
+      ]);
+      const logMessages = empty.meta.logMessages.flatMap((line) =>
+        line === `Program ${PROGRAM_ID} success` ? [line, record] : [line],
+      );
+
+      expect(read(held)).toMatchObject([{ kind: 'deferred' }]);
+      expect(read({ ...empty, meta: { ...empty.meta, logMessages } })).toEqual([]);
+    });
+
+    it('misses SOL that is held when the log is too long to show it', async () => {
+      const tx = await vm.run([
+        ...Array.from({ length: 45 }, () => vm.emptyMemo()),
+        vm.transferSol(deposit.address, vm.rentMinimum),
+        vm.sweepNative(deposit),
+      ]);
+
+      expect(tx.meta.logMessages).toContain('Log truncated');
       expect(read(tx)).toEqual([]);
     });
 

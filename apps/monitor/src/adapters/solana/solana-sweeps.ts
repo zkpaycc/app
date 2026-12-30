@@ -5,6 +5,7 @@ import {
   decodeSolanaPubkeyRaw,
   deriveSolanaAta,
   deriveSolanaDepositPda,
+  parseSolanaLogsByCall,
 } from '@zkpay/sdk/solana';
 import {
   accountAt,
@@ -23,16 +24,7 @@ const PAY_DATA_LENGTH = 1 + DIGEST_LENGTH + 8;
 
 const SYSTEM_TRANSFER = 2;
 const SYSTEM_TRANSFER_LENGTH = 12;
-const TOKEN_TRANSFER = 3;
-const TOKEN_MINT_TO = 7;
 const TOKEN_TRANSFER_CHECKED = 12;
-const RECEIVER_INDEX: Readonly<Record<number, number>> = {
-  [TOKEN_TRANSFER]: 1,
-  [TOKEN_MINT_TO]: 1,
-  [TOKEN_TRANSFER_CHECKED]: 2,
-};
-
-const SMALLEST_SWEPT_BALANCE = 2n;
 
 export interface SolanaInstruction {
   readonly programIdIndex: number;
@@ -51,6 +43,7 @@ export interface SolanaTransaction extends SolanaBalances {
     readonly index: number;
     readonly instructions: readonly SolanaInnerInstruction[];
   }[];
+  readonly logs: readonly string[];
 }
 
 export type SolanaSweep =
@@ -89,26 +82,22 @@ export function readSolanaSweeps(
   if (tx.failed) return [];
 
   const calls = listCalls(tx);
-  const leastHeld = {
-    lamports: lamportsByAccount(tx.accountKeys, tx.preBalances),
-    tokens: tokensByAccount(tx.accountKeys, tx.preTokenBalances),
-  };
   const finalBalances = {
     lamports: lamportsByAccount(tx.accountKeys, tx.postBalances),
     tokens: tokensByAccount(tx.accountKeys, tx.postTokenBalances),
   };
+  const recordsByCall = new Map(
+    [...programIds].map((id) => [id, parseSolanaLogsByCall(tx.logs, id).values()]),
+  );
   const sweeps: SolanaSweep[] = [];
   const deferrals = new Map<string, Deferral>();
 
   for (const [index, call] of calls.entries()) {
-    addTransfer(leastHeld.lamports, readSystemTransfer(call));
-    addTransfer(leastHeld.tokens, readTokenTransfer(call));
-
+    const records = recordsByCall.get(call.programId)?.next().value ?? [];
     const target = programIds.has(call.programId) ? readSweepTarget(call) : null;
     if (target === null) continue;
 
     const { holding } = target;
-    const asset = holding.token === null ? 'lamports' : 'tokens';
     const [toMerchant, toTreasury] = transfersOut(target, directChildren(calls, index));
 
     if (toMerchant !== undefined) {
@@ -127,27 +116,18 @@ export function readSolanaSweeps(
         merchantAmount: toMerchant.amount,
         feeAmount,
       });
-      if (target.expectedAmount === undefined) {
-        leastHeld[asset].set(holding.account, 0n);
-        deferrals.delete(holding.account);
-      }
+      if (target.expectedAmount === undefined) deferrals.delete(holding.account);
       continue;
     }
 
-    if (target.expectedAmount !== undefined) continue;
-    const amountFound = leastHeld[asset].get(holding.account) ?? 0n;
+    const asset = holding.token === null ? 'lamports' : 'tokens';
     const amountHeld = finalBalances[asset].get(holding.account) ?? 0n;
-    if (amountFound >= SMALLEST_SWEPT_BALANCE && amountHeld >= SMALLEST_SWEPT_BALANCE) {
+    if (amountHeld > 0n && records.some(({ kind }) => kind === 'deferred')) {
       deferrals.set(holding.account, { ...holding, kind: 'deferred', amountHeld });
     }
   }
 
   return [...sweeps, ...deferrals.values()];
-}
-
-function addTransfer(balances: Map<string, bigint>, transfer: Transfer | null): void {
-  if (transfer === null) return;
-  balances.set(transfer.to, (balances.get(transfer.to) ?? 0n) + transfer.amount);
 }
 
 function listCalls(tx: SolanaTransaction): Call[] {
@@ -263,10 +243,8 @@ function readSystemTransfer(call: Call): Transfer | null {
 
 function readTokenTransfer({ programId, accounts, data }: Call): Transfer | null {
   if (programId !== TOKEN_PROGRAM_ID && programId !== TOKEN_2022_PROGRAM_ID) return null;
-  const receiver = RECEIVER_INDEX[data?.[0] ?? 0];
-  if (data === null || receiver === undefined) return null;
-  const { 0: from, [receiver]: to } = accounts;
-  if (from === undefined || to === undefined) return null;
+  const [from, , to] = accounts;
+  if (data?.[0] !== TOKEN_TRANSFER_CHECKED || from === undefined || to === undefined) return null;
   return { from, to, amount: dataView(data).getBigUint64(1, true) };
 }
 

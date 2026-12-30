@@ -42,6 +42,7 @@ interface RpcSolanaFullMeta extends RpcSolanaMeta {
         readonly instructions: readonly RpcSolanaInnerInstruction[];
       }[]
     | null;
+  readonly logMessages?: readonly string[] | null;
   readonly loadedAddresses?: {
     readonly writable: readonly string[];
     readonly readonly: readonly string[];
@@ -74,6 +75,7 @@ export function toSolanaTransaction(tx: RpcSolanaTransaction): SolanaTransaction
       index: group.index,
       instructions: group.instructions.map(toInnerInstruction),
     })),
+    logs: meta.logMessages ?? [],
   };
 }
 
