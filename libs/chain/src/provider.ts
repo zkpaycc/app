@@ -3,7 +3,7 @@ import { AnswerTimes } from './answer-times.js';
 import { CircuitBreaker } from './circuit-breaker.js';
 import { Cooldown, Pace } from './rate-limits.js';
 import type { ProviderEntry } from './rpc-config.js';
-import { ContractCallError, RateLimitedError } from './rpc-errors.js';
+import { RateLimitedError, isDeterministicRefusal } from './rpc-errors.js';
 
 export type RpcMethodClass =
   | 'head'
@@ -91,7 +91,7 @@ export class Provider {
       // How a simulation ends is up to the code that it runs, not to the provider.
       const isHealthy =
         methodClass === 'simulation' ||
-        error instanceof ContractCallError ||
+        isDeterministicRefusal(error) ||
         error instanceof RateLimitedError;
       recordHealth(isHealthy);
       throw error;

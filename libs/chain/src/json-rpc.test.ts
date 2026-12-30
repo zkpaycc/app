@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { providerAt } from '../../../test/provider-at.js';
 import { askJsonRpcBatch, callJsonRpc } from './json-rpc.js';
 import type { ProviderEntry } from './rpc-config.js';
-import { ContractCallError, NodeRefusedError, RateLimitedError } from './rpc-errors.js';
+import {
+  ContractCallError,
+  NodeRefusedError,
+  RateLimitedError,
+  UnsupportedTransactionVersionError,
+} from './rpc-errors.js';
 
 describe('JSON-RPC', () => {
   let server: Server;
@@ -70,6 +75,28 @@ describe('JSON-RPC', () => {
       await expect(call(200, { error: { code, message } })).rejects.toEqual(
         new ContractCallError(message),
       );
+    });
+
+    it('classifies Solana unsupported transaction version (-32015) without matching unrelated -32015 errors', async () => {
+      const unsupported = call(200, {
+        error: {
+          code: -32015,
+          message: 'Transaction version (2) is not supported by the requesting client.',
+        },
+      });
+      await expect(unsupported).rejects.toBeInstanceOf(UnsupportedTransactionVersionError);
+      await expect(unsupported).rejects.toBeInstanceOf(NodeRefusedError);
+      await expect(unsupported).rejects.not.toBeInstanceOf(ContractCallError);
+      await expect(unsupported).rejects.not.toBeInstanceOf(RateLimitedError);
+
+      const unrelated = call(200, {
+        error: {
+          code: -32015,
+          message: 'VM execution error',
+        },
+      });
+      await expect(unrelated).rejects.toBeInstanceOf(NodeRefusedError);
+      await expect(unrelated).rejects.not.toBeInstanceOf(UnsupportedTransactionVersionError);
     });
 
     it('takes over a text of any length as one line of 500 characters', async () => {
