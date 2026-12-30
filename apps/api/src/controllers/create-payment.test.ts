@@ -264,6 +264,8 @@ describe('creating a payment from its terms', () => {
   it.each(members)('refuses destination when authenticated: %s', async (_name, caller) => {
     await sign({
       family: 'eip155',
+      network: 'eip155:1',
+      livemode: true,
       destination: Buffer.from('33'.repeat(20), 'hex'),
       caip10: `eip155:1:0x${'33'.repeat(20)}`,
       status: 'retired',

@@ -5,6 +5,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startAnvil, type Anvil } from '../anvil.js';
 import {
+  WALLET,
   bodyOf,
   openRegistry,
   refusalOf,
@@ -50,7 +51,7 @@ describe('a contract wallet', () => {
   });
 
   beforeEach(async () => {
-    merchant = await api.openMerchant();
+    merchant = await api.openMerchant([{ network: BASE, destination: WALLET }]);
   });
 
   afterAll(() => resources.disposeAsync());

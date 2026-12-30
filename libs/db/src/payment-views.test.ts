@@ -105,6 +105,8 @@ describe('viewPayments', () => {
       await dataSource.getRepository(DestinationEntity).insert({
         merchantId,
         family: payment.family,
+        network: payment.network,
+        livemode: payment.livemode,
         destination: payment.destination,
         caip10: payment.destinationCaip10,
         ownerSignature: '0x',

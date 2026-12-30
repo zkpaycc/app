@@ -62,6 +62,8 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
     api.dataSource.getRepository(DestinationEntity).save({
       merchantId: merchant.id,
       family: 'solana',
+      network: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+      livemode: false,
       destination: Buffer.alloc(32, 7),
       caip10: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx',
       status: 'active',

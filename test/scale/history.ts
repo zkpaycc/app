@@ -47,11 +47,13 @@ async function writeMerchants(dataSource: DataSource): Promise<void> {
   await dataSource
     .getRepository(WebhookEndpointEntity)
     .insert(ids.map((merchantId) => ({ merchantId, url: 'https://example.com/webhooks' })));
-  const { family, destination, destinationCaip10: caip10 } = paymentOf();
+  const { family, network, livemode, destination, destinationCaip10: caip10 } = paymentOf();
   await dataSource.getRepository(DestinationEntity).insert(
     ids.map((merchantId) => ({
       merchantId,
       family,
+      network,
+      livemode,
       destination,
       caip10,
       status: 'active',
