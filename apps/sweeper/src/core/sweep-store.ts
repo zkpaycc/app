@@ -76,7 +76,7 @@ export class SweepStore {
 
   /**
    * Fresh balances get 80% of the places and retried ones the rest, so that neither holds up the
-   * other. `due` reads only what the index `unswept_balances_sweepable` includes.
+   * other. `due` has only short columns, because all of its rows are sorted.
    */
   async listDue(query: {
     readonly thresholds: ReadonlyMap<string, bigint>;
@@ -95,13 +95,14 @@ export class SweepStore {
                 ) AS bucket_rank
          FROM unnest($1::text[], $2::numeric[]) AS worth (asset, threshold)
          JOIN unswept_balances b ON b.asset = worth.asset AND b.amount >= worth.threshold
+         JOIN payments p USING (digest)
          WHERE b.operator_tx_id IS NULL AND b.next_attempt_at <= now()
+           AND p.anchor = ANY($3::bytea[])
        )
        SELECT b.digest, b.asset, due.threshold::text, p.id_bytes AS "idBytes",
               p.deposit_address AS "depositAddress", p.destination, b.attempts,
               b.last_error AS "lastError", b.max_batch_size AS "maxBatchSize"
        FROM due JOIN unswept_balances b USING (digest, asset) JOIN payments p USING (digest)
-       WHERE p.anchor = ANY($3::bytea[])
        ORDER BY
          CASE
            WHEN due.attempts = 0 AND due.bucket_rank <= $5 THEN 0
