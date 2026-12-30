@@ -73,7 +73,6 @@ describe('Courier', () => {
     const webhook = await verifyWebhook(sent.body, sent.headers, {
       signers: [SIGNER],
       expectedMerchantId: endpoint.merchantId ?? '',
-      pinnedDestinations: {},
     });
     expect(webhook).toMatchObject({
       signer: SIGNER,

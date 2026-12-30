@@ -13,7 +13,6 @@ interface WebhookVectorCase {
   readonly signers: readonly string[];
   readonly nowSeconds: number;
   readonly expectedPaymentId: string;
-  readonly pinnedDestinations: Readonly<Record<string, readonly string[]>>;
   readonly expect:
     | { readonly valid: true; readonly signer: string }
     | { readonly valid: false; readonly code: string };
@@ -62,17 +61,11 @@ describe('the webhook vectors of the spec', () => {
   );
 
   it.each(cases)('get the verdict of the spec from the SDK: $name', async (vector) => {
-    const { rawBody, headers, signers, nowSeconds, expectedPaymentId, pinnedDestinations } = vector;
+    const { rawBody, headers, signers, nowSeconds, expectedPaymentId } = vector;
     const verified = verifyWebhook(rawBody, headers, {
       signers,
       nowSeconds,
       isMyPayment: (id: string) => id === expectedPaymentId,
-      pinnedDestinations: Object.fromEntries(
-        Object.entries(pinnedDestinations).map(([family, destinations]) => [
-          family,
-          destinations.map((destination) => Buffer.from(destination, 'hex')),
-        ]),
-      ),
     });
 
     if (vector.expect.valid) {

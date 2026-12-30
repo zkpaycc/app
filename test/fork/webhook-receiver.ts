@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buffer } from 'node:stream/consumers';
 import { verifyWebhook, type VerifiedWebhook } from '@zkpay/sdk/webhooks';
-import { hexToBytes, type Address } from 'viem';
+import { type Address } from 'viem';
 import { expect } from 'vitest';
 import { eventually } from '../eventually.js';
 
@@ -57,11 +57,9 @@ export class VerifiedWebhookReceiver {
   private async receive(request: IncomingMessage): Promise<number> {
     const body = await buffer(request);
     if (request.headers['x-zkpay-probe'] === '1') return 204;
-    const destinations = [...this.destinations.values()];
     try {
       const { event } = await verifyWebhook(body, request.headers, {
         isMyPayment: (id) => this.destinations.has(id),
-        pinnedDestinations: { eip155: destinations.map((address) => hexToBytes(address)) },
         signers: [this.signer],
       });
       this.accepted.push(event);

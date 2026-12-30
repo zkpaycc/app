@@ -26,11 +26,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": true,
         "signer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
@@ -50,11 +45,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": true,
         "signer": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
@@ -74,11 +64,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": true,
         "signer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
@@ -98,11 +83,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "bad_signature"
@@ -122,11 +102,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "bad_signature"
@@ -146,11 +121,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "bad_signature"
@@ -170,11 +140,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "stale_timestamp"
@@ -194,11 +159,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "stale_timestamp"
@@ -218,11 +178,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "bad_signature"
@@ -241,11 +196,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "missing_header"
@@ -265,11 +215,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "bad_signature"
@@ -289,11 +234,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "id_mismatch"
@@ -313,11 +253,6 @@
       ],
       "nowSeconds": 1767176551,
       "expectedPaymentId": "zkpay1qgqszq3pq522rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs3gyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3r8e6ds09klfqfz4xrslsnexhkyspzjpntz0u6mkmdcy0f37r948hrd2tmgpfzvpqgp04uyqqxprf2kusquua06c",
-      "pinnedDestinations": {
-        "eip155": [
-          "1111111111111111111111111111111111111111"
-        ]
-      },
       "expect": {
         "valid": false,
         "code": "bad_signature"
