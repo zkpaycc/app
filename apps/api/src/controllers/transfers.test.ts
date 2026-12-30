@@ -73,7 +73,13 @@ describe('GET /v2/transfers', () => {
   });
 
   it('shows a transfer that reached no payment', async () => {
-    const lost = arrivalAt(payment, { txHash, source: 'log:7', asset: ETH, digest: null });
+    const lost = arrivalAt(payment, {
+      txHash,
+      source: 'log:7',
+      asset: ETH,
+      digest: null,
+      match: 'unknown_asset',
+    });
     await api.dataSource.getRepository(TransferEntity).insert({ ...lost });
 
     const found = await find('base');

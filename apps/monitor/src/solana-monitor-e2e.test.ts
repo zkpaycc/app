@@ -120,25 +120,23 @@ describe('the monitor on Solana', () => {
     const digest = Buffer.from(digestBytes);
 
     await dataSource.query(
-      `INSERT INTO payments (digest, id_bytes, family, scheme, network_ref, network, anchor,
-         destination, destination_caip10, nonce, terms, asset, amount, deposit_bytes,
+      `INSERT INTO payments (digest, id_bytes, family, scheme, network, anchor,
+         destination, destination_caip10, asset, amount, deposit_bytes,
          deposit_address, watch_address, ref, kind, livemode, registered_via)
-       VALUES ($1, $2, 'solana', 1, $3, $4, $5, $6, $7, $8, '\\x', $9, $10, $11, $12, $12,
-         $13, 'single', false, 'anonymous')`,
+       VALUES ($1, $2, 'solana', 1, $3, $4, $5, $6, $7, $8, $9, $10, $10,
+         $11, 'single', false, 'anonymous')`,
       [
         digest,
         Buffer.from(payload),
-        Buffer.from(network.networkRef.slice(2), 'hex'),
         NETWORK,
         Buffer.from(anchorBytes),
         Buffer.from(destinationBytes),
         `${NETWORK}:${destination}`,
-        Buffer.from(nonce),
         asset,
         amount.toString(10),
         addressBytes,
         deposit.address,
-        `ref-${String(nextNonce)}`,
+        String(nextNonce).padStart(10, '0'),
       ],
     );
     return { deposit, digest };

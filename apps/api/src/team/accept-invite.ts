@@ -31,7 +31,7 @@ export async function acceptInvite(
 
   return dataSource.transaction(async (manager) => {
     const { id: joinedActionId } = await insertMerchantAction(manager, {
-      ...canonicalizeParams({ invite_id: id, role: invite.role }),
+      params: canonicalizeParams({ invite_id: id, role: invite.role }).params,
       merchantId: invite.merchant.id,
       account: invited.account,
       action: 'wallet.join',
@@ -45,7 +45,6 @@ export async function acceptInvite(
       address: invite.address,
       verifiedChain: verifiedChainOf(invited),
       role: invite.role,
-      linkSignature: signature,
       addedActionId: invite.addedActionId,
       joinedActionId,
     });

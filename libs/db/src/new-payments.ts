@@ -2,7 +2,6 @@ import type { DataSource } from 'typeorm';
 import { PaymentEntity, WebhookEndpointEntity } from './entities/index.js';
 
 type StartsFromDefault =
-  | 'format'
   | 'status'
   | 'amountStatus'
   | 'settlementStatus'
@@ -12,7 +11,6 @@ type StartsFromDefault =
   | 'receivedPending'
   | 'paidAt'
   | 'resolution'
-  | 'destinationRetiredAt'
   | 'stateVersion'
   | 'createdAt'
   | 'updatedAt';

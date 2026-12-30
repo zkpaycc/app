@@ -297,6 +297,28 @@ describe('the deliveries that are due', () => {
       ]);
     });
 
+    it('rotates failing receivers by tried_at so a busy endpoint does not starve others', async () => {
+      const first = await insertEndpoint(dataSource, {
+        status: 'failing',
+        failingSince: new Date(Date.now() - HOUR_MS),
+      });
+      const second = await insertEndpoint(dataSource, {
+        status: 'failing',
+        failingSince: new Date(Date.now() - HOUR_MS),
+      });
+      await insert({ nextAttemptAt: new Date(Date.now() - 2 * MINUTE_MS) }, first);
+      await insert({ nextAttemptAt: new Date(Date.now() - MINUTE_MS) }, second);
+      await insert({ nextAttemptAt: new Date(Date.now() - MINUTE_MS) }, second);
+
+      const [pickedFirst] = await listDueReceivers(dataSource.manager, 1);
+      expect(pickedFirst?.receiver).toBe(first.id);
+      await takeDelivery(dataSource.manager, 'failing', first.id);
+      await insert({ nextAttemptAt: new Date(Date.now() - 3 * MINUTE_MS) }, first);
+
+      const [pickedSecond] = await listDueReceivers(dataSource.manager, 1);
+      expect(pickedSecond?.receiver).toBe(second.id);
+    });
+
     it('agrees with those who take the deliveries', async () => {
       await insert({}, await insertEndpoint(dataSource, { failingSince: new Date() }));
       const [due] = await list();

@@ -68,7 +68,7 @@ export async function mintPayment(
 }
 
 export function arrivalAt(
-  { digest, merchantId, livemode, network, depositBytes, asset }: PaymentEntity,
+  { digest, network, depositBytes, asset }: PaymentEntity,
   change: Partial<TransferEntity> = {},
 ): Partial<TransferEntity> {
   return {
@@ -82,12 +82,9 @@ export function arrivalAt(
     depositBytes,
     asset,
     amount: '100',
-    method: 'log',
     status: 'confirmed',
     match: 'expected',
     digest,
-    merchantId,
-    livemode,
     ...change,
   };
 }

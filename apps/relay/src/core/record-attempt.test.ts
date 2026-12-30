@@ -236,14 +236,14 @@ describe('recordAttempt', () => {
       await setUp({ failingSince });
       await record(await take('failing'), REFUSED);
 
-      expect(await reload()).toMatchObject({ status, failingSince, disabledAt: null });
+      expect(await reload()).toMatchObject({ status, failingSince });
     });
 
     it('marks the endpoint as failing when a delivery is out of attempts, and keeps it on', async () => {
       await setUp({ status: 'active', failingSince: since(10 * MINUTE_MS) });
       await record({ ...(await take('failing')), isLast: true }, REFUSED);
 
-      expect(await reload()).toMatchObject({ status: 'failing', disabledAt: null });
+      expect(await reload()).toMatchObject({ status: 'failing' });
     });
 
     it('marks a failing endpoint as active again after one 2xx answer', async () => {
@@ -253,15 +253,15 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
     });
 
-    it('stays disabled when explicitly disabled and an in-flight webhook arrives', async () => {
-      const disabled = { status: 'disabled', disabledAt: new Date() } as const;
+    it('stays deleted when deleted while an in-flight webhook arrives', async () => {
+      const deletedAt = new Date();
       await setUp({ status: 'failing', failingSince: since(2 * DAY_MS) });
       const taken = await take('failing');
-      await dataSource.manager.update(WebhookEndpointEntity, { id: endpoint.id }, disabled);
+      await dataSource.manager.update(WebhookEndpointEntity, { id: endpoint.id }, { deletedAt });
 
       await record(taken, ANSWERED);
 
-      expect(await reload()).toMatchObject(disabled);
+      expect(await reload()).toMatchObject({ status: 'failing', deletedAt });
     });
 
     it('moves the URL of a payment to the failing lane, and back after a 2xx answer', async () => {
@@ -354,15 +354,43 @@ describe('recordAttempt', () => {
       expect(await reload()).toMatchObject({ url: NEW_URL, pendingUrl: null });
     });
 
-    it('brings a disabled endpoint back', async () => {
-      const [failingSince, disabledAt] = [new Date(0), new Date()];
-      await setUp({ status: 'disabled', failingSince, disabledAt });
-      await record(await ping(endpoint.url), ANSWERED);
+    it('brings a failing endpoint back and promotes pending types atomically', async () => {
+      const failingSince = new Date(0);
+      await setUp({
+        status: 'failing',
+        failingSince,
+        pendingUrl: NEW_URL,
+        pendingTypes: ['payment.confirmed'],
+        pendingTypesSet: true,
+      });
+      await record(await ping(NEW_URL), ANSWERED);
 
       expect(await reload()).toMatchObject({
+        url: NEW_URL,
+        pendingUrl: null,
+        types: ['payment.confirmed'],
+        pendingTypes: null,
+        pendingTypesSet: false,
         status: 'active',
         failingSince: null,
-        disabledAt: null,
+      });
+    });
+
+    it('clears pending types without changing live types when a ping fails', async () => {
+      await setUp({
+        types: ['payment.seen'],
+        pendingUrl: NEW_URL,
+        pendingTypes: ['payment.confirmed'],
+        pendingTypesSet: true,
+      });
+      await record(await ping(NEW_URL), REFUSED);
+
+      expect(await reload()).toMatchObject({
+        url: endpoint.url,
+        pendingUrl: null,
+        types: ['payment.seen'],
+        pendingTypes: null,
+        pendingTypesSet: false,
       });
     });
 
@@ -405,7 +433,7 @@ describe('recordAttempt', () => {
     });
 
     it('does not bring a deleted endpoint back', async () => {
-      await setUp({ status: 'disabled' });
+      await setUp({ status: 'failing', failingSince: new Date(0) });
       const taken = await ping(endpoint.url);
       await dataSource.manager.update(
         WebhookEndpointEntity,
@@ -415,7 +443,7 @@ describe('recordAttempt', () => {
 
       await record(taken, ANSWERED);
 
-      expect((await reload()).status).toBe('disabled');
+      expect((await reload()).status).toBe('failing');
     });
   });
 });

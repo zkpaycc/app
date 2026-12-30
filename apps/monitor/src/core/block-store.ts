@@ -16,14 +16,11 @@ const BLOCK_COLUMNS = [
   'asset',
   'amount',
   'fee_amount',
-  'fee_to',
-  'method',
   'match',
   'digest',
   'status',
   'detected_at',
 ];
-const PAYMENT_COLUMNS = ['merchant_id', 'livemode'];
 
 const PAGE_SIZE = 100;
 
@@ -150,7 +147,6 @@ export class BlockStore {
       asset: candidate.asset,
       amount: candidate.amount.toString(10),
       fee_amount: '0',
-      method: candidate.method,
       match,
       digest: digest === null ? null : toByteaText(digest),
     };
@@ -167,8 +163,6 @@ export class BlockStore {
       asset: sweep.asset,
       amount: sweep.merchantAmount.toString(10),
       fee_amount: sweep.feeAmount.toString(10),
-      fee_to: sweep.feeTo ?? null,
-      method: 'sweep',
       match: sweep.kind,
       digest: toByteaText(sweep.payment.digest),
     };
@@ -192,14 +186,13 @@ function upsert(
   transfers: readonly TransferValues[],
 ): Promise<WrittenTransfer[]> {
   const key = KEY_COLUMNS.join(', ');
-  const values = [...BLOCK_COLUMNS, ...PAYMENT_COLUMNS];
+  const values = BLOCK_COLUMNS;
   const columnsOf = (from: string, columns: readonly string[]) =>
     columns.map((column) => `${from}.${column}`).join(', ');
   return manager.query<WrittenTransfer[]>(
     `INSERT INTO transfers (${key}, ${values.join(', ')})
-     SELECT ${columnsOf('t', [...KEY_COLUMNS, ...BLOCK_COLUMNS])}, ${columnsOf('p', PAYMENT_COLUMNS)}
+     SELECT ${columnsOf('t', [...KEY_COLUMNS, ...values])}
      FROM jsonb_populate_recordset(NULL::transfers, $1::jsonb) AS t
-     LEFT JOIN payments AS p USING (digest)
      ORDER BY ${columnsOf('t', KEY_COLUMNS)}
      ON CONFLICT (${key}) DO UPDATE
      SET (${values.join(', ')}) = (${columnsOf('EXCLUDED', values)})

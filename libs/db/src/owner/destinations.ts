@@ -14,14 +14,13 @@ import type { OwnerScope } from './scope.js';
 
 export interface ListedDestination {
   readonly id: string;
-  readonly family: string;
   readonly network: string;
   readonly livemode: boolean;
   readonly caip10: string;
   readonly status: string;
   readonly ownerSignature: string;
-  readonly signedText: string | null;
-  readonly signedBy: string | null;
+  readonly signedText: string;
+  readonly signedBy: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -33,12 +32,11 @@ export interface DestinationFilters {
 }
 
 export interface SignedWallet {
-  readonly family: string;
   readonly network: string;
   readonly livemode: boolean;
   readonly destination: Buffer;
   readonly caip10: string;
-  readonly ownerSignature: string;
+  readonly activatedActionId: string;
 }
 
 export async function listOwnerDestinations(
@@ -47,16 +45,12 @@ export async function listOwnerDestinations(
   filters: DestinationFilters = {},
 ): Promise<ListedDestination[]> {
   return manager.query<ListedDestination[]>(
-    `SELECT d.id, d.family, d.network, d.livemode, d.caip10, d.status,
-            d.owner_signature AS "ownerSignature",
-            signed.signed_text AS "signedText", signed.account AS "signedBy",
+    `SELECT d.id, d.network, d.livemode, d.caip10, d.status,
+            a.signature AS "ownerSignature",
+            a.signed_text AS "signedText", a.account AS "signedBy",
             d.created_at AS "createdAt", d.updated_at AS "updatedAt"
      FROM destinations d
-     LEFT JOIN LATERAL (
-       SELECT a.signed_text, a.account FROM merchant_actions a
-       WHERE a.merchant_id = d.merchant_id AND a.signature = d.owner_signature
-       LIMIT 1
-     ) AS signed ON true
+     JOIN merchant_actions a ON a.id = d.activated_action_id
      WHERE d.merchant_id = $1
        AND ($2::text IS NULL OR d.status = $2)
        AND ($3::boolean IS NULL OR d.livemode = $3)
@@ -120,17 +114,17 @@ export async function listOwnerDestinationChanges(
 export async function activateOwnerDestination(
   manager: EntityManager,
   { merchantId }: OwnerScope,
-  { family, network, livemode, destination, caip10, ownerSignature }: SignedWallet,
+  { network, livemode, destination, caip10, activatedActionId }: SignedWallet,
 ): Promise<{ readonly id: string; readonly createdAt: Date } | null> {
   const [row] = await manager.query<{ id: string; createdAt: Date }[]>(
-    `INSERT INTO destinations (merchant_id, family, network, livemode, destination, caip10, status, owner_signature)
-     VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)
+    `INSERT INTO destinations (merchant_id, network, livemode, destination, caip10, status, activated_action_id)
+     VALUES ($1, $2, $3, $4, $5, 'active', $6)
      ON CONFLICT (merchant_id, network, destination) DO UPDATE
        SET status = 'active', caip10 = excluded.caip10, updated_at = now(),
-           owner_signature = excluded.owner_signature
+           activated_action_id = excluded.activated_action_id
        WHERE destinations.status <> 'active'
      RETURNING id, created_at AS "createdAt"`,
-    [merchantId, family, network, livemode, destination, caip10, ownerSignature],
+    [merchantId, network, livemode, destination, caip10, activatedActionId],
   );
   return row ?? null;
 }

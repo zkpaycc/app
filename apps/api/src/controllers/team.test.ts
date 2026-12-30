@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-import { canonicalizeJcs } from '@app/domain';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   DASHBOARD_ORIGIN,
@@ -201,8 +199,8 @@ describe('the team of a merchant', () => {
       const { id } = await invite(invited.account.address);
       await accept(invited, id);
 
-      const [kept] = await api.dataSource.query<{ params: unknown; hash: string; text: string }[]>(
-        `SELECT a.params, encode(a.params_hash, 'hex') AS hash, a.signed_text AS text
+      const [kept] = await api.dataSource.query<{ params: unknown; text: string }[]>(
+        `SELECT a.params, a.signed_text AS text
          FROM merchant_wallets w JOIN merchant_actions a ON a.id = w.joined_action_id
          WHERE w.address = $1`,
         [invited.account.address.toLowerCase()],
@@ -211,7 +209,6 @@ describe('the team of a merchant', () => {
       const params = { invite_id: id, role: 'staff' };
       expect(kept).toMatchObject({
         params,
-        hash: createHash('sha256').update(canonicalizeJcs(params)).digest('hex'),
         text: expect.stringContaining('zkpay: join merchant') as string,
       });
     });

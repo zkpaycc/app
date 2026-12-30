@@ -6,7 +6,6 @@ export interface SignedAction {
   readonly account: string;
   readonly action: string;
   readonly params: Record<string, unknown>;
-  readonly paramsHash: Buffer;
   readonly origin: string;
   readonly signedText: string;
   readonly signature: string;

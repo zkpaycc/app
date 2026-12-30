@@ -1,5 +1,5 @@
 import type { DestinationChange, EventData } from '@app/domain';
-import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn, VirtualColumn } from 'typeorm';
+import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
 export type { DestinationChange };
 
@@ -11,8 +11,8 @@ export class MerchantEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Column({ name: 'display_name', type: 'text', nullable: true })
-  displayName!: string | null;
+  @Column({ name: 'display_name', type: 'text' })
+  displayName!: string;
 
   @Column({ type: 'text', default: 'active' })
   status!: string;
@@ -62,9 +62,6 @@ export class MerchantWalletEntity {
   @Column({ type: 'text' })
   role!: string;
 
-  @Column({ name: 'link_signature', type: 'text', nullable: true })
-  linkSignature!: string | null;
-
   @Column({ name: 'added_action_id', type: 'uuid', nullable: true })
   addedActionId!: string | null;
 
@@ -104,8 +101,8 @@ export class ApiKeyEntity {
   @Column({ name: 'test_mode', type: 'boolean' })
   testMode!: boolean;
 
-  @Column({ name: 'created_action_id', type: 'uuid', nullable: true })
-  createdActionId!: string | null;
+  @Column({ name: 'created_action_id', type: 'uuid' })
+  createdActionId!: string;
 
   @Column({ name: 'last_used_at', type: 'timestamptz', nullable: true })
   lastUsedAt!: Date | null;
@@ -126,9 +123,6 @@ export class DestinationEntity {
   merchantId!: string;
 
   @Column({ type: 'text' })
-  family!: string;
-
-  @Column({ type: 'text' })
   network!: string;
 
   @Column({ type: 'boolean' })
@@ -144,8 +138,8 @@ export class DestinationEntity {
   @Column({ type: 'text' })
   status!: string;
 
-  @Column({ name: 'owner_signature', type: 'text' })
-  ownerSignature!: string;
+  @Column({ name: 'activated_action_id', type: 'uuid' })
+  activatedActionId!: string;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -171,9 +165,6 @@ export class MerchantActionEntity {
   @Column({ type: 'jsonb' })
   params!: Record<string, unknown>;
 
-  @Column({ name: 'params_hash', type: 'bytea' })
-  paramsHash!: Buffer;
-
   @Column({ type: 'text' })
   origin!: string;
 
@@ -198,17 +189,11 @@ export class PaymentEntity {
   @Column({ name: 'id_bytes', type: 'bytea' })
   idBytes!: Buffer;
 
-  @Column({ type: 'smallint', default: 2 })
-  format!: number;
-
   @Column({ type: 'text' })
   family!: string;
 
   @Column({ type: 'smallint' })
   scheme!: number;
-
-  @Column({ name: 'network_ref', type: 'bytea' })
-  networkRef!: Buffer;
 
   @Column({ type: 'text' })
   network!: string;
@@ -221,12 +206,6 @@ export class PaymentEntity {
 
   @Column({ name: 'destination_caip10', type: 'text' })
   destinationCaip10!: string;
-
-  @Column({ type: 'bytea' })
-  nonce!: Buffer;
-
-  @Column({ type: 'bytea' })
-  terms!: Buffer;
 
   @Column({ type: 'text' })
   asset!: string;
@@ -247,7 +226,7 @@ export class PaymentEntity {
   @Column({ name: 'watch_address', type: 'text' })
   watchAddress!: string;
 
-  @Column({ type: 'char', length: 10 })
+  @Column({ type: 'text' })
   ref!: string;
 
   @Column({ type: 'text' })
@@ -316,15 +295,6 @@ export class PaymentEntity {
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
   paidAt!: Date | null;
 
-  @VirtualColumn({
-    type: 'timestamptz',
-    query: (payment) => `
-      SELECT d.updated_at FROM destinations d
-      WHERE d.merchant_id = ${payment}.merchant_id AND d.network = ${payment}.network
-        AND d.destination = ${payment}.destination AND d.status = 'retired'`,
-  })
-  readonly destinationRetiredAt!: Date | null;
-
   @Column({ name: 'state_version', type: 'integer', default: 0 })
   stateVersion!: number;
 
@@ -377,12 +347,6 @@ export class TransferEntity {
   @Column({ name: 'fee_amount', type: 'numeric', precision: 78, scale: 0, default: '0' })
   feeAmount!: string;
 
-  @Column({ name: 'fee_to', type: 'text', nullable: true })
-  feeTo!: string | null;
-
-  @Column({ type: 'text' })
-  method!: string;
-
   @Column({ type: 'text' })
   status!: string;
 
@@ -391,12 +355,6 @@ export class TransferEntity {
 
   @Column({ type: 'bytea', nullable: true })
   digest!: Buffer | null;
-
-  @Column({ name: 'merchant_id', type: 'uuid', nullable: true })
-  merchantId!: string | null;
-
-  @Column({ type: 'boolean', nullable: true })
-  livemode!: boolean | null;
 
   @Column({ name: 'detected_at', type: 'timestamptz', default: () => 'now()' })
   detectedAt!: Date;
@@ -493,7 +451,7 @@ export class OperatorTxEntity {
 
 @Entity({ name: 'events' })
 export class EventEntity {
-  @PrimaryGeneratedColumn('increment', { type: 'bigint' })
+  @PrimaryGeneratedColumn('identity', { type: 'bigint' })
   seq!: string;
 
   @Column({ type: 'text' })
@@ -548,14 +506,20 @@ export class WebhookEndpointEntity {
   @Column({ name: 'pending_url', type: 'text', nullable: true })
   pendingUrl!: string | null;
 
+  @Column({ name: 'pending_types', type: 'text', array: true, nullable: true })
+  pendingTypes!: string[] | null;
+
+  @Column({ name: 'pending_types_set', type: 'boolean', default: false })
+  pendingTypesSet!: boolean;
+
   @Column({ name: 'failing_since', type: 'timestamptz', nullable: true })
   failingSince!: Date | null;
 
+  @Column({ name: 'tried_at', type: 'timestamptz', nullable: true })
+  triedAt!: Date | null;
+
   @Column({ type: 'text', array: true, nullable: true })
   types!: string[] | null;
-
-  @Column({ name: 'disabled_at', type: 'timestamptz', nullable: true })
-  disabledAt!: Date | null;
 
   @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
   deletedAt!: Date | null;

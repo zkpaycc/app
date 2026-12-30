@@ -32,13 +32,22 @@ export async function listDueReceivers(
     `SELECT lane, receiver, due
      FROM (
        SELECT lane, receiver, due,
-              row_number() OVER (PARTITION BY lane ORDER BY due, since) AS place
+              row_number() OVER (
+                PARTITION BY lane
+                ORDER BY CASE WHEN lane = 'failing' THEN tried_at END ASC NULLS FIRST,
+                         due,
+                         since
+              ) AS place
        FROM (
          SELECT ${LANE_OF_DELIVERY} AS lane, d.receiver,
-                count(*)::integer AS due, min(d.next_attempt_at) AS since
+                count(*)::integer AS due,
+                min(d.next_attempt_at) AS since,
+                max(w.tried_at) AS tried_at
          FROM webhook_deliveries d
          JOIN webhook_endpoints w ON w.id = d.endpoint_id
          WHERE d.next_attempt_at <= now()
+           AND w.deleted_at IS NULL
+           AND (d.ping_url IS NOT NULL OR w.status IN ('active', 'failing'))
          GROUP BY 1, 2
        ) waiting
      ) ranked
@@ -57,11 +66,23 @@ export async function takeDelivery(
   const [taken] = await manager.query<(Omit<TakenDelivery, 'event'> & SentEvent)[]>(
     `WITH next AS (
        SELECT d.event_seq, d.endpoint_id, coalesce(d.ping_url, w.url) AS url,
+              d.ping_url IS NOT NULL AS is_ping,
               w.status AS endpoint_status
        FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id = d.endpoint_id
        WHERE ${LANE_OF_DELIVERY} = $1 AND d.receiver = $2 AND d.next_attempt_at <= now()
+         AND w.deleted_at IS NULL
+         AND (d.ping_url IS NOT NULL OR w.status IN ('active', 'failing'))
        ORDER BY d.next_attempt_at LIMIT 1
        FOR UPDATE OF d SKIP LOCKED
+     ), tried AS (
+       UPDATE webhook_endpoints w
+       SET tried_at = now()
+       WHERE w.id IN (
+         SELECT w2.id FROM webhook_endpoints w2
+         JOIN next ON next.endpoint_id = w2.id
+         WHERE next.is_ping = false AND $1 = 'failing'
+         FOR NO KEY UPDATE OF w2 SKIP LOCKED
+       )
      ), taken AS (
        UPDATE webhook_deliveries d
        SET attempts = attempts + 1,

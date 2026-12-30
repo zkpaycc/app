@@ -53,23 +53,35 @@ async function listTargets(
 ): Promise<Target[]> {
   if (events.length === 0) return [];
   return manager.query<Target[]>(
-    `SELECT e.seq AS "eventSeq", w.id, w.merchant_id AS "merchantId", w.url
-     FROM events e
-     JOIN webhook_endpoints w ON (
-       w.payment_digest = e.digest
-       OR (
-         w.merchant_id = e.merchant_id
+    `WITH chosen AS (
+       SELECT seq, type, digest, merchant_id
+       FROM events
+       WHERE seq = ANY($1) AND type <> $2
+     ), inline_targets AS (
+       SELECT e.seq AS "eventSeq", w.id, w.merchant_id AS "merchantId", w.url
+       FROM chosen e
+       JOIN webhook_endpoints w ON w.payment_digest = e.digest
+       WHERE e.digest IS NOT NULL
+         AND w.deleted_at IS NULL AND w.status IN ('active', 'failing')
+         AND (w.types IS NULL OR e.type = ANY(w.types))
+       FOR SHARE OF w
+     ), merchant_targets AS (
+       SELECT e.seq AS "eventSeq", w.id, w.merchant_id AS "merchantId", w.url
+       FROM chosen e
+       JOIN webhook_endpoints w ON w.merchant_id = e.merchant_id
+       WHERE e.merchant_id IS NOT NULL
          AND NOT EXISTS (
            SELECT 1 FROM webhook_endpoints o
            WHERE o.payment_digest = e.digest
              AND o.deleted_at IS NULL
          )
-       )
+         AND w.deleted_at IS NULL AND w.status IN ('active', 'failing')
+         AND (w.types IS NULL OR e.type = ANY(w.types))
+       FOR SHARE OF w
      )
-     WHERE e.seq = ANY($1) AND e.type <> $2
-       AND w.deleted_at IS NULL AND w.status IN ('active', 'failing')
-       AND (w.types IS NULL OR e.type = ANY(w.types))
-     FOR SHARE OF w`,
+     SELECT * FROM inline_targets
+     UNION ALL
+     SELECT * FROM merchant_targets`,
     [events.map(({ seq }) => seq), INTERNAL_STATE_CHANGED_EVENT],
   );
 }

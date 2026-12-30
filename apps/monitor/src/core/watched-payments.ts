@@ -70,17 +70,21 @@ export class WatchedPayments implements PaymentLookup {
     network: string,
     createdSince: Date,
   ): AsyncGenerator<readonly string[]> {
-    const { dataSource, family, pageSize = PAGE_SIZE } = this.options;
-    let after: string | undefined = '';
-    while (after !== undefined) {
-      const rows: Pick<PaymentRow, 'watch_address'>[] = await dataSource.query(
-        `SELECT watch_address FROM payments
-         WHERE family = $1 AND network = $2 AND created_at >= $3 AND watch_address > $4
-         ORDER BY watch_address LIMIT $5`,
-        [family, network, createdSince, after, pageSize],
+    const { dataSource, pageSize = PAGE_SIZE } = this.options;
+    let after: { readonly createdAt: string; readonly watchAddress: string } | null = null;
+    let hasMore = true;
+    while (hasMore) {
+      const rows: { watch_address: string; createdAt: string }[] = await dataSource.query(
+        `SELECT watch_address, created_at::text AS "createdAt" FROM payments
+         WHERE network = $1 AND created_at >= $2::timestamptz
+           AND ($3::timestamptz IS NULL OR (created_at, watch_address) > ($3::timestamptz, $4::text))
+         ORDER BY created_at ASC, watch_address ASC LIMIT $5`,
+        [network, createdSince, after?.createdAt ?? null, after?.watchAddress ?? null, pageSize],
       );
       yield rows.map((row) => row.watch_address);
-      after = rows.length < pageSize ? undefined : rows.at(-1)?.watch_address;
+      const last = rows.at(-1);
+      hasMore = rows.length === pageSize && last !== undefined;
+      after = last === undefined ? null : { createdAt: last.createdAt, watchAddress: last.watch_address };
     }
   }
 }

@@ -412,14 +412,14 @@ describe('events', () => {
     });
 
     it('leave out endpoints that cannot take them now', async () => {
-      const [ready, disabled, trying] = [
+      const [ready, deleted, trying] = [
         await addEndpoint(),
-        await addEndpoint({ status: 'disabled' }),
+        await addEndpoint({ deletedAt: new Date() }),
         await addEndpoint(),
       ];
       const event = await addEvent();
       await addDelivery(event, ready);
-      await addDelivery(event, disabled);
+      await addDelivery(event, deleted);
       await addDelivery(event, trying, {});
 
       expect(await bodyOf(resend(event), 202)).toEqual({
@@ -447,13 +447,12 @@ describe('events', () => {
     });
 
     it('are refused for an endpoint that takes nothing', async () => {
-      const disabled = await addEndpoint({ status: 'disabled' });
-      const deleted = await addEndpoint({ status: 'disabled', deletedAt: new Date() });
+      const deleted = await addEndpoint({ deletedAt: new Date() });
       const foreign = await insertEndpoint(api.dataSource);
       const event = await addEvent();
       await addDelivery(event, deleted);
 
-      for (const endpointId of [disabled.id, deleted.id, foreign.id, UNKNOWN_ID]) {
+      for (const endpointId of [deleted.id, foreign.id, UNKNOWN_ID]) {
         expect((await refusalOf(resend(event, { endpoint_id: endpointId }), 409)).code).toBe(
           'endpoint_inactive',
         );

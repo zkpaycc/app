@@ -31,11 +31,10 @@ export class MerchantDto {
 
   @ApiProperty({
     type: String,
-    nullable: true,
     example: ACCOUNT.display_name,
-    description: 'The name of your business, or `null` if the account has none.',
+    description: 'The name of your business.',
   })
-  display_name!: string | null;
+  display_name!: string;
 
   @ApiProperty({
     example: 'owner',
@@ -348,11 +347,10 @@ export class InvitingMerchantDto {
 
   @ApiProperty({
     type: String,
-    nullable: true,
     example: ACCOUNT.display_name,
-    description: 'The name of its business, or `null` if the account has none.',
+    description: 'The name of its business.',
   })
-  display_name!: string | null;
+  display_name!: string;
 }
 
 export class ReceivedWalletInviteDto {

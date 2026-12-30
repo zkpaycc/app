@@ -1,4 +1,4 @@
-import { DestinationEntity, PaymentEntity } from '@app/db';
+import { DestinationEntity, MerchantActionEntity, PaymentEntity } from '@app/db';
 import { decodeId } from '@zkpay/core';
 import { parseSolanaAddress } from '@zkpay/sdk/solana';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,13 +71,23 @@ describe('creating a payment from its terms', () => {
 
   const countPayments = (): Promise<number> => api.dataSource.getRepository(PaymentEntity).count();
 
-  const sign = (wallet: Partial<DestinationEntity>): Promise<DestinationEntity> =>
-    api.dataSource.getRepository(DestinationEntity).save({
+  const sign = async (wallet: Partial<DestinationEntity>): Promise<DestinationEntity> => {
+    const action = await api.dataSource.getRepository(MerchantActionEntity).save({
+      merchantId: merchant.id,
+      account: `eip155:1:0x${'11'.repeat(20)}`,
+      action: 'destination.set',
+      params: {},
+      origin: 'https://dashboard.example.com',
+      signedText: 'test',
+      signature: '0x',
+    });
+    return api.dataSource.getRepository(DestinationEntity).save({
       merchantId: merchant.id,
       status: 'active',
-      ownerSignature: '0x',
+      activatedActionId: action.id,
       ...wallet,
     });
+  };
 
   it.each(everyone)('puts the wallet, the asset and the exact amount in the id: %s', async (name, caller) => {
     const body = name === 'no token' ? TERMS : PRICE;
@@ -263,7 +273,6 @@ describe('creating a payment from its terms', () => {
 
   it.each(members)('refuses destination when authenticated: %s', async (_name, caller) => {
     await sign({
-      family: 'eip155',
       network: 'eip155:1',
       livemode: true,
       destination: Buffer.from('33'.repeat(20), 'hex'),
@@ -362,7 +371,6 @@ describe('creating a payment from its terms', () => {
     await refusalOf(send(onSolana, merchant.testKey), 422);
 
     await sign({
-      family: 'solana',
       network: SOLANA_DEVNET,
       livemode: false,
       destination: Buffer.from(parseSolanaAddress(SOLANA_WALLET)),

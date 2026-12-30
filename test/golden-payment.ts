@@ -24,7 +24,6 @@ export const GOLDEN_PAYMENT_ROW: PaymentRow = {
   status: 'paid',
   amountStatus: 'paid',
   settlementStatus: 'none',
-  destinationRetiredAt: null,
   toleranceBps: 100,
   receivedConfirmed: '100000000',
   receivedPending: '0',

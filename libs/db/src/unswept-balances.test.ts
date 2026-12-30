@@ -214,7 +214,7 @@ describe('the balances that wait to be swept', () => {
     await record(arrival());
     const operatorTx = await dataSource
       .getRepository(OperatorTxEntity)
-      .save(operatorTxOf(payment, { status: 'broadcast' }));
+      .save(operatorTxOf(payment, { status: 'broadcast', broadcastAt: new Date() }));
     await dataSource
       .getRepository(UnsweptBalanceEntity)
       .update({ digest: payment.digest }, { operatorTxId: operatorTx.id });

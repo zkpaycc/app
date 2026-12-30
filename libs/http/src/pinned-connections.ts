@@ -1,5 +1,6 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
+import { isIP } from 'node:net';
 import { SsrfHttpError } from './ssrf-error.js';
 import type { CheckedResolution } from './webhook-url.js';
 
@@ -62,7 +63,7 @@ export class PinnedConnections {
     const options: https.RequestOptions = {
       method: 'POST',
       hostname: record.address,
-      servername: url.hostname,
+      ...(isIP(url.hostname) === 0 && { servername: url.hostname }),
       headers: { host: url.host, ...headers },
       agent,
       signal,

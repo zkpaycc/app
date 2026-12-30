@@ -1,4 +1,4 @@
-import { DestinationEntity, PaymentEntity } from '@app/db';
+import { DestinationEntity, MerchantActionEntity, PaymentEntity } from '@app/db';
 import type { Response } from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -58,17 +58,26 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
 
   const payments = () => api.dataSource.getRepository(PaymentEntity);
 
-  const signForSolana = (): Promise<DestinationEntity> =>
-    api.dataSource.getRepository(DestinationEntity).save({
+  const signForSolana = async (): Promise<DestinationEntity> => {
+    const action = await api.dataSource.getRepository(MerchantActionEntity).save({
       merchantId: merchant.id,
-      family: 'solana',
+      account: `eip155:1:0x${'11'.repeat(20)}`,
+      action: 'destination.set',
+      params: {},
+      origin: 'https://dashboard.example.com',
+      signedText: 'test',
+      signature: '0x',
+    });
+    return api.dataSource.getRepository(DestinationEntity).save({
+      merchantId: merchant.id,
       network: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
       livemode: false,
       destination: Buffer.alloc(32, 7),
       caip10: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx',
       status: 'active',
-      ownerSignature: '0x',
+      activatedActionId: action.id,
     });
+  };
 
   it.each<[string, () => Caller]>([
     ['no token', () => api.anonymous],

@@ -19,7 +19,6 @@ export function showEndpoint(endpoint: WebhookEndpointEntity): WebhookEndpointDt
     status: endpoint.status,
     types: endpoint.types,
     failing_since: showTime(endpoint.failingSince),
-    disabled_at: showTime(endpoint.disabledAt),
     created_at: formatUtcSeconds(endpoint.createdAt),
     updated_at: formatUtcSeconds(endpoint.updatedAt),
   };

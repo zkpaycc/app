@@ -206,7 +206,6 @@ async function findReusableChannel(
     .createQueryBuilder(PaymentEntity, 'p')
     .where(
       `p.merchant_id = :merchantId
-       AND p.livemode = :livemode
        AND p.kind = 'per_customer'
        AND p.network = :network
        AND p.asset = :asset

@@ -7,7 +7,7 @@ import {
   lockPayments,
   unwrapReturningRows,
 } from '@app/db';
-import type { StructuredLogger } from '@app/domain';
+import { canonicalWatchAddressForFamily, familyFromNetwork, type StructuredLogger } from '@app/domain';
 import { In, MoreThanOrEqual, type DataSource, type EntityManager } from 'typeorm';
 import type {
   ItemFailure as SweepFailure,
@@ -52,6 +52,7 @@ export async function readSpentToday(
   network: string,
   signerAddress: string,
 ): Promise<bigint> {
+  const canonicalSigner = canonicalWatchAddressForFamily(familyFromNetwork(network), signerAddress);
   const [row] = await dataSource.query<{ readonly spent: string }[]>(
     `SELECT coalesce(sum(spent), 0)::text AS spent
      FROM (
@@ -61,7 +62,7 @@ export async function readSpentToday(
          AND created_at >= date_trunc('day', now(), 'UTC')
        GROUP BY nonce
      ) AS per_nonce`,
-    [network, signerAddress],
+    [network, canonicalSigner],
   );
   return BigInt(row?.spent ?? 0);
 }
@@ -201,27 +202,35 @@ export class SweepStore {
   async readInFlightLoad(
     signerAddress: string,
   ): Promise<{ readonly count: number; readonly feeCaps: bigint }> {
+    const canonicalSigner = canonicalWatchAddressForFamily(
+      familyFromNetwork(this.network),
+      signerAddress,
+    );
     const [row] = await this.dataSource.query<{ readonly count: string; readonly caps: string }[]>(
       `SELECT count(*)::text AS count, coalesce(sum(cap), 0)::text AS caps
        FROM (
          SELECT max(fee_cap) AS cap
          FROM operator_txs
-         WHERE network = $1 AND lower(signer_address) = lower($2)
+         WHERE network = $1 AND signer_address = $2
            AND status IN ('signed', 'broadcast')
          GROUP BY COALESCE(nonce::text, id::text)
        ) AS active`,
-      [this.network, signerAddress],
+      [this.network, canonicalSigner],
     );
     return { count: Number(row?.count ?? 0), feeCaps: BigInt(row?.caps ?? 0) };
   }
 
   async countExpiredReplacements(signerAddress: string, nonce: bigint): Promise<number> {
+    const canonicalSigner = canonicalWatchAddressForFamily(
+      familyFromNetwork(this.network),
+      signerAddress,
+    );
     const [row] = await this.dataSource.query<{ readonly count: string }[]>(
       `SELECT count(*)::text AS count
        FROM operator_txs
-       WHERE network = $1 AND lower(signer_address) = lower($2)
+       WHERE network = $1 AND signer_address = $2
          AND nonce = $3 AND replaces_id IS NOT NULL AND status = 'expired'`,
-      [this.network, signerAddress, nonce.toString(10)],
+      [this.network, canonicalSigner, nonce.toString(10)],
     );
     return Number(row?.count ?? 0);
   }
@@ -351,9 +360,13 @@ export class SweepStore {
 
   /** After a reorg the next nonce can be a used one. All from there on are then under way again. */
   async reopen(signerAddress: string, nextNonce: bigint): Promise<boolean> {
+    const canonicalSigner = canonicalWatchAddressForFamily(
+      familyFromNetwork(this.network),
+      signerAddress,
+    );
     const dropped = await this.dataSource.getRepository(OperatorTxEntity).findBy({
       network: this.network,
-      signerAddress,
+      signerAddress: canonicalSigner,
       nonce: MoreThanOrEqual(nextNonce.toString(10)),
       status: In(['included', 'reverted', 'replaced']),
     });
@@ -607,6 +620,10 @@ export class SweepStore {
       .values({
         purpose: 'sweep',
         ...transaction,
+        signerAddress: canonicalWatchAddressForFamily(
+          familyFromNetwork(this.network),
+          transaction.signerAddress,
+        ),
         network: this.network,
         status: 'signed',
       })

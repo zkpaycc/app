@@ -57,7 +57,6 @@ export class MerchantsController {
         address: owner.address,
         verifiedChain: verifiedChainOf(owner),
         role: 'owner',
-        linkSignature: null,
         addedActionId: null,
         joinedActionId: null,
       });

@@ -84,26 +84,61 @@ describe('webhook endpoints of a merchant', () => {
       expect(changed).toMatchObject({ url: URL, pendingUrl: null, types: null, failingSince });
     });
 
-    it('keeps the URL until the new one has answered', async () => {
-      const { id } = await insert();
+    it('keeps the URL and stages event types until the new URL has answered', async () => {
+      const { id } = await insert({ types: ['payment.seen'] });
 
       expect(
-        await updateOwnerEndpoint(dataSource.manager, scope, id, { url: NEW_URL }),
-      ).toMatchObject({ url: URL, pendingUrl: NEW_URL });
+        await updateOwnerEndpoint(dataSource.manager, scope, id, {
+          url: NEW_URL,
+          types: ['payment.confirmed'],
+        }),
+      ).toMatchObject({
+        url: URL,
+        pendingUrl: NEW_URL,
+        types: ['payment.seen'],
+        pendingTypes: ['payment.confirmed'],
+        pendingTypesSet: true,
+      });
     });
 
-    it('gives up a URL that has not answered when the owner goes back to the one in use', async () => {
-      const { id } = await insert({ pendingUrl: NEW_URL });
+    it('stages null types (all events) when combined with a new URL', async () => {
+      const { id } = await insert({ types: ['payment.seen'] });
+
+      expect(
+        await updateOwnerEndpoint(dataSource.manager, scope, id, { url: NEW_URL, types: null }),
+      ).toMatchObject({
+        url: URL,
+        pendingUrl: NEW_URL,
+        types: ['payment.seen'],
+        pendingTypes: null,
+        pendingTypesSet: true,
+      });
+    });
+
+    it('gives up a URL and staged types when the owner goes back to the one in use', async () => {
+      const { id } = await insert({
+        types: ['payment.seen'],
+        pendingUrl: NEW_URL,
+        pendingTypes: ['payment.confirmed'],
+        pendingTypesSet: true,
+      });
 
       expect(await updateOwnerEndpoint(dataSource.manager, scope, id, { url: URL })).toMatchObject({
         url: URL,
         pendingUrl: null,
+        types: ['payment.seen'],
+        pendingTypes: null,
+        pendingTypesSet: false,
       });
     });
 
     it('does nothing to one that was deleted or belongs to someone else', async () => {
       for (const { id } of [await insert({ deletedAt: new Date() }), await insertEndpoint(dataSource)]) {
-        expect(await updateOwnerEndpoint(dataSource.manager, scope, id, { types: [] })).toBeNull();
+        expect(
+          await updateOwnerEndpoint(dataSource.manager, scope, id, {
+            types: ['payment.confirmed'],
+          }),
+        ).toBeNull();
         expect((await read(id)).types).toBeNull();
       }
     });

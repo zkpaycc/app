@@ -1,7 +1,6 @@
 import { canonicalWatchAddressForFamily } from '@app/domain';
 import {
   digest as digestOf,
-  encodeTerms,
   paymentRef,
   type AnyFamilyAdapter,
   type DecodedId,
@@ -25,11 +24,8 @@ export function idColumnsOf({ fields, payload, terms }: DecodedId) {
     digest,
     idBytes: Buffer.from(payload),
     scheme: fields.scheme,
-    networkRef: Buffer.from(fields.networkRef),
     anchor: Buffer.from(fields.anchor),
     destination: Buffer.from(fields.destination),
-    nonce: Buffer.from(fields.nonce),
-    terms: Buffer.from(encodeTerms(fields.terms)),
     amount: terms.amount?.toString(10) ?? null,
     ref: paymentRef(digest).replace('-', ''),
   } satisfies Partial<PaymentEntity>;

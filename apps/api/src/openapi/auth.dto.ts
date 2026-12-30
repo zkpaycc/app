@@ -92,11 +92,10 @@ export class SessionMerchantDto {
 
   @ApiProperty({
     type: String,
-    nullable: true,
     example: ACCOUNT.display_name,
-    description: 'The name of the business, or `null` if the account has none.',
+    description: 'The name of the business.',
   })
-  display_name!: string | null;
+  display_name!: string;
 
   @ApiProperty({ example: 'owner', description: 'What the wallet may do: `owner` or `staff`.' })
   role!: string;

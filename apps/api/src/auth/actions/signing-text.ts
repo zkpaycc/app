@@ -2,7 +2,7 @@ import { formatUtcSeconds } from '@app/domain';
 
 export interface SigningText {
   readonly title: string;
-  readonly merchant: { readonly id: string; readonly displayName: string | null };
+  readonly merchant: { readonly id: string; readonly displayName: string };
   readonly origin: string;
   readonly lines: readonly string[];
   readonly nonce: string;
@@ -14,7 +14,7 @@ export function buildSigningText(text: SigningText): string {
   const written = [
     `zkpay: ${title}`,
     '',
-    `Merchant: ${merchant.displayName ?? 'Merchant'} (${merchant.id})`,
+    `Merchant: ${merchant.displayName} (${merchant.id})`,
     `Origin: ${origin}`,
     ...lines,
     `Nonce: ${nonce}`,

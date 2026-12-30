@@ -1,13 +1,22 @@
 import { randomBytes } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { arrivalAt, insertPayment, operatorTxOf, paymentOf } from '../../../../test/payments.js';
+import { arrivalAt, insertPayment, operatorTxOf } from '../../../../test/payments.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
 import {
   ALL_V2_MIGRATIONS,
+  ApiKeyEntity,
+  DestinationEntity,
+  EventEntity,
+  MerchantActionEntity,
+  MerchantEntity,
+  MerchantWalletEntity,
   OperatorTxEntity,
   PaymentEntity,
   TransferEntity,
+  UnsweptBalanceEntity,
+  WebhookDeliveryEntity,
+  WebhookEndpointEntity,
 } from '../index.js';
 
 describe('the database schema', () => {
@@ -85,16 +94,26 @@ describe('the database schema', () => {
       ['an id over 512 bytes', { idBytes: Buffer.alloc(513) }, 'payments_id_bytes_check'],
       ['a scheme of 0', { scheme: 0 }, 'payments_scheme_check'],
       ['an amount of 0', { amount: '0' }, 'payments_amount_check'],
+      ['a mismatched family', { family: 'solana' }, 'payments_check'],
+      ['a single payment without amount', { kind: 'single', amount: null }, 'payments_check2'],
+      [
+        'an anonymous payment with reference_id',
+        { merchantId: null, referenceId: 'ORD-1' },
+        'payments_check3',
+      ],
+      [
+        'received_in_time above received_confirmed',
+        { receivedConfirmed: '10', receivedInTime: '11' },
+        'payments_check',
+      ],
+      ['a non-10-char ref', { ref: 'ABC' }, 'payments_ref_check'],
+      [
+        'non-object metadata',
+        { metadata: ['bad'] as unknown as Record<string, string> },
+        'payments_metadata_check',
+      ],
     ])('cannot have %s', async (_, change, constraint) => {
       await expect(insertPayment(dataSource, change)).rejects.toThrow(constraint);
-    });
-
-    it('is stored with its terms or not at all', async () => {
-      const { terms: _, ...withoutTerms } = paymentOf();
-
-      await expect(
-        dataSource.getRepository(PaymentEntity).insert(withoutTerms),
-      ).rejects.toThrow('null value in column "terms"');
     });
 
     it('holds more than the largest amount one transfer can have', async () => {
@@ -103,6 +122,175 @@ describe('the database schema', () => {
       expect(await insertPayment(dataSource, { receivedConfirmed })).toMatchObject({
         receivedConfirmed,
       });
+    });
+
+    it('enforces the new schema invariants across merchant, webhook, and sweeper tables', async () => {
+      await expect(
+        dataSource.getRepository(MerchantEntity).insert({ displayName: '' }),
+      ).rejects.toThrow('merchants_display_name_check');
+
+      const merchant = await dataSource
+        .getRepository(MerchantEntity)
+        .save({ displayName: 'Checks Ltd' });
+      const action = await dataSource.getRepository(MerchantActionEntity).save({
+        merchantId: merchant.id,
+        account: `eip155:1:0x${'11'.repeat(20)}`,
+        action: 'wallet.add',
+        params: {},
+        origin: 'https://dashboard.example.com',
+        signedText: 'check',
+        signature: '0x',
+      });
+
+      await dataSource.getRepository(MerchantWalletEntity).insert({
+        merchantId: merchant.id,
+        family: 'eip155',
+        address: `0x${'aa'.repeat(20)}`,
+        role: 'owner',
+      });
+      await expect(
+        dataSource.getRepository(MerchantWalletEntity).insert({
+          merchantId: merchant.id,
+          family: 'eip155',
+          address: `0x${'bb'.repeat(20)}`,
+          role: 'owner',
+        }),
+      ).rejects.toThrow('merchant_wallets_one_owner');
+      await expect(
+        dataSource.getRepository(MerchantWalletEntity).insert({
+          merchantId: merchant.id,
+          family: 'eip155',
+          address: `0x${'cc'.repeat(20)}`,
+          role: 'staff',
+        }),
+      ).rejects.toThrow('merchant_wallets_check2');
+      await expect(
+        dataSource.getRepository(MerchantWalletEntity).insert({
+          merchantId: merchant.id,
+          family: 'eip155',
+          address: `0x${'dd'.repeat(20)}`,
+          role: 'staff',
+          addedActionId: action.id,
+          joinedActionId: action.id,
+          removedAt: new Date(),
+        }),
+      ).rejects.toThrow('merchant_wallets_check1');
+
+      await expect(
+        dataSource.getRepository(ApiKeyEntity).insert({
+          merchantId: merchant.id,
+          prefix: 'short',
+          secretHash: randomBytes(32),
+          scopes: ['payments:read'],
+          testMode: true,
+          createdActionId: action.id,
+        }),
+      ).rejects.toThrow('api_keys_prefix_check');
+      await expect(
+        dataSource.getRepository(ApiKeyEntity).insert({
+          merchantId: merchant.id,
+          prefix: '12345678',
+          secretHash: randomBytes(32),
+          scopes: [],
+          testMode: true,
+          createdActionId: action.id,
+        }),
+      ).rejects.toThrow('api_keys_scopes_check');
+
+      await expect(
+        dataSource.getRepository(DestinationEntity).insert({
+          merchantId: merchant.id,
+          network: 'eip155:8453',
+          livemode: true,
+          destination: Buffer.alloc(0),
+          caip10: 'eip155:8453:0x',
+          status: 'active',
+          activatedActionId: action.id,
+        }),
+      ).rejects.toThrow('destinations_destination_check');
+
+      const payment = await insertPayment(dataSource, { merchantId: merchant.id });
+      const opTx = await dataSource
+        .getRepository(OperatorTxEntity)
+        .save(operatorTxOf(payment, { status: 'signed' }));
+      await expect(
+        dataSource
+          .getRepository(OperatorTxEntity)
+          .save(operatorTxOf(payment, { status: 'broadcast', broadcastAt: null })),
+      ).rejects.toThrow('operator_txs_check1');
+      await expect(
+        dataSource.getRepository(UnsweptBalanceEntity).insert({
+          digest: payment.digest,
+          asset: payment.asset,
+          amount: '100',
+          operatorTxId: opTx.id,
+          minedTxId: opTx.id,
+        }),
+      ).rejects.toThrow('unswept_balances_check');
+
+      await expect(
+        dataSource.getRepository(WebhookEndpointEntity).insert({
+          merchantId: merchant.id,
+          url: 'https://hooks.example.com/1',
+          pendingTypesSet: true,
+        }),
+      ).rejects.toThrow('webhook_endpoints_check1');
+      await expect(
+        dataSource.getRepository(WebhookEndpointEntity).insert({
+          merchantId: merchant.id,
+          url: 'https://hooks.example.com/1',
+          status: 'disabled',
+        }),
+      ).rejects.toThrow('webhook_endpoints_status_check');
+      await expect(
+        dataSource.getRepository(WebhookEndpointEntity).insert({
+          paymentDigest: payment.digest,
+          url: 'https://hooks.example.com/inline',
+          pendingUrl: 'https://hooks.example.com/other',
+        }),
+      ).rejects.toThrow('webhook_endpoints_check2');
+      await expect(
+        dataSource.getRepository(WebhookEndpointEntity).insert({
+          merchantId: merchant.id,
+          url: 'https://hooks.example.com/1',
+          types: [],
+        }),
+      ).rejects.toThrow('webhook_endpoints_types_check');
+
+      const endpoint = await dataSource.getRepository(WebhookEndpointEntity).save({
+        merchantId: merchant.id,
+        url: 'https://hooks.example.com/ok',
+      });
+      const event = await dataSource.getRepository(EventEntity).save({
+        id: `evt_chk_${randomBytes(6).toString('hex')}`,
+        type: 'webhook.ping',
+        merchantId: merchant.id,
+        livemode: true,
+        data: { merchant_id: merchant.id, endpoint_id: endpoint.id },
+        dedupeKey: `chk:${randomBytes(6).toString('hex')}`,
+      });
+      await expect(
+        dataSource.getRepository(WebhookDeliveryEntity).insert({
+          eventSeq: event.seq,
+          endpointId: endpoint.id,
+          type: event.type,
+          livemode: true,
+          receiver: endpoint.id,
+          attempts: 1,
+          attemptsBeforeResend: 2,
+          givesUpAt: new Date(Date.now() + 60_000),
+        }),
+      ).rejects.toThrow('webhook_deliveries_check');
+      await expect(
+        dataSource.getRepository(TransferEntity).insert({
+          ...arrivalAt(payment, { source: 'log:fee', direction: 'in', feeAmount: '1' }),
+        }),
+      ).rejects.toThrow('transfers_check');
+      await expect(
+        dataSource.getRepository(TransferEntity).insert({
+          ...arrivalAt(payment, { source: 'log:unk', match: 'unknown_asset', digest: payment.digest }),
+        }),
+      ).rejects.toThrow('transfers_check1');
     });
   });
 

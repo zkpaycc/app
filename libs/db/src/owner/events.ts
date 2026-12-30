@@ -1,4 +1,4 @@
-import { KNOWN_EVENT_TYPES } from '@app/domain';
+import { INTERNAL_STATE_CHANGED_EVENT, KNOWN_EVENT_TYPES } from '@app/domain';
 import { In, type EntityManager } from 'typeorm';
 import {
   EventEntity,
@@ -112,7 +112,7 @@ export async function listResendTargets(
     `SELECT e.id AS "endpointId",
             e.merchant_id AS "merchantId",
             e.url,
-            e.deleted_at IS NULL AND e.status <> 'disabled' AS "isActive",
+            e.deleted_at IS NULL AS "isActive",
             d.event_seq IS NOT NULL AS "wasSent",
             d.next_attempt_at IS NOT NULL AS "isInProgress"
      FROM webhook_endpoints e
@@ -158,12 +158,14 @@ function newestEvents({ paymentDigest, endpointId }: EventFilter): string {
 }
 
 function newestOfEachType(isAsked: string, table = 'events', seq = 'seq'): string {
+  const onlyPublic =
+    table === 'events' ? ` AND type <> '${INTERNAL_STATE_CHANGED_EVENT}'` : '';
   return `
     SELECT page.seq
     FROM unnest(:modes::boolean[]) AS wanted_mode, unnest(:types::text[]) AS wanted_type,
     LATERAL (
       SELECT ${seq} AS seq FROM ${table}
-      WHERE ${isAsked} AND livemode = wanted_mode AND type = wanted_type AND ${seq} < :before
+      WHERE ${isAsked} AND livemode = wanted_mode AND type = wanted_type${onlyPublic} AND ${seq} < :before
       ORDER BY ${seq} DESC LIMIT :rows
     ) AS page`;
 }
