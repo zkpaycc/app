@@ -36,12 +36,10 @@ interface Payout {
 
 export class SuiSweepReader {
   private readonly module: string;
-  private readonly treasury: string;
 
-  constructor({ packageId, treasury }: SchemeDeployment) {
+  constructor({ packageId }: SchemeDeployment) {
     if (typeof packageId !== 'string') throw new Error('The Sui deployment names no package');
     this.module = `${normalizeSuiAddress(packageId)}::deposit`;
-    this.treasury = normalizeSuiAddress(treasury);
   }
 
   listSweeps({ events }: SuiTransaction): SuiSweep[] {
@@ -68,7 +66,7 @@ export class SuiSweepReader {
       const { deposit, destination } = payout;
       const isRefused =
         deniedAddress === undefined ||
-        [deposit, destination, this.treasury].includes(normalizeSuiAddress(deniedAddress));
+        [deposit, destination].includes(normalizeSuiAddress(deniedAddress));
       return isRefused ? [deposit] : [];
     });
     return [...new Set(deposits)];
@@ -81,8 +79,8 @@ export class SuiSweepReader {
     const isSweep = SWEEP_FUNCTIONS.some((name) => target === `${this.module}::${name}`);
     if (!isSweep || toFullCoinType(coinType) !== wantedType) return null;
     const registryId = inputs[0]?.objectId;
-    const destination = inputs[3]?.pure;
-    const digest = inputs[4]?.pure;
+    const destination = inputs[2]?.pure;
+    const digest = inputs[3]?.pure;
     if (registryId === undefined || destination?.length !== 32 || digest?.length !== 33) {
       return null;
     }

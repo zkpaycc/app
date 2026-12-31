@@ -70,18 +70,15 @@ const gain = (address: string, coinType: string, amount: number): object => ({
 });
 
 const pure = (bytes: Uint8Array): Input => ({ pure: bytes });
-const PARTIES: readonly Input[] = [
-  { objectId: formatSuiAddress(REGISTRY) },
-  { objectId: addressOf(0xcf) },
-];
+const CONTRACT: Input = { objectId: formatSuiAddress(REGISTRY) };
 const PAYMENT: readonly Input[] = [
   pure(MERCHANT),
   pure(bcs.byteVector().serialize(DIGEST).toBytes()),
 ];
-const SWEEP_COINS = { name: 'sweep_coins', inputs: [...PARTIES, {}, ...PAYMENT] };
+const SWEEP_COINS = { name: 'sweep_coins', inputs: [CONTRACT, {}, ...PAYMENT] };
 const SWEEP_BALANCE = {
   name: 'sweep_balance',
-  inputs: [...PARTIES, { objectId: CLOCK }, ...PAYMENT],
+  inputs: [CONTRACT, { objectId: CLOCK }, ...PAYMENT],
 };
 
 interface Call {
@@ -226,11 +223,6 @@ describe('Sui adapter', () => {
       ]);
     });
 
-    it('says when the treasury got no fee', async () => {
-      const { sweepFacts } = await read({}, { events: [sweptEvent(DEPOSIT, [1_000, 0])] });
-      expect(sweepFacts).toMatchObject([{ merchantAmount: 1_000n, feeTo: 'destination' }]);
-    });
-
     it.each([
       ['of another deposit', [gain(DEPOSIT, USDC, 7)], sweptEvent(OTHER_DEPOSIT, [995, 5]), 7n],
       ['of the same deposit', [gain(DEPOSIT, USDC, -993)], sweptEvent(DEPOSIT, [995, 5]), 7n],
@@ -272,7 +264,6 @@ describe('Sui adapter', () => {
     it.each([
       ['the merchant', formatSuiAddress(MERCHANT)],
       ['the deposit', DEPOSIT],
-      ['the treasury', TREASURY],
       ['everybody', undefined],
     ])('are recorded once when the issuer blocks %s', async (_, address) => {
       const { sweepFacts } = await read({
@@ -317,12 +308,12 @@ describe('Sui adapter', () => {
       ],
       ['another module was called', { ...SWEEP_COINS, module: `${PACKAGE}::other` }],
       ['another package was called', { ...SWEEP_COINS, module: `${SENDER}::deposit` }],
-      ['another function was called', { ...SWEEP_COINS, name: 'create_registry' }],
+      ['another function was called', { ...SWEEP_COINS, name: 'collect_fees' }],
       ['another coin was swept', { ...SWEEP_COINS, coinType: SUI }],
       ['another registry was named', replacing(0, { objectId: SENDER })],
-      ['another merchant was named', replacing(3, pure(bytesOf(0x34)))],
-      ['another digest was named', replacing(4, pure(Uint8Array.of(32, ...bytesOf(0x45))))],
-      ['the merchant came from another call', replacing(3, {})],
+      ['another merchant was named', replacing(2, pure(bytesOf(0x34)))],
+      ['another digest was named', replacing(3, pure(Uint8Array.of(32, ...bytesOf(0x45))))],
+      ['the merchant came from another call', replacing(2, {})],
     ])('are not assumed when %s', async (_, call, error = denied(undefined)) => {
       const { sweepFacts } = await read({ ...calling(call), ...failedWith(error) });
       expect(sweepFacts).toEqual([]);

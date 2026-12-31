@@ -27,7 +27,6 @@ describe('buildSweep', () => {
         contract: {
           packageId: randomAddress(),
           registry: sharedObject(),
-          freezeList: sharedObject(),
           accumulatorRoot: sharedObject(),
         },
         chain: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',

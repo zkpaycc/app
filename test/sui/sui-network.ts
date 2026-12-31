@@ -13,7 +13,7 @@ import {
   type Snapshot,
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
-import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
+import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { expect } from 'vitest';
 import { findProgram, runInBackground } from '../child-process.js';
 import { eventually } from '../eventually.js';
@@ -171,10 +171,9 @@ export class SuiNetwork {
   }
 
   private async deployContract(): Promise<void> {
-    const deployer = this.bank.toSuiAddress();
-    const { packageId } = await this.run(buildImmutablePublishTx(deployer));
-    const created = await this.run(buildCreateRegistryTx(deployer, packageId));
-    const [anchor = ''] = created.listChanged(/::deposit::Registry$/);
+    const published = await this.run(buildImmutablePublishTx(this.bank.toSuiAddress()));
+    const { packageId } = published;
+    const [anchor = ''] = published.listChanged(/::deposit::Registry$/);
     const { schemeDeployments } = this.snapshot;
     this.snapshot = {
       ...this.snapshot,

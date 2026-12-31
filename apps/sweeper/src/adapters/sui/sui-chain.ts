@@ -43,19 +43,16 @@ export class SuiChain {
 
   async readDeployment(): Promise<Deployment> {
     const { packageId, registryId } = this.ids;
-    const { freezeListObjectId, accumulatorRootObjectId } = schemeConstants();
+    const { accumulatorRootObjectId } = schemeConstants();
     this.deployment ??= await this.nodes.read('getObjects', async ({ core }, signal) => {
       const { chainIdentifier } = await core.getChainIdentifier({ signal });
       const { objects } = await core.getObjects({
-        objectIds: [registryId, freezeListObjectId, accumulatorRootObjectId],
+        objectIds: [registryId, accumulatorRootObjectId],
         signal,
       });
-      const [registry, freezeList, accumulatorRoot] = objects.map(sharedObjectOf);
-      if (!registry || !freezeList || !accumulatorRoot) throw new Error('Objects are missing');
-      return {
-        chain: chainIdentifier,
-        contract: { packageId, registry, freezeList, accumulatorRoot },
-      };
+      const [registry, accumulatorRoot] = objects.map(sharedObjectOf);
+      if (!registry || !accumulatorRoot) throw new Error('Objects are missing');
+      return { chain: chainIdentifier, contract: { packageId, registry, accumulatorRoot } };
     });
     return this.deployment;
   }

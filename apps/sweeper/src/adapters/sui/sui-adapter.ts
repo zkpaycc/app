@@ -269,9 +269,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     const { merchantAmount, feeAmount } = sumSwept(events, this.packageId);
     const amount = merchantAmount + feeAmount;
     const cost = gasUsed > rebate ? gasUsed - rebate : 0n;
-    if (feeAmount === 0n && amount > 0n) {
-      this.options.logger.warn('treasury_gets_no_fee', { network: this.network, asset });
-    }
     const feeCap = (gasUsed * 6n) / 5n;
     return {
       kind: 'ready',

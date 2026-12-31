@@ -162,7 +162,6 @@ describe('SuiSweepAdapter', () => {
       contract: {
         packageId: PACKAGE_ID,
         registry: shared(),
-        freezeList: shared(),
         accumulatorRoot: shared(),
       },
     });

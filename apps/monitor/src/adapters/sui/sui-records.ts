@@ -83,7 +83,7 @@ export class SuiRecordReader {
       kind: 'settled',
       payoutAmount: merchantAmount,
       feeAmount,
-      feeTo: feeAmount > 0n ? 'treasury' : 'destination',
+      feeTo: 'treasury',
     };
   }
 

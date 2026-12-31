@@ -228,16 +228,12 @@ describe('SuiSweepExecutor', () => {
         );
       });
 
-      it('in a coin of somebody else, and the fee to the treasury', async () => {
-        const { treasury } = sui.deployment;
-        const before = await sui.readBalance(treasury, coin.type);
+      it('in a coin of somebody else', async () => {
         const [payment] = await pay({ coin, coins: [2_000_000n], balance: 1_000_001n });
 
         await runPass();
 
         expect(await readReceived(payment, coin)).toBe(2_985_000n);
-        const after = await sui.readBalance(treasury, coin.type);
-        expect(after.inBalance - before.inBalance).toBe(15_001n);
       });
 
       it('from 600 coin objects in two transactions, the largest first', async () => {
@@ -325,7 +321,6 @@ describe('SuiSweepExecutor', () => {
             typeArguments: ['0x2::sui::SUI'],
             arguments: [
               tx.object(anchor),
-              tx.object('0xcf'),
               received,
               tx.pure.address(destinationOf(payment)),
               tx.pure.vector('u8', paymentDigest),
@@ -351,18 +346,6 @@ describe('SuiSweepExecutor', () => {
         expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(1n);
       });
 
-      it('in full when the issuer froze our treasury, and says so', async () => {
-        const frozen = await issueCoin();
-        await frozen.freeze(sui.deployment.treasury);
-        const [payment] = await pay({ coin: frozen, coins: [2_000_000n] });
-
-        await runPass();
-
-        expect(await readReceived(payment, frozen)).toBe(2_000_000n);
-        expect(logs).toContainEqual(
-          expect.objectContaining({ level: 'warn', message: 'treasury_gets_no_fee' }),
-        );
-      });
     });
 
     describe('pays for the gas', () => {

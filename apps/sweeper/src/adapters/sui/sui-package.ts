@@ -31,7 +31,6 @@ export interface SharedObject {
 export interface SuiContract {
   readonly packageId: string;
   readonly registry: SharedObject;
-  readonly freezeList: SharedObject;
   readonly accumulatorRoot: SharedObject;
 }
 
@@ -50,10 +49,7 @@ export function addSweep(
   const module = moduleOf(contract.packageId);
   const coinType = coinTypeOf(asset);
   const typeArguments = [coinType];
-  const parties = [
-    tx.sharedObjectRef({ ...contract.registry, mutable: true }),
-    tx.sharedObjectRef({ ...contract.freezeList, mutable: false }),
-  ];
+  const registry = tx.sharedObjectRef({ ...contract.registry, mutable: true });
   const payment = [
     tx.pure.address(formatSuiAddress(destination)),
     tx.pure.vector('u8', [...digest]),
@@ -66,14 +62,14 @@ export function addSweep(
     tx.moveCall({
       target: `${module}::sweep_coins`,
       typeArguments,
-      arguments: [...parties, received, ...payment],
+      arguments: [registry, received, ...payment],
     });
   }
   const accumulatorRoot = tx.sharedObjectRef({ ...contract.accumulatorRoot, mutable: false });
   tx.moveCall({
     target: `${module}::sweep_balance`,
     typeArguments,
-    arguments: [...parties, accumulatorRoot, ...payment],
+    arguments: [registry, accumulatorRoot, ...payment],
   });
 }
 

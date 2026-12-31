@@ -24,7 +24,7 @@ const registry = createRegistryClient(getSnapshot());
 const deployment = registry.getSchemeDeployment(NETWORK, 'sui/1');
 if (deployment === undefined) throw new Error(`No package is deployed on ${NETWORK}`);
 const { anchor: registryId, packageId = '' } = deployment;
-const { freezeListObjectId, accumulatorRootObjectId } = schemeConstants();
+const { accumulatorRootObjectId } = schemeConstants();
 
 const randomAddress = (): string => formatSuiAddress(randomBytes(32));
 
@@ -81,10 +81,7 @@ describe('signing a Sui sweep', () => {
       through = registryId,
     ): Program =>
     (transaction) => {
-      const parties = [
-        shared(transaction, through, true),
-        shared(transaction, freezeListObjectId),
-      ];
+      const contract = shared(transaction, through, true);
       const payment = [
         transaction.pure.address(destination),
         transaction.pure.vector('u8', [...digest]),
@@ -96,12 +93,12 @@ describe('signing a Sui sweep', () => {
       transaction.moveCall({
         target: `${packageId}::deposit::sweep_coins`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [...parties, coins, ...payment],
+        arguments: [contract, coins, ...payment],
       });
       transaction.moveCall({
         target: `${packageId}::deposit::sweep_balance`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [...parties, shared(transaction, accumulatorRootObjectId), ...payment],
+        arguments: [contract, shared(transaction, accumulatorRootObjectId), ...payment],
       });
     };
 
