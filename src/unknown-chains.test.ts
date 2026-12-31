@@ -36,6 +36,7 @@ const EVM_RECORDS: NetworkRecords = {
     family: 'eip155',
     networkRef: '0x0bde31',
     name: 'Unknown EVM chain',
+    slug: 'unknown-evm-chain',
     testnet: true,
     finality: { kind: 'depth', value: 0, reorgWindow: 16 },
     capabilities: {},
