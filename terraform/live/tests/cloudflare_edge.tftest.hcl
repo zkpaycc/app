@@ -33,6 +33,18 @@ run "one_rule_covers_every_unauthenticated_write" {
     condition     = cloudflare_url_normalization_settings.edge[0].type == "cloudflare" && cloudflare_url_normalization_settings.edge[0].scope == "incoming"
     error_message = "Doubled slashes and backslashes must be merged before the exact-path rule runs."
   }
+  assert {
+    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.requests_per_period == 100
+    error_message = "The edge flood ceiling must default to 100 requests per 10 seconds so single-IP merchants can reach their 600/min limit."
+  }
+  assert {
+    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.period == 10
+    error_message = "The Free zone plan requires a 10-second counting period."
+  }
+  assert {
+    condition     = cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.mitigation_timeout == 10
+    error_message = "The Free zone plan requires a 10-second mitigation timeout."
+  }
 }
 
 run "each_pages_app_has_a_proxied_record_and_a_custom_domain" {

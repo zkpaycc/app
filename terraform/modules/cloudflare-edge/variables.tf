@@ -107,7 +107,7 @@ variable "pages_project_prefix" {
 }
 
 variable "rate_limit_per_10s" {
-  description = "Requests per IP and Cloudflare location every 10 s, shared by all rate-limited api routes."
+  description = "Coarse per-IP edge flood ceiling per 10 s and Cloudflare location across rate-limited api routes; tighter per-IP limits for anonymous payment creation and auth nonces run in api."
   type        = number
-  default     = 10
+  default     = 100
 }

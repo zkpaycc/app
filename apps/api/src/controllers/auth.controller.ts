@@ -28,7 +28,12 @@ export class AuthController {
     @Req() req: ZkpayRequest,
     @Query({ schema: nonceQuery }) { family, origin, address }: z.output<typeof nonceQuery>,
   ): Promise<SignInNonceDto> {
-    return this.signIn.issueNonce({ family, origin: req.header('origin') ?? origin, address });
+    return this.signIn.issueNonce({
+      family,
+      origin: req.header('origin') ?? origin,
+      address,
+      ipHash: req.clientIpHash,
+    });
   }
 
   @Public()

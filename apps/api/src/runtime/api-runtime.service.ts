@@ -36,8 +36,12 @@ const NODE_ANSWERS_WITHIN_MS = 3_000;
 
 const COUNT_CALL = `
   local calls = redis.call('INCR', KEYS[1])
-  if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-  return { calls, redis.call('TTL', KEYS[1]) }`;
+  local ms = redis.call('PTTL', KEYS[1])
+  if ms < 0 then
+    ms = tonumber(ARGV[1])
+    redis.call('PEXPIRE', KEYS[1], ms)
+  end
+  return { calls, ms }`;
 
 export class ApiRuntimeService implements OnApplicationShutdown {
   readonly config: ApiConfig;
@@ -88,20 +92,21 @@ export class ApiRuntimeService implements OnApplicationShutdown {
   }
 
   async enforceRateLimit({ key, limit, windowSeconds, failClosed = false }: RateLimit): Promise<void> {
-    let counted: [calls: number, secondsLeft: number];
+    let counted: [calls: number, msLeft: number];
     try {
-      counted = (await this.redis.eval(COUNT_CALL, 1, key, windowSeconds)) as typeof counted;
+      counted = (await this.redis.eval(COUNT_CALL, 1, key, windowSeconds * 1_000)) as typeof counted;
     } catch (error) {
       if (failClosed) throw unavailable(error);
       return;
     }
-    const [calls, secondsLeft] = counted;
+    const [calls, msLeft] = counted;
     if (calls <= limit) return;
+    const retryAfterSeconds = Math.max(1, Math.ceil(msLeft / 1_000));
     throw new ApiDomainError(
       429,
       API_ERROR_CODES.rateLimited,
-      `Too many calls. Try again in ${String(secondsLeft)} seconds.`,
-      { retryAfterSeconds: secondsLeft },
+      `Too many calls. Try again in ${String(retryAfterSeconds)} seconds.`,
+      { retryAfterSeconds },
     );
   }
 }

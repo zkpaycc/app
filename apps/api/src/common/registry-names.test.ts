@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   SEPOLIA,
   WALLET,
@@ -18,6 +18,10 @@ describe('the name of a network or an asset', () => {
   beforeAll(async () => {
     api = await startApi();
     merchant = await api.openMerchant();
+  });
+
+  beforeEach(async () => {
+    await api.clearRateLimits();
   });
 
   afterAll(async () => {

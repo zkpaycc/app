@@ -10,6 +10,7 @@ import { revokedSessionKey, signSessionToken } from './session-token.js';
 import { findMerchantOfWallet } from './wallet-member.js';
 
 const NONCE_TTL_SECONDS = 300;
+const NONCES_PER_10_SECONDS = 10;
 const [DEFAULT_FAMILY] = BACKEND_FAMILIES;
 
 @Injectable()
@@ -20,7 +21,14 @@ export class SignInService {
     readonly family: string | undefined;
     readonly origin: string | undefined;
     readonly address: string | undefined;
+    readonly ipHash: Buffer;
   }) {
+    await this.runtime.enforceRateLimit({
+      key: `rl:auth:nonce:ip:${asked.ipHash.toString('hex')}`,
+      limit: NONCES_PER_10_SECONDS,
+      windowSeconds: 10,
+      failClosed: true,
+    });
     const { auth } = requireFamily(asked.family);
     const { config, registry, redis } = this.runtime;
     const origin = parseOrigin(asked.origin, config.NODE_ENV);

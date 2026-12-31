@@ -57,6 +57,7 @@ export interface Refusal {
 
 export class ApiCallers {
   readonly anonymous: Caller;
+  private nextSignInIp = 1;
 
   constructor(private readonly server: Server) {
     this.anonymous = this.withHeaders({});
@@ -82,7 +83,9 @@ export class ApiCallers {
     account: TestWallet = privateKeyToAccount(generatePrivateKey()),
     { origin = DASHBOARD_ORIGIN, chainId = 8453 }: SignInPlace = {},
   ): Promise<TestSession> {
-    const site = this.withHeaders({ Origin: origin });
+    const n = this.nextSignInIp++;
+    const ip = `100.64.${String(Math.floor(n / 254))}.${String((n % 254) + 1)}`;
+    const site = this.withHeaders({ Origin: origin, 'CF-Connecting-IP': ip });
     const { nonce } = await bodyOf<{ nonce: string }>(site.get('/v2/auth/nonce'), 200);
     const message = createSiweMessage({
       address: account.address,

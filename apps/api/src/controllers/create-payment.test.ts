@@ -45,6 +45,7 @@ describe('creating a payment from its terms', () => {
   });
 
   beforeEach(async () => {
+    await api.clearRateLimits();
     merchant = await api.openMerchant();
   });
 
@@ -390,6 +391,49 @@ describe('creating a payment from its terms', () => {
 
     expect((await refusalOf(send(PRICE, merchant.testKey), 429)).code).toBe('rate_limited');
     await create(PRICE, (await api.openMerchant()).testKey);
+  });
+
+  it('limits anonymous creates to 10 in 10 seconds per IP without blocking authenticated merchants on the same IP', async () => {
+    const sharedIp = '198.51.100.42';
+    const otherIp = '198.51.100.43';
+    const anon = api.withHeaders({ 'CF-Connecting-IP': sharedIp });
+    const merchantOnSharedIp = api.withHeaders({
+      Authorization: `Bearer ${merchant.testApiKey}`,
+      'CF-Connecting-IP': sharedIp,
+    });
+    const refusedAnon = { ...TERMS, destination: REFUSING_WALLET };
+    for (let sent = 0; sent < 10; sent += 1) {
+      expect((await refusalOf(send(refusedAnon, anon), 422)).code).toBe('destination_rejects_native');
+    }
+
+    const limited = await send(TERMS, anon);
+    expect(limited.status).toBe(429);
+    expect((limited.body as { error: { code: string } }).error.code).toBe('rate_limited');
+    const retryAfter = Number(limited.headers['retry-after']);
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(10);
+
+    await create(TERMS, api.withHeaders({ 'CF-Connecting-IP': otherIp }));
+    await create(PRICE, merchantOnSharedIp);
+  });
+
+  it('counts anonymous IPv6 callers by their /64 network', async () => {
+    const first = api.withHeaders({ 'CF-Connecting-IP': '2001:db8:10:20::1' });
+    const sameSubnet = api.withHeaders({ 'CF-Connecting-IP': '2001:db8:10:20:ffff::9' });
+    const otherSubnet = api.withHeaders({ 'CF-Connecting-IP': '2001:db8:10:21::1' });
+    const refusedAnon = { ...TERMS, destination: REFUSING_WALLET };
+    for (let sent = 0; sent < 10; sent += 1) {
+      expect((await refusalOf(send(refusedAnon, first), 422)).code).toBe('destination_rejects_native');
+    }
+
+    expect((await refusalOf(send(TERMS, sameSubnet), 429)).code).toBe('rate_limited');
+    await create(TERMS, otherSubnet);
+  });
+
+  it('lets anonymous creates through when Valkey cannot count them', async () => {
+    vi.spyOn(api.redis, 'eval').mockRejectedValue(new Error('Connection is closed.'));
+
+    await create(TERMS, api.withHeaders({ 'CF-Connecting-IP': '198.51.100.77' }));
   });
 
   it('gives a merchant the tolerance that the account has now', async () => {
