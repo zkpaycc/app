@@ -4,6 +4,7 @@ import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { providerAt } from '../../../../test/provider-at.js';
+import { grpcWebAnswer } from '../../../../test/sui/grpc-web-answer.js';
 import { RpcProviderPool } from '../provider-pool.js';
 import { createPoolSuiReader } from './sui-reader.js';
 
@@ -11,7 +12,6 @@ const NETWORK = 'sui:testnet';
 const PACKAGE_ID = `0x${'aa'.repeat(32)}`;
 const PUBLISHER = `0x${'22'.repeat(32)}`;
 const PUBLIC_GRAPHQL_URL = getPublicRpcs(NETWORK).find((url) => url.endsWith('/graphql'));
-const GRPC_HEADER_BYTES = 5;
 
 const FULLNODE = providerAt('https://fullnode.example.test', {
   name: 'fullnode',
@@ -42,20 +42,6 @@ async function buildPublishBytes(): Promise<Uint8Array> {
   return tx.build();
 }
 
-function grpcFrame(flag: number, payload: Uint8Array): Buffer {
-  const header = Buffer.alloc(GRPC_HEADER_BYTES);
-  header.writeUInt8(flag, 0);
-  header.writeUInt32BE(payload.length, 1);
-  return Buffer.concat([header, payload]);
-}
-
-function grpcReply(message: Uint8Array): Response {
-  const trailers = grpcFrame(0x80, Buffer.from('grpc-status: 0\r\n'));
-  return new Response(Buffer.concat([grpcFrame(0, message), trailers]), {
-    headers: { 'content-type': 'application/grpc-web+proto' },
-  });
-}
-
 function prunedFullnode(method: string, publishDigest: string): Response {
   if (method === 'BatchGetObjects') {
     const object = GrpcTypes.Object.create({
@@ -63,14 +49,14 @@ function prunedFullnode(method: string, publishDigest: string): Response {
       previousTransaction: publishDigest,
       package: { storageId: PACKAGE_ID, modules: [] },
     });
-    return grpcReply(
+    return grpcWebAnswer(
       GrpcTypes.BatchGetObjectsResponse.toBinary({
         objects: [GrpcTypes.GetObjectResult.create({ result: { oneofKind: 'object', object } })],
       }),
     );
   }
   const error = { code: 5, message: 'Transaction not found', details: [] };
-  return grpcReply(
+  return grpcWebAnswer(
     GrpcTypes.BatchGetTransactionsResponse.toBinary({
       transactions: [
         GrpcTypes.GetTransactionResult.create({ result: { oneofKind: 'error', error } }),

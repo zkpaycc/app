@@ -100,6 +100,7 @@ export const INVENTED_RECORDS: NetworkRecords = {
     family: FAMILY,
     networkRef: NETWORK_REF,
     name: 'Invented',
+    slug: 'invented',
     testnet: true,
     finality: { kind: 'depth', value: 0, reorgWindow: 4 },
     capabilities: {},

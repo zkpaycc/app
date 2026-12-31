@@ -356,6 +356,6 @@ resource "google_monitoring_alert_policy" "fees_collected" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Runbook: ${var.runbook_base_url}/scheme-rotation.md#fees-on-sui-collected-by-somebody-else\n\n`$${log.extracted_label.collected_by}` collected fees on $${log.extracted_label.network}, in transaction `$${log.extracted_label.tx_hash}`. The log lines `monitor_fees_collected` have the coins and amounts. Nothing can revoke a `FeeCollectorCap`, so follow the runbook if nobody planned this. Payouts to merchants go on."
+    content   = "Runbook: ${var.runbook_base_url}/scheme-rotation.md#fees-collected-on-sui\n\n`$${log.extracted_label.collected_by}` collected fees on $${log.extracted_label.network}, in transaction `$${log.extracted_label.tx_hash}`. The log lines `monitor_fees_collected` have the coins and amounts. Nothing can revoke a `FeeCollectorCap`, so follow the runbook if nobody planned this. Payouts to merchants go on."
   }
 }

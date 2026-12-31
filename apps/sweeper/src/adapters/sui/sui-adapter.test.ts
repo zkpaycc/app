@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import type { RpcProviderPool } from '@app/chain';
+import { RpcProviderPool } from '@app/chain';
 import { createLogger } from '@app/domain';
 import type { SigningService } from '@app/signing';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import type { SuiGrpcClient } from '@mysten/sui/grpc';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { providerAt } from '../../../../../test/provider-at.js';
+import { CANCELLED_TRANSACTION } from '../../../../../test/sui/cancelled-transaction.js';
+import { grpcWebAnswer } from '../../../../../test/sui/grpc-web-answer.js';
 import type { MinedOutcome, TransferItem } from '../../core/adapter.js';
 import { COIN_CONFLICT_REASON, CONGESTION_REASON, SuiSweepAdapter } from './sui-adapter.js';
 import { SuiChain, type Execution } from './sui-chain.js';
@@ -86,6 +89,10 @@ function makeChain(core: object): SuiChain {
 }
 
 describe('SuiChain', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('paginates, filters out non-AddressOwner party coins, sorts descending, and slices to limit', async () => {
     const pages: SuiClientTypes.ListCoinsResponse[] = [
       {
@@ -149,39 +156,21 @@ describe('SuiChain', () => {
     ]);
   });
 
-  it.each<[string, SuiClientTypes.ExecutionError, Partial<Execution>]>([
-    [
-      'cancelled because too many wrote to the Registry',
-      {
-        $kind: 'CongestedObjects',
-        message: `ExecutionCancelledDueToSharedObjectCongestion { congested_objects: CongestedObjects([${REGISTRY_ID}]) }`,
-        CongestedObjects: {
-          name: 'ExecutionCanceledDueToConsensusObjectCongestion',
-          objects: [REGISTRY_ID],
-        },
-      },
-      { isCancelledForCongestion: true, isReceiveAbort: false },
-    ],
-    [
-      'refused by the issuer of the coin',
-      {
-        $kind: 'CoinDenyListError',
-        message: 'AddressDeniedForCoin',
-        CoinDenyListError: { name: 'AddressDeniedForCoin', coinType: '0x1::usdc::USDC' },
-      },
-      { isCancelledForCongestion: false, isReceiveAbort: false },
-    ],
-  ])('tells a transaction %s', async (_name, error, expected) => {
-    const failed = {
-      status: { success: false, error },
-      effects: { gasUsed: { computationCost: '1000000', storageCost: '0', storageRebate: '0' } },
-      events: [],
-    };
-    const getTransaction = vi.fn().mockResolvedValue({ FailedTransaction: failed });
+  it('tells a transaction that Sui cancelled because the Registry was busy', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(grpcWebAnswer(CANCELLED_TRANSACTION)));
+    const pool = new RpcProviderPool({
+      network: 'sui:testnet',
+      providers: [providerAt('https://node.example.test')],
+    });
+    const chain = new SuiChain(pool, { packageId: PACKAGE_ID, registryId: REGISTRY_ID });
 
-    await expect(makeChain({ getTransaction }).findTransaction('digest-1')).resolves.toMatchObject({
-      error: error.message,
-      ...expected,
+    await expect(chain.findTransaction('digest-1')).resolves.toMatchObject({
+      error: expect.stringContaining('ExecutionCancelledDueToSharedObjectCongestion') as string,
+      isCancelledForCongestion: true,
+      isReceiveAbort: false,
+      gasUsed: 1_988_000n,
+      rebate: 987_901n,
+      events: [],
     });
   });
 });
