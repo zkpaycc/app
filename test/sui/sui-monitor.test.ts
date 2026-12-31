@@ -142,16 +142,39 @@ describe('the Sui monitor on a real network', () => {
     ]);
   });
 
-  it('records a payout that the issuer of the coin refuses', async () => {
-    const payment = await pay({ coin, coins: [2_000_000n], balance: 3_000_000n });
-    const sweep = await sweepOf(payment, coin);
+  it.each<[string, Omit<Money, 'to'>, (payment: Payment) => string]>([
+    [
+      'the merchant',
+      { coins: [2_000_000n], balance: 3_000_000n },
+      ({ destination }) => formatSuiAddress(destination as Buffer),
+    ],
+    /** The nodes refuse a sweep of coin objects then, so that one never reaches a block. */
+    ['the `Registry`', { balance: 3_000_000n }, () => sui.deployment.anchor],
+  ])('records a payout that the issuer refuses by blocking %s', async (_, money, addressOf) => {
+    const refused = await TestCoin.issueOn(sui);
+    const payment = await pay({ coin: refused, ...money });
+    const sweep = await sweepOf(payment, refused);
 
     const { candidates, sweepFacts } = await readAfter(sweep, [payment], () =>
-      coin.freeze(formatSuiAddress(payment.destination as Buffer)),
+      refused.freeze(addressOf(payment)),
     );
 
     expect(candidates).toEqual([]);
-    expect(sweepFacts).toMatchObject([{ kind: 'deferred', asset: coin.asset.id }]);
+    expect(sweepFacts).toMatchObject([{ kind: 'deferred', asset: refused.asset.id }]);
+  });
+
+  it('records a payout that the issuer refuses by blocking the fees in the `Registry`', async () => {
+    const refused = await TestCoin.issueOn(sui);
+    const first = await pay({ coin: refused, coins: [2_000_000n] });
+    await readAfter(await sweepOf(first, refused), [first]);
+    const payment = await pay({ coin: refused, coins: [2_000_000n] });
+    const sweep = await sweepOf(payment, refused);
+
+    const { sweepFacts } = await readAfter(sweep, [payment], async () =>
+      refused.freeze(await sui.findFeesField(refused.type)),
+    );
+
+    expect(sweepFacts).toMatchObject([{ kind: 'deferred', asset: refused.asset.id }]);
   });
 
   it('records nothing when somebody else took the money first', async () => {

@@ -280,6 +280,7 @@ describe('Sui adapter', () => {
     it.each([
       ['the merchant', formatSuiAddress(MERCHANT)],
       ['the deposit', DEPOSIT],
+      ['the `Registry`, which keeps the fee', formatSuiAddress(REGISTRY)],
       ['everybody', undefined],
     ])('are recorded once when the issuer blocks %s', async (_, address) => {
       const { sweepFacts } = await read({

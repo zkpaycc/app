@@ -171,6 +171,15 @@ export class SuiNetwork {
     await this.run(transaction);
   }
 
+  async findFeesField(coinType: string): Promise<string> {
+    const { anchor, packageId = '' } = this.deployment;
+    const { dynamicFields } = await this.client.core.listDynamicFields({ parentId: anchor });
+    const type = `${packageId}::deposit::FeesKey<${coinType}>`;
+    const found = dynamicFields.find(({ name }) => name.type === type);
+    if (found === undefined) throw new Error(`The Registry holds no fees in ${coinType}`);
+    return found.fieldId;
+  }
+
   async collectFees(coinType: string): Promise<string> {
     const { anchor, packageId = '' } = this.deployment;
     const owner = this.bank.toSuiAddress();

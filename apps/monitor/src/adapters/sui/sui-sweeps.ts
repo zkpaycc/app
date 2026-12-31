@@ -1,5 +1,6 @@
 import type { SuiDeniedTransaction, SuiMoveCall, SuiTransaction } from '@app/chain';
 import { bcs } from '@mysten/sui/bcs';
+import { deriveDynamicFieldID } from '@mysten/sui/utils';
 import type { SchemeDeployment } from '@zkpay/registry';
 import {
   deriveSuiDepositRaw,
@@ -26,6 +27,8 @@ export const FeesCollectedEvent = bcs.struct('FeesCollected', {
 });
 
 const SWEEP_FUNCTIONS = ['sweep_coins', 'sweep_balance'];
+/** Move gives a struct without fields one that is `false`. */
+const EMPTY_STRUCT = Uint8Array.of(0);
 
 export interface SuiSweep {
   readonly eventIndex: number;
@@ -42,7 +45,8 @@ export interface SuiFeeCollection {
 
 interface Payout {
   readonly deposit: string;
-  readonly destination: string;
+  /** The issuer of the coin stops the payout by blocking one of them. */
+  readonly parties: readonly string[];
 }
 
 export class SuiSweepReader {
@@ -82,11 +86,9 @@ export class SuiSweepReader {
     const deposits = calls.flatMap((call) => {
       const payout = this.readPayout(call, toFullCoinType(coinType));
       if (payout === null) return [];
-      const { deposit, destination } = payout;
       const isRefused =
-        deniedAddress === undefined ||
-        [deposit, destination].includes(normalizeSuiAddress(deniedAddress));
-      return isRefused ? [deposit] : [];
+        deniedAddress === undefined || payout.parties.includes(normalizeSuiAddress(deniedAddress));
+      return isRefused ? [payout.deposit] : [];
     });
     return [...new Set(deposits)];
   }
@@ -103,11 +105,19 @@ export class SuiSweepReader {
     if (registryId === undefined || destination?.length !== 32 || digest?.length !== 33) {
       return null;
     }
-    const deposit = deriveSuiDepositRaw(
-      parseSuiAddress(registryId),
-      destination,
-      bcs.byteVector().parse(digest),
+    const deposit = formatSuiAddress(
+      deriveSuiDepositRaw(
+        parseSuiAddress(registryId),
+        destination,
+        bcs.byteVector().parse(digest),
+      ),
     );
-    return { deposit: formatSuiAddress(deposit), destination: formatSuiAddress(destination) };
+    const fees = deriveDynamicFieldID(
+      registryId,
+      `${this.module}::FeesKey<${wantedType}>`,
+      EMPTY_STRUCT,
+    );
+    const registry = normalizeSuiAddress(registryId);
+    return { deposit, parties: [deposit, formatSuiAddress(destination), registry, fees] };
   }
 }
