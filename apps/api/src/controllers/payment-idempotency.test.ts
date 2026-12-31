@@ -229,17 +229,36 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
     });
 
     it.each([
-      ['an amount', { amount: '1000000' }],
-      ['a price expiry', { quote_expiry: '2036-01-31T12:00:00Z' }],
-    ])('keeps a payment with %s apart from the channel without one', async (_label, term) => {
-      const { reuse_channel: _, ...payment } = { ...CHANNEL, ...term };
-      const withTerm = await create(merchant.testKey, payment, 'another-key');
+      ['amount', [{}, { amount: '1000000' }, { amount: '2000000' }]],
+      [
+        'price expiry',
+        [
+          {},
+          { quote_expiry: '2036-01-31T12:00:00Z' },
+          { quote_expiry: '2036-01-31T12:00:01Z' },
+        ],
+      ],
+    ])('keeps a channel for each %s', async (_label, terms) => {
+      const requests = terms.map((term, i) => ({ body: { ...CHANNEL, ...term }, key: `key-${String(i)}` }));
+      const ids: string[] = [];
+      for (const { body, key } of requests) {
+        ids.push((await create(merchant.testKey, body, key)).id);
+      }
 
-      const channel = await create(merchant.testKey, CHANNEL);
+      expect(new Set(ids).size).toBe(terms.length);
+      for (const [i, { body, key }] of requests.entries()) {
+        const again = await bodyOf(send(merchant.testKey, body, `${key}-again`), 200);
+        expect(again).toMatchObject({ id: ids[i] });
+      }
+    });
 
-      expect(channel.id).not.toBe(withTerm.id);
-      const again = send(merchant.testKey, { ...CHANNEL, ...term }, 'a-third-key');
-      expect(await bodyOf(again, 200)).toMatchObject({ id: withTerm.id });
+    it('warns about a small amount each time', async () => {
+      const small = { ...CHANNEL, amount: '1' };
+      await create(merchant.testKey, small, 'another-key');
+
+      expect(await bodyOf(send(merchant.testKey, small), 200)).toMatchObject({
+        warnings: [{ code: 'below_sweep_threshold' }],
+      });
     });
 
     it('opens the channel later when the first one was never stored', async () => {

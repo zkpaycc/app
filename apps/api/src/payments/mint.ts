@@ -17,7 +17,7 @@ export interface ResolvedMintTerms {
   readonly destination: Buffer;
 }
 
-export async function resolveMintTerms(
+async function resolveMintTerms(
   terms: PaymentTerms,
   scope: OwnerScope | null,
   runtime: ApiRuntimeService,

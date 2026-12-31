@@ -14,7 +14,7 @@ import { findAdapter } from './checks/contract.js';
 import { assertSameDeposit } from './checks/deposit.js';
 import { checkNewPayment, type IdToCheck } from './checks/index.js';
 import type { IdempotencyKey } from './idempotency-key.js';
-import { mintPaymentId, resolveMintTerms } from './mint.js';
+import { mintPaymentId } from './mint.js';
 import { decodeNewId } from './payment-id.js';
 import type { Registrant } from './registrant.js';
 import { warnOfIgnoredFields, warningsAbout, type PaymentWarning } from './warnings.js';
@@ -89,13 +89,6 @@ async function getOrCreateChannel(
     );
   }
 
-  const { network, asset, destination } = await resolveMintTerms(
-    request.source.terms,
-    scope,
-    runtime,
-  );
-  assertOwnMode(scope, !network.testnet);
-
   const id = await mintPaymentId(request.source.terms, scope, runtime);
   const decoded = decodeNewId(id);
   const adapter = findAdapter(decoded, runtime);
@@ -105,29 +98,24 @@ async function getOrCreateChannel(
   const stored = await runtime.dataSource.transaction((manager) =>
     storeOrReuseChannel(
       manager,
-      scope,
-      {
-        livemode: !network.testnet,
-        network: network.caip2,
-        asset: asset.id,
-        referenceId,
-        destination,
-      },
-      checked.payment,
+      { ...checked.payment, merchantId: scope.merchantId, referenceId },
       request.webhookUrl,
     ),
   );
+  const { payment, outcome } = stored;
   return {
-    payment: stored.payment,
-    outcome: stored.outcome,
-    warnings:
-      stored.outcome === 'found'
-        ? warnOfIgnoredFields(stored.payment, request, {
+    payment,
+    outcome,
+    warnings: [
+      ...warningsAbout(payment, request, scope),
+      ...(stored.outcome === 'found'
+        ? warnOfIgnoredFields(payment, request, {
             scope,
             isReplay: false,
             storedWebhookUrl: stored.existingWebhookUrl,
           })
-        : [...checked.warnings, ...warningsAbout(stored.payment, request, scope)],
+        : checked.warnings),
+    ],
   };
 }
 

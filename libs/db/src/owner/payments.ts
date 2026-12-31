@@ -1,6 +1,7 @@
 import type { PaymentException, PaymentResolution } from '@app/domain';
 import { IsNull, type EntityManager } from 'typeorm';
 import { PaymentEntity, WebhookEndpointEntity } from '../entities/index.js';
+import type { NewPayment } from '../new-payments.js';
 import {
   PLACE_TIME,
   conditionsFor,
@@ -15,6 +16,7 @@ import {
   type PageRequest,
   type Place,
 } from './pages.js';
+import { lockMerchantChannelKey } from './merchant.js';
 import type { OwnerScope } from './scope.js';
 
 export interface PaymentSearch {
@@ -133,20 +135,14 @@ export async function getOwnerPaymentByDigest(
     .getOne();
 }
 
-import type { NewPayment } from '../new-payments.js';
-import { lockMerchantChannelKey } from './merchant.js';
+export interface NewChannel extends NewPayment {
+  merchantId: string;
+  referenceId: string;
+}
 
 export async function storeOrReuseChannel(
   manager: EntityManager,
-  scope: OwnerScope,
-  key: {
-    readonly livemode: boolean;
-    readonly network: string;
-    readonly asset: string;
-    readonly referenceId: string;
-    readonly destination: Buffer;
-  },
-  payment: NewPayment,
+  channel: NewChannel,
   webhookUrl?: string,
 ): Promise<
   | { readonly payment: PaymentEntity; readonly outcome: 'created' }
@@ -156,15 +152,8 @@ export async function storeOrReuseChannel(
       readonly existingWebhookUrl: string | null | undefined;
     }
 > {
-  const { merchantId } = scope;
-  await lockMerchantChannelKey(manager, merchantId, key.referenceId);
-  const existing = await findReusableChannel(manager, {
-    merchantId,
-    anchor: payment.anchor,
-    amount: payment.amount,
-    quoteExpiry: payment.quoteExpiry,
-    ...key,
-  });
+  await lockMerchantChannelKey(manager, channel.merchantId, channel.referenceId);
+  const existing = await findReusableChannel(manager, channel);
   if (existing !== null) {
     const existingWebhookUrl =
       webhookUrl === undefined ? undefined : await readWebhookUrl(manager, existing.digest);
@@ -174,12 +163,12 @@ export async function storeOrReuseChannel(
     .createQueryBuilder()
     .insert()
     .into(PaymentEntity)
-    .values(payment)
+    .values(channel)
     .execute();
   if (webhookUrl !== undefined) {
-    await manager.insert(WebhookEndpointEntity, { paymentDigest: payment.digest, url: webhookUrl });
+    await manager.insert(WebhookEndpointEntity, { paymentDigest: channel.digest, url: webhookUrl });
   }
-  const saved = await manager.findOneByOrFail(PaymentEntity, { digest: payment.digest });
+  const saved = await manager.findOneByOrFail(PaymentEntity, { digest: channel.digest });
   return { payment: saved, outcome: 'created' };
 }
 
@@ -193,17 +182,16 @@ async function readWebhookUrl(manager: EntityManager, paymentDigest: Buffer): Pr
 
 async function findReusableChannel(
   manager: EntityManager,
-  key: {
-    readonly merchantId: string;
-    readonly livemode: boolean;
-    readonly network: string;
-    readonly anchor: Buffer;
-    readonly amount: string | null;
-    readonly quoteExpiry: Date | null;
-    readonly asset: string;
-    readonly referenceId: string;
-    readonly destination: Buffer;
-  },
+  {
+    merchantId,
+    network,
+    anchor,
+    asset,
+    amount,
+    quoteExpiry,
+    referenceId,
+    destination,
+  }: NewChannel,
 ): Promise<PaymentEntity | null> {
   return manager
     .createQueryBuilder(PaymentEntity, 'p')
@@ -217,10 +205,11 @@ async function findReusableChannel(
        AND p.destination = :destination
        AND p.amount IS NOT DISTINCT FROM :amount
        AND p.quote_expiry IS NOT DISTINCT FROM :quoteExpiry`,
-      key,
+      { merchantId, network, anchor, asset, amount, quoteExpiry, referenceId, destination },
     )
     .orderBy('p.created_at', 'DESC')
     .addOrderBy('p.digest', 'DESC')
+    .limit(1)
     .getOne();
 }
 
