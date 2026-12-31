@@ -99,7 +99,6 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
         readonly objectId: string;
         readonly type: string;
         readonly ownerType: string;
-        readonly contentsBase64: string;
       } | null
     >
   >;
@@ -127,10 +126,7 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
       }
       const entry = objects[id];
       if (entry === null || entry === undefined) return Promise.resolve(null);
-      const content: SuiObjectMetadata = {
-        ownerType: entry.ownerType,
-        contents: new Uint8Array(Buffer.from(entry.contentsBase64, 'base64')),
-      };
+      const content: SuiObjectMetadata = { ownerType: entry.ownerType };
       return Promise.resolve({ objectId: entry.objectId, type: entry.type, content });
     },
     getPackage(id: string): Promise<SuiPackageInfo | null> {
