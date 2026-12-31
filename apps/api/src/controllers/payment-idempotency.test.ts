@@ -228,6 +228,20 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
       expect(await bodyOf(send(merchant.testKey, CHANNEL), 200)).toMatchObject({ id: renewed.id });
     });
 
+    it.each([
+      ['an amount', { amount: '1000000' }],
+      ['a price expiry', { quote_expiry: '2036-01-31T12:00:00Z' }],
+    ])('keeps a payment with %s apart from the channel without one', async (_label, term) => {
+      const { reuse_channel: _, ...payment } = { ...CHANNEL, ...term };
+      const withTerm = await create(merchant.testKey, payment, 'another-key');
+
+      const channel = await create(merchant.testKey, CHANNEL);
+
+      expect(channel.id).not.toBe(withTerm.id);
+      const again = send(merchant.testKey, { ...CHANNEL, ...term }, 'a-third-key');
+      expect(await bodyOf(again, 200)).toMatchObject({ id: withTerm.id });
+    });
+
     it('opens the channel later when the first one was never stored', async () => {
       const lost = await create(merchant.testKey, CHANNEL);
       await payments().delete({ digest: Buffer.from(lost.digest, 'hex') });

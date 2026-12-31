@@ -161,6 +161,8 @@ export async function storeOrReuseChannel(
   const existing = await findReusableChannel(manager, {
     merchantId,
     anchor: payment.anchor,
+    amount: payment.amount,
+    quoteExpiry: payment.quoteExpiry,
     ...key,
   });
   if (existing !== null) {
@@ -196,6 +198,8 @@ async function findReusableChannel(
     readonly livemode: boolean;
     readonly network: string;
     readonly anchor: Buffer;
+    readonly amount: string | null;
+    readonly quoteExpiry: Date | null;
     readonly asset: string;
     readonly referenceId: string;
     readonly destination: Buffer;
@@ -210,7 +214,9 @@ async function findReusableChannel(
        AND p.anchor = :anchor
        AND p.asset = :asset
        AND p.reference_id = :referenceId
-       AND p.destination = :destination`,
+       AND p.destination = :destination
+       AND p.amount IS NOT DISTINCT FROM :amount
+       AND p.quote_expiry IS NOT DISTINCT FROM :quoteExpiry`,
       key,
     )
     .orderBy('p.created_at', 'DESC')
