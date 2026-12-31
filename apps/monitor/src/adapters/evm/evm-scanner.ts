@@ -82,7 +82,6 @@ export class EvmScanner implements BlockScanner {
       header,
       transfers,
       settlements,
-      needsTrace: !hasNativeLogs && !this.network.expectsNativeLogs(height),
     };
   }
 

@@ -12,7 +12,7 @@ export interface EvmNodes {
 export async function startEvmNodes(
   network: string,
   nodes: readonly NodeAnswers[],
-  capabilitiesOf: (node: number) => ProviderEntry['capabilities'] = () => ({ trace: false }),
+  capabilitiesOf: (node: number) => ProviderEntry['capabilities'] = () => ({}),
 ): Promise<EvmNodes> {
   const servers = await Promise.all(
     nodes.map(async (answers) => Object.assign(await startJsonRpcServer(), { answers })),

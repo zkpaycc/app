@@ -4,11 +4,9 @@ import { eventually } from '../../../../test/eventually.js';
 import { REDIS_URL } from '../../../../test/stores.js';
 import { BlockQueue, type BlockQueueOptions } from './block-queue.js';
 
-type Options = BlockQueueOptions<Parameters<BlockQueue['add']>[0][number]>;
-
 describe('BlockQueue', () => {
-  const read = vi.fn<Options['read']>();
-  const onGivenUp = vi.fn<Options['onGivenUp']>();
+  const read = vi.fn<BlockQueueOptions['read']>();
+  const onGivenUp = vi.fn<BlockQueueOptions['onGivenUp']>();
   let redis: Redis;
   let queue: BlockQueue;
 

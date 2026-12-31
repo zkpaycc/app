@@ -232,24 +232,13 @@ describe('EvmScanner.readBlock', () => {
       ]);
     });
 
-    it('needs neither the transactions nor a trace from the height that the registry names', async () => {
-      const block = await read([nodeWith([], ACTIVE_FROM)], {
+    it('does not fetch transactions from the height that the registry names', async () => {
+      await read([nodeWith([], ACTIVE_FROM)], {
         network: SEPOLIA,
         height: ACTIVE_FROM,
       });
 
       expect(nodes.servers[0]?.requests[0]?.params).toEqual(['0xb4e9d1', false]);
-      expect(block.needsTrace).toBe(false);
-    });
-
-    it.each([
-      ['no trace of a block with such a log', [paid], false],
-      ['a trace of a block without one', [{ ...paid, logs: [] }], true],
-    ])('needs %s below that height', async (_, transactions, needsTrace) => {
-      const height = ACTIVE_FROM - 1n;
-      const block = await read([nodeWith(transactions, height)], { network: SEPOLIA, height });
-
-      expect(block.needsTrace).toBe(needsTrace);
     });
   });
 
@@ -284,7 +273,6 @@ describe('EvmScanner.readBlock', () => {
 
   it('never asks a provider that is known to serve no receipts', async () => {
     const capabilitiesOf = (node: number): ProviderEntry['capabilities'] => ({
-      trace: false,
       blockReceipts: node > 0,
     });
 

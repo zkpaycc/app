@@ -592,6 +592,28 @@ describe('SweepStore', () => {
       expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_given_up' }));
     });
 
+    it('bisects a multi-item reverted transaction without counting attempts against the payments', async () => {
+      const first = await insertPayment(dataSource);
+      const second = await insertPayment(dataSource);
+      await recordTransfers(dataSource, first, arrivalAt(first));
+      await recordTransfers(dataSource, second, arrivalAt(second));
+      const both = await store.reserve(sign({ nonce: '9' }), await listDue());
+
+      await store.settle([both], { txHash: both.txHash, revertReason: 'atomic abort' });
+
+      expect(await dataSource.getRepository(OperatorTxEntity).findOneByOrFail({ id: both.id })).toMatchObject({
+        status: 'reverted',
+      });
+      const balances = await dataSource.getRepository(UnsweptBalanceEntity).find({
+        where: [{ digest: first.digest }, { digest: second.digest }],
+      });
+      expect(balances).toHaveLength(2);
+      expect(balances.every((b) => b.attempts === 0 && b.maxBatchSize === 1 && b.lastError === 'atomic abort')).toBe(true);
+      expect(logs).toContainEqual(
+        expect.objectContaining({ message: 'sweep_bisected', balances: 2, next_batch_size: 1 }),
+      );
+    });
+
     it('settles the other transactions of its nonce', async () => {
       const replacement = await store.reserveReplacement(sign(), operatorTx);
 

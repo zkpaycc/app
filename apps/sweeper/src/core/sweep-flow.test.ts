@@ -17,7 +17,7 @@ import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
 import type {
   AdapterCapabilities,
   PreparedItem,
-  SignedTx,
+  PreparedTx,
   TxAdapter,
 } from './adapter.js';
 import { SweepEconomics } from './economics.js';
@@ -148,19 +148,23 @@ describe('NetworkSweeper with the real queue', () => {
             maxFeeNative: 100n,
           },
         }),
-      buildAndSign: (items: readonly PreparedItem[]): Promise<SignedTx> => {
-        const nonce = nextNonce;
-        nextNonce += 1n;
-        submittedNonces.push(nonce);
-        batchSizes.push(items.length);
-        return Promise.resolve({
-          signerAddress: WALLET,
-          nonce: nonce.toString(10),
-          rawTx: Buffer.from(`evm-${nonce.toString(10)}`),
-          txHash: `0x${randomBytes(32).toString('hex')}`,
+      prepareTx: (items: readonly PreparedItem[]): Promise<PreparedTx> =>
+        Promise.resolve({
           feeCap: 100n,
-        });
-      },
+          sign: () => {
+            const nonce = nextNonce;
+            nextNonce += 1n;
+            submittedNonces.push(nonce);
+            batchSizes.push(items.length);
+            return Promise.resolve({
+              signerAddress: WALLET,
+              nonce: nonce.toString(10),
+              rawTx: Buffer.from(`evm-${nonce.toString(10)}`),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 100n,
+            });
+          },
+        }),
       broadcast: async () => {
         activeBroadcasts += 1;
         peakConcurrency = Math.max(peakConcurrency, activeBroadcasts);
@@ -229,19 +233,23 @@ describe('NetworkSweeper with the real queue', () => {
             maxFeeNative: 100n,
           },
         }),
-      buildAndSign: (items: readonly PreparedItem[]) => {
-        if (items.some(({ item }) => item.digest.equals(poisoned.digest))) {
-          poisonedAttempts += 1;
-          return Promise.reject(new Error('transient RPC failure on batch 0'));
-        }
-        return Promise.resolve({
-          signerAddress: WALLET,
-          nonce: null,
-          rawTx: Buffer.from('ok'),
-          txHash: `0x${randomBytes(32).toString('hex')}`,
+      prepareTx: (items: readonly PreparedItem[]) =>
+        Promise.resolve({
           feeCap: 100n,
-        });
-      },
+          sign: () => {
+            if (items.some(({ item }) => item.digest.equals(poisoned.digest))) {
+              poisonedAttempts += 1;
+              return Promise.reject(new Error('transient RPC failure on batch 0'));
+            }
+            return Promise.resolve({
+              signerAddress: WALLET,
+              nonce: null,
+              rawTx: Buffer.from('ok'),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 100n,
+            });
+          },
+        }),
       broadcast: (_raw, txHash) =>
         Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } }),
       getTransactionStatus: ([tx]) =>
@@ -318,13 +326,17 @@ describe('NetworkSweeper with the real queue', () => {
             maxFeeNative: 100n,
           },
         }),
-      buildAndSign: () =>
+      prepareTx: () =>
         Promise.resolve({
-          signerAddress: WALLET,
-          nonce: null,
-          rawTx: Buffer.from(`sol-${randomBytes(4).toString('hex')}`),
-          txHash: `0x${randomBytes(32).toString('hex')}`,
           feeCap: 100n,
+          sign: () =>
+            Promise.resolve({
+              signerAddress: WALLET,
+              nonce: null,
+              rawTx: Buffer.from(`sol-${randomBytes(4).toString('hex')}`),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 100n,
+            }),
         }),
       broadcast: async (_raw, txHash) => {
         activeBroadcasts += 1;
@@ -423,13 +435,17 @@ describe('NetworkSweeper with the real queue', () => {
             maxFeeNative: 100n,
           },
         }),
-      buildAndSign: (_items, ctx) =>
+      prepareTx: (_items, ctx) =>
         Promise.resolve({
-          signerAddress: WALLET,
-          nonce: null,
-          rawTx: Buffer.from(ctx.holdsConsolidation ? 'coin-gas' : 'balance-gas'),
-          txHash: `0x${randomBytes(32).toString('hex')}`,
           feeCap: 100n,
+          sign: () =>
+            Promise.resolve({
+              signerAddress: WALLET,
+              nonce: null,
+              rawTx: Buffer.from(ctx.holdsConsolidation ? 'coin-gas' : 'balance-gas'),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 100n,
+            }),
         }),
       broadcast: async (raw, txHash) => {
         const isCoin = raw.toString('utf8') === 'coin-gas';

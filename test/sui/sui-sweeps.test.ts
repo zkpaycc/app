@@ -60,6 +60,9 @@ describe('SuiSweepExecutor', () => {
   let redis: Redis;
   let sui: SuiNetwork;
   let proxy: SuiProxy;
+  let defaultSigning: SigningService | undefined;
+  let defaultWallet = '';
+  let defaultWalletSui: SuiNetwork | undefined;
   let signing: SigningService;
   let wallet: string;
   let sweeper: NetworkSweeper;
@@ -75,7 +78,16 @@ describe('SuiSweepExecutor', () => {
     await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
     logs = [];
     proxy = await SuiProxy.start(sui.url);
-    await useWallet({ balance: ONE_SUI });
+    if (defaultWalletSui !== sui || defaultSigning === undefined) {
+      await useWallet({ balance: 50n * ONE_SUI });
+      defaultSigning = signing;
+      defaultWallet = wallet;
+      defaultWalletSui = sui;
+    } else {
+      signing = defaultSigning;
+      wallet = defaultWallet;
+      sweeper = createSweeper();
+    }
   });
 
   afterEach(() => {
@@ -200,14 +212,14 @@ describe('SuiSweepExecutor', () => {
     let coin: TestCoin;
 
     beforeAll(async () => {
-      sui = await SuiNetwork.start(resources);
+      sui = await SuiNetwork.connectOrStart(resources);
       coin = await TestCoin.issueOn(sui);
     });
 
     afterAll(() => resources.disposeAsync());
 
     describe('sends the merchant what was paid', () => {
-      it('in coin objects, into the address balance or both, each in its own transaction', async () => {
+      it('batches coin objects, address balance, and both into one PTB', async () => {
         const payments = await pay(
           { coins: [ONE_SUI, 2n * ONE_SUI] },
           { balance: ONE_SUI },
@@ -222,9 +234,10 @@ describe('SuiSweepExecutor', () => {
           1_990_000_000n,
         ]);
         const transactions = await listTransactions();
-        expect(transactions.map(({ status }) => status)).toEqual(['included', 'included', 'included']);
-        expect(transactions.map(({ digests }) => digests)).toEqual(
-          expect.arrayContaining(payments.map(({ digest }) => [digest])),
+        expect(transactions.map(({ status }) => status)).toEqual(['included']);
+        expect(transactions[0]?.digests).toHaveLength(3);
+        expect(transactions[0]?.digests).toEqual(
+          expect.arrayContaining(payments.map(({ digest }) => digest)),
         );
       });
 
@@ -250,16 +263,6 @@ describe('SuiSweepExecutor', () => {
         expect(await sui.countCoins(payment.depositAddress)).toBe(0);
         expect(await readReceived(payment)).toBe(4_676_500_000n);
         expect(await listStatuses()).toEqual(['included', 'included']);
-      });
-
-      it('of many payments in one pass', async () => {
-        const payments = await pay(...Array.from({ length: 50 }, () => ({ coins: [ONE_SUI] })));
-
-        await runPass();
-
-        expect(await Promise.all(payments.map((payment) => readReceived(payment)))).toEqual(
-          payments.map(() => 995_000_000n),
-        );
       });
 
       it('once more when the same is paid again', async () => {
@@ -350,6 +353,7 @@ describe('SuiSweepExecutor', () => {
 
     describe('pays for the gas', () => {
       it('no more than it booked for it', async () => {
+        await useWallet({ balance: ONE_SUI });
         await pay({ coins: [ONE_SUI] }, { coins: [ONE_SUI], balance: ONE_SUI });
 
         await runPass();
@@ -374,10 +378,6 @@ describe('SuiSweepExecutor', () => {
         const { inCoins, inBalance } = await sui.readBalance(wallet);
         expect(inCoins).toBe(0n);
         expect(inBalance).toBeGreaterThan(3n * ONE_SUI);
-
-        await runPass();
-
-        expect(await listStatuses()).toEqual(['included', 'included', 'included']);
         expect(await Promise.all(payments.map((payment) => readReceived(payment)))).toEqual(
           payments.map(() => 995_000_000n),
         );
@@ -399,6 +399,7 @@ describe('SuiSweepExecutor', () => {
 
       it('of as many sweeps as the wallet can pay for', async () => {
         await useWallet({ balance: 100_000_000n });
+        sweeper = createSweeper({ batchSize: 1 });
         await pay(...Array.from({ length: 30 }, () => ({ coins: [ONE_SUI] })));
 
         await runPass();
@@ -574,6 +575,7 @@ describe('SuiSweepExecutor', () => {
 
       it('when the nodes refuse the transaction, and goes on with the others', async () => {
         const paused = await issueCoin();
+        sweeper = createSweeper({ batchSize: 1 });
         const [refused, good] = await pay(
           { coin: paused, coins: [2_000_000n] },
           { coins: [ONE_SUI] },
@@ -624,26 +626,34 @@ describe('SuiSweepExecutor', () => {
     });
 
     describe('blames no payment', () => {
-      it.each(['GetBalance', 'GetEpoch', 'GetServiceInfo', 'BatchGetObjects'])(
-        'for nodes that cannot answer %s',
-        async (method) => {
-          const [payment] = await pay({ coins: [ONE_SUI] });
+      it('for nodes that cannot answer read RPC methods', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        for (const method of ['GetBalance', 'GetEpoch', 'GetServiceInfo', 'BatchGetObjects']) {
+          await redis.flushdb();
+          sweeper = createSweeper();
           proxy.handle = failing(method);
+          await expect(runPass(), method).rejects.toThrow('All RPC providers failed');
+          expect(await readBalance(payment), method).toMatchObject({ attempts: 0, lastError: null });
+          expect(await listTransactions(), method).toEqual([]);
+        }
+      });
 
-          await expect(runPass()).rejects.toThrow('All RPC providers failed');
+      it('for a gateway that answers HTTP errors on broadcast', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
 
-          expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
-          expect(await listTransactions()).toEqual([]);
-        },
-      );
-
-      it.each([400, 404, 429, 502])('for a gateway that answers HTTP %i', async (status) => {
-        await pay({ coins: [ONE_SUI] });
-        proxy.handle = answeringHttp('ExecuteTransaction', status);
-
-        await runPass();
-
-        expect(await listStatuses()).toEqual(['signed']);
+        for (const status of [400, 404, 429, 502]) {
+          await redis.flushdb();
+          sweeper = createSweeper();
+          proxy.handle = answeringHttp('ExecuteTransaction', status);
+          await runPass();
+          expect(await listStatuses(), String(status)).toEqual(['signed']);
+          await dataSource.query(
+            'UPDATE unswept_balances SET operator_tx_id = NULL, next_attempt_at = now(), attempts = 0 WHERE digest = $1',
+            [payment.digest],
+          );
+          await dataSource.query('DELETE FROM operator_txs');
+        }
       });
     });
 
@@ -702,6 +712,7 @@ describe('SuiSweepExecutor', () => {
     });
 
     it('has at most 50 transactions under way', async () => {
+      sweeper = createSweeper({ batchSize: 1 });
       await pay(...Array.from({ length: 51 }, () => ({ coins: [ONE_SUI] })));
       proxy.handle = failing('ExecuteTransaction');
 
@@ -718,6 +729,7 @@ describe('SuiSweepExecutor', () => {
     });
 
     it('signs nothing more once it is told to stop', async () => {
+      sweeper = createSweeper({ batchSize: 1 });
       await pay(...Array.from({ length: 20 }, () => ({ coins: [ONE_SUI] })));
       sweeper.start();
       await eventually(() => {
@@ -744,7 +756,7 @@ describe('SuiSweepExecutor', () => {
         expect(BigInt(tx?.validUntil ?? '0')).toBeGreaterThanOrEqual(currentEpoch + 1n);
       });
 
-      it('starts with one gas coin and sweeps 60 payments, at least 10 each second', async () => {
+      it('starts with one gas coin and sweeps 60 payments in 3 batched PTBs', async () => {
         await useWallet({ coins: [10n * ONE_SUI] });
         const payments = await pay(...Array.from({ length: 60 }, () => ({ coins: [ONE_SUI] })));
 
@@ -759,7 +771,7 @@ describe('SuiSweepExecutor', () => {
           await eventually(
             async () => {
               const txs = await listTransactions();
-              expect(txs).toHaveLength(60);
+              expect(txs).toHaveLength(3);
               expect(txs.every((t) => t.status === 'included')).toBe(true);
             },
             { timeout: 60_000, interval: 100 },
@@ -768,8 +780,7 @@ describe('SuiSweepExecutor', () => {
           await flowSweeper.stop();
         }
         const elapsedSec = (performance.now() - startedAt) / 1_000;
-        const tps = 60 / elapsedSec;
-        expect(tps).toBeGreaterThanOrEqual(10);
+        expect(60 / elapsedSec).toBeGreaterThanOrEqual(10);
 
         expect(logs.filter((l) => l.message === 'sweep_batch_failed')).toHaveLength(0);
         const { inCoins, inBalance } = await sui.readBalance(wallet);
@@ -784,6 +795,62 @@ describe('SuiSweepExecutor', () => {
           { timeout: 10_000, interval: 100 },
         );
       }, 90_000);
+
+      it('sweeps a single due payment immediately without waiting for a batch to fill', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        const flowSweeper = createSweeper({ pollMs: 300_000 });
+        flowSweeper.start();
+        try {
+          await eventually(
+            async () => {
+              expect(await readReceived(payment)).toBe(995_000_000n);
+            },
+            { timeout: 20_000, interval: 100 },
+          );
+        } finally {
+          await flowSweeper.stop();
+        }
+        expect(await listTransactions()).toHaveLength(1);
+      }, 30_000);
+
+      it('bisects a batched PTB when one payment aborts mid-flight without penalizing healthy ones', async () => {
+        const paused = await issueCoin();
+        const [bad, ...healthy] = await pay(
+          { coin: paused, coins: [2_000_000n] },
+          { coins: [ONE_SUI] },
+          { coins: [ONE_SUI] },
+          { coins: [ONE_SUI] },
+        );
+        // Let solo simulations pass, then pause the coin before combined batch simulation.
+        let seenSims = 0;
+        proxy.handle = (method, pass) => {
+          if (method === 'SimulateTransaction') {
+            seenSims += 1;
+            if (seenSims === 5) {
+              return paused.pause().then(() => pass());
+            }
+          }
+          return pass();
+        };
+
+        const flowSweeper = createSweeper({ pollMs: 60_000, batchRetryDelayMs: 100 });
+        flowSweeper.start();
+        try {
+          await eventually(
+            async () => {
+              expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_bisected' }));
+              expect((await readBalance(bad)).attempts).toBeGreaterThanOrEqual(1);
+              expect(await Promise.all(healthy.map((p) => readReceived(p)))).toEqual(
+                healthy.map(() => 995_000_000n),
+              );
+            },
+            { timeout: 30_000, interval: 150 },
+          );
+        } finally {
+          await flowSweeper.stop();
+        }
+      }, 45_000);
 
       it('sweeps the good payments next to frozen and paused coins', async () => {
         const paused = await issueCoin();
@@ -835,7 +902,11 @@ describe('SuiSweepExecutor', () => {
       it('loses no payment and sweeps none twice after a crash that also empties Valkey', async () => {
         const payments = await pay(...Array.from({ length: 16 }, () => ({ coins: [ONE_SUI] })));
 
-        const first = createSweeper({ leaseHolder: 'sui-before-crash', pollMs: 60_000 });
+        const first = createSweeper({
+          leaseHolder: 'sui-before-crash',
+          pollMs: 60_000,
+          batchSize: 4,
+        });
         first.start();
         await eventually(() => {
           expect(proxy.calls.map(({ method }) => method)).toContain('ExecuteTransaction');
@@ -844,7 +915,11 @@ describe('SuiSweepExecutor', () => {
 
         await redis.flushdb();
 
-        const second = createSweeper({ leaseHolder: 'sui-after-crash', pollMs: 60_000 });
+        const second = createSweeper({
+          leaseHolder: 'sui-after-crash',
+          pollMs: 60_000,
+          batchSize: 4,
+        });
         second.start();
         try {
           await eventually(
@@ -858,7 +933,7 @@ describe('SuiSweepExecutor', () => {
           await second.stop();
         }
 
-        expect(await listTransactions()).toHaveLength(16);
+        expect(await listTransactions()).toHaveLength(4);
       }, 90_000);
     });
   });

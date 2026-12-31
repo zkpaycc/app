@@ -15,6 +15,7 @@ import {
   type TestWallet,
 } from '../api.js';
 import { providerAt, rpcConfigOf } from '../provider-at.js';
+import { shouldRunDefaultForkSuite } from './config.js';
 
 const BASE = 'eip155:8453';
 const BASE_CHAIN_ID = 8453;
@@ -35,7 +36,7 @@ function walletCodeOf(owner: Address): Hex {
   ]);
 }
 
-describe('a contract wallet', () => {
+describe.skipIf(!shouldRunDefaultForkSuite())('a contract wallet', () => {
   const resources = new AsyncDisposableStack();
   let anvil: Anvil;
   let api: TestApi;

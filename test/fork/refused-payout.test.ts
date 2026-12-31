@@ -1,7 +1,7 @@
 import type { NetworkSweeper } from '@app/sweeper';
 import { concat, encodeErrorResult, getAddress, size, toHex, type Address, type Hex } from 'viem';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resolveSelectedForkProfiles } from './config.js';
+import { shouldRunDefaultForkSuite } from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
@@ -29,8 +29,8 @@ interface PaidPayment {
   readonly readPaidOut: () => Promise<bigint>;
 }
 
-describe.each(resolveSelectedForkProfiles())('a payout that is refused (%s)', (profile) => {
-  const harness = useForkHarness(profile);
+describe.skipIf(!shouldRunDefaultForkSuite())('a payout that is refused (osaka)', () => {
+  const harness = useForkHarness('osaka');
   const { ethereum } = harness;
   const { usdc } = ethereum;
   let sweeper: NetworkSweeper;

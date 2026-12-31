@@ -1,8 +1,79 @@
-import type { PreparedItem } from './adapter.js';
+import type { PreparedItem, TransferItem } from './adapter.js';
+
+export interface BatchOrderOptions {
+  readonly maxBatchSize: number;
+  readonly groupKey?: ((item: TransferItem) => readonly string[]) | undefined;
+}
 
 export interface BatchPlanOptions {
   readonly maxBatchSize: number;
   readonly maxBatchWeight?: bigint | undefined;
+}
+
+/**
+ * Partitions items into strict isolation tiers (`fresh`, `retry`, `bisecting`, `solo`) so retries,
+ * bisecting items, and solo items never share a batch with fresh items. Within `fresh` and `retry`,
+ * recursively co-locates items sharing `groupKey` prefixes in first-seen order so the group
+ * containing the oldest waiting item always goes first.
+ */
+export function partitionForBatching<T>(
+  items: readonly T[],
+  itemOf: (entry: T) => TransferItem,
+  { maxBatchSize, groupKey }: BatchOrderOptions,
+): T[][] {
+  if (items.length === 0) return [];
+  if (maxBatchSize <= 1 || items.length === 1) return [[...items]];
+
+  const fresh: T[] = [];
+  const retry: T[] = [];
+  const bisecting: T[] = [];
+  const solo: T[] = [];
+
+  for (const entry of items) {
+    const item = itemOf(entry);
+    if (item.maxBatchSize === 1) solo.push(entry);
+    else if (item.maxBatchSize !== null && item.maxBatchSize < maxBatchSize) bisecting.push(entry);
+    else if (item.attempts > 0) retry.push(entry);
+    else fresh.push(entry);
+  }
+
+  const group = (tier: readonly T[]): T[] =>
+    groupKey === undefined ? [...tier] : groupFirstSeen(tier, (e) => groupKey(itemOf(e)), 0);
+
+  return [group(fresh), group(retry), bisecting, solo].filter((tier) => tier.length > 0);
+}
+
+function groupFirstSeen<T>(
+  entries: readonly T[],
+  keysOf: (entry: T) => readonly string[],
+  depth: number,
+): T[] {
+  if (entries.length <= 1) return [...entries];
+  const hasKey = entries.some((entry) => depth < keysOf(entry).length);
+  if (!hasKey) return [...entries];
+
+  const buckets = new Map<string, T[]>();
+  const unkeyed: T[] = [];
+  for (const entry of entries) {
+    const key = keysOf(entry)[depth];
+    if (key === undefined) {
+      unkeyed.push(entry);
+      continue;
+    }
+    let bucket = buckets.get(key);
+    if (bucket === undefined) {
+      bucket = [];
+      buckets.set(key, bucket);
+    }
+    bucket.push(entry);
+  }
+
+  const ordered: T[] = [];
+  for (const bucket of buckets.values()) {
+    ordered.push(...groupFirstSeen(bucket, keysOf, depth + 1));
+  }
+  ordered.push(...unkeyed);
+  return ordered;
 }
 
 export function planBatches<P extends PreparedItem>(

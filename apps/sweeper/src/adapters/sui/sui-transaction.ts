@@ -17,17 +17,34 @@ export interface SweepTerms {
   readonly gasCoins: readonly Coin[];
 }
 
+export interface SuiSweepEntry {
+  readonly balance: DueBalance;
+  readonly coins: readonly Coin[];
+  readonly includeBalance: boolean;
+}
+
+export function buildSweepBatch(
+  entries: readonly SuiSweepEntry[],
+  gasBudget: bigint,
+  terms: SweepTerms,
+): Promise<Uint8Array> {
+  const tx = new Transaction();
+  for (const { balance, coins, includeBalance } of entries) {
+    addSweep(tx, balance, coins, terms.contract, includeBalance);
+  }
+  if (terms.gasCoins.length > 0) moveRestOfGasToAddressBalance(tx, terms.wallet);
+  setTerms(tx, gasBudget, terms);
+  return tx.build();
+}
+
 export function buildSweep(
   balance: DueBalance,
   coins: readonly Coin[],
   gasBudget: bigint,
   terms: SweepTerms,
+  includeBalance = true,
 ): Promise<Uint8Array> {
-  const tx = new Transaction();
-  addSweep(tx, balance, coins, terms.contract);
-  if (terms.gasCoins.length > 0) moveRestOfGasToAddressBalance(tx, terms.wallet);
-  setTerms(tx, gasBudget, terms);
-  return tx.build();
+  return buildSweepBatch([{ balance, coins, includeBalance }], gasBudget, terms);
 }
 
 function moveRestOfGasToAddressBalance(tx: Transaction, wallet: string): void {

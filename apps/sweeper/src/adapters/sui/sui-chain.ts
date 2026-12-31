@@ -79,6 +79,13 @@ export class SuiChain {
     });
   }
 
+  readAddressBalance(owner: string, coinType: string): Promise<bigint> {
+    return this.nodes.read('getBalance', async ({ core }, signal) => {
+      const { balance } = await core.getBalance({ owner, coinType, signal });
+      return BigInt(balance.addressBalance);
+    });
+  }
+
   /** Lists only `AddressOwner` coins, largest first, excluding unreceivable party coins. */
   listCoins(owner: string, coinType: string, limit: number): Promise<Coin[]> {
     return this.nodes.read('listCoins', async ({ core }, signal) => {

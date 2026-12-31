@@ -45,6 +45,7 @@ export function addSweep(
   { asset, digest, destination }: DueBalance,
   coins: readonly Coin[],
   contract: SuiContract,
+  includeBalance = true,
 ): void {
   const module = moduleOf(contract.packageId);
   const coinType = coinTypeOf(asset);
@@ -65,12 +66,14 @@ export function addSweep(
       arguments: [registry, received, ...payment],
     });
   }
-  const accumulatorRoot = tx.sharedObjectRef({ ...contract.accumulatorRoot, mutable: false });
-  tx.moveCall({
-    target: `${module}::sweep_balance`,
-    typeArguments,
-    arguments: [registry, accumulatorRoot, ...payment],
-  });
+  if (includeBalance) {
+    const accumulatorRoot = tx.sharedObjectRef({ ...contract.accumulatorRoot, mutable: false });
+    tx.moveCall({
+      target: `${module}::sweep_balance`,
+      typeArguments,
+      arguments: [registry, accumulatorRoot, ...payment],
+    });
+  }
 }
 
 export function sumSwept(

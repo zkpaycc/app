@@ -1,6 +1,6 @@
 import type { StructuredLogger } from '@app/domain';
 import type { ItemKey, TransferItem, TxAdapter } from './adapter.js';
-import { planBatches } from './batch-planner.js';
+import { partitionForBatching, planBatches } from './batch-planner.js';
 import type { SweepEconomics } from './economics.js';
 import { cannotPay, errorMessageOf, isSystemicError } from './error-policy.js';
 import { inspectBalances } from './inspection.js';
@@ -96,7 +96,10 @@ export class SweepEngine {
     if (due.length === 0) return { batches: [], hasInFlight: stillInFlight };
 
     const effectiveBatchSize = Math.min(this.batchSize, adapter.capabilities.maxBatchSize);
-    const batches = sliceDueIntoBatches(due, effectiveBatchSize);
+    const batches = partitionForBatching(due, (item) => item, {
+      maxBatchSize: effectiveBatchSize,
+      groupKey: adapter.batchGroupKey?.bind(adapter),
+    }).flatMap((tier) => sliceDueIntoBatches(tier, effectiveBatchSize));
     return { batches, hasInFlight: stillInFlight };
   }
 
@@ -161,10 +164,15 @@ export class SweepEngine {
       if (inspection.ready.length === 0) return;
 
       const effectiveBatchSize = Math.min(this.batchSize, adapter.capabilities.maxBatchSize);
-      const batches = planBatches(inspection.ready, {
+      const batches = partitionForBatching(inspection.ready, ({ item }) => item, {
         maxBatchSize: effectiveBatchSize,
-        maxBatchWeight: adapter.capabilities.maxBatchWeight,
-      });
+        groupKey: adapter.batchGroupKey?.bind(adapter),
+      }).flatMap((tier) =>
+        planBatches(tier, {
+          maxBatchSize: effectiveBatchSize,
+          maxBatchWeight: adapter.capabilities.maxBatchWeight,
+        }),
+      );
 
       if (adapter.capabilities.accountModel === 'nonce') {
         const [first, ...rest] = batches;
@@ -183,21 +191,26 @@ export class SweepEngine {
 
       for (const batch of toRun) {
         if (!canSign()) break;
-        const batchCost = batch.reduce((sum, item) => sum + item.maxFeeNative, 0n);
-        if (batchCost > remainingSpendable) {
+        const balances = batch.map(({ item }) => item);
+        let preparedTx;
+        try {
+          preparedTx = await adapter.prepareTx(batch, context);
+        } catch (error) {
+          if (isSystemicError(error)) throw error;
+          await this.submitter.handlePerBatchFailure(balances, error);
+          continue;
+        }
+        if (preparedTx.feeCap > remainingSpendable) {
           skippedForFunds += 1;
           continue;
         }
-        remainingSpendable -= batchCost;
+        remainingSpendable -= preparedTx.feeCap;
         try {
-          await this.submitter.submitPrepared(wallet, batch, context, canSign);
+          await this.submitter.submitPreparedTx(batch, preparedTx, canSign);
           submitted += 1;
         } catch (error) {
           if (isSystemicError(error)) throw error;
-          await this.submitter.handlePerBatchFailure(
-            batch.map(({ item }) => item),
-            error,
-          );
+          await this.submitter.handlePerBatchFailure(balances, error);
         }
       }
 
@@ -280,21 +293,20 @@ function sliceDueIntoBatches(
     return due.map(({ digest, asset }) => [{ digest, asset }]);
   }
 
-  const solo: TransferItem[] = [];
-  const groupable: TransferItem[] = [];
-  for (const balance of due) {
-    if (balance.maxBatchSize === 1) {
-      solo.push(balance);
-    } else {
-      groupable.push(balance);
-    }
-  }
-
   const batches: ItemKey[][] = [];
   let current: ItemKey[] = [];
   let currentCap = effectiveBatchSize;
 
-  for (const balance of groupable) {
+  for (const balance of due) {
+    if (balance.maxBatchSize === 1) {
+      if (current.length > 0) {
+        batches.push(current);
+        current = [];
+        currentCap = effectiveBatchSize;
+      }
+      batches.push([{ digest: balance.digest, asset: balance.asset }]);
+      continue;
+    }
     const itemCap = Math.min(effectiveBatchSize, balance.maxBatchSize ?? effectiveBatchSize);
     if (current.length > 0 && current.length >= Math.min(currentCap, itemCap)) {
       batches.push(current);
@@ -306,8 +318,5 @@ function sliceDueIntoBatches(
   }
   if (current.length > 0) batches.push(current);
 
-  for (const balance of solo) {
-    batches.push([{ digest: balance.digest, asset: balance.asset }]);
-  }
   return batches;
 }

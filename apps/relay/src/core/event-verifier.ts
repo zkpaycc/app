@@ -190,9 +190,6 @@ function matchesTransferFacts(
   transfer: PayerTransferProjection,
   expectedAmount: bigint,
 ): boolean {
-  // Only a trace shows this transfer, and not every node can trace.
-  if (transfer.source.startsWith('trace:')) return true;
-
   if (
     sumTransfersTo(transaction, transfer.network, transfer.asset, payment.deposit_address) >=
     expectedAmount

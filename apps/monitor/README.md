@@ -11,7 +11,6 @@ The monitor reads the chains and writes down which payments arrived and which we
 Each network has a `ChainMonitor` (`src/core/chain-monitor.ts`) with loops that don't wait for each other:
 
 - The feed puts every new block on a queue in Valkey. Six blocks are read at a time, and their transfers are stored as `detected`. On Solana a gRPC provider can stream the blocks instead, and only those that the stream left out are read.
-- Transfers that only show in traces are added by a second queue, on EVM chains that don't log transfers of their own coin.
 - Every five seconds the stored blocks are compared with the final chain. Their transfers become `confirmed`, or `dropped` when the block is not part of it.
 
 `src/core` holds everything that is the same on every chain. `src/adapters` holds what differs, and may import neither the database nor the queue. [docs/extending-chains-and-families.md](../../docs/extending-chains-and-families.md) says how to add a chain.

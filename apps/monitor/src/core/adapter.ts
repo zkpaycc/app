@@ -51,7 +51,6 @@ export interface BlockData {
   readonly settlements: readonly BlockSettlement[];
   /** Streamed before the provider's filter knew every address, so it must be read in full. */
   readonly incomplete?: boolean;
-  readonly needsTrace?: boolean;
 }
 
 export interface BlockScanner {
@@ -59,10 +58,6 @@ export interface BlockScanner {
   /** With a `hash`, only that block will do, as nodes can have different ones at a height. */
   readBlock(height: bigint, hash?: string): Promise<BlockData>;
   listHeights?(from: bigint, to: bigint): Promise<readonly bigint[]>;
-}
-
-export interface BlockTracer {
-  traceBlock(block: BlockId): Promise<BlockData>;
 }
 
 export interface HeaderLookup {
@@ -99,7 +94,6 @@ export interface BlockAdapter {
   readonly network: string;
   readonly scanner: BlockScanner;
   readonly finality: FinalityProver;
-  readonly tracer?: BlockTracer;
   readonly streamer?: BlockStreamer;
   isCanonicalReceivingAccount?(transfer: BlockTransfer): boolean;
   close?(): void;

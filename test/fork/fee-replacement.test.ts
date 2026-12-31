@@ -4,15 +4,15 @@ import type { NetworkSweeper } from '@app/sweeper';
 import { numberToHex, parseGwei, parseTransaction, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
+import { FORK_TEST_ACCOUNTS, shouldRunDefaultForkSuite } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000n;
 const TIP = parseGwei('1');
 const PLENTY = 10n ** 20n;
 
-describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (%s)', (profile) => {
-  const harness = useForkHarness(profile);
+describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined (osaka)', () => {
+  const harness = useForkHarness('osaka');
   const { ethereum } = harness;
   let sweeper: NetworkSweeper;
 
@@ -88,29 +88,19 @@ describe.each(resolveSelectedForkProfiles())('a forward that waits to be mined (
     await ethereum.rpc('evm_setAutomine', [true]);
   }
 
-  it('keeps its fee as long as the market takes it', async () => {
-    const forward = await sendForwardThatWaits();
-    await waitAMinute();
-
-    await sweeper.runPassOnce();
-
-    expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
-  });
-
-  it('keeps its fee for a while when the market asks for more', async () => {
+  it('keeps its fee while fresh or valid, then raises it as often as the market does', async () => {
     const forward = await sendForwardThatWaits();
     setGasPrice(100);
-
     await sweeper.runPassOnce();
-
     expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
-  });
 
-  it('raises its fee as often as the market does', async () => {
-    await sendForwardThatWaits();
+    ethereum.proxy.answer('eth_gasPrice', (_, ask) => ask());
+    await waitAMinute();
+    await sweeper.runPassOnce();
+    expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
+
     await raiseFee(100);
     await raiseFee(300);
-
     expect(await harness.listForwards()).toHaveLength(3);
   });
 

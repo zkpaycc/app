@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { EXPIRED, MOST_COMPUTE_UNITS, budgetFor, priorityFeeOf } from './solana-fees.js';
 
 describe('the compute budget of a Solana transaction', () => {
-  it('leaves room for more than the simulation used', () => {
-    expect(budgetFor(30_000, null).units).toBe(80_000);
+  it('leaves proportional headroom above what the simulation used', () => {
+    expect(budgetFor(30_000, null).units).toBe(34_000);
+    expect(budgetFor(5_329, null).units).toBe(6_862);
   });
 
   it('never asks for more than a transaction may use', () => {
