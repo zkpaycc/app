@@ -12,9 +12,7 @@ interface SolanaReads {
 }
 
 interface SuiReads {
-  readonly getObject: Readonly<
-    Record<string, { readonly type: string; readonly ownerType: string; readonly contentsBase64: string }>
-  >;
+  readonly getObject: Readonly<Record<string, { readonly type: string; readonly ownerType: string }>>;
   readonly getPackage: Readonly<Record<string, { readonly modulesBase64: Readonly<Record<string, string>> }>>;
 }
 
@@ -41,8 +39,8 @@ export function devnetAnswers(
 
 export function suiTestnetObjects(): ReadonlyMap<unknown, object> {
   const { getObject, getPackage } = readRecorded('sui-1/sui_testnet.json') as SuiReads;
-  const objects = Object.entries(getObject).map(([address, { type, ownerType, contentsBase64 }]) => {
-    const contents = { type: { repr: type }, bcs: contentsBase64 };
+  const objects = Object.entries(getObject).map(([address, { type, ownerType }]) => {
+    const contents = { type: { repr: type } };
     return [address, { address, owner: { __typename: ownerType }, asMoveObject: { contents } }] as const;
   });
   const packages = Object.entries(getPackage).map(([address, { modulesBase64 }]) => {
