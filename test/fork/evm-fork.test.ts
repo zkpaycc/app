@@ -20,7 +20,11 @@ import { mainnet } from 'viem/chains';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../eventually.js';
 import type { Receipt } from './anvil-chain.js';
-import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
+import {
+  FORK_TEST_ACCOUNTS,
+  resolveSelectedForkProfiles,
+  type ForkProfile,
+} from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 import type { Answer } from './rpc-fault-proxy.js';
@@ -31,20 +35,11 @@ const ETH_AMOUNT = 100_000_000_000_000_000n;
 const { delegatedEoaAddress, delegatedEoaKey, operatorAddress, payerAddress } = FORK_TEST_ACCOUNTS;
 const treasury = schemeConstants().treasury as Address;
 
-describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (profile) => {
-  const harness = useForkHarness(profile);
-  const { ethereum, base, webhookReceiver } = harness;
+describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profile: ForkProfile) => {
+  const harness = useForkHarness(profile, { withBase: profile === 'osaka', withRelay: true });
+  const { ethereum, webhookReceiver } = harness;
   const { usdc } = ethereum;
   let monitor: ChainMonitor;
-
-  beforeEach(async () => {
-    monitor = harness.createMonitor(await ethereum.nextBlockNumber());
-  });
-
-  afterEach(async () => {
-    await monitor.stop();
-    expect(webhookReceiver.rejected).toEqual([]);
-  });
 
   async function confirmNewBlocks(): Promise<void> {
     await ethereum.mineBlock();
@@ -74,39 +69,13 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     };
   }
 
-  it('takes an exact USDC payment from seen to paid, forwards it and rounds the fee up', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    const readPayouts = await watchPayouts(payment, usdc);
-    const { transactionHash } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+  beforeEach(async () => {
+    monitor = harness.createMonitor(await ethereum.nextBlockNumber());
+  });
 
-    await monitor.runOnce();
-    await webhookReceiver.waitForEvent('payment.seen', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'seen',
-      receivedPending: '100000000',
-      receivedConfirmed: '0',
-    });
-
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'paid',
-      receivedConfirmed: '100000000',
-    });
-    expect(await harness.listTransfers('in')).toMatchObject([
-      { txHash: transactionHash, source: 'log:0', status: 'confirmed', match: 'expected' },
-    ]);
-
-    expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
-    await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'paid',
-      settlementStatus: 'forwarded',
-    });
-    expect(await harness.listTransfers('sweep')).toMatchObject([
-      { status: 'confirmed', match: 'swept', amount: '99500000', feeAmount: '500000' },
-    ]);
-    expect(await readPayouts()).toEqual({ merchant: 99_500_000n, treasury: 500_000n });
+  afterEach(async () => {
+    await monitor.stop();
+    expect(webhookReceiver.rejected).toEqual([]);
   });
 
   it('stores nothing for a transaction that reverts after its token transfer', async () => {
@@ -157,83 +126,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
       receivedPending: '0',
       receivedConfirmed: '0',
     });
-  });
-
-  it('stores a transfer once when its block is read twice', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    const { blockNumber, transactionHash } = await ethereum.pay(
-      payment.depositAddress,
-      USDC_AMOUNT,
-      usdc,
-    );
-
-    await harness.recordBlocksFrom(BigInt(blockNumber));
-    await harness.recordBlocksFrom(BigInt(blockNumber));
-
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-    expect(await harness.listTransfers('in')).toMatchObject([
-      {
-        network: ethereum.network,
-        txHash: transactionHash,
-        source: 'log:0',
-        amount: '100000000',
-      },
-    ]);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'paid',
-      receivedConfirmed: '100000000',
-    });
-  });
-
-  it('reads a block again that the node did not have yet', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    const { blockNumber } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    let missing = 2;
-    const hideTheBlock: Answer = async (_, ask) => {
-      const reply = (await ask()) as { readonly result: { readonly number: Hex } | null };
-      if (reply.result?.number !== blockNumber || missing === 0) return reply;
-      missing -= 1;
-      return { result: null };
-    };
-    ethereum.proxy.answer('eth_getBlockByNumber', hideTheBlock);
-    ethereum.proxy.answer('eth_getBlockByHash', hideTheBlock);
-
-    await confirmNewBlocks();
-    expect(await harness.listTransfers('in')).toEqual([]);
-
-    await eventually(
-      async () => {
-        await monitor.runOnce();
-        expect(await harness.listTransfers('in')).toMatchObject([
-          { blockNumber: BigInt(blockNumber).toString(10), status: 'confirmed' },
-        ]);
-      },
-      { timeout: 15_000, interval: 500 },
-    );
-    expect(missing).toBe(0);
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({ status: 'paid' });
-  });
-
-  it('drops a seen transfer when its block is replaced, and the payment waits again', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    await confirmNewBlocks();
-    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    await monitor.runOnce();
-    await webhookReceiver.waitForEvent('payment.seen', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({ status: 'seen' });
-
-    await ethereum.rpc('anvil_reorg', [1, []]);
-    await confirmNewBlocks();
-
-    expect(await harness.listTransfers('in')).toMatchObject([{ status: 'dropped' }]);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'waiting',
-      receivedPending: '0',
-      receivedConfirmed: '0',
-    });
-    const events = harness.dataSource.getRepository(EventEntity);
-    expect(await events.countBy({ type: 'payment.confirmed' })).toBe(0);
   });
 
   it(`credits ETH that a contract sends, found in ${profile === 'osaka' ? 'the traces of the node' : 'the EIP-7708 logs'}`, async () => {
@@ -383,159 +275,6 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('waits for the rest of a partial payment, then forwards all of it', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    await ethereum.pay(payment.depositAddress, 40_000_000n, usdc);
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.partial', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'partial',
-      amountStatus: 'partial',
-      receivedConfirmed: '40000000',
-    });
-
-    await ethereum.pay(payment.depositAddress, 60_000_000n, usdc);
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'paid',
-      receivedConfirmed: '100000000',
-    });
-
-    expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
-    await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
-    expect(await harness.listTransfers('sweep')).toMatchObject([
-      { status: 'confirmed', amount: '99500000', feeAmount: '500000' },
-    ]);
-  });
-
-  it('reports a payment that arrives on Base instead of Ethereum, and leaves it where it is', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    const { blockNumber } = await base.pay(payment.depositAddress, USDC_AMOUNT, base.usdc);
-
-    await harness.recordBlocksFrom(BigInt(blockNumber), base);
-    await webhookReceiver.waitForEvent('payment.wrong_network', payment.id);
-    expect(await harness.listTransfers('in')).toMatchObject([
-      {
-        network: base.network,
-        digest: payment.digest,
-        match: 'wrong_network',
-        status: 'confirmed',
-      },
-    ]);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'wrong_network',
-      exceptions: expect.arrayContaining(['wrong_network']) as unknown,
-    });
-
-    await harness.createSweeper({ chain: base }).runPassOnce();
-    await harness.createSweeper().runPassOnce();
-    expect(await harness.listForwards()).toEqual([]);
-    expect(await base.readBalance(payment.depositAddress, base.usdc)).toBe(USDC_AMOUNT);
-  });
-
-  it('refuses a payment to a wallet that cannot take ETH, and stores nothing', async () => {
-    const destination = harness.contracts.rejectEthDest;
-    const id = await harness.mintPaymentId({ destination, amount: ETH_AMOUNT });
-
-    const response = await harness.postPayment(id, webhookReceiver.url).expect(422);
-
-    expect(response.body).toMatchObject({ error: { code: 'destination_rejects_native' } });
-    expect(await harness.dataSource.getRepository(PaymentEntity).count()).toBe(0);
-  });
-
-  it('holds a payment without a fee when the wallet stops taking ETH after it was created', async () => {
-    const { acceptEthImpl, rejectEthDest } = harness.contracts;
-    const { creationCode } = TEST_CONTRACTS.UpgradeableDestinationProxy;
-    const destination = await ethereum.deploy(concatHex([creationCode, pad(acceptEthImpl)]));
-    const payment = await harness.registerPayment({ destination, amount: ETH_AMOUNT });
-    const readPayouts = await watchPayouts(payment);
-    await ethereum.pay(payment.depositAddress, ETH_AMOUNT);
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-
-    const upgrade = encodeFunctionData({
-      abi: TEST_CONTRACTS_ABI,
-      functionName: 'upgrade',
-      args: [rejectEthDest],
-    });
-    await ethereum.send({ to: destination, data: upgrade });
-    expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
-
-    await webhookReceiver.waitForEvent('payment.deferred', payment.id);
-    expect(await readPayouts()).toEqual({ merchant: 0n, treasury: 0n });
-    expect(await ethereum.readBalance(payment.depositAddress)).toBe(ETH_AMOUNT);
-    expect(await harness.listTransfers('sweep')).toMatchObject([
-      { status: 'confirmed', match: 'deferred', amount: '100000000000000000', feeAmount: '0' },
-    ]);
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'held',
-      settlementStatus: 'held',
-      exceptions: expect.arrayContaining(['held']) as unknown,
-    });
-  });
-
-  it('forwards the good token of a deposit and leaves the one that reverts', async () => {
-    const { revertingToken } = harness.contracts;
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    const readPayouts = await watchPayouts(payment, usdc);
-    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    await ethereum.mint(revertingToken, payment.depositAddress, 50_000_000n);
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-
-    expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
-
-    await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
-    await webhookReceiver.waitForEvent('payment.deferred', payment.id);
-    const settlements = await harness.listTransfers('sweep');
-    expect(settlements.toSorted((a, b) => a.match.localeCompare(b.match))).toMatchObject([
-      {
-        asset: `eip155:1/erc20:${revertingToken.toLowerCase()}`,
-        match: 'deferred',
-        amount: '50000000',
-        feeAmount: '0',
-      },
-      {
-        asset: `eip155:1/erc20:${usdc.toLowerCase()}`,
-        match: 'swept',
-        amount: '99500000',
-        feeAmount: '500000',
-      },
-    ]);
-    expect(await readPayouts()).toEqual({ merchant: 99_500_000n, treasury: 500_000n });
-    expect(await ethereum.readBalance(payment.depositAddress, revertingToken)).toBe(50_000_000n);
-  });
-
-  it('finds its transaction again after a kill between sending and the receipt, and sends no second', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-    const countSent = async (): Promise<number> =>
-      Number(await ethereum.rpc<Hex>('eth_getTransactionCount', [operatorAddress, 'latest']));
-    const sentBefore = await countSent();
-
-    await ethereum.rpc('evm_setAutomine', [false]);
-    await harness.createSweeper().runPassOnce();
-    const [sent] = await harness.listForwards();
-    expect(sent).toMatchObject({ status: 'broadcast' });
-
-    await harness.dataSource.query(
-      `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL`,
-    );
-    await harness.createSweeper().runPassOnce();
-    await ethereum.mineBlock();
-    await harness.createSweeper().runPassOnce();
-    const txHash = sent?.txHash;
-    expect(await harness.listForwards()).toMatchObject([{ txHash, status: 'included' }]);
-    expect(await countSent()).toBe(sentBefore + 1);
-
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
-    expect(await harness.listTransfers('sweep')).toMatchObject([{ txHash, status: 'confirmed' }]);
-  });
-
   it('reports and forwards ETH that arrives again at a payment without an amount', async () => {
     const payment = await harness.registerPayment();
     const readPayouts = await watchPayouts(payment);
@@ -565,93 +304,361 @@ describe.each(resolveSelectedForkProfiles())('the whole payment flow on %s', (pr
     });
   });
 
-  it('sends no payment.seen for a block that a reorg removed', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    await confirmNewBlocks();
-    await harness.stopRelay();
+  describe.skipIf(profile !== 'osaka')('hardfork-independent flows', () => {
+    it('takes an exact USDC payment from seen to paid, forwards it and rounds the fee up', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      const readPayouts = await watchPayouts(payment, usdc);
+      const { transactionHash } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
 
-    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    await monitor.runOnce();
-    const seenEvent = await harness.dataSource
-      .getRepository(EventEntity)
-      .findOneByOrFail({ type: 'payment.seen' });
+      await monitor.runOnce();
+      await webhookReceiver.waitForEvent('payment.seen', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'seen',
+        receivedPending: '100000000',
+        receivedConfirmed: '0',
+      });
 
-    await ethereum.rpc('anvil_reorg', [1, []]);
-    await ethereum.mineBlock();
-    await harness.startRelay();
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'paid',
+        receivedConfirmed: '100000000',
+      });
+      expect(await harness.listTransfers('in')).toMatchObject([
+        { txHash: transactionHash, source: 'log:0', status: 'confirmed', match: 'expected' },
+      ]);
 
-    await eventually(async () => {
-      const deliveries = await harness.dataSource.query<{ status: string; attempt_log: { error: string }[] }[]>(
-        `SELECT status, attempt_log FROM webhook_deliveries WHERE event_seq = $1`,
-        [seenEvent.seq],
+      expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
+      await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'paid',
+        settlementStatus: 'forwarded',
+      });
+      expect(await harness.listTransfers('sweep')).toMatchObject([
+        { status: 'confirmed', match: 'swept', amount: '99500000', feeAmount: '500000' },
+      ]);
+      expect(await readPayouts()).toEqual({ merchant: 99_500_000n, treasury: 500_000n });
+    });
+
+    it('stores a transfer once when its block is read twice', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      const { blockNumber, transactionHash } = await ethereum.pay(
+        payment.depositAddress,
+        USDC_AMOUNT,
+        usdc,
       );
-      expect(deliveries).toMatchObject([
+
+      await harness.recordBlocksFrom(BigInt(blockNumber));
+      await harness.recordBlocksFrom(BigInt(blockNumber));
+
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+      expect(await harness.listTransfers('in')).toMatchObject([
         {
-          status: 'failed',
-          attempt_log: [expect.objectContaining({ error: 'onchain_invalid:tx_not_found' })],
+          network: ethereum.network,
+          txHash: transactionHash,
+          source: 'log:0',
+          amount: '100000000',
         },
       ]);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'paid',
+        receivedConfirmed: '100000000',
+      });
     });
-    expect(webhookReceiver.eventsOf(payment.id)).toEqual([]);
-  });
 
-  it('blocks a webhook whose stored transfer amount disagrees with the real on-chain receipt', async () => {
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    await harness.stopRelay();
-    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-    await confirmNewBlocks();
+    it('reads a block again that the node did not have yet', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      const { blockNumber } = await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+      let missing = 2;
+      const hideTheBlock: Answer = async (_, ask) => {
+        const reply = (await ask()) as { readonly result: { readonly number: Hex } | null };
+        if (reply.result?.number !== blockNumber || missing === 0) return reply;
+        missing -= 1;
+        return { result: null };
+      };
+      ethereum.proxy.answer('eth_getBlockByNumber', hideTheBlock);
+      ethereum.proxy.answer('eth_getBlockByHash', hideTheBlock);
 
-    const confirmed = await harness.dataSource
-      .getRepository(EventEntity)
-      .findOneByOrFail({ type: 'payment.confirmed' });
-    await harness.dataSource.query(
-      `UPDATE events SET data = jsonb_set(data, '{transfer,amount}', '"1000000000"') WHERE seq = $1`,
-      [confirmed.seq],
-    );
-    await harness.startRelay();
+      await confirmNewBlocks();
+      expect(await harness.listTransfers('in')).toEqual([]);
 
-    await eventually(async () => {
-      const deliveries = await harness.dataSource.query<{ status: string; attempt_log: { error: string }[] }[]>(
-        `SELECT status, attempt_log FROM webhook_deliveries WHERE event_seq = $1`,
+      await eventually(
+        async () => {
+          await monitor.runOnce();
+          expect(await harness.listTransfers('in')).toMatchObject([
+            { blockNumber: BigInt(blockNumber).toString(10), status: 'confirmed' },
+          ]);
+        },
+        { timeout: 15_000, interval: 500 },
+      );
+      expect(missing).toBe(0);
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({ status: 'paid' });
+    });
+
+    it('drops a seen transfer when its block is replaced, and the payment waits again', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      await confirmNewBlocks();
+      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+      await monitor.runOnce();
+      await webhookReceiver.waitForEvent('payment.seen', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({ status: 'seen' });
+
+      await ethereum.rpc('anvil_reorg', [1, []]);
+      await confirmNewBlocks();
+
+      expect(await harness.listTransfers('in')).toMatchObject([{ status: 'dropped' }]);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'waiting',
+        receivedPending: '0',
+        receivedConfirmed: '0',
+      });
+      const events = harness.dataSource.getRepository(EventEntity);
+      expect(await events.countBy({ type: 'payment.confirmed' })).toBe(0);
+    });
+
+    it('waits for the rest of a partial payment, then forwards all of it', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      await ethereum.pay(payment.depositAddress, 40_000_000n, usdc);
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.partial', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'partial',
+        amountStatus: 'partial',
+        receivedConfirmed: '40000000',
+      });
+
+      await ethereum.pay(payment.depositAddress, 60_000_000n, usdc);
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'paid',
+        receivedConfirmed: '100000000',
+      });
+
+      expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
+      await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
+      expect(await harness.listTransfers('sweep')).toMatchObject([
+        { status: 'confirmed', amount: '99500000', feeAmount: '500000' },
+      ]);
+    });
+
+    it('reports a payment that arrives on Base instead of Ethereum, and leaves it where it is', async () => {
+      const { base } = harness;
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      const { blockNumber } = await base.pay(payment.depositAddress, USDC_AMOUNT, base.usdc);
+
+      await harness.recordBlocksFrom(BigInt(blockNumber), base);
+      await webhookReceiver.waitForEvent('payment.wrong_network', payment.id);
+      expect(await harness.listTransfers('in')).toMatchObject([
+        {
+          network: base.network,
+          digest: payment.digest,
+          match: 'wrong_network',
+          status: 'confirmed',
+        },
+      ]);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'wrong_network',
+        exceptions: expect.arrayContaining(['wrong_network']) as unknown,
+      });
+
+      await harness.createSweeper({ chain: base }).runPassOnce();
+      await harness.createSweeper().runPassOnce();
+      expect(await harness.listForwards()).toEqual([]);
+      expect(await base.readBalance(payment.depositAddress, base.usdc)).toBe(USDC_AMOUNT);
+    });
+
+    it('refuses a payment to a wallet that cannot take ETH, and stores nothing', async () => {
+      const destination = harness.contracts.rejectEthDest;
+      const id = await harness.mintPaymentId({ destination, amount: ETH_AMOUNT });
+
+      const response = await harness.postPayment(id, webhookReceiver.url).expect(422);
+
+      expect(response.body).toMatchObject({ error: { code: 'destination_rejects_native' } });
+      expect(await harness.dataSource.getRepository(PaymentEntity).count()).toBe(0);
+    });
+
+    it('holds a payment without a fee when the wallet stops taking ETH after it was created', async () => {
+      const { acceptEthImpl, rejectEthDest } = harness.contracts;
+      const { creationCode } = TEST_CONTRACTS.UpgradeableDestinationProxy;
+      const destination = await ethereum.deploy(concatHex([creationCode, pad(acceptEthImpl)]));
+      const payment = await harness.registerPayment({ destination, amount: ETH_AMOUNT });
+      const readPayouts = await watchPayouts(payment);
+      await ethereum.pay(payment.depositAddress, ETH_AMOUNT);
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+
+      const upgrade = encodeFunctionData({
+        abi: TEST_CONTRACTS_ABI,
+        functionName: 'upgrade',
+        args: [rejectEthDest],
+      });
+      await ethereum.send({ to: destination, data: upgrade });
+      expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
+
+      await webhookReceiver.waitForEvent('payment.deferred', payment.id);
+      expect(await readPayouts()).toEqual({ merchant: 0n, treasury: 0n });
+      expect(await ethereum.readBalance(payment.depositAddress)).toBe(ETH_AMOUNT);
+      expect(await harness.listTransfers('sweep')).toMatchObject([
+        { status: 'confirmed', match: 'deferred', amount: '100000000000000000', feeAmount: '0' },
+      ]);
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'held',
+        settlementStatus: 'held',
+        exceptions: expect.arrayContaining(['held']) as unknown,
+      });
+    });
+
+    it('forwards the good token of a deposit and leaves the one that reverts', async () => {
+      const { revertingToken } = harness.contracts;
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      const readPayouts = await watchPayouts(payment, usdc);
+      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+      await ethereum.mint(revertingToken, payment.depositAddress, 50_000_000n);
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+
+      expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
+
+      await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
+      await webhookReceiver.waitForEvent('payment.deferred', payment.id);
+      const settlements = await harness.listTransfers('sweep');
+      expect(settlements.toSorted((a, b) => a.match.localeCompare(b.match))).toMatchObject([
+        {
+          asset: `eip155:1/erc20:${revertingToken.toLowerCase()}`,
+          match: 'deferred',
+          amount: '50000000',
+          feeAmount: '0',
+        },
+        {
+          asset: `eip155:1/erc20:${usdc.toLowerCase()}`,
+          match: 'swept',
+          amount: '99500000',
+          feeAmount: '500000',
+        },
+      ]);
+      expect(await readPayouts()).toEqual({ merchant: 99_500_000n, treasury: 500_000n });
+      expect(await ethereum.readBalance(payment.depositAddress, revertingToken)).toBe(50_000_000n);
+    });
+
+    it('finds its transaction again after a kill between sending and the receipt, and sends no second', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+      const countSent = async (): Promise<number> =>
+        Number(await ethereum.rpc<Hex>('eth_getTransactionCount', [operatorAddress, 'latest']));
+      const sentBefore = await countSent();
+
+      await ethereum.rpc('evm_setAutomine', [false]);
+      await harness.createSweeper().runPassOnce();
+      const [sent] = await harness.listForwards();
+      expect(sent).toMatchObject({ status: 'broadcast' });
+
+      await harness.dataSource.query(
+        `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL`,
+      );
+      await harness.createSweeper().runPassOnce();
+      await ethereum.mineBlock();
+      await harness.createSweeper().runPassOnce();
+      const txHash = sent?.txHash;
+      expect(await harness.listForwards()).toMatchObject([{ txHash, status: 'included' }]);
+      expect(await countSent()).toBe(sentBefore + 1);
+
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
+      expect(await harness.listTransfers('sweep')).toMatchObject([{ txHash, status: 'confirmed' }]);
+    });
+
+    it('sends no payment.seen for a block that a reorg removed', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      await confirmNewBlocks();
+      await harness.stopRelay();
+
+      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+      await monitor.runOnce();
+      const seenEvent = await harness.dataSource
+        .getRepository(EventEntity)
+        .findOneByOrFail({ type: 'payment.seen' });
+
+      await ethereum.rpc('anvil_reorg', [1, []]);
+      await ethereum.mineBlock();
+      await harness.startRelay();
+
+      await eventually(async () => {
+        const deliveries = await harness.dataSource.query<{ status: string; attempt_log: { error: string }[] }[]>(
+          `SELECT status, attempt_log FROM webhook_deliveries WHERE event_seq = $1`,
+          [seenEvent.seq],
+        );
+        expect(deliveries).toMatchObject([
+          {
+            status: 'failed',
+            attempt_log: [expect.objectContaining({ error: 'onchain_invalid:tx_not_found' })],
+          },
+        ]);
+      });
+      expect(webhookReceiver.eventsOf(payment.id)).toEqual([]);
+    });
+
+    it('blocks a webhook whose stored transfer amount disagrees with the real on-chain receipt', async () => {
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      await harness.stopRelay();
+      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+      await confirmNewBlocks();
+
+      const confirmed = await harness.dataSource
+        .getRepository(EventEntity)
+        .findOneByOrFail({ type: 'payment.confirmed' });
+      await harness.dataSource.query(
+        `UPDATE events SET data = jsonb_set(data, '{transfer,amount}', '"1000000000"') WHERE seq = $1`,
         [confirmed.seq],
       );
-      expect(deliveries).toMatchObject([
-        {
-          status: 'failed',
-          attempt_log: [expect.objectContaining({ error: 'onchain_invalid:transfer_mismatch' })],
-        },
-      ]);
-    });
-    expect(webhookReceiver.eventsOf(payment.id).filter(({ type }) => type === 'payment.confirmed')).toEqual([]);
-  });
+      await harness.startRelay();
 
-  it('waits for registry depth finality before confirming a payment', async () => {
-    await monitor.stop();
-    const firstBlock = await ethereum.nextBlockNumber();
-    monitor = harness.createMonitor(firstBlock, ethereum, 2);
-
-    const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-    await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-
-    await monitor.runOnce();
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'seen',
-      receivedPending: '100000000',
-      receivedConfirmed: '0',
+      await eventually(async () => {
+        const deliveries = await harness.dataSource.query<{ status: string; attempt_log: { error: string }[] }[]>(
+          `SELECT status, attempt_log FROM webhook_deliveries WHERE event_seq = $1`,
+          [confirmed.seq],
+        );
+        expect(deliveries).toMatchObject([
+          {
+            status: 'failed',
+            attempt_log: [expect.objectContaining({ error: 'onchain_invalid:transfer_mismatch' })],
+          },
+        ]);
+      });
+      expect(webhookReceiver.eventsOf(payment.id).filter(({ type }) => type === 'payment.confirmed')).toEqual([]);
     });
 
-    await ethereum.mineBlock();
-    await monitor.runOnce();
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'seen',
-      receivedConfirmed: '0',
-    });
+    it('waits for registry depth finality before confirming a payment', async () => {
+      await monitor.stop();
+      const firstBlock = await ethereum.nextBlockNumber();
+      monitor = harness.createMonitor(firstBlock, ethereum, 2);
 
-    await ethereum.mineBlock();
-    await monitor.runOnce();
-    expect(await harness.readPayment(payment)).toMatchObject({
-      status: 'paid',
-      receivedConfirmed: '100000000',
+      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
+      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
+
+      await monitor.runOnce();
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'seen',
+        receivedPending: '100000000',
+        receivedConfirmed: '0',
+      });
+
+      await ethereum.mineBlock();
+      await monitor.runOnce();
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'seen',
+        receivedConfirmed: '0',
+      });
+
+      await ethereum.mineBlock();
+      await monitor.runOnce();
+      expect(await harness.readPayment(payment)).toMatchObject({
+        status: 'paid',
+        receivedConfirmed: '100000000',
+      });
     });
   });
 });

@@ -56,6 +56,11 @@ interface SweeperOptions extends Partial<CreateSweeperOptions> {
   readonly chain?: AnvilChain;
 }
 
+interface ForkHarnessOptions {
+  readonly withBase?: boolean;
+  readonly withRelay?: boolean;
+}
+
 interface Services {
   readonly contracts: DeployedTestContracts;
   readonly registry: RegistryClient;
@@ -63,21 +68,26 @@ interface Services {
   readonly api: INestApplication;
 }
 
-export function useForkHarness(profile: ForkProfile): EvmForkHarness {
-  const harness = new EvmForkHarness(profile);
+export function useForkHarness(
+  profile: ForkProfile,
+  options: ForkHarnessOptions = {},
+): EvmForkHarness {
+  const harness = new EvmForkHarness(profile, options);
   beforeAll(() => harness.start());
   beforeEach(async () => {
     await harness.reset();
-    await harness.startRelay();
+    if (options.withRelay === true) await harness.startRelay();
   });
-  afterEach(() => harness.stopRelay());
+  if (options.withRelay === true) {
+    afterEach(() => harness.stopRelay());
+  }
   afterAll(() => harness.stop());
   return harness;
 }
 
 export class EvmForkHarness {
   readonly ethereum: AnvilChain;
-  readonly base = new AnvilChain(FORK_CHAINS.base);
+  private readonly baseChain: AnvilChain | undefined;
   private nextClientIp = 1;
   readonly webhookReceiver = new VerifiedWebhookReceiver(operatorAddress);
   readonly dataSource = createAppDataSource(DATABASE_URL);
@@ -86,9 +96,17 @@ export class EvmForkHarness {
   private services: Services | undefined;
   private relay: RelayModule | undefined;
 
-  constructor(profile: ForkProfile) {
+  constructor(profile: ForkProfile, options: ForkHarnessOptions = {}) {
     this.ethereum = new AnvilChain(FORK_CHAINS.ethereum, profile);
-    this.chains = [this.ethereum, this.base];
+    this.baseChain = options.withBase === true ? new AnvilChain(FORK_CHAINS.base) : undefined;
+    this.chains = this.baseChain === undefined ? [this.ethereum] : [this.ethereum, this.baseChain];
+  }
+
+  get base(): AnvilChain {
+    if (this.baseChain === undefined) {
+      throw new Error('The Base fork chain is disabled; pass { withBase: true } to useForkHarness');
+    }
+    return this.baseChain;
   }
 
   get contracts(): DeployedTestContracts {

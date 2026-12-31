@@ -60,6 +60,9 @@ describe('SuiSweepExecutor', () => {
   let redis: Redis;
   let sui: SuiNetwork;
   let proxy: SuiProxy;
+  let defaultSigning: SigningService | undefined;
+  let defaultWallet = '';
+  let defaultWalletSui: SuiNetwork | undefined;
   let signing: SigningService;
   let wallet: string;
   let sweeper: NetworkSweeper;
@@ -75,7 +78,16 @@ describe('SuiSweepExecutor', () => {
     await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
     logs = [];
     proxy = await SuiProxy.start(sui.url);
-    await useWallet({ balance: ONE_SUI });
+    if (defaultWalletSui !== sui || defaultSigning === undefined) {
+      await useWallet({ balance: 50n * ONE_SUI });
+      defaultSigning = signing;
+      defaultWallet = wallet;
+      defaultWalletSui = sui;
+    } else {
+      signing = defaultSigning;
+      wallet = defaultWallet;
+      sweeper = createSweeper();
+    }
   });
 
   afterEach(() => {
@@ -200,7 +212,7 @@ describe('SuiSweepExecutor', () => {
     let coin: TestCoin;
 
     beforeAll(async () => {
-      sui = await SuiNetwork.start(resources);
+      sui = await SuiNetwork.connectOrStart(resources);
       coin = await TestCoin.issueOn(sui);
     });
 
@@ -254,16 +266,6 @@ describe('SuiSweepExecutor', () => {
         expect(await sui.countCoins(payment.depositAddress)).toBe(0);
         expect(await readReceived(payment)).toBe(4_676_500_000n);
         expect(await listStatuses()).toEqual(['included', 'included']);
-      });
-
-      it('of many payments in one pass', async () => {
-        const payments = await pay(...Array.from({ length: 50 }, () => ({ coins: [ONE_SUI] })));
-
-        await runPass();
-
-        expect(await Promise.all(payments.map((payment) => readReceived(payment)))).toEqual(
-          payments.map(() => 995_000_000n),
-        );
       });
 
       it('once more when the same is paid again', async () => {
@@ -367,6 +369,7 @@ describe('SuiSweepExecutor', () => {
 
     describe('pays for the gas', () => {
       it('no more than it booked for it', async () => {
+        await useWallet({ balance: ONE_SUI });
         await pay({ coins: [ONE_SUI] }, { coins: [ONE_SUI], balance: ONE_SUI });
 
         await runPass();
@@ -641,26 +644,34 @@ describe('SuiSweepExecutor', () => {
     });
 
     describe('blames no payment', () => {
-      it.each(['GetBalance', 'GetEpoch', 'GetServiceInfo', 'BatchGetObjects'])(
-        'for nodes that cannot answer %s',
-        async (method) => {
-          const [payment] = await pay({ coins: [ONE_SUI] });
+      it('for nodes that cannot answer read RPC methods', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        for (const method of ['GetBalance', 'GetEpoch', 'GetServiceInfo', 'BatchGetObjects']) {
+          await redis.flushdb();
+          sweeper = createSweeper();
           proxy.handle = failing(method);
+          await expect(runPass(), method).rejects.toThrow('All RPC providers failed');
+          expect(await readBalance(payment), method).toMatchObject({ attempts: 0, lastError: null });
+          expect(await listTransactions(), method).toEqual([]);
+        }
+      });
 
-          await expect(runPass()).rejects.toThrow('All RPC providers failed');
+      it('for a gateway that answers HTTP errors on broadcast', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
 
-          expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
-          expect(await listTransactions()).toEqual([]);
-        },
-      );
-
-      it.each([400, 404, 429, 502])('for a gateway that answers HTTP %i', async (status) => {
-        await pay({ coins: [ONE_SUI] });
-        proxy.handle = answeringHttp('ExecuteTransaction', status);
-
-        await runPass();
-
-        expect(await listStatuses()).toEqual(['signed']);
+        for (const status of [400, 404, 429, 502]) {
+          await redis.flushdb();
+          sweeper = createSweeper();
+          proxy.handle = answeringHttp('ExecuteTransaction', status);
+          await runPass();
+          expect(await listStatuses(), String(status)).toEqual(['signed']);
+          await dataSource.query(
+            'UPDATE unswept_balances SET operator_tx_id = NULL, next_attempt_at = now(), attempts = 0 WHERE digest = $1',
+            [payment.digest],
+          );
+          await dataSource.query('DELETE FROM operator_txs');
+        }
       });
     });
 

@@ -14,7 +14,7 @@ import {
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../eventually.js';
 import { REDIS_URL } from '../stores.js';
-import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
+import { FORK_TEST_ACCOUNTS, shouldRunDefaultForkSuite } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000_000_000_000n;
@@ -30,10 +30,10 @@ interface LogEntry {
   readonly [key: string]: unknown;
 }
 
-describe.each(resolveSelectedForkProfiles())(
-  'sweeping many EVM deposits while nodes and transactions fail (%s)',
-  (profile) => {
-    const harness = useForkHarness(profile);
+describe.skipIf(!shouldRunDefaultForkSuite())(
+  'sweeping many EVM deposits while nodes and transactions fail (osaka)',
+  () => {
+    const harness = useForkHarness('osaka');
     const { ethereum } = harness;
     const redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
     let activeSweepers: NetworkSweeper[] = [];

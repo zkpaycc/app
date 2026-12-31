@@ -41,3 +41,7 @@ export function resolveSelectedForkProfiles(): readonly ForkProfile[] {
   }
   throw new Error(`Invalid ZKPAY_FORK_PROFILE="${raw}". Expected "osaka", "amsterdam", or "all".`);
 }
+
+export function shouldRunDefaultForkSuite(): boolean {
+  return resolveSelectedForkProfiles().includes('osaka');
+}

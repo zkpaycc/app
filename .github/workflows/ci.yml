@@ -176,13 +176,9 @@ jobs:
           exit "${failed}"
 
   evm-fork-suite:
-    name: Payments on two local EVM chains (${{ matrix.profile }} rules)
+    name: Payments on local EVM chains (osaka and amsterdam)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [osaka, amsterdam]
     steps:
       - name: Checkout app
         uses: actions/checkout@v7.0.1
@@ -199,8 +195,6 @@ jobs:
         run: pnpm build
 
       - name: Run the EVM suite
-        env:
-          ZKPAY_FORK_PROFILE: ${{ matrix.profile }}
         run: pnpm test:fork
 
   sui-suite:
