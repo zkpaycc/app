@@ -85,7 +85,9 @@ export class SolanaSweepAdapter
     const { network, registry, pool } = options;
     this.network = network;
     const deployment = registry.getSchemeDeployment(network, 'solana/1');
-    if (deployment?.treasury === undefined) throw new Error(`No program is known for ${network}`);
+    if (deployment?.treasury === undefined) {
+      throw new Error(`No program with a treasury is known for ${network}`);
+    }
     this.program = address(deployment.anchor);
     this.treasury = address(deployment.treasury);
     this.chain = new SolanaChain(pool);

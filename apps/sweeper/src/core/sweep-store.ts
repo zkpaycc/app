@@ -14,13 +14,23 @@ import type {
   ItemKey as BalanceKey,
   ItemRef as ClaimedBalance,
   MinedOutcome,
+  RevertCategory,
   TrackedTx as InFlightRecord,
   TransferItem as DueBalance,
 } from './adapter.js';
 
 export type { BalanceKey, ClaimedBalance, DueBalance, SweepFailure };
 
-const LOOK_AGAIN = `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '1 day')`;
+const afterTheWaitSoFar = (atMost: string): string =>
+  `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '${atMost}')`;
+const LOOK_AGAIN = afterTheWaitSoFar('1 day');
+/** `$2` is the reason of this failure. */
+const AT_ONCE_THEN_LOOK_AGAIN = `CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END`;
+/** A busy chain clears up however old the payment is, but each try costs gas. */
+const TRY_AGAIN: Readonly<Record<RevertCategory, string>> = {
+  item_changed: AT_ONCE_THEN_LOOK_AGAIN,
+  chain_busy: afterTheWaitSoFar('1 hour'),
+};
 /** A mined sweep is final by then on every network, and recorded if it moved money. */
 const IN_AN_HOUR = `now() + interval '1 hour'`;
 /** Each sweep that is mined costs gas, and a destination can make it fail on purpose. */
@@ -323,12 +333,12 @@ export class SweepStore {
             reason: revertReason,
           });
         } else if (revertCategory !== undefined) {
-          // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
+          // `awaitRecord` would clear `b.last_error`, which decides whether to try again at once.
           await manager.query(
             `UPDATE unswept_balances AS b
              SET operator_tx_id = NULL,
                  mined_tx_id = NULL,
-                 next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
+                 next_attempt_at = ${TRY_AGAIN[revertCategory]},
                  last_error = $2
              WHERE b.operator_tx_id = ANY($1::uuid[])`,
             [idsOf(versions), revertReason],
@@ -481,7 +491,7 @@ export class SweepStore {
         await manager.query(
           `UPDATE unswept_balances AS b
            SET operator_tx_id = NULL,
-               next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
+               next_attempt_at = ${AT_ONCE_THEN_LOOK_AGAIN},
                last_error = $2
            WHERE b.operator_tx_id = ANY($1::uuid[])
            RETURNING b.digest, b.asset`,

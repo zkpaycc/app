@@ -582,6 +582,24 @@ describe('SweepStore', () => {
       expect(afterRepeat?.minutes).toBeGreaterThanOrEqual(1);
     });
 
+    it.each([
+      ['1 second', 1],
+      ['10 minutes', 10],
+      ['9 days', 60],
+    ])(
+      'counts no attempt when the chain was too busy, and waits when the payment is %s old',
+      async (age, minutes) => {
+        await updateBalances(`waiting_since = now() - interval '${age}'`);
+
+        await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
+
+        expect(await listStatuses()).toEqual(['reverted']);
+        expect(await listBalances()).toEqual([
+          { attempts: 0, error: 'too busy', claimed: false, minutes },
+        ]);
+      },
+    );
+
     it('is the last one after the third failure, as each costs gas', async () => {
       await updateBalances('attempts = 2');
 
@@ -615,6 +633,7 @@ describe('SweepStore', () => {
 
       it('and keeps them together when the chain was too busy', async () => {
         await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
+        await updateBalances('next_attempt_at = now()');
 
         const released = { attempts: 0, maxBatchSize: null, lastError: 'too busy' };
         expect(await listDue()).toMatchObject([released, released]);

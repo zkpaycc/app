@@ -34,6 +34,7 @@ A network without a key is logged as `sweeper_without_key` and keeps the process
 
 - What hits every balance of a network, such as an empty wallet, no RPC provider or no database, counts against none of them. The job is tried again.
 - A sweep that is mined but fails is tried again after an hour. Once the balance has failed three times in all it is given up, and logged as `sweep_given_up`.
+- Two failures on Sui are no fault of the payment and don't count. When a coin of the deposit has changed, the sweep is tried again at once, and after as long as the balance has waited when that happens twice in a row. When the chain was too busy, the same batch is tried again after as long as it has waited so far, at least a minute and at most an hour.
 - A balance that fails its simulation is looked at again after as long as it has waited so far, at least a minute and at most a day.
 - A balance that the signer refuses for its payment ID is given up at once, and logged as `sweep_quarantined`.
 - When a batch fails and nobody knows which balance is at fault, its balances go into batches of half the size. None of them counts as failed until it is alone.
@@ -42,7 +43,7 @@ A network without a key is logged as `sweeper_without_key` and keeps the process
 
 | | EVM | Solana | Sui |
 | --- | --- | --- | --- |
-| Deposits in a transaction | 20, and 10 million gas | 1 | 1 |
+| Deposits in a transaction | 20, and 10 million gas | 1 | 30, and 480 coins |
 | Transactions at a time | 1, because of the nonce | 16 | 16 |
 | A transaction that is not mined | Gets a higher fee after 30 to 90 seconds, and is cancelled after 5 minutes | Expires with its blockhash | Expires after the next epoch |
 
