@@ -30,7 +30,7 @@ export class ExportedPaymentDto extends PaymentResponseDto {
   @ApiProperty({
     example: FORWARD.fee_amount,
     description:
-      'The fees that the contract paid zkpay on those forwards, in the smallest unit of `asset`.',
+      'The fees that the contract took for zkpay on those forwards, in the smallest unit of `asset`.',
   })
   fee_amount!: string;
 
