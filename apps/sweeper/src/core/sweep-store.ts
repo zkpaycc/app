@@ -32,10 +32,8 @@ export type SignedTransaction = Pick<
 > &
   Partial<Pick<OperatorTxEntity, 'nonce' | 'validUntil'>>;
 
-export interface Inclusion {
-  readonly txHash: string;
-  readonly revertReason?: string;
-  readonly retryWithoutPenalty?: boolean;
+export interface Inclusion
+  extends Pick<MinedOutcome, 'txHash' | 'revertReason' | 'retryWithoutPenalty'> {
   readonly failures?: readonly SweepFailure[];
 }
 
@@ -43,7 +41,7 @@ export function inclusionOf(outcome: MinedOutcome): Inclusion {
   return {
     txHash: outcome.txHash,
     ...(outcome.succeeded ? {} : { revertReason: outcome.revertReason ?? 'The transaction failed' }),
-    ...(outcome.retryWithoutPenalty ? { retryWithoutPenalty: true } : {}),
+    ...(outcome.retryWithoutPenalty && { retryWithoutPenalty: outcome.retryWithoutPenalty }),
     ...(outcome.itemFailures !== undefined && { failures: outcome.itemFailures }),
   };
 }
@@ -312,7 +310,7 @@ export class SweepStore {
           `SELECT digest, asset FROM unswept_balances WHERE operator_tx_id = ANY($1::uuid[])`,
           [idsOf(versions)],
         );
-        if (claimed.length > 1) {
+        if (claimed.length > 1 && retryWithoutPenalty !== 'whole') {
           const released = unwrapReturningRows<BalanceKey>(
             await manager.query(
               `UPDATE unswept_balances
@@ -330,7 +328,7 @@ export class SweepStore {
             next_batch_size: nextCap,
             reason: revertReason,
           });
-        } else if (retryWithoutPenalty === true) {
+        } else if (retryWithoutPenalty !== undefined) {
           // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
           await manager.query(
             `UPDATE unswept_balances AS b

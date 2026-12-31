@@ -482,15 +482,14 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
 }
 
 function toMinedOutcome(txHash: string, execution: Execution): MinedOutcome {
-  const { error } = execution;
+  const { error, isReceiveAbort, isCancelledForCongestion } = execution;
   if (error === null) return { txHash, succeeded: true };
-  const temporaryReason = temporaryReasonOf(execution);
-  return temporaryReason === undefined
-    ? { txHash, succeeded: false, revertReason: `The transaction failed: ${error}` }
-    : { txHash, succeeded: false, revertReason: temporaryReason, retryWithoutPenalty: true };
-}
-
-function temporaryReasonOf(execution: Execution): string | undefined {
-  if (execution.isReceiveAbort) return COIN_CONFLICT_REASON;
-  return execution.isCancelledForCongestion ? CONGESTION_REASON : undefined;
+  const failed = { txHash, succeeded: false };
+  if (isReceiveAbort) {
+    return { ...failed, revertReason: COIN_CONFLICT_REASON, retryWithoutPenalty: 'split' };
+  }
+  if (isCancelledForCongestion) {
+    return { ...failed, revertReason: CONGESTION_REASON, retryWithoutPenalty: 'whole' };
+  }
+  return { ...failed, revertReason: `The transaction failed: ${error}` };
 }

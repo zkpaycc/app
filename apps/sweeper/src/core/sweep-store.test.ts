@@ -552,7 +552,7 @@ describe('SweepStore', () => {
     it('retries without counting an attempt when retryWithoutPenalty is set, backing off on repeat', async () => {
       await settle({
         revertReason: 'A coin changed before the sweep ran',
-        retryWithoutPenalty: true,
+        retryWithoutPenalty: 'split',
       });
 
       expect(await listStatuses()).toEqual(['reverted']);
@@ -569,7 +569,7 @@ describe('SweepStore', () => {
       await store.settle([second], {
         txHash: second.txHash,
         revertReason: 'A coin changed before the sweep ran',
-        retryWithoutPenalty: true,
+        retryWithoutPenalty: 'split',
       });
 
       const [afterRepeat] = (await listBalances()) as {
@@ -592,26 +592,44 @@ describe('SweepStore', () => {
       expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_given_up' }));
     });
 
-    it('bisects a multi-item reverted transaction without counting attempts against the payments', async () => {
-      const first = await insertPayment(dataSource);
-      const second = await insertPayment(dataSource);
-      await recordTransfers(dataSource, first, arrivalAt(first));
-      await recordTransfers(dataSource, second, arrivalAt(second));
-      const both = await store.reserve(sign({ nonce: '9' }), await listDue());
+    describe('and failed for two payments counts against neither', () => {
+      let both: OperatorTxEntity;
 
-      await store.settle([both], { txHash: both.txHash, revertReason: 'atomic abort' });
+      beforeEach(async () => {
+        await pay();
+        await pay();
+        both = await store.reserve(sign({ nonce: '9' }), await listDue());
+      });
 
-      expect(await dataSource.getRepository(OperatorTxEntity).findOneByOrFail({ id: both.id })).toMatchObject({
-        status: 'reverted',
+      const settleBoth = async (
+        change: Partial<Parameters<SweepStore['settle']>[1]>,
+      ): Promise<UnsweptBalanceEntity[]> => {
+        await store.settle([both], { txHash: both.txHash, ...change });
+        const balances = await dataSource.getRepository(UnsweptBalanceEntity).find();
+        return balances.filter(({ digest }) => !digest.equals(payment.digest));
+      };
+
+      it.each([
+        ['when one of them may have caused it', {}],
+        ['when one of them changed on the chain', { retryWithoutPenalty: 'split' }],
+      ] as const)('and splits them %s', async (_, change) => {
+        const balances = await settleBoth({ revertReason: 'atomic abort', ...change });
+
+        const released = { attempts: 0, maxBatchSize: 1, lastError: 'atomic abort', operatorTxId: null };
+        expect(balances).toMatchObject([released, released]);
+        expect(await listStatuses()).toEqual(['signed', 'reverted']);
+        expect(logs).toContainEqual(
+          expect.objectContaining({ message: 'sweep_bisected', balances: 2, next_batch_size: 1 }),
+        );
       });
-      const balances = await dataSource.getRepository(UnsweptBalanceEntity).find({
-        where: [{ digest: first.digest }, { digest: second.digest }],
+
+      it('and keeps them together when the chain was too busy', async () => {
+        const balances = await settleBoth({ revertReason: 'too busy', retryWithoutPenalty: 'whole' });
+
+        const released = { attempts: 0, maxBatchSize: null, lastError: 'too busy', operatorTxId: null };
+        expect(balances).toMatchObject([released, released]);
+        expect(await listDue()).toHaveLength(2);
       });
-      expect(balances).toHaveLength(2);
-      expect(balances.every((b) => b.attempts === 0 && b.maxBatchSize === 1 && b.lastError === 'atomic abort')).toBe(true);
-      expect(logs).toContainEqual(
-        expect.objectContaining({ message: 'sweep_bisected', balances: 2, next_batch_size: 1 }),
-      );
     });
 
     it('settles the other transactions of its nonce', async () => {

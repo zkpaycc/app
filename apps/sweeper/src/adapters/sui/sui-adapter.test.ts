@@ -7,7 +7,7 @@ import type { SuiGrpcClient } from '@mysten/sui/grpc';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
 import { describe, expect, it, vi } from 'vitest';
-import type { TransferItem } from '../../core/adapter.js';
+import type { MinedOutcome, TransferItem } from '../../core/adapter.js';
 import { COIN_CONFLICT_REASON, CONGESTION_REASON, SuiSweepAdapter } from './sui-adapter.js';
 import { SuiChain, type Execution } from './sui-chain.js';
 import type { SuiNodes } from './sui-nodes.js';
@@ -344,14 +344,18 @@ describe('SuiSweepAdapter', () => {
     );
   });
 
-  it.each<[string, Partial<Execution>, string]>([
-    ['whose coin has changed', { error: 'MoveAbort(3)', isReceiveAbort: true }, COIN_CONFLICT_REASON],
+  it.each<[string, Partial<Execution>, Partial<MinedOutcome>]>([
     [
-      'that the chain cancels because the Registry is busy',
-      { error: 'ExecutionCancelledDueToSharedObjectCongestion', isCancelledForCongestion: true },
-      CONGESTION_REASON,
+      'whose coin has changed, which splits a batch',
+      { error: 'MoveAbort(3)', isReceiveAbort: true },
+      { revertReason: COIN_CONFLICT_REASON, retryWithoutPenalty: 'split' },
     ],
-  ])('counts no failure for a sweep %s', async (_name, failure, revertReason) => {
+    [
+      'that the chain cancels because the Registry is busy, which keeps a batch whole',
+      { error: 'ExecutionCancelledDueToSharedObjectCongestion', isCancelledForCongestion: true },
+      { revertReason: CONGESTION_REASON, retryWithoutPenalty: 'whole' },
+    ],
+  ])('counts no failure for a sweep %s', async (_name, failure, retry) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     const answer = makeExecution(failure);
@@ -359,7 +363,7 @@ describe('SuiSweepAdapter', () => {
 
     await expect(adapter.broadcast(Buffer.of(1), 'digest-1')).resolves.toEqual({
       kind: 'finalized',
-      outcome: { txHash: 'digest-1', succeeded: false, revertReason, retryWithoutPenalty: true },
+      outcome: { txHash: 'digest-1', succeeded: false, ...retry },
     });
   });
 
