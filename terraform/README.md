@@ -116,7 +116,7 @@ Nothing in the scripts names a project, region, zone or account:
 | API host for `rollback:live` | `JWT_ISSUER` on the running `zkpay-api` |
 | Account allowed to push to the realtime Worker | `zkpay-worker` in that project |
 
-`live/live.tfvars` holds only choices: `root_domain`, the alert emails, the support inbox and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The login overrides an older `project_id` or `region` left in that file, and Terraform warns about older Cloudflare IDs and ignores them. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
+`live/live.tfvars` holds only choices: `root_domain`, the alert emails, the support inbox and any size overrides. For a new project, log both CLIs in, apply `bootstrap/`, write `live/live.tfvars` from the example, and plan. A project without a state bucket stops every script before it changes anything. The `web` repo takes its domain from `ROOT_DOMAIN` in `scripts/deploy-live.sh`.
 
 ## Homepage
 

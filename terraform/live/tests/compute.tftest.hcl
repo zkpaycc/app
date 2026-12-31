@@ -5,7 +5,6 @@ mock_provider "cloudflare" {}
 variables {
   project_id              = "test-project"
   region                  = "us-central1"
-  environment             = "live"
   vpc_name                = "zkpay-vpc"
   cloudrun_subnet_name    = "zkpay-cloudrun"
   worker_network_tag      = "restricted"

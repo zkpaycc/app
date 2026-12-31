@@ -3,11 +3,6 @@ output "postgres_instance_name" {
   value       = google_sql_database_instance.postgres.name
 }
 
-output "postgres_private_ip" {
-  description = "Private VPC IPv4 address of the Cloud SQL PostgreSQL 18 instance."
-  value       = google_sql_database_instance.postgres.private_ip_address
-}
-
 output "postgres_connection_name" {
   description = "Cloud SQL instance connection name."
   value       = google_sql_database_instance.postgres.connection_name
@@ -16,11 +11,6 @@ output "postgres_connection_name" {
 output "valkey_instance_id" {
   description = "Short ID of the Memorystore for Valkey instance, which its metrics are labelled with."
   value       = google_memorystore_instance.valkey.instance_id
-}
-
-output "valkey_endpoints" {
-  description = "PSC endpoints for connecting to Memorystore for Valkey."
-  value       = google_memorystore_instance.valkey.endpoints
 }
 
 output "valkey_server_ca_pem" {

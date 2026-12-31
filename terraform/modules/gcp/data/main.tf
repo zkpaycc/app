@@ -1,5 +1,5 @@
 locals {
-  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  name_prefix = "zkpay"
 
   core_secret_access_matrix = {
     "database-url-app"     = [var.service_account_emails.api, var.service_account_emails.monitor, var.service_account_emails.worker]

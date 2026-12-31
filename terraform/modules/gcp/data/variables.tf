@@ -8,11 +8,6 @@ variable "region" {
   type        = string
 }
 
-variable "environment" {
-  description = "Deployment environment label (live)."
-  type        = string
-}
-
 variable "vpc_id" {
   description = "VPC network resource ID."
   type        = string

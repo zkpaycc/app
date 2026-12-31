@@ -1,5 +1,5 @@
 locals {
-  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  name_prefix = "zkpay"
 }
 
 resource "google_monitoring_notification_channel" "pager" {
