@@ -121,7 +121,3 @@ export function buildEvmLogSource(txLocalLogIndex: number): string {
 export function buildEvmNativeTxSource(): string {
   return 'tx';
 }
-
-export function buildEvmTraceSource(pathIndices: readonly number[]): string {
-  return `trace:${pathIndices.map(String).join('.')}`;
-}

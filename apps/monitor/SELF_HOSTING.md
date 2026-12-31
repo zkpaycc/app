@@ -42,7 +42,7 @@ If a provider needs a key, name a variable in its entry (`"auth": "ETHEREUM_RPC_
 
 What the chains need:
 
-- EVM providers have to serve `eth_getBlockReceipts`. Some chains don't log transfers of their own coin yet (EIP-7708), and coin that a contract sends there only shows in traces. To see such payments, mark a provider that serves `debug_traceBlockByHash` with `"capabilities": { "trace": true }`.
+- EVM providers have to serve `eth_getBlockReceipts`. Token transfers, direct top-level native sends, and factory `Received` events are always detected. On chains that have activated EIP-7708 native transfer logs, internal native coin sends from contracts are detected automatically from those logs.
 - Solana is read over JSON-RPC. You can add a Yellowstone gRPC endpoint (`"transport": "grpc"`), which sends the blocks as they are made.
 - Sui is followed over gRPC (`"transport": "grpc"`). At least one provider has to work without a key or any other header, because the objects of a payment are read without one. On mainnet also name a GraphQL endpoint without a key (`"transport": "graphql"`), because full nodes drop old transactions, and one of those is needed to check the contract.
 

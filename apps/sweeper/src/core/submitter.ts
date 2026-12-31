@@ -6,6 +6,7 @@ import type {
   BroadcastOutcome,
   ItemKey,
   PreparedItem,
+  PreparedTx,
   TransferItem,
   TxAdapter,
 } from './adapter.js';
@@ -137,22 +138,41 @@ export class BatchSubmitter {
     context: AccountState,
     canSign: CanSign,
   ): Promise<void> {
-    const { adapter, store } = this.options;
+    const { adapter } = this.options;
     const balances = items.map(({ item }) => item);
-    const batchCost = items.reduce((sum, item) => sum + item.maxFeeNative, 0n);
-    if (batchCost > context.spendableNative) throw cannotPay(wallet);
     if (!canSign()) return;
 
-    let signed;
+    let preparedTx: PreparedTx;
     try {
-      signed = await adapter.buildAndSign(items, context);
+      preparedTx = await adapter.prepareTx(items, context);
     } catch (error) {
       const handled = await this.handlePerBatchFailure(balances, error);
       if (handled !== null) return;
       throw error;
     }
 
-    if (signed.feeCap > context.spendableNative) throw cannotPay(wallet);
+    if (preparedTx.feeCap > context.spendableNative) throw cannotPay(wallet);
+    await this.submitPreparedTx(items, preparedTx, canSign);
+  }
+
+  async submitPreparedTx(
+    items: readonly PreparedItem[],
+    preparedTx: PreparedTx,
+    canSign: CanSign,
+  ): Promise<void> {
+    const { store } = this.options;
+    const balances = items.map(({ item }) => item);
+    if (!canSign()) return;
+
+    let signed;
+    try {
+      signed = await preparedTx.sign();
+    } catch (error) {
+      const handled = await this.handlePerBatchFailure(balances, error);
+      if (handled !== null) return;
+      throw error;
+    }
+
     if (!canSign()) return;
 
     const stored = await store.reserve(
@@ -211,8 +231,23 @@ export class BatchSubmitter {
   ): Promise<SubmitOutcome> {
     const { adapter, store, logger, network } = this.options;
     const balances = items.map(({ item }) => item);
-    const batchCost = items.reduce((sum, item) => sum + item.maxFeeNative, 0n);
 
+    if (!canSign() || signal?.aborted) {
+      releaseContext();
+      return { kind: 'done', result: { status: 'skipped' } };
+    }
+
+    let preparedTx: PreparedTx;
+    try {
+      preparedTx = await adapter.prepareTx(items, context);
+    } catch (error) {
+      const handled = await this.handlePerBatchFailure(balances, error);
+      releaseContext();
+      if (handled !== null) return { kind: 'done', result: handled };
+      throw error;
+    }
+
+    const feeCap = preparedTx.feeCap;
     if (!canSign() || signal?.aborted) {
       releaseContext();
       return { kind: 'done', result: { status: 'skipped' } };
@@ -222,7 +257,7 @@ export class BatchSubmitter {
     if (adapter.capabilities.accountModel === 'expiry') {
       reservation = await this.budget.reserve(
         wallet,
-        batchCost,
+        feeCap,
         context.spendableNative,
         context.singleTxOnly === true
           ? undefined
@@ -238,7 +273,7 @@ export class BatchSubmitter {
               return freshCtx.spendableNative;
             },
       );
-    } else if (batchCost > context.spendableNative) {
+    } else if (feeCap > context.spendableNative) {
       releaseContext();
       throw cannotPay(wallet);
     }
@@ -252,7 +287,7 @@ export class BatchSubmitter {
 
       let signed;
       try {
-        signed = await adapter.buildAndSign(items, context);
+        signed = await preparedTx.sign();
       } catch (error) {
         reservation?.abort();
         const handled = await this.handlePerBatchFailure(balances, error);
@@ -294,7 +329,7 @@ export class BatchSubmitter {
       reservation?.abort();
       releaseContext();
       if (error instanceof Error && error.name === 'InsufficientFundsError') {
-        logger.warn('sweeper_wallet_low', { network, wallet, required: batchCost.toString(10) });
+        logger.warn('sweeper_wallet_low', { network, wallet, required: feeCap.toString(10) });
       }
       throw error;
     }

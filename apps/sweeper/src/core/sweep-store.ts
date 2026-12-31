@@ -307,24 +307,51 @@ export class SweepStore {
         [idsOf(versions), txHash, status],
       );
       await releaseRecorded(manager, versions);
-      if (revertReason !== undefined && retryWithoutPenalty === true) {
-        // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
-        await manager.query(
-          `UPDATE unswept_balances AS b
-           SET operator_tx_id = NULL,
-               mined_tx_id = NULL,
-               next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
-               last_error = $2
-           WHERE b.operator_tx_id = ANY($1::uuid[])`,
-          [idsOf(versions), revertReason],
+      if (revertReason !== undefined) {
+        const claimed = await manager.query<BalanceKey[]>(
+          `SELECT digest, asset FROM unswept_balances WHERE operator_tx_id = ANY($1::uuid[])`,
+          [idsOf(versions)],
         );
+        if (claimed.length > 1) {
+          const released = unwrapReturningRows<BalanceKey>(
+            await manager.query(
+              `UPDATE unswept_balances
+               SET operator_tx_id = NULL, mined_tx_id = NULL, last_error = $2, next_attempt_at = now()
+               WHERE operator_tx_id = ANY($1::uuid[])
+               RETURNING digest, asset`,
+              [idsOf(versions), revertReason],
+            ),
+          );
+          const nextCap = Math.ceil(released.length / 2);
+          await applyBatchCap(manager, released, nextCap);
+          this.logger.warn('sweep_bisected', {
+            network: this.network,
+            balances: released.length,
+            next_batch_size: nextCap,
+            reason: revertReason,
+          });
+        } else if (retryWithoutPenalty === true) {
+          // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
+          await manager.query(
+            `UPDATE unswept_balances AS b
+             SET operator_tx_id = NULL,
+                 mined_tx_id = NULL,
+                 next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
+                 last_error = $2
+             WHERE b.operator_tx_id = ANY($1::uuid[])`,
+            [idsOf(versions), revertReason],
+          );
+        } else {
+          const unrecorded = await awaitRecord(manager, versions);
+          await this.countFailures(
+            manager,
+            unrecorded.map((balance) => ({ ...balance, reason: revertReason })),
+            SWEEP_AGAIN,
+          );
+        }
       } else {
-        const unrecorded = await awaitRecord(manager, versions);
-        const failed =
-          revertReason === undefined
-            ? failures
-            : unrecorded.map((balance) => ({ ...balance, reason: revertReason }));
-        await this.countFailures(manager, failed, SWEEP_AGAIN);
+        await awaitRecord(manager, versions);
+        await this.countFailures(manager, failures, SWEEP_AGAIN);
       }
       await deleteEmptyBalances(manager, digestsIn(versions));
     });

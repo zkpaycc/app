@@ -191,6 +191,7 @@ describe('SuiSweepAdapter', () => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
+    vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(0n);
     const largest = makeCoin(formatSuiAddress(randomBytes(32)), 100_000n);
     const dust = makeCoin(formatSuiAddress(randomBytes(32)), 1n);
     const listCoins = vi
@@ -208,7 +209,10 @@ describe('SuiSweepAdapter', () => {
     expect(listCoins).toHaveBeenNthCalledWith(1, DEPOSIT, SUI_NATIVE_COIN_TYPE, 500);
     expect(listCoins).toHaveBeenNthCalledWith(2, DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
     expect(simulate).toHaveBeenCalledTimes(2);
-    expect(outcome).toMatchObject({ kind: 'ready', prepared: { depositCoins: [largest] } });
+    expect(outcome).toMatchObject({
+      kind: 'ready',
+      prepared: { depositCoins: [largest], includeBalance: false, batchWeight: 22n },
+    });
 
     listCoins.mockResolvedValueOnce([largest]);
     simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
@@ -225,6 +229,7 @@ describe('SuiSweepAdapter', () => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
+    vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(0n);
     const largest = makeCoin(formatSuiAddress(randomBytes(32)), 100_000n);
     const listCoins = vi.spyOn(chain, 'listCoins').mockResolvedValueOnce([largest]);
     vi.spyOn(chain, 'simulate').mockResolvedValueOnce(makeExecution());
@@ -233,6 +238,78 @@ describe('SuiSweepAdapter', () => {
     await adapter.simulate(makeBalance(COIN_CONFLICT_REASON), context);
 
     expect(listCoins).toHaveBeenCalledWith(DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
+  });
+
+  it('skips empty deposits without calling simulate, and weights coin/balance/object counts', async () => {
+    const adapter = makeAdapter();
+    const chain = stubChain(adapter);
+    vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
+    const listCoins = vi.spyOn(chain, 'listCoins');
+    const readAddressBalance = vi.spyOn(chain, 'readAddressBalance');
+    const simulate = vi.spyOn(chain, 'simulate').mockResolvedValue(makeExecution());
+    const context = await adapter.getAccountState(WALLET, 0n, 0);
+
+    listCoins.mockResolvedValueOnce([]);
+    readAddressBalance.mockResolvedValueOnce(1n);
+    await expect(adapter.simulate(makeBalance(), context)).resolves.toEqual({
+      kind: 'skip',
+      reason: 'empty_deposit_on_chain',
+    });
+    expect(simulate).not.toHaveBeenCalled();
+
+    listCoins.mockResolvedValueOnce([]);
+    readAddressBalance.mockResolvedValueOnce(100n);
+    await expect(adapter.simulate(makeBalance(), context)).resolves.toMatchObject({
+      kind: 'ready',
+      prepared: { includeBalance: true, batchWeight: 30n },
+    });
+
+    listCoins.mockResolvedValueOnce([makeCoin(formatSuiAddress(randomBytes(32)), 100n)]);
+    readAddressBalance.mockResolvedValueOnce(100n);
+    await expect(adapter.simulate(makeBalance(), context)).resolves.toMatchObject({
+      kind: 'ready',
+      prepared: { includeBalance: true, batchWeight: 52n },
+    });
+
+    const manyCoins = Array.from({ length: 300 }, () =>
+      makeCoin(formatSuiAddress(randomBytes(32)), 10n),
+    );
+    listCoins.mockResolvedValueOnce(manyCoins);
+    readAddressBalance.mockResolvedValueOnce(0n);
+    await expect(adapter.simulate(makeBalance(), context)).resolves.toMatchObject({
+      kind: 'ready',
+      prepared: { includeBalance: false, batchWeight: 413n },
+    });
+  });
+
+  it('simulates multi-item batches once in prepareTx for exact feeCap and throws on abort', async () => {
+    const adapter = makeAdapter();
+    const chain = stubChain(adapter);
+    vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
+    const context = await adapter.getAccountState(WALLET, 0n, 0);
+    const makePrepared = () => ({
+      item: makeBalance(),
+      depositCoins: [makeCoin(formatSuiAddress(randomBytes(32)), 100n)],
+      includeBalance: false,
+      feeCap: 4_000_000n,
+      onChainAmount: 100n,
+      estimatedCostNative: 1_000_000n,
+      maxFeeNative: 4_000_000n,
+      batchWeight: 22n,
+    });
+
+    const simulate = vi
+      .spyOn(chain, 'simulate')
+      .mockResolvedValueOnce(makeExecution({ gasUsed: 1_000_000n }));
+    const preparedTx = await adapter.prepareTx([makePrepared(), makePrepared()], context);
+
+    expect(simulate).toHaveBeenCalledTimes(1);
+    expect(preparedTx.feeCap).toBe(1_200_000n);
+
+    simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(1)' }));
+    await expect(adapter.prepareTx([makePrepared(), makePrepared()], context)).rejects.toThrow(
+      'The batched sweep would fail: MoveAbort(1)',
+    );
   });
 
   it('marks receive abort broadcasts as retryWithoutPenalty without counting a failure', async () => {

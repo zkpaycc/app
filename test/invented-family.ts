@@ -7,7 +7,7 @@ import {
 } from '@app/domain';
 import { MONITOR_FAMILIES, type BlockAdapterFactory, type BlockHeader } from '@app/monitor';
 import { SIGNING_FAMILIES, eip155SigningDriver, type SigningFamilyDriver } from '@app/signing';
-import { SWEEPER_FAMILIES, type AdapterFactory } from '@app/sweeper';
+import { SWEEPER_FAMILIES, type AdapterFactory, type PreparedItem } from '@app/sweeper';
 import {
   AddressError,
   CORE_TERM_TAGS,
@@ -398,15 +398,20 @@ function sweeperOf(chain: InventedChain): AdapterFactory {
           },
         });
       },
-      async buildAndSign([prepared]) {
-        if (prepared === undefined) throw new Error('Expected one item');
-        const signed = await signing.signSweep(signingDriver, prepared.item.depositAddress);
-        return {
-          signerAddress: signed.signer,
-          rawTx: Buffer.from(JSON.stringify(signed)),
-          txHash: `sweep:${prepared.item.depositAddress}:${String(chain.height + 1n)}`,
+      prepareTx([prepared]: readonly PreparedItem[]) {
+        if (prepared === undefined) return Promise.reject(new Error('Expected one item'));
+        return Promise.resolve({
           feeCap: 0n,
-        };
+          sign: async () => {
+            const signed = await signing.signSweep(signingDriver, prepared.item.depositAddress);
+            return {
+              signerAddress: signed.signer,
+              rawTx: Buffer.from(JSON.stringify(signed)),
+              txHash: `sweep:${prepared.item.depositAddress}:${String(chain.height + 1n)}`,
+              feeCap: 0n,
+            };
+          },
+        });
       },
       broadcast(rawTx, txHash) {
         const signed = JSON.parse(rawTx.toString('utf8')) as SignedSweep;

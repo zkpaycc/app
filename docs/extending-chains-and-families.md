@@ -22,7 +22,7 @@ Without an RPC config the processes use the public nodes in `@zkpay/registry`, a
         "url": "https://rpc.example.com",
         "transport": "json-rpc",
         "auth": "WORLDCHAIN_RPC_AUTH",
-        "capabilities": { "trace": true, "rateLimitRps": 25 }
+        "capabilities": { "rateLimitRps": 25 }
       },
       { "name": "spare", "url": "https://rpc.example.org", "transport": "json-rpc" }
     ]
@@ -33,7 +33,7 @@ Without an RPC config the processes use the public nodes in `@zkpay/registry`, a
 - `confirmations` is optional. With a number, a block of that network is final once that many are built on it. Without one, the registry says when it is.
 - `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A provider without one is asked over any of them, but never for a live stream.
 - `auth` names the environment variable that holds the key, as `<header>: <key>`. The name has to end in `RPC_AUTH` or `GRPC_AUTH`, and a number may follow, as in `SOLANA_GRPC_AUTH_2`.
-- `capabilities` are all optional. `trace` says that the provider can trace blocks, and `"blockReceipts": false` that an EVM provider cannot give all receipts of a block at once. `maxBatchSize` and `rateLimitRps` are its limits. An adapter can read flags of its own here.
+- `capabilities` are all optional. `"blockReceipts": false` says that an EVM provider cannot give all receipts of a block at once. `maxBatchSize` and `rateLimitRps` are its limits. An adapter can read flags of its own here.
 
 ## Adding a family
 
@@ -71,7 +71,6 @@ The interfaces are in `apps/monitor/src/core/adapter.ts`.
 | --- | --- | --- |
 | `scanner` | Always | Reads the chain by height |
 | `finality` | Always | Tells which blocks can no longer be replaced |
-| `tracer` | When only a trace shows some transfers | Finds the native coins that a contract sent on |
 | `streamer` | When a provider can push blocks | Delivers new blocks as they are made |
 | `isCanonicalReceivingAccount` | When an owner can have several accounts for one token, as on Solana | Tells whether a transfer went to the account that the contract sweeps |
 
@@ -91,7 +90,6 @@ flowchart LR
 - `finality.readFinalChain` is that proof. It gives the newest final height and the hash of the final block at any height below, and a payment is confirmed when its block has that hash. On EVM chains this follows the parent hashes down from the final block. `known` has the headers that the monitor has read, which saves most of the calls.
 - `scanner.tip(atLeast)` gives the newest height, and has to ask another node when one is below `atLeast`. With a `hash`, `readBlock` may only return that block. `listHeights` is for chains that skip heights, as Solana does.
 - A stream can leave blocks out, so its chain needs a scanner too. When the provider filters by address, take the addresses from `session.addresses`, and set `incomplete` on a block that it picked before it knew all of them. The scanner then reads that block in full.
-- Set `needsTrace` on a block that may hold transfers that only a trace shows.
 - `listFacts` is for what the registry states and the chain can change, such as the block from which an EVM chain logs transfers of its own coin. The monitor compares the two at the start and once a day, and logs `chain_watch_mismatch` when they differ.
 
 ### The sweeper adapter
@@ -103,6 +101,8 @@ The interface is `TxAdapter` in `apps/sweeper/src/core/adapter.ts`, and its `cap
 - `maxBatchSize` and `maxBatchWeight` limit what goes into one transaction. The weight is in the unit of `PreparedItem.batchWeight`, on EVM chains gas.
 - `supportsReplacement` and `supportsCancel` need `buildReplacement` and `buildCancel`.
 - `synchronousFinality` is for chains whose answer to a transaction is already its final outcome, as on Sui.
+- `prepareTx(items, state)` builds the transaction and computes its exact `feeCap` before `SpendBudget` reserves funds or anything is signed.
+- `batchGroupKey(item)` optionally tells core which due items benefit from sharing a batch (grouped oldest-first within each isolation tier).
 
 `simulate` answers `failed` only for what the payment itself causes, because that counts as a failed attempt. When no provider answers it is `unavailable`.
 

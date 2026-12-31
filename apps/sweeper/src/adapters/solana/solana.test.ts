@@ -8,7 +8,13 @@ import {
 } from '@app/db';
 import { createLogger } from '@app/domain';
 import { LocalKms, SigningService, solanaSigningDriver } from '@app/signing';
-import { address, getAddressEncoder, type Address } from '@solana/kit';
+import {
+  address,
+  getAddressEncoder,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  type Address,
+} from '@solana/kit';
 import { createRegistryClient, getSnapshot, type Asset } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/sdk/solana';
 import type { Redis } from 'ioredis';
@@ -780,5 +786,32 @@ describe('SolanaSweepAdapter', () => {
         expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
       }
     }, 60_000);
+
+    it('omits CreateIdempotent on repeat token sweeps to an existing merchant ATA and still recovers if closed', async () => {
+      const merchant = randomAddress();
+      await pay(USDC, 2_000_000n, merchant);
+      await sweeper.runPassOnce();
+      const firstTx = (await listTransactions())[0];
+      if (firstTx === undefined) throw new Error('expected first tx');
+      const firstMsg = getCompiledTransactionMessageDecoder().decode(
+        getTransactionDecoder().decode(firstTx.rawTx).messageBytes,
+      );
+      if (firstMsg.version !== 0) throw new Error('expected v0 message');
+      expect(firstMsg.instructions).toHaveLength(4);
+
+      node.outliveTransactions();
+      await dataSource.query('TRUNCATE operator_txs, unswept_balances CASCADE');
+      sweeper = createSweeper();
+      await pay(USDC, 2_000_000n, merchant);
+      await sweeper.runPassOnce();
+      const repeatTx = (await listTransactions())[0];
+      if (repeatTx === undefined) throw new Error('expected repeat tx');
+      const repeatMsg = getCompiledTransactionMessageDecoder().decode(
+        getTransactionDecoder().decode(repeatTx.rawTx).messageBytes,
+      );
+      if (repeatMsg.version !== 0) throw new Error('expected v0 message');
+      expect(repeatMsg.instructions).toHaveLength(3);
+      expect(vm.tokenBalance(merchant, usdc)).toBe(3_980_000n);
+    });
   });
 });

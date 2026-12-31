@@ -38,7 +38,7 @@ const jsonWith = (...providers: object[]): string =>
 describe('resolveProviders', () => {
   it('reads the providers from the variable', () => {
     expect(resolve({ RPC_CONFIG_JSON: jsonWith(NODE) })).toEqual([
-      { network: networkOf(DEVNET), providers: [{ ...NODE, capabilities: { trace: false } }] },
+      { network: networkOf(DEVNET), providers: [{ ...NODE, capabilities: {} }] },
     ]);
   });
 

@@ -9,29 +9,27 @@ const FIRST_RETRY_DELAY_MS = 4_000;
 export interface QueuedBlock {
   readonly number: bigint;
   readonly hash?: string | undefined;
-  readonly readAt?: Date | undefined;
 }
 
 interface BlockJob {
   readonly height: string;
   readonly hash?: string | undefined;
-  readonly readAt?: string | undefined;
 }
 
-export interface BlockQueueOptions<Block> {
+export interface BlockQueueOptions {
   readonly name: string;
   readonly redis: Redis;
   readonly retryDelayMs?: number | undefined;
-  readonly read: (block: Block) => Promise<void>;
-  readonly onGivenUp: (block: Block, error: Error) => void;
+  readonly read: (block: QueuedBlock) => Promise<void>;
+  readonly onGivenUp: (block: QueuedBlock, error: Error) => void;
   readonly onError: (error: Error) => void;
 }
 
-export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
+export class BlockQueue {
   private readonly queue: Queue<BlockJob>;
   private worker: Worker<BlockJob> | undefined;
 
-  constructor(private readonly options: BlockQueueOptions<Block>) {
+  constructor(private readonly options: BlockQueueOptions) {
     const { name, redis, onError } = options;
     this.queue = new Queue<BlockJob>(name, { connection: redis, skipVersionCheck: true });
     this.queue.on('error', onError);
@@ -49,7 +47,7 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
     await this.queue.close();
   }
 
-  async add(blocks: readonly Block[]): Promise<void> {
+  async add(blocks: readonly QueuedBlock[]): Promise<void> {
     if (blocks.length === 0) return;
     const delay = this.options.retryDelayMs ?? FIRST_RETRY_DELAY_MS;
     await this.queue.addBulk(
@@ -58,7 +56,6 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
         data: {
           height: block.number.toString(10),
           hash: block.hash,
-          readAt: block.readAt?.toISOString(),
         },
         opts: {
           jobId: jobIdOf(block),
@@ -86,8 +83,10 @@ export class BlockQueue<Block extends QueuedBlock = QueuedBlock> {
   private createWorker(): Worker<BlockJob> {
     const { name, redis, read, onGivenUp, onError } = this.options;
     const connection = redis.duplicate({ maxRetriesPerRequest: null });
-    const blockOf = ({ data: { height, hash, readAt } }: Job<BlockJob>): Block =>
-      ({ number: BigInt(height), hash, readAt: readAt && new Date(readAt) }) as Block;
+    const blockOf = ({ data: { height, hash } }: Job<BlockJob>): QueuedBlock => ({
+      number: BigInt(height),
+      hash,
+    });
     const worker = new Worker<BlockJob>(name, (job) => read(blockOf(job)), {
       connection,
       concurrency: CONCURRENT_READS,

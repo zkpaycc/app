@@ -26,6 +26,7 @@ import type {
   CancelOutcome,
   ItemRef,
   PreparedItem,
+  PreparedTx,
   RefusalCategory,
   ReplacementOutcome,
   SignedTx,
@@ -155,20 +156,29 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
     };
   }
 
-  async buildAndSign(
+  batchGroupKey({ asset, destination }: TransferItem): readonly string[] {
+    return [asset, destination.toString('hex')];
+  }
+
+  async prepareTx(
     items: readonly EvmPreparedBalance[],
     context: EvmContext,
-  ): Promise<SignedTx> {
+  ): Promise<PreparedTx> {
     const calls = items.map(({ call }) => call);
     const overhead = await this.estimateOverhead(calls, context.wallet);
     const gas = gasLimitOf(calls, overhead);
-    return this.signSweep({
-      ...context.offer,
-      nonce: context.nonce,
-      gas,
-      data: encodeBatch(calls),
-      paymentIds: items.map(({ item: { idBytes } }) => encodeId(idBytes)),
-    });
+    const feeCap = gas * context.offer.maxFeePerGas;
+    return {
+      feeCap,
+      sign: () =>
+        this.signSweep({
+          ...context.offer,
+          nonce: context.nonce,
+          gas,
+          data: encodeBatch(calls),
+          paymentIds: items.map(({ item: { idBytes } }) => encodeId(idBytes)),
+        }),
+    };
   }
 
   async broadcast(rawTx: Buffer, txHash: string): Promise<BroadcastOutcome> {

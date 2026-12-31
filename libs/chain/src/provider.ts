@@ -11,7 +11,6 @@ export type RpcMethodClass =
   | 'fullBlock'
   | 'finality'
   | 'transaction'
-  | 'trace'
   | 'simulation';
 
 const TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
@@ -20,7 +19,6 @@ const TIMEOUT_MS: Readonly<Record<RpcMethodClass, number>> = {
   fullBlock: 10_000,
   finality: 5_000,
   transaction: 10_000,
-  trace: 10_000,
   simulation: 5_000,
 };
 

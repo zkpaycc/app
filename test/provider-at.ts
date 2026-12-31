@@ -4,7 +4,7 @@ export function providerAt(url: string, change: Partial<ProviderEntry> = {}): Pr
   return {
     name: 'node',
     url,
-    capabilities: { trace: false },
+    capabilities: {},
     ...change,
   };
 }
