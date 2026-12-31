@@ -26,7 +26,7 @@ import type { DataSource } from 'typeorm';
 import { toHex } from 'viem';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../eventually.js';
-import { arrivalAt, insertPayment, mintPayment, recordTransfers } from '../payments.js';
+import { arrivalAt, insertPayment, mintPayment, recordTransfers, sweepOf } from '../payments.js';
 import { providerAt } from '../provider-at.js';
 import { REDIS_URL, openEmptyDatabase } from '../stores.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
@@ -355,7 +355,8 @@ describe('SuiSweepExecutor', () => {
 
       it('from several coins, also after a stranger spoiled the batch', async () => {
         const coins = [ONE_SUI / 2n, ONE_SUI / 4n, ONE_SUI / 4n];
-        const [spoiled, other] = await pay({ coins: [...coins, 1n] }, { coins });
+        const small = ONE_SUI / 200n;
+        const [spoiled, other] = await pay({ coins: [...coins, 1n] }, { coins: [...coins, small] });
         proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(spoiled));
         await runPass();
         expect(await listStatuses()).toEqual(['reverted']);
@@ -365,6 +366,23 @@ describe('SuiSweepExecutor', () => {
 
         expect(await readReceived(spoiled)).toBe(995_000_000n);
         expect(await readReceived(other)).toBe(995_000_000n);
+        expect((await sui.readBalance(other.depositAddress)).inCoins).toBe(small);
+      });
+
+      it('and later what stayed behind that way, when it is worth a sweep', async () => {
+        const [payment] = await pay({ coins: [100n * ONE_SUI, ONE_SUI, 1n] });
+        proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(payment));
+        await runPass();
+        proxy.recover();
+        await runPass();
+        expect(await readReceived(payment)).toBe(99_500_000_000n);
+        const swept = { amount: '99500000000', feeAmount: '500000000' };
+        await recordTransfers(dataSource, payment, sweepOf(payment, swept));
+
+        await runPass();
+
+        expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(0n);
+        expect(await listStatuses()).toEqual(['reverted', 'included', 'included']);
       });
     });
 
