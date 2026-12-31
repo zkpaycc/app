@@ -251,7 +251,6 @@ export class EvmForkHarness {
     return new SigningService({ ...signingOptionsWith(this.running.registry), ...change });
   }
 
-  /** Leaves what it sent under way, for the next pass to follow. */
   createSweepEngine({ chain = this.ethereum, ...change }: EngineOptions = {}): SweepEngine {
     return createSweepEngine({ ...this.engineOptionsFor(chain), watchTimeoutMs: 0, ...change });
   }
@@ -265,7 +264,6 @@ export class EvmForkHarness {
     });
   }
 
-  /** Runs the real queue until a node is asked for this, and stops it before the node answers. */
   async stopSweeperDuring(method: string): Promise<void> {
     const sweeper = this.createSweeper();
     const stopped = new Promise<void>((resolve) => {

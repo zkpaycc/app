@@ -140,7 +140,6 @@ describe('SolanaSweepAdapter', () => {
     }),
   });
 
-  /** Leaves what it sent under way, for the next pass to follow. */
   const createEngine = (change: Partial<CreateSweepEngineOptions> = {}): SweepEngine =>
     createSweepEngine({ ...engineOptions(), watchTimeoutMs: 0, ...change });
 

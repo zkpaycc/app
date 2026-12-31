@@ -110,7 +110,6 @@ describe('NetworkSweeper with the real queue', () => {
     return sweeper;
   }
 
-  /** The chain has each of its transactions for good as soon as it is sent. */
   function instantAdapter(change: Partial<TxAdapter> = {}): TxAdapter {
     return {
       network: NETWORK,
