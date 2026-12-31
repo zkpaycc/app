@@ -122,4 +122,129 @@ describe('toSuiCheckpoint', () => {
     part[field] = undefined;
     expect(() => toSuiCheckpoint(checkpoint)).toThrow('The Sui checkpoint came without');
   });
+
+  describe('party-object (CONSENSUS_ADDRESS) coin exclusion', () => {
+    const DEPOSIT = `0x${'aa'.repeat(32)}`;
+    const OTHER_DEPOSIT = `0x${'bb'.repeat(32)}`;
+    const FULL_SUI = `0x${'0'.repeat(63)}2::sui::SUI`;
+    const SHORT_COIN_OBJ = `0x2::coin::Coin<0x2::sui::SUI>`;
+
+    const checkpointWith = (
+      transactions: NonNullable<Parameters<typeof GrpcTypes.Checkpoint.create>[0]['transactions']>,
+      objects: NonNullable<Parameters<typeof GrpcTypes.Checkpoint.create>[0]['objects']>,
+    ): GrpcTypes.Checkpoint =>
+      GrpcTypes.Checkpoint.create({
+        sequenceNumber: 12n,
+        digest: 'digest-12',
+        summary: { previousDigest: 'digest-11', timestamp: { seconds: 1_798_000_000n, nanos: 0 } },
+        transactions,
+        objects,
+      });
+
+    const partyObj = (
+      owner: string,
+      previousTransaction: string,
+      balance: bigint,
+      objectType = SHORT_COIN_OBJ,
+    ) => ({
+      owner: { kind: GrpcTypes.Owner_OwnerKind.CONSENSUS_ADDRESS, address: owner },
+      objectType,
+      balance,
+      previousTransaction,
+    });
+
+    it('omits a pure party-object coin payment completely', () => {
+      const result = toSuiCheckpoint(
+        checkpointWith(
+          [
+            {
+              digest: 'party-only',
+              transaction: { sender: SENDER },
+              effects: { status: { success: true } },
+              balanceChanges: [{ address: DEPOSIT, coinType: FULL_SUI, amount: '7000' }],
+            },
+          ],
+          { objects: [partyObj(DEPOSIT, 'party-only', 7_000n)] },
+        ),
+      );
+
+      expect(result.successful[0]?.balanceChanges).toEqual([]);
+    });
+
+    it('credits only the normal portion of a mixed party + normal + address-balance tx', () => {
+      const result = toSuiCheckpoint(
+        checkpointWith(
+          [
+            {
+              digest: 'mixed',
+              transaction: { sender: SENDER },
+              effects: { status: { success: true } },
+              balanceChanges: [{ address: DEPOSIT, coinType: FULL_SUI, amount: '15000' }],
+            },
+          ],
+          {
+            objects: [
+              partyObj(DEPOSIT, 'mixed', 3_000n),
+              partyObj(DEPOSIT, 'mixed', 4_000n),
+              {
+                owner: { kind: GrpcTypes.Owner_OwnerKind.ADDRESS, address: DEPOSIT },
+                objectType: SHORT_COIN_OBJ,
+                balance: 5_000n,
+                previousTransaction: 'mixed',
+              },
+            ],
+          },
+        ),
+      );
+
+      expect(result.successful[0]?.balanceChanges).toEqual([
+        { address: DEPOSIT, coinType: FULL_SUI, amount: 8_000n },
+      ]);
+    });
+
+    it('matches party objects to their own previousTransaction in a multi-tx checkpoint', () => {
+      const result = toSuiCheckpoint(
+        checkpointWith(
+          [
+            {
+              digest: 'tx-party',
+              transaction: { sender: SENDER },
+              effects: { status: { success: true } },
+              balanceChanges: [{ address: DEPOSIT, coinType: FULL_SUI, amount: '9000' }],
+            },
+            {
+              digest: 'tx-normal',
+              transaction: { sender: SENDER },
+              effects: { status: { success: true } },
+              balanceChanges: [{ address: DEPOSIT, coinType: FULL_SUI, amount: '5000' }],
+            },
+            {
+              digest: 'tx-other',
+              transaction: { sender: SENDER },
+              effects: { status: { success: true } },
+              balanceChanges: [{ address: OTHER_DEPOSIT, coinType: FULL_SUI, amount: '6000' }],
+            },
+          ],
+          {
+            objects: [
+              partyObj(DEPOSIT, 'tx-party', 9_000n),
+              partyObj(OTHER_DEPOSIT, 'tx-other', 2_000n),
+            ],
+          },
+        ),
+      );
+
+      expect(result.successful.map(({ digest, balanceChanges }) => ({ digest, balanceChanges }))).toEqual([
+        { digest: 'tx-party', balanceChanges: [] },
+        {
+          digest: 'tx-normal',
+          balanceChanges: [{ address: DEPOSIT, coinType: FULL_SUI, amount: 5_000n }],
+        },
+        {
+          digest: 'tx-other',
+          balanceChanges: [{ address: OTHER_DEPOSIT, coinType: FULL_SUI, amount: 4_000n }],
+        },
+      ]);
+    });
+  });
 });

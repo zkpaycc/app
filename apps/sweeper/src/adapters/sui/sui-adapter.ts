@@ -39,6 +39,7 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
 };
 
 const EPOCH_CACHE_TTL_MS = 1_000;
+export const COIN_CONFLICT_REASON = 'A coin changed before the sweep ran';
 
 export interface SuiContext extends AccountState {
   readonly terms: SweepTerms;
@@ -66,9 +67,11 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
   private readonly pendingConsolidations = new Map<string, { readonly wallet: string; readonly spentKeys: readonly string[] }>();
   private consolidationInFlight: Promise<void> | null = null;
   private releaseConsolidation: (() => void) | null = null;
+  private consolidationGeneration = 0;
   private cachedEpoch: { value: { readonly epoch: bigint; readonly gasPrice: bigint }; expiresAtMs: number } | null = null;
   private epochInFlight: Promise<{ readonly epoch: bigint; readonly gasPrice: bigint }> | null = null;
   private fundsInFlight = new Map<string, Promise<{ readonly coins: bigint; readonly balance: bigint }>>();
+  private gasCoinsInFlight = new Map<string, Promise<Coin[]>>();
 
   constructor(private readonly options: AdapterOptions) {
     const { network, registry, pool } = options;
@@ -100,8 +103,12 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       await this.consolidationInFlight;
     }
 
+    const generation = this.consolidationGeneration;
     // Not together with the reads below, so that a provider that limits us gets its pause first.
     const funds = await this.readFundsCoalesced(wallet);
+    if (this.isConsolidating() || this.consolidationGeneration !== generation) {
+      return this.getAccountState(wallet, inFlightFeeCaps, inFlightCount);
+    }
     const [deployment, epochInfo] = await Promise.all([
       this.chain.readDeployment(),
       this.readEpochCached(),
@@ -111,33 +118,43 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     let spendableNative: bigint;
     let holdsConsolidation = false;
 
+    const useAddressBalance = (): bigint => {
+      const spendable = funds.balance - inFlightFeeCaps;
+      if (spendable < trialBudgetAt(epochInfo.gasPrice)) {
+        throw cannotPay(wallet);
+      }
+      return spendable;
+    };
+
     if (funds.coins > funds.balance && inFlightCount === 0) {
-      // Another worker may have started one while the funds were read.
       if (this.isConsolidating()) {
         return this.getAccountState(wallet, inFlightFeeCaps, inFlightCount);
       }
-      this.beginConsolidation();
-      holdsConsolidation = true;
-      try {
-        const listed = await this.chain.listCoins(wallet, SUI_NATIVE_COIN_TYPE, MOST_GAS_COINS);
-        gasCoins = listed.filter(
+      // Decide from AddressOwner coins only, so a stranger's party coin cannot break gas consolidation.
+      const listed = await this.listGasCoinsCoalesced(wallet);
+      if (this.isConsolidating() || this.consolidationGeneration !== generation) {
+        return this.getAccountState(wallet, inFlightFeeCaps, inFlightCount);
+      }
+      const usable = listed.filter(
+        (coin) => !this.spentGasCoins.has(`${coin.objectId}:${coin.version}`),
+      );
+      const usableTotal = usable.reduce((sum, coin) => sum + coin.balance, 0n);
+      if (usable.length > 0 && usableTotal > funds.balance) {
+        this.beginConsolidation();
+        holdsConsolidation = true;
+        gasCoins = usable.filter(
           (coin) => !this.spentGasCoins.has(`${coin.objectId}:${coin.version}`),
         );
         spendableNative = gasCoins.reduce((sum, coin) => sum + coin.balance, 0n);
         if (gasCoins.length === 0 || spendableNative < trialBudgetAt(epochInfo.gasPrice)) {
           this.endConsolidation();
-          holdsConsolidation = false;
           throw cannotPay(wallet);
         }
-      } catch (error) {
-        this.endConsolidation();
-        throw error;
+      } else {
+        spendableNative = useAddressBalance();
       }
     } else {
-      spendableNative = funds.balance - inFlightFeeCaps;
-      if (spendableNative < trialBudgetAt(epochInfo.gasPrice)) {
-        throw cannotPay(wallet);
-      }
+      spendableNative = useAddressBalance();
     }
 
     return {
@@ -178,6 +195,9 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
   }
 
   private endConsolidation(): void {
+    if (this.consolidationInFlight !== null) {
+      this.consolidationGeneration += 1;
+    }
     this.releaseConsolidation?.();
   }
 
@@ -190,6 +210,18 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       if (this.fundsInFlight.get(wallet) === pending) this.fundsInFlight.delete(wallet);
     });
     this.fundsInFlight.set(wallet, pending);
+    return pending;
+  }
+
+  private listGasCoinsCoalesced(wallet: string): Promise<Coin[]> {
+    const existing = this.gasCoinsInFlight.get(wallet);
+    if (existing !== undefined) return existing;
+    const pending = this.chain
+      .listCoins(wallet, SUI_NATIVE_COIN_TYPE, MOST_GAS_COINS)
+      .finally(() => {
+        if (this.gasCoinsInFlight.get(wallet) === pending) this.gasCoinsInFlight.delete(wallet);
+      });
+    this.gasCoinsInFlight.set(wallet, pending);
     return pending;
   }
 
@@ -216,11 +248,19 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     { terms }: SuiContext,
   ): Promise<SimulationOutcome<SuiPreparedBalance>> {
     const { asset, depositAddress } = balance;
-    const coins = await this.chain.listCoins(depositAddress, coinTypeOf(asset), MOST_COINS);
-    const buildWith = (budget: bigint): Promise<Uint8Array> =>
-      buildSweep(balance, coins, budget, terms);
+    const coinType = coinTypeOf(asset);
+    const trialBudget = trialBudgetAt(terms.gasPrice);
+    const initialLimit = balance.lastError === COIN_CONFLICT_REASON ? 1 : MOST_COINS;
 
-    const trial = await this.chain.simulate(await buildWith(trialBudgetAt(terms.gasPrice)));
+    let coins = await this.chain.listCoins(depositAddress, coinType, initialLimit);
+    let trial = await this.chain.simulate(await buildSweep(balance, coins, trialBudget, terms));
+    if (trial.isReceiveAbort) {
+      coins = await this.chain.listCoins(depositAddress, coinType, 1);
+      trial = await this.chain.simulate(await buildSweep(balance, coins, trialBudget, terms));
+      if (trial.isReceiveAbort) {
+        return { kind: 'skip', reason: COIN_CONFLICT_REASON };
+      }
+    }
     const { error, gasUsed, rebate, events } = trial;
     if (error !== null) {
       return { kind: 'failed', reason: `The sweep would fail: ${error}` };
@@ -375,6 +415,14 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
 }
 
 function toMinedOutcome(txHash: string, execution: Execution): MinedOutcome {
+  if (execution.error !== null && execution.isReceiveAbort) {
+    return {
+      txHash,
+      succeeded: false,
+      revertReason: COIN_CONFLICT_REASON,
+      retryWithoutPenalty: true,
+    };
+  }
   return {
     txHash,
     succeeded: execution.error === null,

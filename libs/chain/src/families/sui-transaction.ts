@@ -5,6 +5,11 @@ import { finalityOf } from '../finality.js';
 import { GrpcChannels, GrpcStatusError } from '../grpc/channels.js';
 import type { GetTransactionResult, TransactionTransfer } from '../transaction.js';
 import type { GetTransactionContext } from './contract.js';
+import {
+  subtractPartyCoinDeltas,
+  toFullCoinType,
+  transactionPartyCoinDeltas,
+} from './sui-party.js';
 
 const GET_TRANSACTION = '/sui.rpc.v2.LedgerService/GetTransaction';
 const GET_SERVICE_INFO = '/sui.rpc.v2.LedgerService/GetServiceInfo';
@@ -17,6 +22,16 @@ const TRANSACTION_FIELDS = [
   'transaction.gas_payment.owner',
   'effects.status',
   'effects.gas_used',
+  'effects.changed_objects.object_id',
+  'effects.changed_objects.input_version',
+  'effects.changed_objects.input_owner',
+  'effects.changed_objects.output_version',
+  'effects.changed_objects.output_owner',
+  'effects.changed_objects.object_type',
+  'objects.objects.object_id',
+  'objects.objects.version',
+  'objects.objects.object_type',
+  'objects.objects.balance',
   'balance_changes',
 ];
 
@@ -106,13 +121,20 @@ export async function getSuiTransaction({
     const nativeAsset = registry.getNativeAsset(caip2)?.id ?? nativeAssetId('sui', caip2) ?? `${caip2}/slip44:784`;
     let gasAdjusted = false;
 
-    for (const change of executed.balanceChanges) {
-      if (change.address === undefined || change.coinType === undefined || change.amount === undefined) {
-        continue;
-      }
+    const partyDeltas = transactionPartyCoinDeltas(executed);
+    const adjustedChanges = subtractPartyCoinDeltas(
+      executed.balanceChanges.flatMap(({ address, coinType, amount }) =>
+        address === undefined || coinType === undefined || amount === undefined
+          ? []
+          : [{ address, coinType, amount: BigInt(amount) }],
+      ),
+      partyDeltas,
+    );
+
+    for (const change of adjustedChanges) {
       const to = normalizeSuiAddress(change.address);
       const asset = encodeSuiCoinCaip19(caip2, change.coinType);
-      let amount = BigInt(change.amount);
+      let amount = change.amount;
       if (
         !gasAdjusted &&
         gasUsed !== undefined &&
@@ -166,14 +188,6 @@ async function readSuiCheckpointHeight(
       const { checkpointHeight } = GrpcTypes.GetServiceInfoResponse.fromBinary(response);
       return checkpointHeight ?? 0n;
     },
-  );
-}
-
-function toFullCoinType(coinType: string): string {
-  const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
-  return compact.replace(
-    /(^|[<,])(?:0x)?([0-9a-fA-F]{1,64})(?=::)/g,
-    (_match, separator: string, hex: string) => `${separator}${normalizeSuiAddress(`0x${hex}`)}`,
   );
 }
 

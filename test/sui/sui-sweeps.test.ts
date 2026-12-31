@@ -7,6 +7,7 @@ import {
   type PaymentEntity,
 } from '@app/db';
 import { createLogger } from '@app/domain';
+import { Transaction } from '@mysten/sui/transactions';
 import { LocalKms, SigningService, suiSigningDriver } from '@app/signing';
 import {
   DualSourcePriceReader,
@@ -277,6 +278,79 @@ describe('SuiSweepExecutor', () => {
         expect(new Set((await listTransactions()).map(({ txHash }) => txHash)).size).toBe(2);
       });
 
+      it('sweeps only the normal coin and leaves a party coin untouched', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI], partyCoins: [2n * ONE_SUI] });
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['included']);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(2n * ONE_SUI);
+      });
+
+      it('goes on sweeping while the bot wallet holds a party coin worth more than its address balance', async () => {
+        await useWallet({ balance: ONE_SUI, partyCoins: [2n * ONE_SUI] });
+        const [payment] = await pay({ coins: [ONE_SUI] });
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['included']);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect((await sui.readBalance(wallet)).inCoins).toBe(2n * ONE_SUI);
+      });
+
+      it('sweeps the largest coin without counting a failed attempt while a stranger churns a 1-unit coin', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI, 1n] });
+        const reader = createSuiGrpcReader(sui.url);
+        const paymentDigest = [...payment.digest];
+        const churnDust = async (): Promise<void> => {
+          const coins = await reader.listCoins(payment.depositAddress, '0x2::sui::SUI');
+          const dust = coins.find(({ balance }) => balance === 1n);
+          if (dust === undefined) throw new Error('expected 1-unit coin');
+          const tx = new Transaction();
+          const received = tx.makeMoveVec({
+            type: '0x2::transfer::Receiving<0x2::coin::Coin<0x2::sui::SUI>>',
+            elements: [
+              tx.receivingRef({
+                objectId: dust.coinObjectId,
+                version: dust.version,
+                digest: dust.digest,
+              }),
+            ],
+          });
+          const { anchor, packageId } = sui.deployment;
+          if (packageId === undefined) throw new Error('missing packageId');
+          tx.moveCall({
+            target: `${packageId}::deposit::sweep_coins`,
+            typeArguments: ['0x2::sui::SUI'],
+            arguments: [
+              tx.object(anchor),
+              tx.object('0xcf'),
+              received,
+              tx.pure.address(destinationOf(payment)),
+              tx.pure.vector('u8', paymentDigest),
+            ],
+          });
+          await sui.run(tx);
+        };
+        proxy.handle = interrupting('ExecuteTransaction', churnDust);
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['reverted']);
+        expect(await readBalance(payment)).toMatchObject({
+          attempts: 0,
+          lastError: 'A coin changed before the sweep ran',
+        });
+
+        proxy.recover();
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['reverted', 'included']);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(1n);
+      });
+
       it('in full when the issuer froze our treasury, and says so', async () => {
         const frozen = await issueCoin();
         await frozen.freeze(sui.deployment.treasury);
@@ -411,26 +485,34 @@ describe('SuiSweepExecutor', () => {
           lastError: expect.stringContaining(kept) as string,
         });
       });
-
-      it.each([
-        ['before the simulation', 'SimulateTransaction', 'The sweep would fail: ', []],
-        ['after the simulation', 'ExecuteTransaction', 'The transaction failed: ', ['reverted']],
-      ])('that somebody else sweeps %s', async (_, method, reason, statuses) => {
-        const [payment] = await pay({ coins: [ONE_SUI] });
-        proxy.handle = interrupting(method, () => sweepAsStranger(payment));
-
-        await runPass();
-
-        expect(await listStatuses()).toEqual(statuses);
-        expect(await readReceived(payment)).toBe(995_000_000n);
-        expect(await readBalance(payment)).toMatchObject({
-          attempts: 1,
-          lastError: expect.stringContaining(reason) as string,
-        });
-      });
     });
 
     describe('looks again later', () => {
+      it('when somebody else sweeps before the simulation, without counting a failed try', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = interrupting('SimulateTransaction', () => sweepAsStranger(payment));
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual([]);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        await expectPostponed(payment);
+      });
+
+      it('when somebody else sweeps after the simulation, without counting a failed try', async () => {
+        const [payment] = await pay({ coins: [ONE_SUI] });
+        proxy.handle = interrupting('ExecuteTransaction', () => sweepAsStranger(payment));
+
+        await runPass();
+
+        expect(await listStatuses()).toEqual(['reverted']);
+        expect(await readReceived(payment)).toBe(995_000_000n);
+        expect(await readBalance(payment)).toMatchObject({
+          attempts: 0,
+          lastError: 'A coin changed before the sweep ran',
+        });
+      });
+
       it('when the money is gone already', async () => {
         const [payment] = await pay({ coins: [ONE_SUI], balance: ONE_SUI });
         await sweepAsStranger(payment);

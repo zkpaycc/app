@@ -86,6 +86,7 @@ export interface MinedOutcome {
   readonly txHash: string;
   readonly succeeded: boolean;
   readonly revertReason?: string;
+  readonly retryWithoutPenalty?: boolean;
   readonly itemFailures?: readonly ItemFailure[];
 }
 

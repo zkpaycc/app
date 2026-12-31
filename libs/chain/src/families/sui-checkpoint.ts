@@ -1,4 +1,5 @@
 import type { GrpcTypes } from '@mysten/sui/grpc';
+import { checkpointPartyCoinDeltas, subtractPartyCoinDeltas } from './sui-party.js';
 
 export const DIGEST_FIELDS = ['sequence_number', 'digest'];
 
@@ -14,6 +15,10 @@ export const CHECKPOINT_FIELDS = [
   'transactions.balance_changes',
   'transactions.events.events.event_type',
   'transactions.events.events.contents',
+  'objects.objects.owner',
+  'objects.objects.object_type',
+  'objects.objects.balance',
+  'objects.objects.previous_transaction',
 ];
 
 export interface SuiBalanceChange {
@@ -64,13 +69,10 @@ export function toSuiDigest({ digest }: GrpcTypes.Checkpoint): string {
   return need(digest, 'its digest');
 }
 
-export function toSuiCheckpoint({
-  sequenceNumber,
-  digest,
-  summary,
-  transactions,
-}: GrpcTypes.Checkpoint): SuiCheckpoint {
+export function toSuiCheckpoint(checkpoint: GrpcTypes.Checkpoint): SuiCheckpoint {
+  const { sequenceNumber, digest, summary, transactions } = checkpoint;
   const { seconds, nanos } = need(summary?.timestamp, 'its time');
+  const partyByTx = checkpointPartyCoinDeltas(checkpoint);
   const isSuccessful = (tx: GrpcTypes.ExecutedTransaction): boolean =>
     need(tx.effects?.status?.success, 'the outcome of a transaction');
   return {
@@ -78,19 +80,25 @@ export function toSuiCheckpoint({
     digest: need(digest, 'its digest'),
     previousDigest: need(summary?.previousDigest, 'the digest of the one before'),
     time: new Date(Number(seconds) * 1_000 + Math.floor(nanos / 1_000_000)),
-    successful: transactions.filter(isSuccessful).map(toTransaction),
+    successful: transactions
+      .filter(isSuccessful)
+      .map((tx) => toTransaction(tx, partyByTx.get(need(tx.digest, 'the digest of a transaction')))),
     denied: transactions.filter((tx) => !isSuccessful(tx)).flatMap(toDeniedTransaction),
   };
 }
 
-function toTransaction(tx: GrpcTypes.ExecutedTransaction): SuiTransaction {
+function toTransaction(
+  tx: GrpcTypes.ExecutedTransaction,
+  partyDeltas: ReadonlyMap<string, bigint> | undefined,
+): SuiTransaction {
+  const balanceChanges = tx.balanceChanges.map(({ address, coinType, amount }) => ({
+    address: need(address, 'the owner of a balance change'),
+    coinType: need(coinType, 'the coin of a balance change'),
+    amount: BigInt(need(amount, 'the amount of a balance change')),
+  }));
   return {
     ...identify(tx),
-    balanceChanges: tx.balanceChanges.map(({ address, coinType, amount }) => ({
-      address: need(address, 'the owner of a balance change'),
-      coinType: need(coinType, 'the coin of a balance change'),
-      amount: BigInt(need(amount, 'the amount of a balance change')),
-    })),
+    balanceChanges: subtractPartyCoinDeltas(balanceChanges, partyDeltas),
     events: (tx.events?.events ?? []).map(({ eventType, contents }) => ({
       type: need(eventType, 'the type of an event'),
       contents: need(contents?.value, 'the contents of an event'),

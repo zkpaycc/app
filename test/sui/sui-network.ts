@@ -30,6 +30,7 @@ const MOST_ARGUMENTS = 500;
 export interface Money {
   readonly to: string;
   readonly coins?: readonly bigint[];
+  readonly partyCoins?: readonly bigint[];
   readonly balance?: bigint;
   readonly coin?: Pick<TestCoin, 'type' | 'supply'> | undefined;
 }
@@ -105,7 +106,7 @@ export class SuiNetwork {
 
   async pay(...payments: readonly Money[]): Promise<void> {
     const transaction = new Transaction();
-    for (const { to, coins = [], balance = 0n, coin } of payments) {
+    for (const { to, coins = [], partyCoins = [], balance = 0n, coin } of payments) {
       const source = coin === undefined ? transaction.gas : transaction.object(coin.supply);
       for (let start = 0; start < coins.length; start += MOST_ARGUMENTS) {
         const amounts = coins.slice(start, start + MOST_ARGUMENTS);
@@ -114,6 +115,21 @@ export class SuiNetwork {
           amounts.map((_, index) => made[index] ?? made),
           to,
         );
+      }
+      for (let start = 0; start < partyCoins.length; start += MOST_ARGUMENTS) {
+        const amounts = partyCoins.slice(start, start + MOST_ARGUMENTS);
+        const made = transaction.splitCoins(source, amounts);
+        for (let index = 0; index < amounts.length; index += 1) {
+          const party = transaction.moveCall({
+            target: '0x2::party::single_owner',
+            arguments: [transaction.pure.address(to)],
+          });
+          transaction.moveCall({
+            target: '0x2::transfer::public_party_transfer',
+            typeArguments: [`0x2::coin::Coin<${coin?.type ?? SUI_NATIVE_COIN_TYPE}>`],
+            arguments: [made[index] ?? made, party],
+          });
+        }
       }
       if (balance > 0n) {
         transaction.moveCall({
