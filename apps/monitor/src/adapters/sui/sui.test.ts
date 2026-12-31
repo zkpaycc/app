@@ -13,7 +13,7 @@ import type { BlockAdapter, BlockData } from '../../core/adapter.js';
 import { BlockProcessor, type MatchedBlock } from '../../core/block-processor.js';
 import { createSuiAdapter } from './sui-adapter.js';
 import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
-import { SweptEvent } from './sui-sweeps.js';
+import { FeesCollectedEvent, SweptEvent } from './sui-sweeps.js';
 
 type Transaction = Omit<Partial<GrpcTypes.ExecutedTransaction>, 'events' | 'balanceChanges'>;
 type Input = Partial<GrpcTypes.Input>;
@@ -31,7 +31,6 @@ const bytesOf = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
 const SENDER = addressOf(0x12);
 const REGISTRY = bytesOf(0xbb);
 const PACKAGE = addressOf(0xaa);
-const TREASURY = addressOf(0x99);
 const MERCHANT = bytesOf(0x33);
 const DIGEST = bytesOf(0x44);
 const DEPOSIT = formatSuiAddress(deriveSuiDepositRaw(REGISTRY, MERCHANT, DIGEST));
@@ -43,7 +42,7 @@ const registry = createRegistryClient({
   schemeDeployments: client
     .getSnapshot()
     .schemeDeployments.filter(({ caip2 }) => caip2 === NETWORK)
-    .map((deployment) => ({ ...deployment, packageId: PACKAGE, treasury: TREASURY })),
+    .map((deployment) => ({ ...deployment, packageId: PACKAGE })),
 });
 
 function sweptEvent(
@@ -61,6 +60,15 @@ function sweptEvent(
     feeAmount,
   }).toBytes();
   return { eventType: `${packageId}::deposit::Swept`, contents: { value } };
+}
+
+function feesCollectedEvent(amount: number, packageId = PACKAGE): object {
+  const value = FeesCollectedEvent.serialize({
+    registry: formatSuiAddress(REGISTRY),
+    coinType: USDC.slice(2),
+    amount,
+  }).toBytes();
+  return { eventType: `${packageId}::deposit::FeesCollected`, contents: { value } };
 }
 
 const gain = (address: string, coinType: string, amount: number): object => ({
@@ -146,10 +154,19 @@ describe('Sui adapter', () => {
     await node.close();
   });
 
-  async function read(
+  interface Effects {
+    readonly events?: readonly object[];
+    readonly gains?: readonly object[];
+  }
+
+  async function read(transaction: Transaction, effects?: Effects): Promise<MatchedBlock> {
+    return processor.match(await readBlock(transaction, effects));
+  }
+
+  function readBlock(
     transaction: Transaction,
-    { events = [], gains = [] }: { events?: readonly object[]; gains?: readonly object[] } = {},
-  ): Promise<MatchedBlock> {
+    { events = [], gains = [] }: Effects = {},
+  ): Promise<BlockData> {
     node.addCheckpoint(8n, {
       transactions: [
         {
@@ -162,7 +179,7 @@ describe('Sui adapter', () => {
         },
       ],
     });
-    return processor.match(await adapter.scanner.readBlock(8n));
+    return adapter.scanner.readBlock(8n);
   }
 
   it('credits what a deposit gained, and nobody else', async () => {
@@ -318,6 +335,19 @@ describe('Sui adapter', () => {
       const { sweepFacts } = await read({ ...calling(call), ...failedWith(error) });
       expect(sweepFacts).toEqual([]);
     });
+  });
+
+  it('tells who collected the fees of our package, and of no other', async () => {
+    const events = [feesCollectedEvent(7), feesCollectedEvent(9, SENDER)];
+    const { feeCollections } = await readBlock({}, { events });
+    expect(feeCollections).toEqual([
+      {
+        txHash: 'tx',
+        asset: encodeSuiCoinCaip19(NETWORK, USDC),
+        amount: 7n,
+        collectedBy: SENDER,
+      },
+    ]);
   });
 
   it('proves a checkpoint final by its digest, without its transactions', async () => {

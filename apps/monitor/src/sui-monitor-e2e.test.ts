@@ -266,7 +266,6 @@ describe('the monitor on Sui', () => {
     const { deposit, digest } = await registerDeposit(USDC_ASSET, 2_000_000n);
     const inputs = [
       { objectId: formatSuiAddress(REGISTRY) },
-      { objectId: addressOf(0xcf) },
       {},
       { pure: MERCHANT },
       { pure: bcs.byteVector().serialize(digest).toBytes() },

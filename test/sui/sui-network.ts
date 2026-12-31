@@ -126,7 +126,7 @@ export class SuiNetwork {
     const listChanged = (type: RegExp): string[] =>
       Object.keys(objectTypes).filter((id) => type.test(objectTypes[id] ?? ''));
     const published = effects.changedObjects.find(({ outputState }) => outputState === 'PackageWrite');
-    return { listChanged, packageId: published?.objectId ?? '' };
+    return { digest, listChanged, packageId: published?.objectId ?? '' };
   }
 
   async waitFor(digest: string): Promise<void> {
@@ -169,6 +169,25 @@ export class SuiNetwork {
       }
     }
     await this.run(transaction);
+  }
+
+  async collectFees(coinType: string): Promise<string> {
+    const { anchor, packageId = '' } = this.deployment;
+    const owner = this.bank.toSuiAddress();
+    const { objects } = await this.client.core.listOwnedObjects({
+      owner,
+      type: `${packageId}::deposit::FeeCollectorCap`,
+    });
+    const transaction = new Transaction();
+    const fees = transaction.moveCall({
+      target: `${packageId}::deposit::collect_fees`,
+      typeArguments: [coinType],
+      arguments: [anchor, ...objects.map(({ objectId }) => objectId)].map((id) =>
+        transaction.object(id),
+      ),
+    });
+    transaction.transferObjects([fees], owner);
+    return (await this.run(transaction)).digest;
   }
 
   async readBalance(owner: string, coinType: string = SUI_NATIVE_COIN_TYPE) {

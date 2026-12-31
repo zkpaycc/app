@@ -45,10 +45,20 @@ export interface BlockSettlement {
   readonly executor?: string;
 }
 
+export interface FeeCollection {
+  readonly txHash: string;
+  /** CAIP-19. */
+  readonly asset: string;
+  readonly amount: bigint;
+  readonly collectedBy: string;
+}
+
 export interface BlockData {
   readonly header: BlockHeader;
   readonly transfers: readonly BlockTransfer[];
   readonly settlements: readonly BlockSettlement[];
+  /** Only from contracts that keep their fees until somebody collects them. */
+  readonly feeCollections?: readonly FeeCollection[];
   /** Streamed before the provider's filter knew every address, so it must be read in full. */
   readonly incomplete?: boolean;
 }

@@ -249,6 +249,16 @@ describe('SuiSweepExecutor', () => {
         expect(await readReceived(payment, coin)).toBe(2_985_000n);
       });
 
+      it('while the issuer of the coin blocks whoever collects the fees', async () => {
+        const blocked = await issueCoin();
+        const [payment] = await pay({ coin: blocked, coins: [2_000_000n], balance: 1_000_000n });
+        await blocked.freeze(sui.bank.toSuiAddress());
+
+        await runPass();
+
+        expect(await readReceived(payment, blocked)).toBe(2_985_000n);
+      });
+
       it('from 600 coin objects in two transactions, the largest first', async () => {
         const [payment] = await pay({
           coins: Array.from({ length: 600 }, (_, index) => (index < 100 ? 7_000_000n : 8_000_000n)),
@@ -348,7 +358,6 @@ describe('SuiSweepExecutor', () => {
         expect(await readReceived(payment)).toBe(995_000_000n);
         expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(1n);
       });
-
     });
 
     describe('pays for the gas', () => {

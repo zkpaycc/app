@@ -331,3 +331,31 @@ resource "google_monitoring_alert_policy" "valkey_replication_lag" {
     content   = "Runbook: ${var.runbook_base_url}/datastores-and-relay.md#2-valkey-loss\n\nManaged Valkey replica offset lag exceeded 64 MiB for 5 minutes, risking full resyncs and failover data loss."
   }
 }
+
+resource "google_monitoring_alert_policy" "fees_collected" {
+  project               = var.project_id
+  display_name          = "[${var.environment}] [page] Fees collected on Sui"
+  combiner              = "OR"
+  notification_channels = [google_monitoring_notification_channel.pager.id]
+
+  conditions {
+    display_name = "The monitor read a collection of the fees"
+    condition_matched_log {
+      filter = "resource.type=\"cloud_run_worker_pool\" AND resource.labels.worker_pool_name=\"${var.monitor_worker_pool_name}\" AND jsonPayload.message=\"monitor_fees_collected\""
+      label_extractors = {
+        for field in ["network", "asset", "amount", "collected_by", "tx_hash"] : field => "EXTRACT(jsonPayload.${field})"
+      }
+    }
+  }
+
+  alert_strategy {
+    notification_rate_limit {
+      period = "300s"
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Runbook: ${var.runbook_base_url}/scheme-rotation.md#fees-on-sui-collected-by-somebody-else\n\n`$${log.extracted_label.collected_by}` collected $${log.extracted_label.amount} of $${log.extracted_label.asset} on $${log.extracted_label.network}, in transaction `$${log.extracted_label.tx_hash}`. Nothing can revoke a `FeeCollectorCap`, so follow the runbook if nobody planned this. Payouts to merchants go on."
+  }
+}

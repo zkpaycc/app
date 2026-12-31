@@ -57,6 +57,26 @@ run "a_few_failed_signatures_page" {
   }
 }
 
+run "every_collection_of_fees_pages" {
+  command = plan
+  module {
+    source = "../modules/gcp/observability"
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.fees_collected.conditions[0].condition_matched_log[0].filter, "resource.labels.worker_pool_name=\"test-monitor\" AND jsonPayload.message=\"monitor_fees_collected\"")
+    error_message = "It must match the line that `monitor` logs for a collection."
+  }
+  assert {
+    condition     = contains(keys(google_monitoring_alert_policy.fees_collected.conditions[0].condition_matched_log[0].label_extractors), "tx_hash")
+    error_message = "Without the transaction as a label, a collection soon after another one raises no alert."
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.fees_collected.documentation[0].content, "/scheme-rotation.md")
+    error_message = "The page must link its runbook."
+  }
+}
+
 run "valkey_alerts_link_the_valkey_runbook" {
   command = plan
   module {

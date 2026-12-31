@@ -7,6 +7,7 @@ import {
   ChainMonitor,
   createSuiAdapter,
   type BlockAdapter,
+  type BlockData,
   type MatchedBlock,
 } from '@app/monitor';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
@@ -27,6 +28,10 @@ import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import { TestCoin } from './test-coin.js';
 
 type Payment = Awaited<ReturnType<typeof mintPayment>> & { readonly depositAddress: string };
+
+interface Paid extends Omit<Money, 'to' | 'coin'> {
+  readonly coin?: TestCoin;
+}
 
 describe('the Sui monitor on a real network', () => {
   const stranger = new Ed25519Keypair();
@@ -59,19 +64,17 @@ describe('the Sui monitor on a real network', () => {
     await resources.disposeAsync();
   });
 
-  async function pay({ coin: paidIn, ...money }: Omit<Money, 'to'>): Promise<Payment> {
-    const asset = paidIn === undefined ? sui.nativeCoin : coin.asset;
+  async function pay({ coin: paidIn, ...money }: Paid): Promise<Payment> {
+    const asset = paidIn?.asset ?? sui.nativeCoin;
     const payment = await mintPayment(asset, formatSuiAddress(randomBytes(32)), sui.snapshot);
     const to = payment.depositAddress as string;
     await sui.pay({ to, coin: paidIn, ...money });
     return { ...payment, depositAddress: to };
   }
 
-  async function sweepOf(
-    payment: Payment,
-    coinType: string = SUI_NATIVE_COIN_TYPE,
-  ): Promise<Transaction> {
-    const { id: caip19, decimals } = coinType === coin.type ? coin.asset : sui.nativeCoin;
+  async function sweepOf(payment: Payment, paidIn?: TestCoin): Promise<Transaction> {
+    const { id: caip19, decimals } = paidIn?.asset ?? sui.nativeCoin;
+    const coinType = paidIn?.type ?? SUI_NATIVE_COIN_TYPE;
     const { objects } = await sui.client.core.listCoins({
       owner: payment.depositAddress,
       coinType,
@@ -107,16 +110,20 @@ describe('the Sui monitor on a real network', () => {
     });
     const { digest } = result.Transaction ?? result.FailedTransaction;
     await sui.waitFor(digest);
-    const { response } = await sui.client.ledgerService.getTransaction({
-      digest,
-      readMask: { paths: ['checkpoint'] },
-    });
     const watched = payments.map(({ depositAddress }) => watchedPayment(NETWORK, depositAddress));
     const processor = new BlockProcessor({
       payments: lookupOf(...watched),
       logger: createLogger('test', { sink: () => undefined }),
     });
-    return processor.match(await adapter.scanner.readBlock(response.transaction?.checkpoint ?? 0n));
+    return processor.match(await readBlockOf(digest));
+  }
+
+  async function readBlockOf(digest: string): Promise<BlockData> {
+    const { response } = await sui.client.ledgerService.getTransaction({
+      digest,
+      readMask: { paths: ['checkpoint'] },
+    });
+    return adapter.scanner.readBlock(response.transaction?.checkpoint ?? 0n);
   }
 
   it('credits payments next to a sweep, also one as large as the sweep', async () => {
@@ -141,7 +148,7 @@ describe('the Sui monitor on a real network', () => {
 
   it('records a payout that the issuer of the coin refuses', async () => {
     const payment = await pay({ coin, coins: [2_000_000n], balance: 3_000_000n });
-    const sweep = await sweepOf(payment, coin.type);
+    const sweep = await sweepOf(payment, coin);
 
     const { candidates, sweepFacts } = await readAfter(sweep, [payment], () =>
       coin.freeze(formatSuiAddress(payment.destination as Buffer)),
@@ -167,11 +174,28 @@ describe('the Sui monitor on a real network', () => {
 
   it('records a payout of a coin that is paused for everybody', async () => {
     const payment = await pay({ coin, balance: 2_000_000n });
-    const sweep = await sweepOf(payment, coin.type);
+    const sweep = await sweepOf(payment, coin);
 
     const { sweepFacts } = await readAfter(sweep, [payment], () => coin.pause());
 
     expect(sweepFacts).toMatchObject([{ kind: 'deferred', asset: coin.asset.id }]);
+  });
+
+  it('tells who collected the fees', async () => {
+    const paidIn = await TestCoin.issueOn(sui);
+    const payment = await pay({ coin: paidIn, coins: [2_000_000n] });
+    await readAfter(await sweepOf(payment, paidIn), [payment]);
+
+    const txHash = await sui.collectFees(paidIn.type);
+
+    expect((await readBlockOf(txHash)).feeCollections).toEqual([
+      {
+        txHash,
+        asset: paidIn.asset.id,
+        amount: 10_000n,
+        collectedBy: sui.bank.toSuiAddress(),
+      },
+    ]);
   });
 
   it('tracks normal, party-only, and mixed Sui payments through ChainMonitor', async () => {

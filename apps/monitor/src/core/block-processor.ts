@@ -40,6 +40,7 @@ export class BlockProcessor {
   constructor(private readonly options: BlockProcessorOptions) {}
 
   async match(block: BlockData): Promise<MatchedBlock> {
+    this.reportFeeCollections(block);
     const addresses = [
       ...block.transfers.map(({ to }) => to),
       ...block.settlements.map(({ address }) => address),
@@ -53,6 +54,17 @@ export class BlockProcessor {
       toSweepFact(settlement, watched),
     );
     return { header: block.header, candidates, sweepFacts };
+  }
+
+  private reportFeeCollections({ feeCollections = [] }: BlockData): void {
+    for (const { txHash, asset, amount, collectedBy } of feeCollections) {
+      this.options.logger.warn('monitor_fees_collected', {
+        tx_hash: txHash,
+        asset,
+        amount,
+        collected_by: collectedBy,
+      });
+    }
   }
 
   private toCandidate(

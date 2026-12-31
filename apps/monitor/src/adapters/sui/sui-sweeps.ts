@@ -19,6 +19,12 @@ export const SweptEvent = bcs.struct('Swept', {
   feeAmount: bcs.u64(),
 });
 
+export const FeesCollectedEvent = bcs.struct('FeesCollected', {
+  registry: bcs.Address,
+  coinType: bcs.string(),
+  amount: bcs.u64(),
+});
+
 const SWEEP_FUNCTIONS = ['sweep_coins', 'sweep_balance'];
 
 export interface SuiSweep {
@@ -27,6 +33,11 @@ export interface SuiSweep {
   readonly coinType: string;
   readonly merchantAmount: bigint;
   readonly feeAmount: bigint;
+}
+
+export interface SuiFeeCollection {
+  readonly coinType: string;
+  readonly amount: bigint;
 }
 
 interface Payout {
@@ -55,6 +66,14 @@ export class SuiSweepReader {
           feeAmount: BigInt(feeAmount),
         },
       ];
+    });
+  }
+
+  listFeeCollections({ events }: SuiTransaction): SuiFeeCollection[] {
+    return events.flatMap(({ type, contents }) => {
+      if (type !== `${this.module}::FeesCollected`) return [];
+      const { coinType, amount } = FeesCollectedEvent.parse(contents);
+      return [{ coinType: toFullCoinType(coinType), amount: BigInt(amount) }];
     });
   }
 
