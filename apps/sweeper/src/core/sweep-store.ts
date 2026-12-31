@@ -21,15 +21,17 @@ import type {
 
 export type { BalanceKey, ClaimedBalance, DueBalance, SweepFailure };
 
-const afterTheWaitSoFar = (atMost: string): string =>
-  `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '${atMost}')`;
-const LOOK_AGAIN = afterTheWaitSoFar('1 day');
+const afterTheWaitSince = (since: string, atMost: string): string =>
+  `now() + least(greatest(now() - ${since}, interval '1 minute'), interval '${atMost}')`;
+const LOOK_AGAIN = afterTheWaitSince('b.waiting_since', '1 day');
 /** `$2` is the reason of this failure. */
 const AT_ONCE_THEN_LOOK_AGAIN = `CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END`;
-/** A busy chain clears up however old the payment is, but each try costs gas. */
+/** `$1` are the versions of the transaction. */
+const NEWEST_OF_THE_BATCH = `(SELECT max(waiting_since) FROM unswept_balances WHERE operator_tx_id = ANY($1::uuid[]))`;
 const TRY_AGAIN: Readonly<Record<RevertCategory, string>> = {
   item_changed: AT_ONCE_THEN_LOOK_AGAIN,
-  chain_busy: afterTheWaitSoFar('1 hour'),
+  /** One time for the whole batch, as each transaction makes a busy chain busier and costs gas. */
+  chain_busy: afterTheWaitSince(NEWEST_OF_THE_BATCH, '1 hour'),
 };
 /** A mined sweep is final by then on every network, and recorded if it moved money. */
 const IN_AN_HOUR = `now() + interval '1 hour'`;

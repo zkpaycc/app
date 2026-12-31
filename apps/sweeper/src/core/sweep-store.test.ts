@@ -31,6 +31,13 @@ import {
 
 const SIGNER = `0x${'0f'.repeat(20)}`;
 
+interface ListedBalance {
+  readonly attempts: number;
+  readonly error: string | null;
+  readonly claimed: boolean;
+  readonly minutes: number | null;
+}
+
 describe('SweepStore', () => {
   const { anchor } = paymentOf();
   let dataSource: DataSource;
@@ -88,7 +95,7 @@ describe('SweepStore', () => {
   const updateBalances = (change: string): Promise<unknown> =>
     dataSource.query(`UPDATE unswept_balances SET ${change}`);
 
-  const listBalances = (): Promise<object[]> =>
+  const listBalances = (): Promise<ListedBalance[]> =>
     dataSource.query(
       `SELECT attempts, last_error AS error, operator_tx_id IS NOT NULL AS claimed,
               round(extract(epoch FROM next_attempt_at - now()) / 60)::int AS minutes
@@ -572,11 +579,7 @@ describe('SweepStore', () => {
         revertCategory: 'item_changed',
       });
 
-      const [afterRepeat] = (await listBalances()) as {
-        readonly attempts: number;
-        readonly error: string;
-        readonly minutes: number;
-      }[];
+      const [afterRepeat] = await listBalances();
       expect(afterRepeat?.attempts).toBe(0);
       expect(afterRepeat?.error).toBe('A coin changed before the sweep ran');
       expect(afterRepeat?.minutes).toBeGreaterThanOrEqual(1);
@@ -631,12 +634,23 @@ describe('SweepStore', () => {
         );
       });
 
-      it('and keeps them together when the chain was too busy', async () => {
-        await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
-        await updateBalances('next_attempt_at = now()');
+      it('and keeps them together when the chain was too busy, for as long as the newer one waited', async () => {
+        const [newer] = operatorTx.digests;
+        await dataSource.query(
+          `UPDATE unswept_balances
+           SET waiting_since = now() - CASE digest WHEN $1 THEN 10 ELSE 40 END * interval '1 minute'`,
+          [newer],
+        );
 
-        const released = { attempts: 0, maxBatchSize: null, lastError: 'too busy' };
-        expect(await listDue()).toMatchObject([released, released]);
+        await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
+
+        const released = { attempts: 0, error: 'too busy', claimed: false, minutes: 10 };
+        const balances = await listBalances();
+        expect(balances.filter(({ claimed }) => !claimed)).toEqual([released, released]);
+
+        await updateBalances('next_attempt_at = now()');
+        const whole = { maxBatchSize: null };
+        expect(await listDue()).toMatchObject([whole, whole]);
       });
     });
 
