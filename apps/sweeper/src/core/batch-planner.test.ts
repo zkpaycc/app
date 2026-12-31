@@ -136,7 +136,7 @@ describe('planBatches', () => {
     expect(batches.flat()).toEqual(items);
   });
 
-  it('always emits 1-item batches when maxBatchSize is 1 (Solana/Sui)', () => {
+  it('always emits 1-item batches when maxBatchSize is 1 (Solana)', () => {
     const items = Array.from({ length: 5 }, () => itemOf(100n));
     const batches = planBatches(items, { maxBatchSize: 1 });
 

@@ -20,7 +20,7 @@ How to add a chain or a family is in [extending-chains-and-families.md](extendin
 - An adapter reads no database and adds no job. The monitor's adapters do not even know what a payment is: they return the transfers of a block, and `BlockProcessor` finds the ones that went to a deposit address.
 - An adapter that has no full answer has to say so, by throwing or with an outcome such as `unclear`. An empty answer reads as "nothing is there".
 - Where chains differ, the interface gets a method or a capability. The sweeper asks `capabilities.accountModel` whether transactions have to go one after the other, not whether the chain is an EVM chain.
-- Networks, assets and contracts come from `@zkpay/registry`, and the RPC providers from the RPC config. `finalityOf()` in `libs/chain` tells when a block is final. It takes the rule from the registry, unless the RPC config sets a number of confirmations for the network.
+- Networks, assets and contracts come from `@zkpay/registry`, and the RPC providers from the RPC config. `finalityOf()` in `libs/chain` tells when a block is final. It takes the rule from the registry.
 
 Signing is a package of its own, because only the worker may use a key. `webhook.ts` there imports `viem` for every chain, as webhooks are signed as EIP-712 data. A signing driver is also the one place where chain code holds a rule of ours: it refuses to sign anything but a sweep, and where the family has them, the cancelling of one and the emptying of the wallet to the address in `SIGNER_EVACUATE_TO`.
 

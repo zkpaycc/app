@@ -62,7 +62,6 @@ const NEWER_TOKEN: Asset = {
   contract: newerMint,
   tokenProgram: TOKEN_2022_PROGRAM_ID,
   sweepThreshold: '1000000',
-  minAmount: '1000000',
 };
 const listed = getSnapshot();
 const snapshot = { ...listed, assets: [...listed.assets, NEWER_TOKEN] };

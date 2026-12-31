@@ -49,7 +49,7 @@ describe('getTransaction', () => {
   }
 
   describe('EVM (eip155)', () => {
-    it('reads receipt, transfers, and evaluates numeric confirmation overrides', async () => {
+    it('reads the receipt and the transfers, and counts the depth that the registry asks for', async () => {
       const transferLog = {
         address: USDC.toLowerCase(),
         topics: encodeEventTopics({

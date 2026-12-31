@@ -14,7 +14,6 @@ Without an RPC config the processes use the public nodes in `@zkpay/registry`, a
 
 ```json
 {
-  "confirmations": { "eip155:480": 15 },
   "networks": {
     "eip155:480": [
       {
@@ -30,7 +29,6 @@ Without an RPC config the processes use the public nodes in `@zkpay/registry`, a
 }
 ```
 
-- `confirmations` is optional. With a number, a block of that network is final once that many are built on it. Without one, the registry says when it is.
 - `transport` is `json-rpc`, `grpc`, `graphql` or `rest`. A provider without one is asked over any of them, but never for a live stream.
 - `auth` names the environment variable that holds the key, as `<header>: <key>`. The name has to end in `RPC_AUTH` or `GRPC_AUTH`, and a number may follow, as in `SOLANA_GRPC_AUTH_2`.
 - `capabilities` are all optional. `"blockReceipts": false` says that an EVM provider cannot give all receipts of a block at once. `maxBatchSize` and `rateLimitRps` are its limits. An adapter can read flags of its own here.

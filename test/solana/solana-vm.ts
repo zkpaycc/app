@@ -309,18 +309,6 @@ export class SolanaVm {
     };
   }
 
-  transferTokenUnchecked(owner: Address, mint: Mint, amount: bigint): Instruction {
-    return {
-      programAddress: mint.tokenProgram,
-      accounts: [
-        writable(this.tokenAccount(this.payer.address, mint)),
-        writable(this.tokenAccount(owner, mint)),
-        signer(this.payer.address),
-      ],
-      data: Buffer.concat([Buffer.from([3]), u64(amount)]),
-    };
-  }
-
   freeze(owner: Address, mint: Mint): Instruction {
     return this.freezeAccount(this.tokenAccount(owner, mint), mint);
   }
