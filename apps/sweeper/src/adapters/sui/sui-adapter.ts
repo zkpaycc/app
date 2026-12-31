@@ -40,6 +40,7 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
 
 const EPOCH_CACHE_TTL_MS = 1_000;
 export const COIN_CONFLICT_REASON = 'A coin changed before the sweep ran';
+export const CONGESTION_REASON = 'The Registry was too busy to run the sweep';
 
 export interface SuiContext extends AccountState {
   readonly terms: SweepTerms;
@@ -412,17 +413,15 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
 }
 
 function toMinedOutcome(txHash: string, execution: Execution): MinedOutcome {
-  if (execution.error !== null && execution.isReceiveAbort) {
-    return {
-      txHash,
-      succeeded: false,
-      revertReason: COIN_CONFLICT_REASON,
-      retryWithoutPenalty: true,
-    };
-  }
-  return {
-    txHash,
-    succeeded: execution.error === null,
-    ...(execution.error !== null && { revertReason: `The transaction failed: ${execution.error}` }),
-  };
+  const { error } = execution;
+  if (error === null) return { txHash, succeeded: true };
+  const temporaryReason = temporaryReasonOf(execution);
+  return temporaryReason === undefined
+    ? { txHash, succeeded: false, revertReason: `The transaction failed: ${error}` }
+    : { txHash, succeeded: false, revertReason: temporaryReason, retryWithoutPenalty: true };
+}
+
+function temporaryReasonOf(execution: Execution): string | undefined {
+  if (execution.isReceiveAbort) return COIN_CONFLICT_REASON;
+  return execution.isCancelledForCongestion ? CONGESTION_REASON : undefined;
 }

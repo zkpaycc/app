@@ -15,6 +15,7 @@ const MAX_COIN_PAGES = 20;
 export interface Execution {
   readonly error: string | null;
   readonly isReceiveAbort: boolean;
+  readonly isCancelledForCongestion: boolean;
   /** Before the rebate is taken off. */
   readonly gasUsed: bigint;
   readonly rebate: bigint;
@@ -140,6 +141,7 @@ export class SuiChain {
     return {
       error: status.error && cleanForeignText(status.error.message),
       isReceiveAbort: isSuiReceiveAbort(status.error),
+      isCancelledForCongestion: status.error?.$kind === 'CongestedObjects',
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),
       events,

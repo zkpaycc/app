@@ -3,12 +3,14 @@ import type { RpcProviderPool } from '@app/chain';
 import { createLogger } from '@app/domain';
 import type { SigningService } from '@app/signing';
 import type { SuiClientTypes } from '@mysten/sui/client';
+import type { SuiGrpcClient } from '@mysten/sui/grpc';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
 import { describe, expect, it, vi } from 'vitest';
 import type { TransferItem } from '../../core/adapter.js';
-import { COIN_CONFLICT_REASON, SuiSweepAdapter } from './sui-adapter.js';
+import { COIN_CONFLICT_REASON, CONGESTION_REASON, SuiSweepAdapter } from './sui-adapter.js';
 import { SuiChain, type Execution } from './sui-chain.js';
+import type { SuiNodes } from './sui-nodes.js';
 import type { Coin } from './sui-package.js';
 
 const WALLET = formatSuiAddress(randomBytes(32));
@@ -42,6 +44,7 @@ function makeExecution(overrides: Partial<Execution> = {}): Execution {
   return {
     error: null,
     isReceiveAbort: false,
+    isCancelledForCongestion: false,
     gasUsed: 1_000_000n,
     rebate: 100_000n,
     events: [],
@@ -69,7 +72,19 @@ function makeAdapter(): SuiSweepAdapter {
   });
 }
 
-describe('SuiChain.listCoins', () => {
+function makeChain(core: object): SuiChain {
+  const chain = new SuiChain({} as RpcProviderPool, {
+    packageId: PACKAGE_ID,
+    registryId: REGISTRY_ID,
+  });
+  const { nodes } = chain as unknown as { nodes: SuiNodes };
+  vi.spyOn(nodes, 'read').mockImplementation((_label, question) =>
+    question({ core } as SuiGrpcClient, new AbortController().signal),
+  );
+  return chain;
+}
+
+describe('SuiChain', () => {
   it('paginates, filters out non-AddressOwner party coins, sorts descending, and slices to limit', async () => {
     const pages: SuiClientTypes.ListCoinsResponse[] = [
       {
@@ -122,25 +137,7 @@ describe('SuiChain.listCoins', () => {
     ];
     let callIndex = 0;
     const listCoinsMock = vi.fn().mockImplementation(() => Promise.resolve(pages[callIndex++]));
-    const fakePool = {
-      read: (_op: string, _opts: unknown, fn: (p: unknown, signal: AbortSignal) => Promise<unknown>) =>
-        fn({ core: { listCoins: listCoinsMock } }, new AbortController().signal),
-    } as unknown as RpcProviderPool;
-
-    const chain = new SuiChain(fakePool, { packageId: PACKAGE_ID, registryId: REGISTRY_ID });
-    vi.spyOn(
-      (chain as unknown as {
-        nodes: {
-          read: (
-            op: string,
-            fn: (client: unknown, signal: AbortSignal) => Promise<unknown>,
-          ) => Promise<unknown>;
-        };
-      }).nodes,
-      'read',
-    ).mockImplementation((_op, fn) =>
-      fn({ core: { listCoins: listCoinsMock } }, new AbortController().signal),
-    );
+    const chain = makeChain({ listCoins: listCoinsMock });
 
     const coins = await chain.listCoins(DEPOSIT, SUI_NATIVE_COIN_TYPE, 2);
 
@@ -149,6 +146,42 @@ describe('SuiChain.listCoins', () => {
       { objectId: '0xlarge', balance: 5_000n },
       { objectId: '0xmedium', balance: 2_000n },
     ]);
+  });
+
+  it.each<[string, SuiClientTypes.ExecutionError, Partial<Execution>]>([
+    [
+      'cancelled because too many wrote to the Registry',
+      {
+        $kind: 'CongestedObjects',
+        message: `ExecutionCancelledDueToSharedObjectCongestion { congested_objects: CongestedObjects([${REGISTRY_ID}]) }`,
+        CongestedObjects: {
+          name: 'ExecutionCanceledDueToConsensusObjectCongestion',
+          objects: [REGISTRY_ID],
+        },
+      },
+      { isCancelledForCongestion: true, isReceiveAbort: false },
+    ],
+    [
+      'refused by the issuer of the coin',
+      {
+        $kind: 'CoinDenyListError',
+        message: 'AddressDeniedForCoin',
+        CoinDenyListError: { name: 'AddressDeniedForCoin', coinType: '0x1::usdc::USDC' },
+      },
+      { isCancelledForCongestion: false, isReceiveAbort: false },
+    ],
+  ])('tells a transaction %s', async (_name, error, expected) => {
+    const failed = {
+      status: { success: false, error },
+      effects: { gasUsed: { computationCost: '1000000', storageCost: '0', storageRebate: '0' } },
+      events: [],
+    };
+    const getTransaction = vi.fn().mockResolvedValue({ FailedTransaction: failed });
+
+    await expect(makeChain({ getTransaction }).findTransaction('digest-1')).resolves.toMatchObject({
+      error: error.message,
+      ...expected,
+    });
   });
 });
 
@@ -234,22 +267,35 @@ describe('SuiSweepAdapter', () => {
     expect(listCoins).toHaveBeenCalledWith(DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
   });
 
-  it('marks receive abort broadcasts as retryWithoutPenalty without counting a failure', async () => {
+  it.each<[string, Partial<Execution>, string]>([
+    ['whose coin has changed', { error: 'MoveAbort(3)', isReceiveAbort: true }, COIN_CONFLICT_REASON],
+    [
+      'that the chain cancels because the Registry is busy',
+      { error: 'ExecutionCancelledDueToSharedObjectCongestion', isCancelledForCongestion: true },
+      CONGESTION_REASON,
+    ],
+  ])('counts no failure for a sweep %s', async (_name, failure, revertReason) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
-    vi.spyOn(chain, 'send').mockResolvedValue({
-      reception: 'accepted',
-      answer: makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }),
-    });
+    const answer = makeExecution(failure);
+    vi.spyOn(chain, 'send').mockResolvedValue({ reception: 'accepted', answer });
 
     await expect(adapter.broadcast(Buffer.of(1), 'digest-1')).resolves.toEqual({
       kind: 'finalized',
-      outcome: {
-        txHash: 'digest-1',
-        succeeded: false,
-        revertReason: COIN_CONFLICT_REASON,
-        retryWithoutPenalty: true,
-      },
+      outcome: { txHash: 'digest-1', succeeded: false, revertReason, retryWithoutPenalty: true },
+    });
+  });
+
+  it('counts any other failed sweep', async () => {
+    const adapter = makeAdapter();
+    const chain = stubChain(adapter);
+    const answer = makeExecution({ error: 'AddressDeniedForCoin' });
+    vi.spyOn(chain, 'send').mockResolvedValue({ reception: 'accepted', answer });
+
+    const revertReason = 'The transaction failed: AddressDeniedForCoin';
+    await expect(adapter.broadcast(Buffer.of(1), 'digest-1')).resolves.toEqual({
+      kind: 'finalized',
+      outcome: { txHash: 'digest-1', succeeded: false, revertReason },
     });
   });
 });
