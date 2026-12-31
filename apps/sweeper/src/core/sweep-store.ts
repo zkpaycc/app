@@ -76,7 +76,7 @@ export class SweepStore {
 
   /**
    * Fresh balances get 80% of the places and retried ones the rest, so that neither holds up the
-   * other. `due` has only short columns, because all of its rows are sorted.
+   * other. `due` can hold thousands of rows, so the long columns are read only for the chosen ones.
    */
   async listDue(query: {
     readonly thresholds: ReadonlyMap<string, bigint>;
@@ -98,20 +98,22 @@ export class SweepStore {
          JOIN payments p USING (digest)
          WHERE b.operator_tx_id IS NULL AND b.next_attempt_at <= now()
            AND p.anchor = ANY($3::bytea[])
+       ), chosen AS (
+         SELECT digest, asset, threshold, next_attempt_at, waiting_since,
+                CASE
+                  WHEN attempts = 0 AND bucket_rank <= $5 THEN 0
+                  WHEN attempts > 0 AND bucket_rank <= $6 THEN 1
+                  ELSE 2
+                END AS turn
+         FROM due
+         ORDER BY turn, next_attempt_at, waiting_since
+         LIMIT $4
        )
-       SELECT b.digest, b.asset, due.threshold::text, p.id_bytes AS "idBytes",
+       SELECT b.digest, b.asset, chosen.threshold::text, p.id_bytes AS "idBytes",
               p.deposit_address AS "depositAddress", p.destination, b.attempts,
               b.last_error AS "lastError", b.max_batch_size AS "maxBatchSize"
-       FROM due JOIN unswept_balances b USING (digest, asset) JOIN payments p USING (digest)
-       ORDER BY
-         CASE
-           WHEN due.attempts = 0 AND due.bucket_rank <= $5 THEN 0
-           WHEN due.attempts > 0 AND due.bucket_rank <= $6 THEN 1
-           ELSE 2
-         END,
-         due.next_attempt_at,
-         due.waiting_since
-       LIMIT $4`,
+       FROM chosen JOIN unswept_balances b USING (digest, asset) JOIN payments p USING (digest)
+       ORDER BY chosen.turn, chosen.next_attempt_at, chosen.waiting_since`,
       [
         [...query.thresholds.keys()],
         [...query.thresholds.values()].map(String),
