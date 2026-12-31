@@ -47,7 +47,6 @@ function prunedFullnode(method: string, publishDigest: string): Response {
     const object = GrpcTypes.Object.create({
       objectId: PACKAGE_ID,
       previousTransaction: publishDigest,
-      package: { storageId: PACKAGE_ID, modules: [] },
     });
     return grpcWebAnswer(
       GrpcTypes.BatchGetObjectsResponse.toBinary({
@@ -67,10 +66,11 @@ function prunedFullnode(method: string, publishDigest: string): Response {
 
 describe('createPoolSuiReader on a full node that pruned the publish transaction', () => {
   let historyUrls: string[];
+  let publishBytes: Uint8Array;
 
   beforeEach(async () => {
     historyUrls = [];
-    const publishBytes = await buildPublishBytes();
+    publishBytes = await buildPublishBytes();
     const publishDigest = TransactionDataBuilder.getDigestFromBytes(publishBytes);
     vi.stubGlobal('fetch', (input: string | URL) => {
       const url = String(input);
@@ -95,19 +95,17 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
       providers: [FULLNODE, PAID_GRAPHQL],
       url: PUBLIC_GRAPHQL_URL,
     },
-  ])('proves the package immutable from $source', async ({ providers, url }) => {
+  ])('reads it from $source', async ({ providers, url }) => {
     const pool = new RpcProviderPool({ network: NETWORK, providers });
 
-    const suiPackage = await createPoolSuiReader(pool).getPackage(PACKAGE_ID);
-
-    expect(suiPackage).toMatchObject({ packageId: PACKAGE_ID, immutable: true });
+    expect(await createPoolSuiReader(pool).getPublishTransaction(PACKAGE_ID)).toEqual(publishBytes);
     expect(historyUrls).toEqual([url]);
   });
 
   it('asks no public node on a mainnet', async () => {
     const pool = new RpcProviderPool({ network: 'sui:mainnet', providers: [FULLNODE] });
 
-    await expect(createPoolSuiReader(pool).getPackage(PACKAGE_ID)).rejects.toThrow(
+    await expect(createPoolSuiReader(pool).getPublishTransaction(PACKAGE_ID)).rejects.toThrow(
       'could not be read: Incomplete answer from https://fullnode.example.test: Transaction not found',
     );
     expect(historyUrls).toEqual([]);
@@ -119,9 +117,7 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
       providers: [PAID_FULLNODE, FULLNODE, GRAPHQL],
     });
 
-    expect(await createPoolSuiReader(pool).getPackage(PACKAGE_ID)).toMatchObject({
-      immutable: true,
-    });
+    expect(await createPoolSuiReader(pool).getPublishTransaction(PACKAGE_ID)).toEqual(publishBytes);
     expect(historyUrls).toEqual([GRAPHQL.url]);
   });
 });
