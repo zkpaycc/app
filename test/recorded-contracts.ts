@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import type { JsonRpcTestServer } from './json-rpc-server.js';
 
 const VECTORS = new URL('../spec-vectors/deposit/', import.meta.url);
-const MAKE_IMMUTABLE = `0x${'2'.padStart(64, '0')}::package::make_immutable`;
 
 interface SolanaReads {
   readonly getGenesisHash: string;
@@ -13,7 +12,7 @@ interface SolanaReads {
 
 interface SuiReads {
   readonly getObject: Readonly<Record<string, { readonly type: string; readonly ownerType: string }>>;
-  readonly getPackage: Readonly<Record<string, { readonly modulesBase64: Readonly<Record<string, string>> }>>;
+  readonly getPublishTransaction: Readonly<Record<string, string>>;
 }
 
 export function devnetAnswers(
@@ -38,36 +37,17 @@ export function devnetAnswers(
 }
 
 export function suiTestnetObjects(): ReadonlyMap<unknown, object> {
-  const { getObject, getPackage } = readRecorded('sui-1/sui_testnet.json') as SuiReads;
+  const { getObject, getPublishTransaction } = readRecorded('sui-1/sui_testnet.json') as SuiReads;
   const objects = Object.entries(getObject).map(([address, { type, ownerType }]) => {
     const contents = { type: { repr: type } };
     return [address, { address, owner: { __typename: ownerType }, asMoveObject: { contents } }] as const;
   });
-  const packages = Object.entries(getPackage).map(([address, { modulesBase64 }]) => {
-    const modules = Object.entries(modulesBase64).map(([name, bytes]) => ({ name, bytes }));
-    return [
-      address,
-      {
-        address,
-        asMovePackage: { address, modules: { nodes: modules } },
-        previousTransaction: { kind: { commands: IMMUTABLE_PUBLISH } },
-      },
-    ] as const;
-  });
+  const packages = Object.entries(getPublishTransaction).map(
+    ([address, transactionBcs]) =>
+      [address, { address, previousTransaction: { transactionBcs } }] as const,
+  );
   return new Map<unknown, object>([...objects, ...packages]);
 }
-
-const IMMUTABLE_PUBLISH = {
-  pageInfo: { hasNextPage: false },
-  nodes: [
-    { __typename: 'PublishCommand' },
-    {
-      __typename: 'MoveCallCommand',
-      function: { fullyQualifiedName: MAKE_IMMUTABLE },
-      arguments: [{ cmd: 0 }],
-    },
-  ],
-};
 
 function readRecorded(file: string): unknown {
   const { cases } = JSON.parse(readFileSync(new URL(file, VECTORS), 'utf8')) as {
