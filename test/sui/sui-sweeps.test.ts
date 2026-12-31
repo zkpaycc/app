@@ -18,7 +18,7 @@ import {
 import { decodeId, encodeId } from '@zkpay/core';
 import { createRegistryClient } from '@zkpay/registry';
 import { anchorFromRegistry } from '@zkpay/sdk/mint';
-import { formatSuiAddress } from '@zkpay/sdk/sui';
+import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
 import { createSuiGrpcReader } from '@zkpay/sdk/sui/grpc';
 import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/sdk/sui/sweep';
 import type { Redis } from 'ioredis';
@@ -185,6 +185,33 @@ describe('SuiSweepExecutor', () => {
     await sui.run((payload as SuiUnsignedSweepPayload).transaction);
   }
 
+  /** Costs a stranger only gas, because the contract gives the coin back, with a new version. */
+  async function moveDustOf(payment: PaymentEntity): Promise<void> {
+    const coins = await createSuiGrpcReader(sui.url).listCoins(
+      payment.depositAddress,
+      SUI_NATIVE_COIN_TYPE,
+    );
+    const dust = coins.find(({ balance }) => balance === 1n);
+    const { anchor, packageId } = sui.deployment;
+    if (dust === undefined || packageId === undefined) throw new Error('There is no dust to move');
+    const { coinObjectId: objectId, version, digest } = dust;
+    const tx = new Transaction();
+    tx.moveCall({
+      target: `${packageId}::deposit::sweep_coins`,
+      typeArguments: [SUI_NATIVE_COIN_TYPE],
+      arguments: [
+        tx.object(anchor),
+        tx.makeMoveVec({
+          type: `0x2::transfer::Receiving<0x2::coin::Coin<${SUI_NATIVE_COIN_TYPE}>>`,
+          elements: [tx.receivingRef({ objectId, version, digest })],
+        }),
+        tx.pure.address(destinationOf(payment)),
+        tx.pure.vector('u8', [...payment.digest]),
+      ],
+    });
+    await sui.run(tx);
+  }
+
   const destinationOf = ({ destination }: PaymentEntity): string => formatSuiAddress(destination);
 
   const readReceived = async (payment: PaymentEntity, coin?: TestCoin): Promise<bigint> =>
@@ -306,40 +333,9 @@ describe('SuiSweepExecutor', () => {
         expect((await sui.readBalance(wallet)).inCoins).toBe(2n * ONE_SUI);
       });
 
-      it('sweeps the largest coin without counting a failed attempt while a stranger churns a 1-unit coin', async () => {
+      it('without the dust that a stranger moves, and without counting a failed try', async () => {
         const [payment] = await pay({ coins: [ONE_SUI, 1n] });
-        const reader = createSuiGrpcReader(sui.url);
-        const paymentDigest = [...payment.digest];
-        const churnDust = async (): Promise<void> => {
-          const coins = await reader.listCoins(payment.depositAddress, '0x2::sui::SUI');
-          const dust = coins.find(({ balance }) => balance === 1n);
-          if (dust === undefined) throw new Error('expected 1-unit coin');
-          const tx = new Transaction();
-          const received = tx.makeMoveVec({
-            type: '0x2::transfer::Receiving<0x2::coin::Coin<0x2::sui::SUI>>',
-            elements: [
-              tx.receivingRef({
-                objectId: dust.coinObjectId,
-                version: dust.version,
-                digest: dust.digest,
-              }),
-            ],
-          });
-          const { anchor, packageId } = sui.deployment;
-          if (packageId === undefined) throw new Error('missing packageId');
-          tx.moveCall({
-            target: `${packageId}::deposit::sweep_coins`,
-            typeArguments: ['0x2::sui::SUI'],
-            arguments: [
-              tx.object(anchor),
-              received,
-              tx.pure.address(destinationOf(payment)),
-              tx.pure.vector('u8', paymentDigest),
-            ],
-          });
-          await sui.run(tx);
-        };
-        proxy.handle = interrupting('ExecuteTransaction', churnDust);
+        proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(payment));
 
         await runPass();
 
@@ -355,6 +351,20 @@ describe('SuiSweepExecutor', () => {
         expect(await listStatuses()).toEqual(['reverted', 'included']);
         expect(await readReceived(payment)).toBe(995_000_000n);
         expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(1n);
+      });
+
+      it('from several coins, also after a stranger spoiled the batch', async () => {
+        const coins = [ONE_SUI / 2n, ONE_SUI / 4n, ONE_SUI / 4n];
+        const [spoiled, other] = await pay({ coins: [...coins, 1n] }, { coins });
+        proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(spoiled));
+        await runPass();
+        expect(await listStatuses()).toEqual(['reverted']);
+
+        proxy.recover();
+        await runPass();
+
+        expect(await readReceived(spoiled)).toBe(995_000_000n);
+        expect(await readReceived(other)).toBe(995_000_000n);
       });
     });
 

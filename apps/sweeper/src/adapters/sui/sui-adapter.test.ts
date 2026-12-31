@@ -22,7 +22,7 @@ const REGISTRY_ID = formatSuiAddress(randomBytes(32));
 const PACKAGE_ID = formatSuiAddress(randomBytes(32));
 const VALID_DIGEST = '11111111111111111111111111111111';
 
-function makeBalance(lastError: string | null = null): TransferItem {
+function makeBalance(change: Partial<TransferItem> = {}): TransferItem {
   return {
     digest: DIGEST,
     asset: 'sui:testnet/slip44:784',
@@ -31,8 +31,9 @@ function makeBalance(lastError: string | null = null): TransferItem {
     depositAddress: DEPOSIT,
     destination: DEST,
     attempts: 0,
-    lastError,
+    lastError: null,
     maxBatchSize: null,
+    ...change,
   };
 }
 
@@ -219,17 +220,14 @@ describe('SuiSweepAdapter', () => {
     expect(state.spendableNative).toBe(5_000_000_000n);
   });
 
-  it('retries with only the largest coin after receive abort and skips if it aborts again', async () => {
+  it('leaves dust out after a receive abort, and skips if it aborts again', async () => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
     vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(0n);
     const largest = makeCoin(formatSuiAddress(randomBytes(32)), 100_000n);
     const dust = makeCoin(formatSuiAddress(randomBytes(32)), 1n);
-    const listCoins = vi
-      .spyOn(chain, 'listCoins')
-      .mockResolvedValueOnce([largest, dust])
-      .mockResolvedValueOnce([largest]);
+    vi.spyOn(chain, 'listCoins').mockResolvedValue([largest, dust]);
     const simulate = vi
       .spyOn(chain, 'simulate')
       .mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }))
@@ -238,18 +236,13 @@ describe('SuiSweepAdapter', () => {
     const context = await adapter.getAccountState(WALLET, 0n, 0);
     const outcome = await adapter.simulate(makeBalance(), context);
 
-    expect(listCoins).toHaveBeenNthCalledWith(1, DEPOSIT, SUI_NATIVE_COIN_TYPE, 500);
-    expect(listCoins).toHaveBeenNthCalledWith(2, DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
     expect(simulate).toHaveBeenCalledTimes(2);
     expect(outcome).toMatchObject({
       kind: 'ready',
       prepared: { depositCoins: [largest], includeBalance: false, batchWeight: 22n },
     });
 
-    listCoins.mockResolvedValueOnce([largest]);
-    simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
-    listCoins.mockResolvedValueOnce([largest]);
-    simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
+    simulate.mockResolvedValue(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
 
     await expect(adapter.simulate(makeBalance(), context)).resolves.toEqual({
       kind: 'skip',
@@ -257,19 +250,29 @@ describe('SuiSweepAdapter', () => {
     });
   });
 
-  it('starts with limit=1 when the previous failure was a coin conflict', async () => {
+  it.each([
+    ['dust', { inBalance: 0n, coins: [600n, 500n, 1n], taken: 2 }],
+    ['nothing that is worth more than 1%', { inBalance: 0n, coins: [600n, 500n, 12n], taken: 3 }],
+    ['nothing that the threshold needs', { inBalance: 0n, coins: [999n, 1n], taken: 2 }],
+    ['dust next to an address balance', { inBalance: 700n, coins: [500n, 1n], taken: 1 }],
+    ['all coins next to a large address balance', { inBalance: 5_000n, coins: [9n, 1n], taken: 0 }],
+    ['nothing for a balance of 1 unit, which stays', { inBalance: 1n, coins: [999n, 5n], taken: 2 }],
+  ])('leaves out %s after a coin changed', async (_, { inBalance, coins, taken }) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
-    vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(0n);
-    const largest = makeCoin(formatSuiAddress(randomBytes(32)), 100_000n);
-    const listCoins = vi.spyOn(chain, 'listCoins').mockResolvedValueOnce([largest]);
-    vi.spyOn(chain, 'simulate').mockResolvedValueOnce(makeExecution());
-
+    vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(inBalance);
+    const listed = coins.map((worth) => makeCoin(formatSuiAddress(randomBytes(32)), worth));
+    vi.spyOn(chain, 'listCoins').mockResolvedValue(listed);
+    vi.spyOn(chain, 'simulate').mockResolvedValue(makeExecution());
     const context = await adapter.getAccountState(WALLET, 0n, 0);
-    await adapter.simulate(makeBalance(COIN_CONFLICT_REASON), context);
 
-    expect(listCoins).toHaveBeenCalledWith(DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
+    const outcome = await adapter.simulate(
+      makeBalance({ threshold: 1_000n, lastError: COIN_CONFLICT_REASON }),
+      context,
+    );
+
+    expect(outcome).toMatchObject({ prepared: { depositCoins: listed.slice(0, taken) } });
   });
 
   it('skips empty deposits without calling simulate, and weights coin/balance/object counts', async () => {

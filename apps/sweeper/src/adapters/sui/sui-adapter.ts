@@ -59,6 +59,27 @@ export interface SuiPreparedBalance extends PreparedItem {
   readonly feeCap: bigint;
 }
 
+/**
+ * A sweep fails when one of its coins is gone, and a stranger can send a coin and take it away again.
+ * Without the smallest ones, up to 1% of the money, that costs more than it is worth.
+ */
+function leaveOutSmallest(
+  { threshold }: TransferItem,
+  coinsLargestFirst: readonly Coin[],
+  fromBalance: bigint,
+): readonly Coin[] {
+  const total = coinsLargestFirst.reduce((sum, { balance }) => sum + balance, fromBalance);
+  const most = total - total / 100n;
+  let missing = (most > threshold ? most : threshold) - fromBalance;
+  const kept: Coin[] = [];
+  for (const coin of coinsLargestFirst) {
+    if (missing <= 0n) break;
+    kept.push(coin);
+    missing -= coin.balance;
+  }
+  return kept;
+}
+
 function trialBudgetAt(gasPrice: bigint): bigint {
   return TRIAL_COMPUTE_UNITS * gasPrice + TRIAL_STORAGE_COST;
 }
@@ -262,14 +283,17 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     const { asset, depositAddress } = balance;
     const coinType = coinTypeOf(asset);
     const trialBudget = trialBudgetAt(terms.gasPrice);
-    const initialLimit = balance.lastError === COIN_CONFLICT_REASON ? 1 : MOST_COINS;
-
-    const [initialCoins, addressBalance] = await Promise.all([
-      this.chain.listCoins(depositAddress, coinType, initialLimit),
+    const listCoins = () => this.chain.listCoins(depositAddress, coinType, MOST_COINS);
+    const [allCoins, addressBalance] = await Promise.all([
+      listCoins(),
       this.chain.readAddressBalance(depositAddress, coinType),
     ]);
-    let coins = initialCoins;
     const includeBalance = addressBalance > 1n;
+    const fromBalance = includeBalance ? addressBalance : 0n;
+    let coins =
+      balance.lastError === COIN_CONFLICT_REASON
+        ? leaveOutSmallest(balance, allCoins, fromBalance)
+        : allCoins;
     if (coins.length === 0 && !includeBalance) {
       return { kind: 'skip', reason: 'empty_deposit_on_chain' };
     }
@@ -277,7 +301,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       await buildSweep(balance, coins, trialBudget, terms, includeBalance),
     );
     if (trial.isReceiveAbort) {
-      coins = await this.chain.listCoins(depositAddress, coinType, 1);
+      coins = leaveOutSmallest(balance, await listCoins(), fromBalance);
       trial = await this.chain.simulate(
         await buildSweep(balance, coins, trialBudget, terms, includeBalance),
       );
