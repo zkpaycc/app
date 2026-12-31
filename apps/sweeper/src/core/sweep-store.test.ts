@@ -549,6 +549,39 @@ describe('SweepStore', () => {
       expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
     });
 
+    it('retries without counting an attempt when retryWithoutPenalty is set, backing off on repeat', async () => {
+      await settle({
+        revertReason: 'A coin changed before the sweep ran',
+        retryWithoutPenalty: true,
+      });
+
+      expect(await listStatuses()).toEqual(['reverted']);
+      expect(await listBalances()).toEqual([
+        {
+          attempts: 0,
+          error: 'A coin changed before the sweep ran',
+          claimed: false,
+          minutes: 0,
+        },
+      ]);
+
+      const second = await store.reserve(sign({ nonce: '8' }), await listDue());
+      await store.settle([second], {
+        txHash: second.txHash,
+        revertReason: 'A coin changed before the sweep ran',
+        retryWithoutPenalty: true,
+      });
+
+      const [afterRepeat] = (await listBalances()) as {
+        readonly attempts: number;
+        readonly error: string;
+        readonly minutes: number;
+      }[];
+      expect(afterRepeat?.attempts).toBe(0);
+      expect(afterRepeat?.error).toBe('A coin changed before the sweep ran');
+      expect(afterRepeat?.minutes).toBeGreaterThanOrEqual(1);
+    });
+
     it('is the last one after the third failure, as each costs gas', async () => {
       await updateBalances('attempts = 2');
 

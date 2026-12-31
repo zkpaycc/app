@@ -1041,6 +1041,165 @@ describe('getTransaction', () => {
         transaction: { transfers: expected },
       });
     });
+
+    it.each([
+      {
+        name: 'omits a pure party-object payment',
+        sender: SUI_SENDER,
+        gasOwner: SUI_SENDER,
+        gasUsed: { computationCost: 0n, storageCost: 0n, storageRebate: 0n },
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '7000' }],
+        changedObjects: [
+          {
+            objectId: `0x${'aa'.repeat(32)}`,
+            outputVersion: 2n,
+            outputOwner: { kind: GrpcTypes.Owner_OwnerKind.CONSENSUS_ADDRESS, address: SUI_OWNER },
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+          },
+        ],
+        objects: [
+          {
+            objectId: `0x${'aa'.repeat(32)}`,
+            version: 2n,
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+            balance: 7_000n,
+          },
+        ],
+        expected: [],
+      },
+      {
+        name: 'keeps only the normal portion of a mixed party + normal transaction',
+        sender: SUI_SENDER,
+        gasOwner: SUI_SENDER,
+        gasUsed: { computationCost: 0n, storageCost: 0n, storageRebate: 0n },
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '12000' }],
+        changedObjects: [
+          {
+            objectId: `0x${'bb'.repeat(32)}`,
+            outputVersion: 3n,
+            outputOwner: { kind: GrpcTypes.Owner_OwnerKind.CONSENSUS_ADDRESS, address: SUI_OWNER },
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+          },
+        ],
+        objects: [
+          {
+            objectId: `0x${'bb'.repeat(32)}`,
+            version: 3n,
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+            balance: 7_000n,
+          },
+        ],
+        expected: [
+          {
+            asset: `${SUI}/slip44:784`,
+            to: SUI_OWNER,
+            from: SUI_SENDER,
+            amount: 5_000n,
+            source: 'balance',
+          },
+        ],
+      },
+      {
+        name: 'credits normal coin produced when an EOA converts its own party coin (net balanceChange 0)',
+        sender: SUI_OWNER,
+        gasOwner: SUI_OWNER,
+        gasUsed: { computationCost: 0n, storageCost: 0n, storageRebate: 0n },
+        balanceChanges: [],
+        changedObjects: [
+          {
+            objectId: `0x${'cc'.repeat(32)}`,
+            inputVersion: 4n,
+            inputOwner: { kind: GrpcTypes.Owner_OwnerKind.CONSENSUS_ADDRESS, address: SUI_OWNER },
+            outputVersion: 5n,
+            outputOwner: { kind: GrpcTypes.Owner_OwnerKind.ADDRESS, address: SUI_OWNER },
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+          },
+        ],
+        objects: [
+          {
+            objectId: `0x${'cc'.repeat(32)}`,
+            version: 4n,
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+            balance: 9_000n,
+          },
+        ],
+        expected: [
+          {
+            asset: `${SUI}/slip44:784`,
+            to: SUI_OWNER,
+            from: SUI_OWNER,
+            amount: 9_000n,
+            source: 'balance',
+          },
+        ],
+      },
+      {
+        name: 'preserves negative pre-gas delta for gasOwner after subtracting party coin before adding netGas',
+        sender: SUI_OWNER,
+        gasOwner: SUI_OWNER,
+        gasUsed: { computationCost: 1_000_000n, storageCost: 0n, storageRebate: 0n },
+        // Raw balanceChange = +500_000 party - 1_000_000 gas = -500_000; after removing party (+500_000) -> -1_000_000; + netGas (+1_000_000) = 0.
+        balanceChanges: [{ address: SUI_OWNER, coinType: SUI_NATIVE_COIN_TYPE, amount: '-500000' }],
+        changedObjects: [
+          {
+            objectId: `0x${'dd'.repeat(32)}`,
+            outputVersion: 6n,
+            outputOwner: { kind: GrpcTypes.Owner_OwnerKind.CONSENSUS_ADDRESS, address: SUI_OWNER },
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+          },
+        ],
+        objects: [
+          {
+            objectId: `0x${'dd'.repeat(32)}`,
+            version: 6n,
+            objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+            balance: 500_000n,
+          },
+        ],
+        expected: [],
+      },
+    ])('party coins: $name', async ({ sender, gasOwner, gasUsed, balanceChanges, changedObjects, objects, expected }) => {
+      const server = await startGrpcServer();
+      grpcServers.push(server);
+      server.handle = (stream, headers) => {
+        onGrpcMessage(stream, () => {
+          if (headers[':path'] === '/sui.rpc.v2.LedgerService/GetTransaction') {
+            const payload = GrpcTypes.GetTransactionResponse.toBinary({
+              transaction: {
+                digest: DIGEST,
+                checkpoint: 92n,
+                signatures: [],
+                transaction: { sender, gasPayment: { owner: gasOwner, objects: [] } },
+                effects: {
+                  status: { success: true },
+                  gasUsed,
+                  dependencies: [],
+                  changedObjects,
+                  unchangedConsensusObjects: [],
+                  unchangedLoadedRuntimeObjects: [],
+                },
+                objects: { objects },
+                balanceChanges,
+              },
+            });
+            startResponse(stream);
+            stream.write(grpcFrame(payload));
+            finishResponse(stream, 0);
+          }
+        });
+      };
+
+      const pool = new RpcProviderPool({
+        network: SUI,
+        providers: [providerAt(server.url, { transport: 'grpc' })],
+      });
+      const result = await getTransaction(SUI, DIGEST, { registry, getPool: () => pool });
+
+      expect(result).toMatchObject({
+        status: 'found',
+        transaction: { transfers: expected },
+      });
+    });
   });
 
   it('is unavailable for an unknown network or one without RPC providers', async () => {

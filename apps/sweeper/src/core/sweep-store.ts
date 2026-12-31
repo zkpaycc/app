@@ -35,6 +35,7 @@ export type SignedTransaction = Pick<
 export interface Inclusion {
   readonly txHash: string;
   readonly revertReason?: string;
+  readonly retryWithoutPenalty?: boolean;
   readonly failures?: readonly SweepFailure[];
 }
 
@@ -42,6 +43,7 @@ export function inclusionOf(outcome: MinedOutcome): Inclusion {
   return {
     txHash: outcome.txHash,
     ...(outcome.succeeded ? {} : { revertReason: outcome.revertReason ?? 'The transaction failed' }),
+    ...(outcome.retryWithoutPenalty ? { retryWithoutPenalty: true } : {}),
     ...(outcome.itemFailures !== undefined && { failures: outcome.itemFailures }),
   };
 }
@@ -295,7 +297,7 @@ export class SweepStore {
   }
 
   async settle(versions: readonly InFlightRecord[], inclusion: Inclusion): Promise<void> {
-    const { txHash, revertReason, failures = [] } = inclusion;
+    const { txHash, revertReason, retryWithoutPenalty, failures = [] } = inclusion;
     const status = revertReason === undefined ? 'included' : 'reverted';
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
@@ -305,12 +307,25 @@ export class SweepStore {
         [idsOf(versions), txHash, status],
       );
       await releaseRecorded(manager, versions);
-      const unrecorded = await awaitRecord(manager, versions);
-      const failed =
-        revertReason === undefined
-          ? failures
-          : unrecorded.map((balance) => ({ ...balance, reason: revertReason }));
-      await this.countFailures(manager, failed, SWEEP_AGAIN);
+      if (revertReason !== undefined && retryWithoutPenalty === true) {
+        // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
+        await manager.query(
+          `UPDATE unswept_balances AS b
+           SET operator_tx_id = NULL,
+               mined_tx_id = NULL,
+               next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
+               last_error = $2
+           WHERE b.operator_tx_id = ANY($1::uuid[])`,
+          [idsOf(versions), revertReason],
+        );
+      } else {
+        const unrecorded = await awaitRecord(manager, versions);
+        const failed =
+          revertReason === undefined
+            ? failures
+            : unrecorded.map((balance) => ({ ...balance, reason: revertReason }));
+        await this.countFailures(manager, failed, SWEEP_AGAIN);
+      }
       await deleteEmptyBalances(manager, digestsIn(versions));
     });
     this.logger.info('sweep_mined', {

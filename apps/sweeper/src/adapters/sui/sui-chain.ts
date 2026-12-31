@@ -2,15 +2,19 @@ import type { RpcProviderPool } from '@app/chain';
 import { cleanForeignText } from '@app/domain';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import { schemeConstants } from '@zkpay/sdk/sui';
+import { isSuiReceiveAbort } from '@zkpay/sdk/sui/sweep';
 import type { BroadcastResult } from '../broadcast.js';
 import { SuiNodes, SuiNotFoundError } from './sui-nodes.js';
 import type { Coin, SharedObject, SuiContract } from './sui-package.js';
 import { decodeSigned } from './sui-transaction.js';
 
 const EXECUTION = { effects: true, events: true } as const;
+const COIN_PAGE_SIZE = 1_000;
+const MAX_COIN_PAGES = 20;
 
 export interface Execution {
   readonly error: string | null;
+  readonly isReceiveAbort: boolean;
   /** Before the rebate is taken off. */
   readonly gasUsed: bigint;
   readonly rebate: bigint;
@@ -77,16 +81,28 @@ export class SuiChain {
     });
   }
 
-  /** Nodes list the largest first. */
+  /** Lists only `AddressOwner` coins, largest first, excluding unreceivable party coins. */
   listCoins(owner: string, coinType: string, limit: number): Promise<Coin[]> {
     return this.nodes.read('listCoins', async ({ core }, signal) => {
-      const { objects } = await core.listCoins({ owner, coinType, limit, signal });
-      return objects.map(({ objectId, version, digest, balance }) => ({
-        objectId,
-        version,
-        digest,
-        balance: BigInt(balance),
-      }));
+      const coins: Coin[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < MAX_COIN_PAGES; page += 1) {
+        const response = await core.listCoins({
+          owner,
+          coinType,
+          limit: COIN_PAGE_SIZE,
+          cursor,
+          signal,
+        });
+        for (const { objectId, version, digest, balance, owner: coinOwner } of response.objects) {
+          if (coinOwner.$kind !== 'AddressOwner') continue;
+          coins.push({ objectId, version, digest, balance: BigInt(balance) });
+        }
+        if (!response.hasNextPage || response.cursor === null) break;
+        cursor = response.cursor;
+      }
+      coins.sort((a, b) => (a.balance > b.balance ? -1 : a.balance < b.balance ? 1 : 0));
+      return coins.slice(0, limit);
     });
   }
 
@@ -126,6 +142,7 @@ export class SuiChain {
     const { computationCost, storageCost, storageRebate } = effects.gasUsed;
     return {
       error: status.error && cleanForeignText(status.error.message),
+      isReceiveAbort: isSuiReceiveAbort(status.error),
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),
       events,

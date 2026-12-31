@@ -230,4 +230,59 @@ describe('the Sui monitor on a real network', () => {
       await dataSource.destroy();
     }
   });
+
+  it('ignores a pure party-object payment and credits only the normal part of a mixed payment', async () => {
+    const dataSource = await openEmptyDatabase();
+    const redis = new Redis(REDIS_URL);
+    await redis.flushdb();
+    const registry = createRegistryClient(sui.snapshot);
+    const pool = new RpcProviderPool({
+      network: NETWORK,
+      providers: [providerAt(sui.url, { transport: 'grpc' })],
+    });
+    const partyOnly = await mintPayment(
+      sui.nativeCoin,
+      formatSuiAddress(randomBytes(32)),
+      sui.snapshot,
+    );
+    const mixed = await mintPayment(
+      sui.nativeCoin,
+      formatSuiAddress(randomBytes(32)),
+      sui.snapshot,
+    );
+    await insertPayment(dataSource, { ...partyOnly, kind: 'single', amount: '7000' });
+    await insertPayment(dataSource, { ...mixed, kind: 'single', amount: '5000' });
+
+    const firstCheckpoint = await adapter.scanner.tip(0n);
+    await sui.pay(
+      { to: partyOnly.depositAddress as string, partyCoins: [7_000n] },
+      { to: mixed.depositAddress as string, coins: [5_000n], partyCoins: [9_000n] },
+    );
+
+    const monitor = new ChainMonitor({
+      adapter: createSuiAdapter({ network: NETWORK, pool, registry }),
+      dataSource,
+      redis,
+      registry,
+      firstBlock: firstCheckpoint,
+      logger: createLogger('test', { sink: () => undefined }),
+    });
+    try {
+      await monitor.runOnce();
+      expect(
+        await dataSource
+          .getRepository(PaymentEntity)
+          .findOneByOrFail({ digest: partyOnly.digest as Buffer }),
+      ).toMatchObject({ status: 'waiting', receivedConfirmed: '0' });
+      expect(
+        await dataSource
+          .getRepository(PaymentEntity)
+          .findOneByOrFail({ digest: mixed.digest as Buffer }),
+      ).toMatchObject({ status: 'paid', receivedConfirmed: '5000' });
+    } finally {
+      await monitor.stop();
+      await redis.quit();
+      await dataSource.destroy();
+    }
+  });
 });
