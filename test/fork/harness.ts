@@ -324,6 +324,6 @@ function createPool(chain: AnvilChain): RpcProviderPool {
   return new RpcProviderPool({ network: chain.network, providers: [providerOf(chain)] });
 }
 
-function providerOf({ proxy, hardfork }: AnvilChain): ProviderEntry {
-  return providerAt(proxy.url, { capabilities: { trace: hardfork === 'osaka' } });
+function providerOf({ proxy }: AnvilChain): ProviderEntry {
+  return providerAt(proxy.url);
 }

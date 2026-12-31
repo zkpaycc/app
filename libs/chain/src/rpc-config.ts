@@ -11,7 +11,6 @@ const ProviderTransportSchema = z.enum(['json-rpc', 'grpc', 'graphql', 'rest']);
 /** An adapter may read flags of its own that are not listed here. */
 const ProviderCapabilitiesSchema = z
   .object({
-    trace: z.boolean().default(false),
     blockReceipts: z.boolean().optional(),
     maxBatchSize: z.number().int().positive().optional(),
     rateLimitRps: z.number().positive().optional(),

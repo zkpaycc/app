@@ -7,12 +7,11 @@ import type { BlockAdapter, BlockData, BlockStreamer } from './adapter.js';
 import { BlockCursor } from './block-cursor.js';
 import { BlockFeed } from './block-feed.js';
 import { BlockProcessor } from './block-processor.js';
-import { BlockQueue, type QueuedBlock } from './block-queue.js';
+import { BlockQueue } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { confirmFinalBlocks } from './confirm-final-blocks.js';
 import { KnownHeaders } from './known-headers.js';
-import { TraceReader, type TracedBlock } from './trace-reader.js';
 import { WatchedPayments } from './watched-payments.js';
 
 const POLL_INTERVAL_MS = 4_000;
@@ -40,7 +39,6 @@ export class ChainMonitor {
   private readonly cursor: BlockCursor;
   private readonly known = new KnownHeaders();
   private readonly blocks: BlockQueue;
-  private readonly traces: BlockQueue<TracedBlock> | undefined;
   private readonly feed: BlockFeed;
   private readonly reader: BlockReader;
   private readonly stopping = new AbortController();
@@ -49,7 +47,7 @@ export class ChainMonitor {
 
   constructor(private readonly options: ChainMonitorOptions) {
     const { adapter, dataSource, redis, registry, firstBlock } = options;
-    const { family, network, scanner, tracer } = adapter;
+    const { family, network, scanner } = adapter;
     const reorgWindow = registry.getNetwork(network)?.finality.reorgWindow ?? DEFAULT_REORG_WINDOW;
     this.logger = (options.logger ?? createLogger('monitor')).child({ network });
     this.payments = new WatchedPayments({ family, network, dataSource, registry });
@@ -61,11 +59,20 @@ export class ChainMonitor {
       isCanonicalReceivingAccount: adapter.isCanonicalReceivingAccount?.bind(adapter),
       logger,
     });
-    const traceReader = tracer && new TraceReader({ tracer, processor, store, known });
-    this.traces = traceReader && this.openQueue('trace', (block) => traceReader.read(block));
-    this.blocks = this.openQueue('block', ({ number }) => this.reader.read(number));
-    const { blocks, traces } = this;
-    this.reader = new BlockReader({ scanner, processor, blocks, traces, store, known, logger });
+    this.blocks = new BlockQueue({
+      name: `zkpay-blocks-${network.replaceAll(':', '-')}`,
+      redis,
+      retryDelayMs: options.retryDelayMs,
+      read: ({ number }) => this.reader.read(number),
+      onGivenUp: ({ number }, error) => {
+        this.logger.warn('monitor_block_skipped', { block: number.toString(10), error });
+      },
+      onError: (error) => {
+        this.logger.warn('monitor_queue_failed', { queue: 'block', error });
+      },
+    });
+    const { blocks } = this;
+    this.reader = new BlockReader({ scanner, processor, blocks, store, known, logger });
     this.feed = new BlockFeed({
       scanner,
       queue: blocks,
@@ -91,8 +98,8 @@ export class ChainMonitor {
 
   async stop(): Promise<void> {
     this.stopping.abort();
-    await Promise.all([...this.loops, ...this.queues.map((queue) => queue.stopReading())]);
-    await Promise.all(this.queues.map((queue) => queue.close()));
+    await Promise.all([...this.loops, this.blocks.stopReading()]);
+    await this.blocks.close();
     this.options.adapter.close?.();
   }
 
@@ -102,39 +109,14 @@ export class ChainMonitor {
   }
 
   async runOnce(): Promise<void> {
-    this.startReading();
+    this.blocks.startReading();
     await this.feed.poll();
-    for (const queue of this.queues) {
-      while ((await queue.countReady()) > 0) await sleep(DRAIN_CHECK_MS);
-    }
+    while ((await this.blocks.countReady()) > 0) await sleep(DRAIN_CHECK_MS);
     await this.confirmFinalBlocks();
   }
 
-  private get queues(): readonly (BlockQueue | BlockQueue<TracedBlock>)[] {
-    return this.traces === undefined ? [this.blocks] : [this.blocks, this.traces];
-  }
-
   private startReading(): void {
-    for (const queue of this.queues) queue.startReading();
-  }
-
-  private openQueue<Block extends QueuedBlock>(
-    kind: 'block' | 'trace',
-    read: (block: Block) => Promise<void>,
-  ): BlockQueue<Block> {
-    const { adapter, redis, retryDelayMs } = this.options;
-    return new BlockQueue({
-      name: `zkpay-${kind}s-${adapter.network.replaceAll(':', '-')}`,
-      redis,
-      retryDelayMs,
-      read,
-      onGivenUp: ({ number }, error) => {
-        this.logger.warn(`monitor_${kind}_skipped`, { block: number.toString(10), error });
-      },
-      onError: (error) => {
-        this.logger.warn('monitor_queue_failed', { queue: kind, error });
-      },
-    });
+    this.blocks.startReading();
   }
 
   private async followStream(streamer: BlockStreamer): Promise<void> {

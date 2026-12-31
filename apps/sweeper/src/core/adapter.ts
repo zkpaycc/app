@@ -82,6 +82,11 @@ export interface SignedTx {
   readonly validUntil?: string | null;
 }
 
+export interface PreparedTx {
+  readonly feeCap: bigint;
+  sign(): Promise<SignedTx>;
+}
+
 export interface MinedOutcome {
   readonly txHash: string;
   readonly succeeded: boolean;
@@ -144,7 +149,9 @@ export interface TxAdapter<
 
   simulate(item: TransferItem, state: State): Promise<SimulationOutcome<Prepared>>;
 
-  buildAndSign(items: readonly Prepared[], state: State): Promise<SignedTx>;
+  prepareTx(items: readonly Prepared[], state: State): Promise<PreparedTx>;
+
+  batchGroupKey?(item: TransferItem): readonly string[];
 
   broadcast(rawTx: Buffer, txHash: string): Promise<BroadcastOutcome>;
 

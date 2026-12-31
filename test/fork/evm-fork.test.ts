@@ -128,150 +128,186 @@ describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profil
     });
   });
 
-  it(`credits ETH that a contract sends, found in ${profile === 'osaka' ? 'the traces of the node' : 'the EIP-7708 logs'}`, async () => {
-    const payment = await harness.registerPayment({ amount: ETH_AMOUNT });
-    const readPayouts = await watchPayouts(payment);
-    const forward = encodeFunctionData({
-      abi: TEST_CONTRACTS_ABI,
-      functionName: 'forward',
-      args: [payment.depositAddress],
-    });
-    await ethereum.send({ to: harness.contracts.ethForwarder, data: forward, value: ETH_AMOUNT });
+  describe.skipIf(profile !== 'amsterdam')('internal native ETH via EIP-7708 logs', () => {
+    it('credits ETH that a contract sends, found in the EIP-7708 logs', async () => {
+      const payment = await harness.registerPayment({ amount: ETH_AMOUNT });
+      const readPayouts = await watchPayouts(payment);
+      const forward = encodeFunctionData({
+        abi: TEST_CONTRACTS_ABI,
+        functionName: 'forward',
+        args: [payment.depositAddress],
+      });
+      await ethereum.send({ to: harness.contracts.ethForwarder, data: forward, value: ETH_AMOUNT });
 
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-    const evidence =
-      profile === 'osaka'
-        ? { source: 'trace:0' }
-        : { source: expect.stringMatching(/^log:\d+$/) as unknown };
-    expect(await harness.listTransfers('in')).toMatchObject([
-      { amount: '100000000000000000', status: 'confirmed', ...evidence },
-    ]);
-
-    expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
-    await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
-    expect(await readPayouts()).toEqual({
-      merchant: 99_500_000_000_000_000n,
-      treasury: 500_000_000_000_000n,
-    });
-  });
-
-  it('credits only the user operation of an ERC-4337 bundle that did not fail', async () => {
-    const paid = await harness.registerPayment({ amount: ETH_AMOUNT });
-    const unpaid = await harness.registerPayment({ amount: ETH_AMOUNT });
-    const operation = { value: ETH_AMOUNT, callData: '0x' } as const;
-    const bundle = encodeFunctionData({
-      abi: TEST_CONTRACTS_ABI,
-      functionName: 'handleOps',
-      args: [
-        [
-          { ...operation, sender: payerAddress, target: paid.depositAddress, revertAfter: false },
-          {
-            ...operation,
-            sender: delegatedEoaAddress,
-            target: unpaid.depositAddress,
-            revertAfter: true,
-          },
-        ],
-      ],
-    });
-    const { entryPoint4337 } = harness.contracts;
-    await ethereum.send({ to: entryPoint4337, data: bundle, value: 2n * ETH_AMOUNT });
-
-    await confirmNewBlocks();
-    await webhookReceiver.waitForEvent('payment.confirmed', paid.id);
-
-    expect(await harness.listTransfers('in')).toMatchObject([
-      { digest: paid.digest, amount: '100000000000000000' },
-    ]);
-    expect(await harness.readPayment(paid)).toMatchObject({ status: 'paid' });
-    expect(await harness.readPayment(unpaid)).toMatchObject({
-      status: 'waiting',
-      receivedConfirmed: '0',
-    });
-    expect(webhookReceiver.eventsOf(unpaid.id)).toEqual([]);
-  });
-
-  describe('a transaction that pays two deposits', () => {
-    let payments: readonly [RegisteredPayment, RegisteredPayment];
-
-    beforeEach(async () => {
-      payments = [
-        await harness.registerPayment({ amount: ETH_AMOUNT }),
-        await harness.registerPayment({ amount: ETH_AMOUNT }),
-      ];
-    });
-
-    async function expectBothPaidBy(txHash: Hex): Promise<void> {
       await confirmNewBlocks();
-      for (const payment of payments) {
-        await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
-        expect(await harness.readPayment(payment)).toMatchObject({ status: 'paid' });
-      }
-      expect(await harness.listTransfers('in')).toMatchObject([{ txHash }, { txHash }]);
-    }
-
-    it('credits both when an EIP-7702 wallet sends it', async () => {
-      const { batch7702Delegate } = harness.contracts;
-      const wallet = createWalletClient({
-        account: privateKeyToAccount(delegatedEoaKey),
-        chain: mainnet,
-        transport: http(ethereum.proxy.url),
-        pollingInterval: 50,
-      }).extend(publicActions);
-      const authorization = await wallet.signAuthorization({
-        contractAddress: batch7702Delegate,
-        executor: 'self',
-      });
-      const calls = payments.map(
-        ({ depositAddress: target }) => ({ target, value: ETH_AMOUNT, data: '0x' }) as const,
-      );
-      const hash = await wallet.sendTransaction({
-        to: delegatedEoaAddress,
-        data: encodeFunctionData({
-          abi: TEST_CONTRACTS_ABI,
-          functionName: 'executeBatch',
-          args: [calls],
-        }),
-        authorizationList: [authorization],
-        gas: 800_000n,
-      });
-      expect(await wallet.waitForTransactionReceipt({ hash })).toMatchObject({ status: 'success' });
-      expect(await wallet.getCode({ address: delegatedEoaAddress })).toBe(
-        `0xef0100${batch7702Delegate.slice(2).toLowerCase()}`,
-      );
-
-      await expectBothPaidBy(hash);
+      await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+      expect(await harness.listTransfers('in')).toMatchObject([
+        {
+          amount: '100000000000000000',
+          status: 'confirmed',
+          source: expect.stringMatching(/^log:\d+$/) as unknown,
+        },
+      ]);
 
       expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
-      for (const { id } of payments) await webhookReceiver.waitForEvent('payment.forwarded', id);
+      await webhookReceiver.waitForEvent('payment.forwarded', payment.id);
+      expect(await readPayouts()).toEqual({
+        merchant: 99_500_000_000_000_000n,
+        treasury: 500_000_000_000_000n,
+      });
     });
 
-    it('credits both when a Safe sends it with MultiSend', async () => {
-      const { multiSend, safe } = harness.contracts;
-      const transfers = payments.map(({ depositAddress }) =>
-        encodePacked(
-          ['uint8', 'address', 'uint256', 'uint256'],
-          [0, depositAddress, ETH_AMOUNT, 0n],
-        ),
-      );
-      const sendAll = encodeFunctionData({
+    it('credits only the user operation of an ERC-4337 bundle that did not fail', async () => {
+      const paid = await harness.registerPayment({ amount: ETH_AMOUNT });
+      const unpaid = await harness.registerPayment({ amount: ETH_AMOUNT });
+      const operation = { value: ETH_AMOUNT, callData: '0x' } as const;
+      const bundle = encodeFunctionData({
         abi: TEST_CONTRACTS_ABI,
-        functionName: 'multiSend',
-        args: [concatHex(transfers)],
+        functionName: 'handleOps',
+        args: [
+          [
+            { ...operation, sender: payerAddress, target: paid.depositAddress, revertAfter: false },
+            {
+              ...operation,
+              sender: delegatedEoaAddress,
+              target: unpaid.depositAddress,
+              revertAfter: true,
+            },
+          ],
+        ],
       });
-      const execute = encodeFunctionData({
-        abi: TEST_CONTRACTS_ABI,
-        functionName: 'execDelegateCall',
-        args: [multiSend, sendAll],
+      const { entryPoint4337 } = harness.contracts;
+      await ethereum.send({ to: entryPoint4337, data: bundle, value: 2n * ETH_AMOUNT });
+
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', paid.id);
+
+      expect(await harness.listTransfers('in')).toMatchObject([
+        { digest: paid.digest, amount: '100000000000000000' },
+      ]);
+      expect(await harness.readPayment(paid)).toMatchObject({ status: 'paid' });
+      expect(await harness.readPayment(unpaid)).toMatchObject({
+        status: 'waiting',
+        receivedConfirmed: '0',
       });
-      const { transactionHash } = await ethereum.send({
-        to: safe,
-        data: execute,
-        value: 2n * ETH_AMOUNT,
+      expect(webhookReceiver.eventsOf(unpaid.id)).toEqual([]);
+    });
+
+    describe('a transaction that pays two deposits', () => {
+      let payments: readonly [RegisteredPayment, RegisteredPayment];
+
+      beforeEach(async () => {
+        payments = [
+          await harness.registerPayment({ amount: ETH_AMOUNT }),
+          await harness.registerPayment({ amount: ETH_AMOUNT }),
+        ];
       });
 
-      await expectBothPaidBy(transactionHash);
+      async function expectBothPaidBy(txHash: Hex): Promise<void> {
+        await confirmNewBlocks();
+        for (const payment of payments) {
+          await webhookReceiver.waitForEvent('payment.confirmed', payment.id);
+          expect(await harness.readPayment(payment)).toMatchObject({ status: 'paid' });
+        }
+        expect(await harness.listTransfers('in')).toMatchObject([{ txHash }, { txHash }]);
+      }
+
+      it('credits both when an EIP-7702 wallet sends it', async () => {
+        const { batch7702Delegate } = harness.contracts;
+        const wallet = createWalletClient({
+          account: privateKeyToAccount(delegatedEoaKey),
+          chain: mainnet,
+          transport: http(ethereum.proxy.url),
+          pollingInterval: 50,
+        }).extend(publicActions);
+        const authorization = await wallet.signAuthorization({
+          contractAddress: batch7702Delegate,
+          executor: 'self',
+        });
+        const calls = payments.map(
+          ({ depositAddress: target }) => ({ target, value: ETH_AMOUNT, data: '0x' }) as const,
+        );
+        const hash = await wallet.sendTransaction({
+          to: delegatedEoaAddress,
+          data: encodeFunctionData({
+            abi: TEST_CONTRACTS_ABI,
+            functionName: 'executeBatch',
+            args: [calls],
+          }),
+          authorizationList: [authorization],
+          gas: 800_000n,
+        });
+        expect(await wallet.waitForTransactionReceipt({ hash })).toMatchObject({ status: 'success' });
+        expect(await wallet.getCode({ address: delegatedEoaAddress })).toBe(
+          `0xef0100${batch7702Delegate.slice(2).toLowerCase()}`,
+        );
+
+        await expectBothPaidBy(hash);
+
+        expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
+        for (const { id } of payments) await webhookReceiver.waitForEvent('payment.forwarded', id);
+      });
+
+      it('credits both when a Safe sends it with MultiSend', async () => {
+        const { multiSend, safe } = harness.contracts;
+        const transfers = payments.map(({ depositAddress }) =>
+          encodePacked(
+            ['uint8', 'address', 'uint256', 'uint256'],
+            [0, depositAddress, ETH_AMOUNT, 0n],
+          ),
+        );
+        const sendAll = encodeFunctionData({
+          abi: TEST_CONTRACTS_ABI,
+          functionName: 'multiSend',
+          args: [concatHex(transfers)],
+        });
+        const execute = encodeFunctionData({
+          abi: TEST_CONTRACTS_ABI,
+          functionName: 'execDelegateCall',
+          args: [multiSend, sendAll],
+        });
+        const { transactionHash } = await ethereum.send({
+          to: safe,
+          data: execute,
+          value: 2n * ETH_AMOUNT,
+        });
+
+        await expectBothPaidBy(transactionHash);
+      });
+    });
+  });
+
+  describe.skipIf(profile !== 'osaka')('native ETH before EIP-7708', () => {
+    it('credits and forwards direct EOA ETH transfers, and ignores internal contract ETH sends without error', async () => {
+      const direct = await harness.registerPayment({ amount: ETH_AMOUNT });
+      const internal = await harness.registerPayment({ amount: ETH_AMOUNT });
+      const readPayouts = await watchPayouts(direct);
+
+      await ethereum.pay(direct.depositAddress, ETH_AMOUNT);
+      const forward = encodeFunctionData({
+        abi: TEST_CONTRACTS_ABI,
+        functionName: 'forward',
+        args: [internal.depositAddress],
+      });
+      await ethereum.send({ to: harness.contracts.ethForwarder, data: forward, value: ETH_AMOUNT });
+
+      await confirmNewBlocks();
+      await webhookReceiver.waitForEvent('payment.confirmed', direct.id);
+      expect(await harness.listTransfers('in')).toMatchObject([
+        { digest: direct.digest, amount: '100000000000000000', status: 'confirmed', source: 'tx' },
+      ]);
+      expect(await harness.readPayment(internal)).toMatchObject({
+        status: 'waiting',
+        receivedConfirmed: '0',
+      });
+      expect(webhookReceiver.eventsOf(internal.id)).toEqual([]);
+
+      expect(await forwardDue()).toMatchObject([{ status: 'included' }]);
+      await webhookReceiver.waitForEvent('payment.forwarded', direct.id);
+      expect(await readPayouts()).toEqual({
+        merchant: 99_500_000_000_000_000n,
+        treasury: 500_000_000_000_000n,
+      });
     });
   });
 

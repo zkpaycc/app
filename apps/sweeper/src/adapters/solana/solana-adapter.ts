@@ -9,7 +9,7 @@ import type {
   BroadcastOutcome,
   ItemRef,
   PreparedItem,
-  SignedTx,
+  PreparedTx,
   SimulationOutcome,
   TrackedTx,
   TransferItem,
@@ -28,6 +28,7 @@ import {
 import { findMintProblem, type SolanaAccount } from './solana-mint.js';
 import {
   compileSweep,
+  destinationAtaOf,
   encodeSigned,
   mintOf,
   sweepCoin,
@@ -56,6 +57,7 @@ export interface SolanaContext extends AccountState {
   readonly parties: SweepParties;
   readonly lifetime: BlockhashLifetimeConstraint;
   readonly mints: ReadonlyMap<Address, SolanaAccount>;
+  readonly existingAtas: ReadonlySet<Address>;
 }
 
 export interface SolanaPreparedBalance extends PreparedItem {
@@ -106,6 +108,22 @@ export class SolanaSweepAdapter
       this.readLifetimeCached(),
       this.readMintsCached(mintAddresses),
     ]);
+    const destAtas = [
+      ...new Set(
+        balances.flatMap((balance) => {
+          const mint = mintOf(balance);
+          const account = mint === null ? undefined : mints.get(mint);
+          if (mint === null || account === undefined || findMintProblem(account) !== null) {
+            return [];
+          }
+          return [destinationAtaOf(balance.destination, mint, address(account.owner))];
+        }),
+      ),
+    ];
+    const existingAtas =
+      destAtas.length === 0
+        ? new Set<Address>()
+        : new Set((await this.chain.readAccounts(destAtas)).keys());
     const spendableNative = funds - inFlightFeeCaps - RESERVE_LAMPORTS;
     if (spendableNative <= 0n) throw cannotPay(wallet);
 
@@ -114,6 +132,7 @@ export class SolanaSweepAdapter
       parties: { program: this.program, treasury: this.treasury, wallet },
       lifetime,
       mints,
+      existingAtas,
       spendableNative,
     };
   }
@@ -185,35 +204,48 @@ export class SolanaSweepAdapter
     if (account === undefined) return { kind: 'failed', reason: 'The mint does not exist' };
     const problem = findMintProblem(account);
     if (problem !== null) return { kind: 'failed', reason: problem };
-    const token = { mint, tokenProgram: address(account.owner) };
+    const tokenProgram = address(account.owner);
+    const destAta = destinationAtaOf(balance.destination, mint, tokenProgram);
+    const token = {
+      mint,
+      tokenProgram,
+      createDestinationAta: !context.existingAtas.has(destAta),
+    };
     return this.tryOut(sweepToken(balance, context.parties, token), balance, context);
   }
 
-  async buildAndSign(
+  prepareTx(
     items: readonly SolanaPreparedBalance[],
     context: SolanaContext,
-  ): Promise<SignedTx> {
+  ): Promise<PreparedTx> {
     const [prepared] = items;
-    if (prepared === undefined) throw new Error('Solana sweep requires exactly one prepared item');
+    if (prepared === undefined) {
+      return Promise.reject(new Error('Solana sweep requires exactly one prepared item'));
+    }
     const { item: balance, call, budget, feeCap } = prepared;
     const transaction = compileSweep(call, {
       wallet: context.wallet,
       lifetime: context.lifetime,
       budget,
     });
-    const { signature } = await this.options.signing.signSweep(solanaSigningDriver, {
-      network: this.network,
-      paymentIds: [encodeId(balance.idBytes)],
-      message: Uint8Array.from(transaction.messageBytes),
-      costLamports: feeCap,
-    });
-    const encoded = encodeSigned(transaction, context.wallet, signature);
-    return {
-      ...encoded,
-      signerAddress: context.wallet,
+    return Promise.resolve({
       feeCap,
-      validUntil: transaction.lifetimeConstraint.lastValidBlockHeight.toString(10),
-    };
+      sign: async () => {
+        const { signature } = await this.options.signing.signSweep(solanaSigningDriver, {
+          network: this.network,
+          paymentIds: [encodeId(balance.idBytes)],
+          message: Uint8Array.from(transaction.messageBytes),
+          costLamports: feeCap,
+        });
+        const encoded = encodeSigned(transaction, context.wallet, signature);
+        return {
+          ...encoded,
+          signerAddress: context.wallet,
+          feeCap,
+          validUntil: transaction.lifetimeConstraint.lastValidBlockHeight.toString(10),
+        };
+      },
+    });
   }
 
   /** A refusal is no proof that no block takes it. Only the expiry of its blockhash is. */

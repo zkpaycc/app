@@ -9,6 +9,7 @@ import type {
   ItemRef,
   MinedOutcome,
   PreparedItem,
+  PreparedTx,
   SignedTx,
   SimulationOutcome,
   TrackedTx,
@@ -20,7 +21,7 @@ import { cannotPay } from '../../core/error-policy.js';
 import { SuiChain, type Execution } from './sui-chain.js';
 import { SuiPreconditionError } from './sui-nodes.js';
 import { coinTypeOf, sumSwept, type Coin } from './sui-package.js';
-import { buildSweep, encodeSigned, type SweepTerms } from './sui-transaction.js';
+import { buildSweep, buildSweepBatch, encodeSigned, type SweepTerms } from './sui-transaction.js';
 
 /** The chain takes no more for one transaction. */
 const MOST_GAS_COINS = 256;
@@ -28,9 +29,14 @@ const MOST_GAS_COINS = 256;
 const MOST_COINS = 500;
 const TRIAL_COMPUTE_UNITS = 50_000n;
 const TRIAL_STORAGE_COST = 50_000_000n;
+const MAX_BATCH_WEIGHT = 660n;
+const BALANCE_SWEEP_WEIGHT = 30n;
+const COIN_SWEEP_WEIGHT = 22n;
+const MAX_COINS_PER_PTB = 480n;
 
 const SUI_CAPABILITIES: AdapterCapabilities = {
-  maxBatchSize: 1,
+  maxBatchSize: 30,
+  maxBatchWeight: MAX_BATCH_WEIGHT,
   workerConcurrency: 16,
   accountModel: 'expiry',
   supportsReplacement: false,
@@ -48,6 +54,7 @@ export interface SuiContext extends AccountState {
 
 export interface SuiPreparedBalance extends PreparedItem {
   readonly depositCoins: readonly Coin[];
+  readonly includeBalance: boolean;
   readonly feeCap: bigint;
 }
 
@@ -243,6 +250,10 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     return pending;
   }
 
+  batchGroupKey({ asset }: TransferItem): readonly string[] {
+    return [asset];
+  }
+
   async simulate(
     balance: TransferItem,
     { terms }: SuiContext,
@@ -252,11 +263,23 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     const trialBudget = trialBudgetAt(terms.gasPrice);
     const initialLimit = balance.lastError === COIN_CONFLICT_REASON ? 1 : MOST_COINS;
 
-    let coins = await this.chain.listCoins(depositAddress, coinType, initialLimit);
-    let trial = await this.chain.simulate(await buildSweep(balance, coins, trialBudget, terms));
+    const [initialCoins, addressBalance] = await Promise.all([
+      this.chain.listCoins(depositAddress, coinType, initialLimit),
+      this.chain.readAddressBalance(depositAddress, coinType),
+    ]);
+    let coins = initialCoins;
+    const includeBalance = addressBalance > 1n;
+    if (coins.length === 0 && !includeBalance) {
+      return { kind: 'skip', reason: 'empty_deposit_on_chain' };
+    }
+    let trial = await this.chain.simulate(
+      await buildSweep(balance, coins, trialBudget, terms, includeBalance),
+    );
     if (trial.isReceiveAbort) {
       coins = await this.chain.listCoins(depositAddress, coinType, 1);
-      trial = await this.chain.simulate(await buildSweep(balance, coins, trialBudget, terms));
+      trial = await this.chain.simulate(
+        await buildSweep(balance, coins, trialBudget, terms, includeBalance),
+      );
       if (trial.isReceiveAbort) {
         return { kind: 'skip', reason: COIN_CONFLICT_REASON };
       }
@@ -273,30 +296,76 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       this.options.logger.warn('treasury_gets_no_fee', { network: this.network, asset });
     }
     const feeCap = (gasUsed * 6n) / 5n;
+    const computeWeight =
+      (includeBalance ? BALANCE_SWEEP_WEIGHT : 0n) +
+      (coins.length > 0 ? COIN_SWEEP_WEIGHT : 0n);
+    const coinObjectWeight =
+      coins.length > 0
+        ? (BigInt(coins.length) * MAX_BATCH_WEIGHT + MAX_COINS_PER_PTB - 1n) / MAX_COINS_PER_PTB
+        : 0n;
+    const batchWeight = computeWeight > coinObjectWeight ? computeWeight : coinObjectWeight;
     return {
       kind: 'ready',
       prepared: {
         item: balance,
         depositCoins: coins,
+        includeBalance,
         feeCap,
         onChainAmount: amount,
         estimatedCostNative: cost,
         maxFeeNative: feeCap,
+        batchWeight,
       },
     };
   }
 
-  async buildAndSign(
+  async prepareTx(
     items: readonly SuiPreparedBalance[],
-    { terms }: SuiContext,
+    context: SuiContext,
+  ): Promise<PreparedTx> {
+    if (items.length === 0) throw new Error('Sui sweep requires at least one prepared item');
+    const { terms } = context;
+    const entries = items.map(({ item: balance, depositCoins: coins, includeBalance }) => ({
+      balance,
+      coins,
+      includeBalance,
+    }));
+
+    if (items.length === 1) {
+      const only = items[0];
+      if (only === undefined) throw new Error('Sui sweep requires at least one prepared item');
+      const feeCap = only.feeCap;
+      const transaction = await buildSweepBatch(entries, feeCap, terms);
+      return { feeCap, sign: () => this.signTransaction(transaction, items, feeCap, terms) };
+    }
+
+    const sumCaps = items.reduce((sum, item) => sum + item.feeCap, 0n);
+    const trialBudget = sumCaps < context.spendableNative ? sumCaps : context.spendableNative;
+    const trialTx = await buildSweepBatch(entries, trialBudget, terms);
+    const trial = await this.chain.simulate(trialTx);
+    if (trial.error !== null) {
+      if (
+        sumCaps > context.spendableNative &&
+        /InsufficientGas|GasBalanceTooLow/i.test(trial.error)
+      ) {
+        throw cannotPay(terms.wallet);
+      }
+      throw new Error(`The batched sweep would fail: ${trial.error}`);
+    }
+    const feeCap = (trial.gasUsed * 6n) / 5n;
+    const transaction = await buildSweepBatch(entries, feeCap, terms);
+    return { feeCap, sign: () => this.signTransaction(transaction, items, feeCap, terms) };
+  }
+
+  private async signTransaction(
+    transaction: Uint8Array,
+    items: readonly SuiPreparedBalance[],
+    feeCap: bigint,
+    terms: SweepTerms,
   ): Promise<SignedTx> {
-    const [prepared] = items;
-    if (prepared === undefined) throw new Error('Sui sweep requires exactly one prepared item');
-    const { item: balance, depositCoins, feeCap } = prepared;
-    const transaction = await buildSweep(balance, depositCoins, feeCap, terms);
     const signature = await this.options.signing.signSweep(suiSigningDriver, {
       network: this.network,
-      paymentIds: [encodeId(balance.idBytes)],
+      paymentIds: items.map(({ item: { idBytes } }) => encodeId(idBytes)),
       transaction,
     });
     const encoded = encodeSigned(transaction, signature);

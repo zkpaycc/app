@@ -2,10 +2,8 @@ import type {
   BlockAdapter,
   BlockData,
   BlockHeader,
-  BlockId,
   BlockScanner,
   BlockStreamer,
-  BlockTracer,
   FinalChain,
   FinalityProver,
 } from '@app/monitor';
@@ -16,7 +14,6 @@ export interface ScriptedTransfer {
   readonly asset: string;
   readonly amount: bigint;
   readonly isSweep?: boolean;
-  readonly isTraced?: boolean;
 }
 
 interface ScriptedBlock {
@@ -35,12 +32,9 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
   readonly unreadable = new Set<bigint>();
   readonly unprovable = new Set<bigint>();
   readonly incomplete = new Set<bigint>();
-  readonly untraceable = new Set<bigint>();
-  needsTraces = true;
   readonly reads: bigint[] = [];
   listHeights?: (from: bigint, to: bigint) => Promise<readonly bigint[]>;
   streamer?: BlockStreamer;
-  tracer?: BlockTracer;
 
   private readonly blocks = new Map<bigint, ScriptedBlock>();
   private readonly staleReads = new Map<bigint, ScriptedBlock>();
@@ -99,8 +93,7 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
   async readBlock(number: bigint, hash?: string): Promise<BlockData> {
     this.reads.push(number);
     const { header, transfers } = await this.find(number, hash);
-    const shown = transfers.filter(({ isTraced }) => isTraced !== true);
-    return { ...toBlockData(header, shown), needsTrace: this.needsTraces };
+    return toBlockData(header, transfers);
   }
 
   streamed(number: bigint): BlockData {
@@ -110,18 +103,6 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
     const incomplete = this.incomplete.has(number);
     const sent = incomplete ? transfers.slice(0, -1) : transfers;
     return { ...toBlockData(header, sent), incomplete };
-  }
-
-  async traceBlock({ number, hash }: BlockId): Promise<BlockData> {
-    const { header, transfers } = await this.answer(() => {
-      const found = this.blocks.get(number);
-      if (found?.header.hash !== hash || this.untraceable.has(number)) {
-        throw new Error(`No node has a trace of block ${number.toString(10)}`);
-      }
-      return found;
-    });
-    const traced = transfers.filter(({ isTraced }) => isTraced === true);
-    return toBlockData(header, traced);
   }
 
   private find(number: bigint, hash?: string): Promise<ScriptedBlock> {

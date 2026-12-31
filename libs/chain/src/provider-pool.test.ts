@@ -128,8 +128,9 @@ describe('RpcProviderPool', () => {
     });
 
     it('goes on past one that does not suit the call', async () => {
-      const isSuitable = ({ capabilities }: ProviderEntry): boolean => capabilities.trace;
-      const pool = newPool([{}, { capabilities: { trace: true } }]);
+      const isSuitable = ({ capabilities }: ProviderEntry): boolean =>
+        capabilities.blockReceipts !== false;
+      const pool = newPool([{ capabilities: { blockReceipts: false } }, {}]);
 
       expect(await readHeight(pool, { ...HEAD, isSuitable })).toBe('0x2');
     });
@@ -260,7 +261,7 @@ describe('RpcProviderPool', () => {
   });
 
   describe('our own limit on the calls a second', () => {
-    const TEN_A_SECOND = { capabilities: { trace: false, rateLimitRps: 10 } };
+    const TEN_A_SECOND = { capabilities: { rateLimitRps: 10 } };
 
     it('spreads the calls', async () => {
       const pool = newPool([TEN_A_SECOND]);
@@ -644,7 +645,7 @@ describe('RpcProviderPool', () => {
 
     it('count towards our own limit once, also when they go one by one', async () => {
       first.refuse = (batchSize) => (batchSize > 1 ? { status: 400 } : undefined);
-      const pool = newPool([{ capabilities: { trace: false, rateLimitRps: 10 } }]);
+      const pool = newPool([{ capabilities: { rateLimitRps: 10 } }]);
       const startedAt = performance.now();
 
       await askAtOnce(pool);
@@ -655,7 +656,7 @@ describe('RpcProviderPool', () => {
 
     it('are as many as the most modest provider takes', () => {
       const limitedTo = (maxBatchSize: number): Partial<ProviderEntry> => ({
-        capabilities: { trace: false, maxBatchSize },
+        capabilities: { maxBatchSize },
       });
 
       expect(newPool().getMaxBatchSize()).toBe(24);

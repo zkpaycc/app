@@ -47,7 +47,6 @@ describe('BlockReader', () => {
     const reader = new BlockReader({
       scanner: chain,
       blocks,
-      traces: undefined,
       processor: new BlockProcessor({ payments: lookupOf(), logger }),
       store: new BlockStore({ network: NETWORK, dataSource, registry }),
       known: new KnownHeaders(),

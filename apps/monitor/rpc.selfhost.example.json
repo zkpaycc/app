@@ -3,8 +3,7 @@
     "eip155:11155111": [
       {
         "name": "primary-sepolia",
-        "url": "https://rpc.example.invalid/sepolia-primary",
-        "capabilities": { "trace": true }
+        "url": "https://rpc.example.invalid/sepolia-primary"
       },
       {
         "name": "secondary-sepolia",

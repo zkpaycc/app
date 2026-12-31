@@ -20,8 +20,8 @@ import type {
   BroadcastOutcome,
   CancelOutcome,
   PreparedItem,
+  PreparedTx,
   ReplacementOutcome,
-  SignedTx,
   SimulationOutcome,
   TransferItem,
   TxAdapter,
@@ -109,15 +109,21 @@ describe('SweepEngine', () => {
             },
           }),
       ),
-      buildAndSign: vi.fn().mockImplementation(
-        (items: readonly PreparedItem[]): Promise<SignedTx> => {
-          const nonce = capabilities.accountModel === 'nonce' ? (nextNonce++).toString(10) : null;
+      prepareTx: vi.fn().mockImplementation(
+        (items: readonly PreparedItem[]): Promise<PreparedTx> => {
+          const feeCap = items.reduce((sum, i) => sum + i.maxFeeNative, 0n);
           return Promise.resolve({
-            signerAddress: WALLET,
-            nonce,
-            rawTx: Buffer.from(`raw-${randomBytes(8).toString('hex')}`),
-            txHash: `0x${randomBytes(32).toString('hex')}`,
-            feeCap: items.reduce((sum, i) => sum + i.maxFeeNative, 0n),
+            feeCap,
+            sign: () => {
+              const nonce = capabilities.accountModel === 'nonce' ? (nextNonce++).toString(10) : null;
+              return Promise.resolve({
+                signerAddress: WALLET,
+                nonce,
+                rawTx: Buffer.from(`raw-${randomBytes(8).toString('hex')}`),
+                txHash: `0x${randomBytes(32).toString('hex')}`,
+                feeCap,
+              });
+            },
           });
         },
       ),
@@ -297,18 +303,23 @@ describe('SweepEngine', () => {
         supportsCancel: false,
         synchronousFinality: true,
       },
-      buildAndSign: vi.fn().mockImplementation(([prepared]: readonly PreparedItem[]) => {
-        if (prepared?.item.digest.equals(bad.digest)) {
-          return Promise.reject(new SigningPolicyError('payment_id_mismatch', 'bad id'));
-        }
-        return Promise.resolve({
-          signerAddress: WALLET,
-          nonce: null,
-          rawTx: Buffer.from('ok'),
-          txHash: `0x${randomBytes(32).toString('hex')}`,
+      prepareTx: vi.fn().mockImplementation(([prepared]: readonly PreparedItem[]) =>
+        Promise.resolve({
           feeCap: 100n,
-        });
-      }),
+          sign: () => {
+            if (prepared?.item.digest.equals(bad.digest)) {
+              return Promise.reject(new SigningPolicyError('payment_id_mismatch', 'bad id'));
+            }
+            return Promise.resolve({
+              signerAddress: WALLET,
+              nonce: null,
+              rawTx: Buffer.from('ok'),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 100n,
+            });
+          },
+        }),
+      ),
       broadcast: vi.fn().mockImplementation((_raw, txHash: string) =>
         Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } }),
       ),
@@ -454,5 +465,76 @@ describe('SweepEngine', () => {
       .getRepository(UnsweptBalanceEntity)
       .findOneByOrFail({ digest: p1.digest, asset: USDC });
     expect(p1Bal.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
+  });
+
+  it('groups due items across batch boundaries using adapter.batchGroupKey and executes a single item immediately', async () => {
+    const destA = Buffer.alloc(20, 0xaa);
+    const destB = Buffer.alloc(20, 0xbb);
+    const p1 = await insertPayment(dataSource, { anchor, destination: destB });
+    await recordTransfers(dataSource, p1, arrivalAt(p1, { amount: WORTH }));
+    const p2 = await insertPayment(dataSource, { anchor, destination: destA });
+    await recordTransfers(dataSource, p2, arrivalAt(p2, { amount: WORTH }));
+    const p3 = await insertPayment(dataSource, { anchor, destination: destB });
+    await recordTransfers(dataSource, p3, arrivalAt(p3, { amount: WORTH }));
+
+    const adapter = makeAdapter({
+      batchGroupKey: (item) => [item.asset, item.destination.toString('hex')],
+    });
+    const engine = makeEngine(adapter, { batchSize: 2 });
+
+    const planned = await engine.planRun(() => true);
+    expect(planned.batches).toEqual([
+      [
+        { digest: p1.digest, asset: USDC },
+        { digest: p3.digest, asset: USDC },
+      ],
+      [{ digest: p2.digest, asset: USDC }],
+    ]);
+
+    // Single due item executes immediately without waiting for batch to fill.
+    await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
+    const solo = await pay();
+    const singlePlan = await engine.planRun(() => true);
+    expect(singlePlan.batches).toEqual([[{ digest: solo.digest, asset: USDC }]]);
+    await engine.runPassOnce(() => true);
+    expect(await dataSource.getRepository(OperatorTxEntity).find()).toHaveLength(1);
+  });
+
+  it('uses prepareTx.feeCap rather than summing solo maxFeeNative when checking spendable funds', async () => {
+    await pay();
+    await pay();
+    const adapter = makeAdapter({
+      capabilities: {
+        maxBatchSize: 20,
+        workerConcurrency: 16,
+        accountModel: 'expiry',
+        supportsReplacement: false,
+        supportsCancel: false,
+        synchronousFinality: true,
+      },
+      getAccountState: vi.fn().mockResolvedValue({ spendableNative: 150n }),
+      prepareTx: vi.fn().mockImplementation((items: readonly PreparedItem[]) =>
+        Promise.resolve({
+          feeCap: 120n,
+          sign: () =>
+            Promise.resolve({
+              signerAddress: WALLET,
+              nonce: null,
+              rawTx: Buffer.from(`batched-${String(items.length)}`),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 120n,
+            }),
+        }),
+      ),
+      broadcast: vi.fn().mockImplementation((_raw, txHash: string) =>
+        Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } }),
+      ),
+    });
+
+    await makeEngine(adapter, { batchSize: 20 }).runPassOnce(() => true);
+
+    const txs = await dataSource.getRepository(OperatorTxEntity).find();
+    expect(txs).toHaveLength(1);
+    expect(txs[0]?.feeCap).toBe('120');
   });
 });

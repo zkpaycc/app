@@ -63,21 +63,50 @@ export function sweepCoin(
   return { instructions: [instruction], opens: null };
 }
 
+export function destinationAtaOf(
+  destination: Uint8Array,
+  mint: Address,
+  tokenProgram: Address,
+): Address {
+  const { address: account } = deriveSolanaAta(
+    destination,
+    parseSolanaAddress(tokenProgram),
+    parseSolanaAddress(mint),
+  );
+  return address(account);
+}
+
 export function sweepToken(
   { digest, depositAddress, destination }: DueBalance,
   { program, treasury, wallet }: SweepParties,
-  { mint, tokenProgram }: { readonly mint: Address; readonly tokenProgram: Address },
+  {
+    mint,
+    tokenProgram,
+    createDestinationAta = true,
+  }: {
+    readonly mint: Address;
+    readonly tokenProgram: Address;
+    readonly createDestinationAta?: boolean;
+  },
 ): SweepCall {
-  const accountOf = (owner: Uint8Array): Address => {
-    const { address: account } = deriveSolanaAta(
-      owner,
-      parseSolanaAddress(tokenProgram),
-      parseSolanaAddress(mint),
-    );
-    return address(account);
-  };
   const merchant = address(formatSolanaAddress(destination));
-  const destinationAta = accountOf(destination);
+  const destinationAta = destinationAtaOf(destination, mint, tokenProgram);
+  const sweep = getSweepTokenInstruction(
+    {
+      deposit: address(depositAddress),
+      depositTokenAccount: destinationAtaOf(parseSolanaAddress(depositAddress), mint, tokenProgram),
+      mint,
+      destination: merchant,
+      destinationAta,
+      treasuryAta: destinationAtaOf(parseSolanaAddress(treasury), mint, tokenProgram),
+      tokenProgram,
+      digest,
+    },
+    { programAddress: program },
+  );
+  if (!createDestinationAta) {
+    return { instructions: [sweep], opens: null };
+  }
   const opening = getCreateAssociatedTokenIdempotentInstruction({
     payer: wallet,
     ata: destinationAta,
@@ -85,19 +114,6 @@ export function sweepToken(
     mint,
     tokenProgram,
   });
-  const sweep = getSweepTokenInstruction(
-    {
-      deposit: address(depositAddress),
-      depositTokenAccount: accountOf(parseSolanaAddress(depositAddress)),
-      mint,
-      destination: merchant,
-      destinationAta,
-      treasuryAta: accountOf(parseSolanaAddress(treasury)),
-      tokenProgram,
-      digest,
-    },
-    { programAddress: program },
-  );
   return { instructions: [opening, sweep], opens: destinationAta };
 }
 
