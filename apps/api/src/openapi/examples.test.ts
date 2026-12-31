@@ -18,12 +18,21 @@ import { warningsAbout } from '../payments/warnings.js';
 import type { PaymentRequest } from '../schemas/create-payment.js';
 import * as examples from './examples.dto.js';
 
-const { ACCOUNT, CHECKOUT, DESTINATION, EVENT, FORWARD, INVITE, PAYMENT, SIGN_IN, TRANSFER } =
-  examples;
+const {
+  ACCOUNT,
+  CHECKOUT,
+  DESTINATION,
+  EVENT,
+  FORWARD,
+  INVITE,
+  NEW_DESTINATION,
+  PAYMENT,
+  SIGN_IN,
+  TRANSFER,
+} = examples;
 
 const PUBLIC_TEST_WORDS = 'test test test test test test test test test test test junk';
 const SOMETHING = expect.any(String) as unknown;
-const NEW_DESTINATION = { networks: [PAYMENT.network], destination: examples.DESTINATION_WALLET };
 const NEW_STAFF = { family: 'eip155', address: examples.STAFF_WALLET, role: 'staff' };
 
 describe('the examples of the API reference', () => {

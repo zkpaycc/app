@@ -44,21 +44,17 @@ export class DestinationDto {
   owner_signature!: string;
 
   @ApiProperty({
-    type: String,
-    nullable: true,
     example: SIGNED_CHANGE.text,
     description:
       'The text that the owner wallet signed, so that you can check the signature yourself.',
   })
-  signed_text!: string | null;
+  signed_text!: string;
 
   @ApiProperty({
-    type: String,
-    nullable: true,
     example: SIGNED_IN_ACCOUNT,
     description: 'The wallet that signed the text, as a CAIP-10 account id.',
   })
-  signed_by!: string | null;
+  signed_by!: string;
 
   @ApiProperty({
     example: DESTINATION.created_at,

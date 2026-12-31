@@ -104,6 +104,8 @@ export const DESTINATION = {
   retire_change_id: '5bfe64eb-6900-42db-ae75-3a121ac00a2b',
 } as const;
 
+export const NEW_DESTINATION = { networks: [NETWORK], destination: DESTINATION_WALLET } as const;
+
 export const API_KEY = {
   id: '2c5e8a17-6d4f-4b3a-9c1e-8f7a6b5c4d3e',
   name: 'Shop server',
