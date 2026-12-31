@@ -19,7 +19,7 @@ export const SweptEvent = bcs.struct('Swept', {
   feeAmount: bcs.u64(),
 });
 
-const DESTINATION_POSITIONS = { sweep_coins: 2, sweep_balance: 3 };
+const SWEEP_FUNCTIONS = ['sweep_coins', 'sweep_balance'];
 
 export interface SuiSweep {
   readonly eventIndex: number;
@@ -78,14 +78,11 @@ export class SuiSweepReader {
     { target, typeArguments: [coinType = ''], inputs }: SuiMoveCall,
     wantedType: string,
   ): Payout | null {
-    const sweep = Object.entries(DESTINATION_POSITIONS).find(
-      ([name]) => target === `${this.module}::${name}`,
-    );
-    if (sweep === undefined || toFullCoinType(coinType) !== wantedType) return null;
-    const [, position] = sweep;
+    const isSweep = SWEEP_FUNCTIONS.some((name) => target === `${this.module}::${name}`);
+    if (!isSweep || toFullCoinType(coinType) !== wantedType) return null;
     const registryId = inputs[0]?.objectId;
-    const destination = inputs[position]?.pure;
-    const digest = inputs[position + 1]?.pure;
+    const destination = inputs[3]?.pure;
+    const digest = inputs[4]?.pure;
     if (registryId === undefined || destination?.length !== 32 || digest?.length !== 33) {
       return null;
     }

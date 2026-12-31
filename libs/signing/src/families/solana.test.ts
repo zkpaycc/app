@@ -16,6 +16,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   signatureBytes,
   verifySignature,
+  type AccountMeta,
   type Address,
   type Blockhash,
   type Instruction,
@@ -29,8 +30,12 @@ import {
   TOKEN_PROGRAM_ID,
   formatSolanaAddress,
 } from '@zkpay/sdk/solana';
-import { getSweepNativeInstruction, getSweepTokenInstruction } from '@zkpay/sdk/solana/sweep';
-import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  getCreateAssociatedTokenIdempotentInstruction,
+  getSweepNativeInstruction,
+  getSweepTokenInstruction,
+} from '@zkpay/sdk/solana/sweep';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   DailyGasCap,
   LocalKms,
@@ -63,6 +68,11 @@ interface Sweep {
   readonly deposit: Address;
   readonly destination: Address;
   readonly digest: Uint8Array;
+}
+
+interface Token {
+  readonly mint: Address;
+  readonly destinationAta: Address;
 }
 
 describe('signing a Solana sweep', () => {
@@ -107,6 +117,34 @@ describe('signing a Solana sweep', () => {
       { programAddress },
     );
   }
+
+  const newToken = (): Token => ({ mint: randomAddress(), destinationAta: randomAddress() });
+
+  function sweepingToken({ mint, destinationAta }: Token): Instruction {
+    const { deposit, destination, digest } = sweep;
+    return getSweepTokenInstruction(
+      {
+        deposit,
+        depositTokenAccount: randomAddress(),
+        mint,
+        destination,
+        destinationAta,
+        treasuryAta: randomAddress(),
+        tokenProgram: address(TOKEN_PROGRAM_ID),
+        digest,
+      },
+      { programAddress },
+    );
+  }
+
+  const opening = ({ mint, destinationAta }: Token): Instruction =>
+    getCreateAssociatedTokenIdempotentInstruction({
+      payer: wallet,
+      ata: destinationAta,
+      owner: sweep.destination,
+      mint,
+      tokenProgram: address(TOKEN_PROGRAM_ID),
+    });
 
   function encode(
     instructions: readonly Instruction[],
@@ -160,24 +198,85 @@ describe('signing a Solana sweep', () => {
     ).toBe(true);
   });
 
-  it('signs the sweep of a token', async () => {
-    const { id, deposit, destination, digest } = await mintSweep('USDC');
-    const instruction = getSweepTokenInstruction(
-      {
-        sweeper: createNoopSigner(wallet),
-        deposit,
-        depositTokenAccount: randomAddress(),
-        mint: randomAddress(),
-        destination,
-        destinationAta: randomAddress(),
-        treasuryAta: randomAddress(),
-        tokenProgram: address(TOKEN_PROGRAM_ID),
-        digest,
-      },
-      { programAddress },
-    );
+  describe('of a token', () => {
+    let token: Token;
 
-    expect(await outcomeOf({ paymentIds: [id], message: encode([instruction]) })).toBe('signed');
+    beforeEach(() => {
+      token = newToken();
+    });
+
+    it('signs it', async () => {
+      expect(await outcomeOf({ message: encode([sweepingToken(token)]) })).toBe('signed');
+    });
+
+    it('lets each sweep open the account of the merchant', async () => {
+      const other = newToken();
+      const message = encode([
+        opening(token),
+        sweepingToken(token),
+        opening(other),
+        sweepingToken(other),
+      ]);
+
+      expect(await outcomeOf({ message })).toBe('signed');
+    });
+
+    describe('refuses to open', () => {
+      const changing =
+        (change: (accounts: readonly AccountMeta[]) => readonly AccountMeta[]) =>
+        (call: Instruction): Instruction => ({ ...call, accounts: change(call.accounts ?? []) });
+      const replacing = (position: number) =>
+        changing((accounts) =>
+          accounts.with(position, { address: randomAddress(), role: AccountRole.WRITABLE }),
+        );
+      const withData =
+        (...data: number[]) =>
+        (call: Instruction): Instruction => ({ ...call, data: Uint8Array.from(data) });
+
+      it.each([
+        ['at the cost of another wallet', replacing(0)],
+        ['another account', replacing(1)],
+        ['the account of another owner', replacing(2)],
+        ['the account of another mint', replacing(3)],
+        ['it through another system program', replacing(4)],
+        ['it through another token program', replacing(5)],
+        [
+          'it with one account more',
+          changing((accounts) => [
+            ...accounts,
+            { address: randomAddress(), role: AccountRole.READONLY },
+          ]),
+        ],
+        ['it with one account less', changing((accounts) => accounts.slice(0, 5))],
+        ['it through another program', (call) => ({ ...call, programAddress: randomAddress() })],
+        ['it with Create, which fails for an open account', withData(0)],
+        ['it with Create in its form without data', withData()],
+        ['it with RecoverNested', withData(2)],
+        ['it with more data', withData(1, 0)],
+      ])('%s', async (_, change) => {
+        const message = encode([change(opening(token)), sweepingToken(token)]);
+
+        expect(await outcomeOf({ message })).toBe('disallowed_solana_program');
+      });
+
+      it('it twice', async () => {
+        const message = encode([opening(token), opening(token), sweepingToken(token)]);
+
+        expect(await outcomeOf({ message })).toBe('disallowed_solana_program');
+      });
+
+      it('it for a sweep of the native coin', async () => {
+        const message = encode([opening(token), sweeping()]);
+
+        expect(await outcomeOf({ message })).toBe('disallowed_solana_program');
+      });
+
+      it('it for no sweep', async () => {
+        expect(await outcomeOf({ message: encode([opening(token)]) })).toBe(
+          'disallowed_solana_program',
+        );
+      });
+    });
   });
 
   describe('refuses a message', () => {
@@ -193,27 +292,39 @@ describe('signing a Solana sweep', () => {
       );
     });
 
+    it.each([
+      ['a price with a byte too many', Uint8Array.of(3, 0, 0, 0, 0, 1, 0, 0, 0, 0)],
+      ['a unit limit with a byte too many', Uint8Array.of(2, 0, 0, 1, 0, 0)],
+      ['a heap size', Uint8Array.of(1, 0, 0, 4, 0)],
+    ])('that sets %s', async (_, data) => {
+      const budget = {
+        programAddress: address('ComputeBudget111111111111111111111111111111'),
+        data,
+      };
+
+      expect(await outcomeOf({ message: encode([budget, sweeping()]) })).toBe(
+        'disallowed_solana_ix',
+      );
+    });
+
     it('that asks our program for something else', async () => {
-      const instruction = { ...sweeping(), data: Uint8Array.of(2, ...randomBytes(32)) };
+      const instruction = { ...sweeping(), data: Uint8Array.of(3, ...randomBytes(32)) };
 
       expect(await outcomeOf({ message: encode([instruction]) })).toBe('disallowed_solana_ix');
     });
 
-    it('that calls pay_native (0x02) on our program', async () => {
-      const data = new Uint8Array(41);
-      data[0] = 2;
-      const { deposit, destination } = await mintSweep('SOL');
+    it('that pays from our wallet instead of sweeping', async () => {
+      const [, ...accounts] = sweepingToken(newToken()).accounts ?? [];
       const instruction = {
         programAddress,
         accounts: [
-          { address: wallet, role: AccountRole.WRITABLE_SIGNER },
-          { address: deposit, role: AccountRole.READONLY },
-          { address: destination, role: AccountRole.WRITABLE },
-          { address: randomAddress(), role: AccountRole.WRITABLE },
-          { address: address(SYSTEM_PROGRAM_ID), role: AccountRole.READONLY },
+          { address: wallet, role: AccountRole.READONLY_SIGNER },
+          { address: sweep.deposit, role: AccountRole.READONLY },
+          ...accounts,
         ],
-        data,
+        data: Uint8Array.of(2, ...sweep.digest, 1, 0, 0, 0, 0, 0, 0, 0),
       };
+
       expect(await outcomeOf({ message: encode([instruction]) })).toBe('disallowed_solana_ix');
     });
 

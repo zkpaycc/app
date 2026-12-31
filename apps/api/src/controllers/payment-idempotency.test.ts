@@ -206,6 +206,59 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
     expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
   });
 
+  describe('with reuse_channel', () => {
+    const CHANNEL = {
+      network: 'base-sepolia',
+      asset: 'USDC',
+      kind: 'per_customer',
+      reference_id: 'cust_1',
+      reuse_channel: true,
+    };
+
+    it('gives a new channel once we use another contract', async () => {
+      const old = await create(merchant.testKey, CHANNEL);
+      await payments().update(
+        { digest: Buffer.from(old.digest, 'hex') },
+        { anchor: Buffer.alloc(20, 0x42) },
+      );
+
+      const renewed = await create(merchant.testKey, CHANNEL);
+
+      expect(renewed.id).not.toBe(old.id);
+      expect(await bodyOf(send(merchant.testKey, CHANNEL), 200)).toMatchObject({ id: renewed.id });
+    });
+
+    it('opens the channel later when the first one was never stored', async () => {
+      const lost = await create(merchant.testKey, CHANNEL);
+      await payments().delete({ digest: Buffer.from(lost.digest, 'hex') });
+
+      await create(merchant.testKey, CHANNEL);
+
+      expect(await payments().countBy({ merchantId: merchant.id })).toBe(1);
+    });
+
+    it('is refused for another customer, who may have a channel already', async () => {
+      const [withChannel, withoutChannel] = ['cust_2', 'cust_3'].map((id) => ({
+        ...CHANNEL,
+        reference_id: id,
+      }));
+      await create(merchant.testKey, withChannel, 'another-key');
+      await create(merchant.testKey, CHANNEL);
+
+      for (const request of [withChannel, withoutChannel]) {
+        const refusal = await refusalOf(send(merchant.testKey, request), 409);
+        expect(refusal.code).toBe('idempotency_conflict');
+      }
+    });
+
+    it('is used up by a channel that existed before, too', async () => {
+      await create(merchant.testKey, CHANNEL, 'another-key');
+      await bodyOf(send(merchant.testKey, CHANNEL), 200);
+
+      await refusalOf(send(merchant.testKey), 409);
+    });
+  });
+
   it('is kept for a day', async () => {
     await create(merchant.testKey);
 

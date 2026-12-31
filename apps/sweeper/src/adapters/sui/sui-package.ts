@@ -66,7 +66,7 @@ export function addSweep(
     tx.moveCall({
       target: `${module}::sweep_coins`,
       typeArguments,
-      arguments: [...parties, ...payment, received],
+      arguments: [...parties, received, ...payment],
     });
   }
   const accumulatorRoot = tx.sharedObjectRef({ ...contract.accumulatorRoot, mutable: false });

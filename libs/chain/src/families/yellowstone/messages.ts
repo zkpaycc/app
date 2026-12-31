@@ -55,6 +55,7 @@ export interface TransactionMetaMessage {
   postBalances: bigint[];
   innerInstructions: { index: number; instructions: InstructionMessage[] }[];
   innerInstructionsNone: boolean;
+  logMessages: string[];
   preTokenBalances: TokenBalanceMessage[];
   postTokenBalances: TokenBalanceMessage[];
   loadedWritableAddresses: Uint8Array[];
@@ -174,6 +175,7 @@ const TransactionMeta = new MessageType<TransactionMetaMessage>('TransactionMeta
     T: () => InnerInstructions,
     repeat: UNPACKED,
   },
+  { no: 6, name: 'log_messages', kind: 'scalar', T: STRING, repeat: UNPACKED },
   { no: 7, name: 'pre_token_balances', kind: 'message', T: () => TokenBalance, repeat: UNPACKED },
   { no: 8, name: 'post_token_balances', kind: 'message', T: () => TokenBalance, repeat: UNPACKED },
   { no: 10, name: 'inner_instructions_none', kind: 'scalar', T: BOOL },

@@ -37,6 +37,7 @@ export interface YellowstoneTransaction {
   readonly postBalances: readonly bigint[];
   readonly preTokenBalances: readonly YellowstoneTokenBalance[];
   readonly postTokenBalances: readonly YellowstoneTokenBalance[];
+  readonly logs: readonly string[];
 }
 
 export function toYellowstoneTransaction({
@@ -72,6 +73,7 @@ export function toYellowstoneTransaction({
     postBalances: meta.postBalances,
     preTokenBalances: meta.preTokenBalances.map(toTokenBalance),
     postTokenBalances: meta.postTokenBalances.map(toTokenBalance),
+    logs: meta.logMessages,
   };
 }
 

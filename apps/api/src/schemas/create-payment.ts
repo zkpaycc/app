@@ -147,7 +147,7 @@ const fields = z.strictObject({
   }),
   reuse_channel: optional(z.boolean()).meta({
     description:
-      'Send `true` to get the payment channel you already have for the same `reference_id`, network, asset and destination, or a new one if there is none. It needs a token, a `reference_id` and the kind `per_customer`.',
+      'Send `true` to get the payment channel you already have for the same `reference_id`, network, asset and destination, or a new one if there is none. You also get a new one after zkpay has moved to a new contract. It needs a token, a `reference_id` and the kind `per_customer`.',
     example: false,
   }),
   webhook_url: optional(z.string().trim().min(1).max(MAX_URL_LENGTH)).meta({

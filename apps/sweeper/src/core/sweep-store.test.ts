@@ -175,6 +175,20 @@ describe('SweepStore', () => {
       expect(await listDue({ limit: 1 })).toMatchObject([{ digest }]);
     });
 
+    it('keeps 4 of 5 places for balances without a failed try, and none for old contracts', async () => {
+      const payFiveTimes = (change?: Partial<PaymentEntity>): Promise<PaymentEntity[]> =>
+        Promise.all(Array.from({ length: 5 }, () => pay({}, change)));
+      await payFiveTimes();
+      await updateBalances(`attempts = 1, next_attempt_at = now() - interval '1 hour'`);
+      await payFiveTimes({ anchor: randomBytes(20) });
+      await updateBalances(`next_attempt_at = next_attempt_at - interval '1 minute'`);
+      await payFiveTimes();
+
+      const due = await listDue({ limit: 5 });
+
+      expect(due.map(({ attempts }) => attempts)).toEqual([0, 0, 0, 0, 1]);
+    });
+
     it('starts with those that are due the longest', async () => {
       const [, second, oldest] = await payNewestFirst('next_attempt_at');
 

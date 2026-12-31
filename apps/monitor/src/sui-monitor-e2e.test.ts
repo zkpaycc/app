@@ -267,6 +267,7 @@ describe('the monitor on Sui', () => {
     const inputs = [
       { objectId: formatSuiAddress(REGISTRY) },
       { objectId: addressOf(0xcf) },
+      {},
       { pure: MERCHANT },
       { pure: bcs.byteVector().serialize(digest).toBytes() },
     ];

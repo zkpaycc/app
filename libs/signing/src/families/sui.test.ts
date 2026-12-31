@@ -96,7 +96,7 @@ describe('signing a Sui sweep', () => {
       transaction.moveCall({
         target: `${packageId}::deposit::sweep_coins`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [...parties, ...payment, coins],
+        arguments: [...parties, coins, ...payment],
       });
       transaction.moveCall({
         target: `${packageId}::deposit::sweep_balance`,

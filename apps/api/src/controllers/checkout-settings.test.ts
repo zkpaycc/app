@@ -163,6 +163,25 @@ describe('checkout settings, Fast Return and reused channels', () => {
     expect(String(rotated['destination']).toLowerCase()).toContain(SECOND_WALLET.toLowerCase());
   });
 
+  it('gives a customer a new channel once we use another contract', async () => {
+    const requestBody = {
+      network: 'base-sepolia',
+      asset: 'USDC',
+      kind: 'per_customer',
+      reference_id: 'cust_reuse_contract',
+      reuse_channel: true,
+    };
+    const old = await bodyOf<Body>(merchant.owner.post('/v2/payments', requestBody), 201);
+    await api.dataSource.query('UPDATE payments SET anchor = $2 WHERE digest = $1', [
+      Buffer.from(String(old['digest']), 'hex'),
+      Buffer.alloc(20, 0x42),
+    ]);
+
+    const renewed = await bodyOf<Body>(merchant.owner.post('/v2/payments', requestBody), 201);
+
+    expect(renewed['id']).not.toBe(old['id']);
+  });
+
   it('stores webhook_url on a new reused channel and warns only when reused with a different webhook_url', async () => {
     const receiver = await startWebhookReceiver();
     const other = await startWebhookReceiver();

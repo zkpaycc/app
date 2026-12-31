@@ -6,8 +6,6 @@ import {
   decodeSolanaPubkeyRaw,
   deriveSolanaAta,
   deriveSolanaDepositPda,
-  findProgramAddressSync,
-  formatSolanaAddress,
   schemeConstants,
 } from '@zkpay/sdk/solana';
 import {
@@ -38,7 +36,7 @@ const ATA_PROGRAM = address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
 const MEMO_PROGRAM = address('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 const LOOKUP_TABLE_PROGRAM = address('AddressLookupTab1e1111111111111111111111111');
 const CPI_PROXY = address('CpiProxy11111111111111111111111111111111111');
-const TRANSFER_HOOK = address('HookTest111111111111111111111111111111111111');
+const PROGRAM_THAT_TAKES_ANY_CALL = address('ComputeBudget111111111111111111111111111111');
 
 const LOOKUP_TABLE_HEADER_LENGTH = 56;
 const TOKEN_ACCOUNT_LENGTH = 165;
@@ -157,7 +155,6 @@ export class SolanaVm {
     const payer = await generateKeyPairSigner();
     const treasury = address(schemeConstants().treasury);
     svm.addProgram(address(programId), readProgram('zkpay.so'));
-    svm.addProgram(TRANSFER_HOOK, readProgram('zkpay_test_hook.so'));
     svm.addProgram(CPI_PROXY, readProgram('cpi_proxy.so'));
     svm.airdrop(payer.address, lamports(1_000_000_000_000n));
     svm.airdrop(treasury, lamports(1_000_000_000n));
@@ -240,26 +237,10 @@ export class SolanaVm {
     return this.createMint(TOKEN_2022_PROGRAM_ID, transferFee(basisPoints));
   }
 
-  async createHookMint(deposit: ZkpayDeposit): Promise<{ readonly mint: Mint; readonly extras: readonly AccountMeta[] }> {
-    const mint = await this.createMint(
-      TOKEN_2022_PROGRAM_ID,
-      transferHook(addressBytes(TRANSFER_HOOK)),
-    );
-
-    const hookPda = (...seeds: Uint8Array[]): Address =>
-      address(formatSolanaAddress(findProgramAddressSync(seeds, decodeSolanaPubkeyRaw(TRANSFER_HOOK))[0]));
-    const extraMetas = hookPda(Buffer.from('extra-account-metas'), addressBytes(mint.address));
-    this.installAccount(extraMetas, TRANSFER_HOOK, encodeHookExtraMetas());
-
-    const counters = [deposit.destination, this.treasury].map((owner) =>
-      hookPda(Buffer.from('hook-dest'), addressBytes(this.tokenAccount(owner, mint))),
-    );
-    for (const counter of counters) this.installAccount(counter, TRANSFER_HOOK, Buffer.alloc(9));
-
-    return {
-      mint,
-      extras: [readonly(TRANSFER_HOOK), readonly(extraMetas), ...counters.map(writable)],
-    };
+  async createHookMint(): Promise<{ readonly mint: Mint; readonly extras: readonly AccountMeta[] }> {
+    const hook = PROGRAM_THAT_TAKES_ANY_CALL;
+    const mint = await this.createMint(TOKEN_2022_PROGRAM_ID, transferHook(addressBytes(hook)));
+    return { mint, extras: [readonly(hook)] };
   }
 
   createLookupTable(at: Address, addresses: readonly Address[]): Record<Address, Address[]> {
@@ -315,6 +296,31 @@ export class SolanaVm {
     return [this.createTokenAccount(owner, mint), this.mintTo(owner, mint, amount)];
   }
 
+  transferToken(owner: Address, mint: Mint, amount: bigint): Instruction {
+    return {
+      programAddress: mint.tokenProgram,
+      accounts: [
+        writable(this.tokenAccount(this.payer.address, mint)),
+        readonly(mint.address),
+        writable(this.tokenAccount(owner, mint)),
+        signer(this.payer.address),
+      ],
+      data: Buffer.concat([Buffer.from([12]), u64(amount), Buffer.from([MINT_DECIMALS])]),
+    };
+  }
+
+  transferTokenUnchecked(owner: Address, mint: Mint, amount: bigint): Instruction {
+    return {
+      programAddress: mint.tokenProgram,
+      accounts: [
+        writable(this.tokenAccount(this.payer.address, mint)),
+        writable(this.tokenAccount(owner, mint)),
+        signer(this.payer.address),
+      ],
+      data: Buffer.concat([Buffer.from([3]), u64(amount)]),
+    };
+  }
+
   freeze(owner: Address, mint: Mint): Instruction {
     return this.freezeAccount(this.tokenAccount(owner, mint), mint);
   }
@@ -353,20 +359,6 @@ export class SolanaVm {
     };
   }
 
-  payNative(deposit: ZkpayDeposit, amount: bigint): Instruction {
-    return {
-      programAddress: this.programId,
-      accounts: [
-        signer(this.payer.address),
-        readonly(deposit.address),
-        writable(deposit.destination),
-        writable(this.treasury),
-        readonly(SYSTEM_PROGRAM),
-      ],
-      data: Buffer.concat([Buffer.from([2]), deposit.digest, u64(amount)]),
-    };
-  }
-
   payTokenDirect(
     deposit: ZkpayDeposit,
     mint: Mint,
@@ -387,11 +379,9 @@ export class SolanaVm {
         writable(this.tokenAccount(deposit.destination, mint)),
         writable(this.tokenAccount(this.treasury, mint)),
         readonly(mint.tokenProgram),
-        readonly(ATA_PROGRAM),
-        readonly(SYSTEM_PROGRAM),
         ...extras,
       ],
-      data: Buffer.concat([Buffer.from([3]), deposit.digest, u64(amount)]),
+      data: Buffer.concat([Buffer.from([2]), deposit.digest, u64(amount)]),
     };
   }
 
@@ -406,7 +396,6 @@ export class SolanaVm {
     return {
       programAddress: this.programId,
       accounts: [
-        signer(this.payer.address),
         readonly(deposit.address),
         writable(account),
         readonly(mint.address),
@@ -414,11 +403,18 @@ export class SolanaVm {
         writable(this.tokenAccount(deposit.destination, mint)),
         writable(this.tokenAccount(this.treasury, mint)),
         readonly(mint.tokenProgram),
-        readonly(ATA_PROGRAM),
-        readonly(SYSTEM_PROGRAM),
         ...extras,
       ],
       data: Buffer.concat([Buffer.from([1]), deposit.digest]),
+    };
+  }
+
+  /** One call inside the `Batch` instruction of the token program. */
+  viaBatch({ programAddress, accounts = [], data = new Uint8Array() }: Instruction): Instruction {
+    return {
+      programAddress,
+      accounts,
+      data: Uint8Array.of(255, accounts.length, data.length, ...data),
     };
   }
 
@@ -562,18 +558,4 @@ export class SolanaVm {
       space: BigInt(data.length),
     });
   }
-}
-
-/** One extra account per transfer: the PDA `["hook-dest", destination token account]`. */
-function encodeHookExtraMetas(): Buffer {
-  const executeDiscriminator = Buffer.from([105, 37, 101, 197, 75, 251, 102, 26]);
-  const meta = Buffer.alloc(35);
-  meta.set([1, 1, 9], 0);
-  meta.write('hook-dest', 3);
-  meta.set([3, 2], 12);
-  meta.set([0, 1], 33);
-  const lengths = Buffer.alloc(8);
-  lengths.writeUInt32LE(4 + meta.length, 0);
-  lengths.writeUInt32LE(1, 4);
-  return Buffer.concat([executeDiscriminator, lengths, meta]);
 }

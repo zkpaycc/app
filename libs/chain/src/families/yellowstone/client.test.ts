@@ -207,6 +207,10 @@ describe('YellowstoneClient', () => {
           postBalances: [999_995_000n, 3_301_016_080n, 0n, 1n, 1n, 422_300n],
           preTokenBalances: [],
           postTokenBalances: [],
+          logs: expect.arrayContaining([
+            `Program ${RECORDED_PROGRAM} invoke [1]`,
+            `Program ${RECORDED_PROGRAM} success`,
+          ]) as string[],
         },
       ],
     });
