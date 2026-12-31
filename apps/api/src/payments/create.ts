@@ -27,6 +27,8 @@ export interface CreatedPayment {
 
 /** Another request can win twice: once the key, and then the row of the payment it stands for. */
 const ATTEMPTS = 3;
+const MERCHANT_CREATES_PER_MINUTE = 600;
+const ANONYMOUS_CREATES_PER_10_SECONDS = 10;
 
 export async function createPayment(
   request: PaymentRequest,
@@ -34,7 +36,11 @@ export async function createPayment(
   key: IdempotencyKey,
   runtime: ApiRuntimeService,
 ): Promise<CreatedPayment> {
-  if (registrant.scope !== null) await assertAccountMayCreate(request, registrant.scope, runtime);
+  if (registrant.scope !== null) {
+    await assertAccountMayCreate(request, registrant.scope, runtime);
+  } else {
+    await limitAnonymousCreate(registrant.ipHash, runtime);
+  }
   if (request.reuseChannel === true) return getOrCreateChannel(request, registrant, key, runtime);
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -176,7 +182,7 @@ async function assertAccountMayCreate(
 ): Promise<void> {
   await runtime.enforceRateLimit({
     key: `rl:pay:create:m:${merchantId}`,
-    limit: 600,
+    limit: MERCHANT_CREATES_PER_MINUTE,
     windowSeconds: 60,
   });
   if ('terms' in request.source && request.source.terms.destination !== undefined) {
@@ -187,6 +193,14 @@ async function assertAccountMayCreate(
       { param: 'destination' },
     );
   }
+}
+
+async function limitAnonymousCreate(ipHash: Buffer, runtime: ApiRuntimeService): Promise<void> {
+  await runtime.enforceRateLimit({
+    key: `rl:pay:create:ip:${ipHash.toString('hex')}`,
+    limit: ANONYMOUS_CREATES_PER_10_SECONDS,
+    windowSeconds: 10,
+  });
 }
 
 async function idFor(

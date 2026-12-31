@@ -46,6 +46,17 @@ describe('a rate limit', () => {
     await expect(call()).rejects.toMatchObject({ retryAfterSeconds: 60 });
   });
 
+  it('never asks a caller to wait 0 seconds near the end of a window', async () => {
+    await api.redis.set(LIMIT.key, 2, 'PX', 250);
+
+    await expect(call()).rejects.toMatchObject({
+      status: 429,
+      code: 'rate_limited',
+      retryAfterSeconds: 1,
+      message: 'Too many calls. Try again in 1 seconds.',
+    });
+  });
+
   it('lets calls through while Valkey cannot count them, except where each one must count', async () => {
     const count = vi.spyOn(api.redis, 'eval').mockRejectedValue(new Error('Connection is closed.'));
 

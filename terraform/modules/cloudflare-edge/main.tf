@@ -192,14 +192,14 @@ resource "cloudflare_ruleset" "edge_rate_limits" {
 
   zone_id     = var.cloudflare_zone_id
   name        = "zkpay edge IP rate limits (${var.environment})"
-  description = "Limits how often one address may call the API routes that need no login."
+  description = "Coarse per-IP edge flood ceiling across POST /v2/payments and GET/HEAD /v2/auth/nonce; tighter per-IP limits run in api."
   kind        = "zone"
   phase       = "http_ratelimit"
 
   rules = [
     {
       action      = "block"
-      description = "Rate-limit unauthenticated routes per IP"
+      description = "Edge IP flood ceiling across POST /v2/payments and GET/HEAD /v2/auth/nonce"
       enabled     = true
       expression  = "(${local.rate_limit_host_clause} and ((${local.rate_limited_posts}) or (${local.rate_limited_nonce})))"
       ratelimit = {

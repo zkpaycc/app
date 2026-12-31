@@ -4,7 +4,7 @@ import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import { formatSolanaAddress } from '@zkpay/sdk/solana';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DASHBOARD_ORIGIN,
   SOLANA_DEVNET,
@@ -24,6 +24,14 @@ describe('signing in', () => {
   beforeAll(async () => {
     api = await startApi();
     browser = api.withHeaders({ Origin: DASHBOARD_ORIGIN });
+  });
+
+  beforeEach(async () => {
+    await api.clearRateLimits();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -146,6 +154,35 @@ describe('signing in', () => {
     const refusal = await refusalOf(browser.post('/v2/auth/session', { family: 'eip155' }), 400);
 
     expect(refusal).toMatchObject({ code: 'invalid_request', param: 'signature' });
+  });
+
+  it('limits nonces to 10 in 10 seconds per IP', async () => {
+    const caller = api.withHeaders({
+      Origin: DASHBOARD_ORIGIN,
+      'CF-Connecting-IP': '198.51.100.51',
+    });
+    const otherIp = api.withHeaders({
+      Origin: DASHBOARD_ORIGIN,
+      'CF-Connecting-IP': '198.51.100.52',
+    });
+    for (let sent = 0; sent < 10; sent += 1) {
+      await bodyOf(caller.get('/v2/auth/nonce'), 200);
+    }
+
+    const limited = await caller.get('/v2/auth/nonce');
+    expect(limited.status).toBe(429);
+    expect((limited.body as { error: { code: string } }).error.code).toBe('rate_limited');
+    const retryAfter = Number(limited.headers['retry-after']);
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(10);
+
+    await bodyOf(otherIp.get('/v2/auth/nonce'), 200);
+  });
+
+  it('refuses nonce requests with 503 when Valkey cannot count them', async () => {
+    vi.spyOn(api.redis, 'eval').mockRejectedValue(new Error('Connection is closed.'));
+
+    expect((await refusalOf(browser.get('/v2/auth/nonce'), 503)).code).toBe('service_unavailable');
   });
 
   describe('a session', () => {

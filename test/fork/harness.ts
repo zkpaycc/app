@@ -78,6 +78,7 @@ export function useForkHarness(profile: ForkProfile): EvmForkHarness {
 export class EvmForkHarness {
   readonly ethereum: AnvilChain;
   readonly base = new AnvilChain(FORK_CHAINS.base);
+  private nextClientIp = 1;
   readonly webhookReceiver = new VerifiedWebhookReceiver(operatorAddress);
   readonly dataSource = createAppDataSource(DATABASE_URL);
   private readonly redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
@@ -166,7 +167,12 @@ export class EvmForkHarness {
 
   postPayment(id: string, webhookUrl?: string): request.Test {
     const server = this.running.api.getHttpServer() as Server;
-    return request(server).post('/v2/payments').send({ id, webhook_url: webhookUrl });
+    const n = this.nextClientIp++;
+    const ip = `100.64.${String(Math.floor(n / 254))}.${String((n % 254) + 1)}`;
+    return request(server)
+      .post('/v2/payments')
+      .set('CF-Connecting-IP', ip)
+      .send({ id, webhook_url: webhookUrl });
   }
 
   async registerPayment({

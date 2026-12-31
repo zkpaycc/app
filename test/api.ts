@@ -28,6 +28,7 @@ export interface TestApi extends ApiCallers {
   readonly redis: Redis;
   readonly runtime: ApiRuntimeService;
   readonly nodes: ApiNodes;
+  clearRateLimits(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -74,6 +75,10 @@ export async function startApi(
     redis,
     runtime,
     nodes,
+    clearRateLimits: async () => {
+      const keys = await redis.keys('rl:*');
+      if (keys.length > 0) await redis.del(...keys);
+    },
     close: () => running.disposeAsync(),
   });
 }

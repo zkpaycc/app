@@ -57,6 +57,7 @@ describe('registering a payment id', () => {
   });
 
   beforeEach(async () => {
+    await api.clearRateLimits();
     merchant = await api.openMerchant();
     minted = await mint();
   });
