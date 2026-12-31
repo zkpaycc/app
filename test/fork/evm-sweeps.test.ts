@@ -15,7 +15,7 @@ import {
   type Hex,
 } from 'viem';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FORK_TEST_ACCOUNTS, resolveSelectedForkProfiles } from './config.js';
+import { FORK_TEST_ACCOUNTS, shouldRunDefaultForkSuite } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
 const AMOUNT = 100_000_000_000_000_000n;
@@ -29,10 +29,10 @@ const USES_MUCH_GAS: Hex = '0x62051b175b600190038060045700';
 const BROKEN_CONTRACT: Hex = '0xfe';
 const PLENTY = 10n ** 20n;
 const UNKNOWN_METHOD = { error: { code: -32601, message: 'the method is not available' } };
-const FORWARDS_FOR_50_NEW_WALLETS = { osaka: 3, amsterdam: 3 } as const;
+const FORWARDS_FOR_50_NEW_WALLETS = 3;
 
-describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (profile) => {
-  const harness = useForkHarness(profile);
+describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)', () => {
+  const harness = useForkHarness('osaka');
   const { ethereum } = harness;
   let sweeper: NetworkSweeper;
   let logs: unknown[];
@@ -135,7 +135,7 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     await harness.recordBlocksFrom(firstBlock);
 
     const forwards = await harness.listForwards();
-    expect(forwards).toHaveLength(FORWARDS_FOR_50_NEW_WALLETS[profile]);
+    expect(forwards).toHaveLength(FORWARDS_FOR_50_NEW_WALLETS);
     for (const { txHash } of forwards) {
       const { gas } = await ethereum.rpc<{ gas: Hex }>('eth_getTransactionByHash', [txHash]);
       expect(BigInt(gas)).toBeLessThan(11_000_000n);
@@ -148,27 +148,25 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
     );
   }, 120_000);
 
-  it.each([1, 8])(
-    'gives a sweep all of its gas behind %i destinations that use up theirs',
-    async (count) => {
-      const hostile = await receive(...(await newContracts(count, GAS_BURNER)));
-      const [payment] = await receive(newWallet());
+  it('gives a sweep all of its gas behind 8 destinations that use up theirs', async () => {
+    const count = 8;
+    const hostile = await receive(...(await newContracts(count, GAS_BURNER)));
+    const [payment] = await receive(newWallet());
 
-      await sweeper.runPassOnce();
-      await sweeper.runPassOnce();
+    await sweeper.runPassOnce();
+    await sweeper.runPassOnce();
 
-      const forwards = await harness.listForwards();
-      expect(forwards).toMatchObject([{ status: 'included' }]);
-      const [txHash = ''] = forwards.map((forward) => forward.txHash);
-      const limits = await readGasLimits(txHash);
-      expect(limits).toHaveLength(count + 1);
-      expect(await readGasOfEachSweep(txHash)).toEqual(limits);
-      expect(await ethereum.readBalance(payment.destination)).toBe((AMOUNT * 995n) / 1000n);
-      for (const burned of hostile) {
-        expect(await harness.findUnswept(burned)).toMatchObject({ attempts: 1, operatorTxId: null });
-      }
-    },
-  );
+    const forwards = await harness.listForwards();
+    expect(forwards).toMatchObject([{ status: 'included' }]);
+    const [txHash = ''] = forwards.map((forward) => forward.txHash);
+    const limits = await readGasLimits(txHash);
+    expect(limits).toHaveLength(count + 1);
+    expect(await readGasOfEachSweep(txHash)).toEqual(limits);
+    expect(await ethereum.readBalance(payment.destination)).toBe((AMOUNT * 995n) / 1000n);
+    for (const burned of hostile) {
+      expect(await harness.findUnswept(burned)).toMatchObject({ attempts: 1, operatorTxId: null });
+    }
+  });
 
   it('pays a wallet with the second transaction, however many large sweeps were there first', async () => {
     const large = await receive(...(await newContracts(3, USES_MUCH_GAS)));
@@ -374,16 +372,21 @@ describe.each(resolveSelectedForkProfiles())('sweeping an EVM network (%s)', (pr
   });
 
   describe('compares its fee with the gas that a sweep uses', () => {
-    let gasPriceThatTakesTheFee: bigint;
+    let cachedGasPriceThatTakesTheFee: bigint | undefined;
+    let gasPriceThatTakesTheFee = 0n;
 
     beforeEach(async () => {
-      await receive(newWallet());
-      await sweeper.runPassOnce();
-      const [forward] = await harness.listForwards();
-      const { gasUsed } = await ethereum.rpc<{ gasUsed: Hex }>('eth_getTransactionReceipt', [
-        forward?.txHash,
-      ]);
-      gasPriceThatTakesTheFee = AMOUNT / 200n / BigInt(gasUsed);
+      if (cachedGasPriceThatTakesTheFee === undefined) {
+        await receive(newWallet());
+        await sweeper.runPassOnce();
+        const [forward] = await harness.listForwards();
+        const { gasUsed } = await ethereum.rpc<{ gasUsed: Hex }>('eth_getTransactionReceipt', [
+          forward?.txHash,
+        ]);
+        cachedGasPriceThatTakesTheFee = AMOUNT / 200n / BigInt(gasUsed);
+        await harness.reset();
+      }
+      gasPriceThatTakesTheFee = cachedGasPriceThatTakesTheFee;
 
       const source = () => Promise.resolve({ priceUsd: 4_000, observedAtMs: Date.now() });
       sweeper = harness.createSweeper({

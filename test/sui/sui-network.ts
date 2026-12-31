@@ -14,9 +14,7 @@ import {
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
 import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
-import { expect } from 'vitest';
 import { findProgram, runInBackground } from '../child-process.js';
-import { eventually } from '../eventually.js';
 import { findFreePort } from '../free-port.js';
 import { openTemporaryFolder } from '../temporary-folder.js';
 import type { TestCoin } from './test-coin.js';
@@ -35,6 +33,13 @@ export interface Money {
   readonly coin?: Pick<TestCoin, 'type' | 'supply'> | undefined;
 }
 
+export interface SuiConnectionInfo {
+  readonly url: string;
+  readonly bankSecretKey: string;
+  readonly packageId: string;
+  readonly registryId: string;
+}
+
 export class SuiNetwork {
   readonly client: SuiGrpcClient;
   snapshot: Snapshot = getSnapshot();
@@ -44,6 +49,20 @@ export class SuiNetwork {
     readonly bank: Ed25519Keypair,
   ) {
     this.client = new SuiGrpcClient({ baseUrl: url, network: 'localnet' });
+  }
+
+  static async connectOrStart(
+    resources: AsyncDisposableStack,
+    options?: { readonly epochMs?: number },
+  ): Promise<SuiNetwork> {
+    const shared = process.env['ZKPAY_SUI_LOCALNET'];
+    if (options?.epochMs === undefined && shared !== undefined) {
+      const info = JSON.parse(shared) as SuiConnectionInfo;
+      const network = new SuiNetwork(info.url, Ed25519Keypair.fromSecretKey(info.bankSecretKey));
+      network.setDeployment(info.registryId, info.packageId);
+      return network;
+    }
+    return SuiNetwork.start(resources, options);
   }
 
   static async start(
@@ -65,6 +84,16 @@ export class SuiNetwork {
     await network.waitUntilReady();
     await network.deployContract();
     return network;
+  }
+
+  connectionInfo(): SuiConnectionInfo {
+    const { anchor, packageId } = this.deployment;
+    return {
+      url: this.url,
+      bankSecretKey: this.bank.getSecretKey(),
+      packageId: packageId ?? '',
+      registryId: anchor,
+    };
   }
 
   get deployment(): SchemeDeployment {
@@ -164,17 +193,23 @@ export class SuiNetwork {
 
   /** The node answers a little earlier than it knows who owns what. */
   private async waitUntilReady(): Promise<void> {
-    await eventually(async () => {
-      const { inCoins } = await this.readBalance(this.bank.toSuiAddress());
-      expect(inCoins).toBeGreaterThan(0n);
-    }, { timeout: READY_WITHIN_MS });
+    const deadline = Date.now() + READY_WITHIN_MS;
+    let lastError: unknown;
+    while (Date.now() < deadline) {
+      try {
+        const { inCoins } = await this.readBalance(this.bank.toSuiAddress());
+        if (inCoins > 0n) return;
+      } catch (error) {
+        lastError = error;
+      }
+      await wait(200);
+    }
+    throw new Error(`The Sui local node was not ready within ${String(READY_WITHIN_MS)}ms`, {
+      cause: lastError,
+    });
   }
 
-  private async deployContract(): Promise<void> {
-    const deployer = this.bank.toSuiAddress();
-    const { packageId } = await this.run(buildImmutablePublishTx(deployer));
-    const created = await this.run(buildCreateRegistryTx(deployer, packageId));
-    const [anchor = ''] = created.listChanged(/::deposit::Registry$/);
+  private setDeployment(anchor: string, packageId: string): void {
     const { schemeDeployments } = this.snapshot;
     this.snapshot = {
       ...this.snapshot,
@@ -182,6 +217,14 @@ export class SuiNetwork {
         deployment.caip2 === NETWORK ? { ...deployment, anchor, packageId } : deployment,
       ),
     };
+  }
+
+  private async deployContract(): Promise<void> {
+    const deployer = this.bank.toSuiAddress();
+    const { packageId } = await this.run(buildImmutablePublishTx(deployer));
+    const created = await this.run(buildCreateRegistryTx(deployer, packageId));
+    const [anchor = ''] = created.listChanged(/::deposit::Registry$/);
+    this.setDeployment(anchor, packageId);
   }
 }
 
