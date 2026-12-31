@@ -57,7 +57,7 @@ run "a_few_failed_signatures_page" {
   }
 }
 
-run "every_collection_of_fees_pages" {
+run "a_collection_of_fees_pages" {
   command = plan
   module {
     source = "../modules/gcp/observability"
@@ -68,11 +68,11 @@ run "every_collection_of_fees_pages" {
     error_message = "It must match the line that `monitor` logs for a collection."
   }
   assert {
-    condition     = contains(keys(google_monitoring_alert_policy.fees_collected.conditions[0].condition_matched_log[0].label_extractors), "tx_hash")
-    error_message = "Without the transaction as a label, a collection soon after another one raises no alert."
+    condition     = sort(keys(google_monitoring_alert_policy.fees_collected.conditions[0].condition_matched_log[0].label_extractors)) == tolist(["collected_by", "network", "tx_hash"])
+    error_message = "Each transaction must raise one alert, and Google opens only two a minute, so a label may not differ between the coins of one transaction."
   }
   assert {
-    condition     = strcontains(google_monitoring_alert_policy.fees_collected.documentation[0].content, "/scheme-rotation.md")
+    condition     = strcontains(google_monitoring_alert_policy.fees_collected.documentation[0].content, "/scheme-rotation.md#fees-on-sui-collected-by-somebody-else")
     error_message = "The page must link its runbook."
   }
 }
