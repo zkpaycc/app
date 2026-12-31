@@ -32,18 +32,12 @@ export type SignedTransaction = Pick<
 > &
   Partial<Pick<OperatorTxEntity, 'nonce' | 'validUntil'>>;
 
-export interface Inclusion
-  extends Pick<MinedOutcome, 'txHash' | 'revertReason' | 'retryWithoutPenalty'> {
-  readonly failures?: readonly SweepFailure[];
-}
+export type Inclusion = Omit<MinedOutcome, 'succeeded'>;
 
-export function inclusionOf(outcome: MinedOutcome): Inclusion {
-  return {
-    txHash: outcome.txHash,
-    ...(outcome.succeeded ? {} : { revertReason: outcome.revertReason ?? 'The transaction failed' }),
-    ...(outcome.retryWithoutPenalty && { retryWithoutPenalty: outcome.retryWithoutPenalty }),
-    ...(outcome.itemFailures !== undefined && { failures: outcome.itemFailures }),
-  };
+export function inclusionOf({ succeeded, revertReason, ...outcome }: MinedOutcome): Inclusion {
+  return succeeded
+    ? outcome
+    : { ...outcome, revertReason: revertReason ?? 'The transaction failed' };
 }
 
 /** Only one of the transactions with the same nonce is mined, so the most expensive one counts. */
@@ -295,7 +289,7 @@ export class SweepStore {
   }
 
   async settle(versions: readonly InFlightRecord[], inclusion: Inclusion): Promise<void> {
-    const { txHash, revertReason, retryWithoutPenalty, failures = [] } = inclusion;
+    const { txHash, revertReason, revertCategory, itemFailures = [] } = inclusion;
     const status = revertReason === undefined ? 'included' : 'reverted';
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
@@ -310,7 +304,7 @@ export class SweepStore {
           `SELECT digest, asset FROM unswept_balances WHERE operator_tx_id = ANY($1::uuid[])`,
           [idsOf(versions)],
         );
-        if (claimed.length > 1 && retryWithoutPenalty !== 'whole') {
+        if (claimed.length > 1 && revertCategory !== 'chain_busy') {
           const released = unwrapReturningRows<BalanceKey>(
             await manager.query(
               `UPDATE unswept_balances
@@ -328,7 +322,7 @@ export class SweepStore {
             next_batch_size: nextCap,
             reason: revertReason,
           });
-        } else if (retryWithoutPenalty !== undefined) {
+        } else if (revertCategory !== undefined) {
           // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
           await manager.query(
             `UPDATE unswept_balances AS b
@@ -349,7 +343,7 @@ export class SweepStore {
         }
       } else {
         await awaitRecord(manager, versions);
-        await this.countFailures(manager, failures, SWEEP_AGAIN);
+        await this.countFailures(manager, itemFailures, SWEEP_AGAIN);
       }
       await deleteEmptyBalances(manager, digestsIn(versions));
     });

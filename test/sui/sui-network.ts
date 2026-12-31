@@ -30,7 +30,7 @@ export interface Money {
   readonly coins?: readonly bigint[];
   readonly partyCoins?: readonly bigint[];
   readonly balance?: bigint;
-  readonly coin?: Pick<TestCoin, 'type' | 'supply'> | undefined;
+  readonly coin?: TestCoin | undefined;
 }
 
 export interface SuiConnectionInfo {
@@ -178,13 +178,12 @@ export class SuiNetwork {
       owner,
       type: `${packageId}::deposit::FeeCollectorCap`,
     });
+    const [cap = ''] = objects.map(({ objectId }) => objectId);
     const transaction = new Transaction();
     const fees = transaction.moveCall({
       target: `${packageId}::deposit::collect_fees`,
       typeArguments: [coinType],
-      arguments: [anchor, ...objects.map(({ objectId }) => objectId)].map((id) =>
-        transaction.object(id),
-      ),
+      arguments: [transaction.object(anchor), transaction.object(cap)],
     });
     transaction.transferObjects([fees], owner);
     return (await this.run(transaction)).digest;

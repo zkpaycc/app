@@ -234,7 +234,6 @@ describe('Sui adapter', () => {
           kind: 'swept',
           merchantAmount: 995n,
           feeAmount: 5n,
-          feeTo: 'treasury',
           sweptBy: SENDER,
         },
       ]);

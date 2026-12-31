@@ -29,10 +29,6 @@ import { TestCoin } from './test-coin.js';
 
 type Payment = Awaited<ReturnType<typeof mintPayment>> & { readonly depositAddress: string };
 
-interface Paid extends Omit<Money, 'to' | 'coin'> {
-  readonly coin?: TestCoin;
-}
-
 describe('the Sui monitor on a real network', () => {
   const stranger = new Ed25519Keypair();
   const resources = new AsyncDisposableStack();
@@ -64,7 +60,7 @@ describe('the Sui monitor on a real network', () => {
     await resources.disposeAsync();
   });
 
-  async function pay({ coin: paidIn, ...money }: Paid): Promise<Payment> {
+  async function pay({ coin: paidIn, ...money }: Omit<Money, 'to'>): Promise<Payment> {
     const asset = paidIn?.asset ?? sui.nativeCoin;
     const payment = await mintPayment(asset, formatSuiAddress(randomBytes(32)), sui.snapshot);
     const to = payment.depositAddress as string;

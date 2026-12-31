@@ -290,8 +290,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       return { kind: 'failed', reason: `The sweep would fail: ${error}` };
     }
 
-    const { merchantAmount, feeAmount } = sumSwept(events, this.packageId);
-    const amount = merchantAmount + feeAmount;
     const cost = gasUsed > rebate ? gasUsed - rebate : 0n;
     const feeCap = (gasUsed * 6n) / 5n;
     const computeWeight =
@@ -309,7 +307,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
         depositCoins: coins,
         includeBalance,
         feeCap,
-        onChainAmount: amount,
+        onChainAmount: sumSwept(events, this.packageId),
         estimatedCostNative: cost,
         maxFeeNative: feeCap,
         batchWeight,
@@ -486,10 +484,10 @@ function toMinedOutcome(txHash: string, execution: Execution): MinedOutcome {
   if (error === null) return { txHash, succeeded: true };
   const failed = { txHash, succeeded: false };
   if (isReceiveAbort) {
-    return { ...failed, revertReason: COIN_CONFLICT_REASON, retryWithoutPenalty: 'split' };
+    return { ...failed, revertReason: COIN_CONFLICT_REASON, revertCategory: 'item_changed' };
   }
   if (isCancelledForCongestion) {
-    return { ...failed, revertReason: CONGESTION_REASON, retryWithoutPenalty: 'whole' };
+    return { ...failed, revertReason: CONGESTION_REASON, revertCategory: 'chain_busy' };
   }
   return { ...failed, revertReason: `The transaction failed: ${error}` };
 }

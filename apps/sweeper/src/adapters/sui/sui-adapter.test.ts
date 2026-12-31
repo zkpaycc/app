@@ -346,16 +346,16 @@ describe('SuiSweepAdapter', () => {
 
   it.each<[string, Partial<Execution>, Partial<MinedOutcome>]>([
     [
-      'whose coin has changed, which splits a batch',
+      'whose coin has changed',
       { error: 'MoveAbort(3)', isReceiveAbort: true },
-      { revertReason: COIN_CONFLICT_REASON, retryWithoutPenalty: 'split' },
+      { revertReason: COIN_CONFLICT_REASON, revertCategory: 'item_changed' },
     ],
     [
-      'that the chain cancels because the Registry is busy, which keeps a batch whole',
+      'that the chain cancels because the Registry is busy',
       { error: 'ExecutionCancelledDueToSharedObjectCongestion', isCancelledForCongestion: true },
-      { revertReason: CONGESTION_REASON, retryWithoutPenalty: 'whole' },
+      { revertReason: CONGESTION_REASON, revertCategory: 'chain_busy' },
     ],
-  ])('counts no failure for a sweep %s', async (_name, failure, retry) => {
+  ])('blames no payment for a sweep %s', async (_name, failure, cause) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     const answer = makeExecution(failure);
@@ -363,11 +363,11 @@ describe('SuiSweepAdapter', () => {
 
     await expect(adapter.broadcast(Buffer.of(1), 'digest-1')).resolves.toEqual({
       kind: 'finalized',
-      outcome: { txHash: 'digest-1', succeeded: false, ...retry },
+      outcome: { txHash: 'digest-1', succeeded: false, ...cause },
     });
   });
 
-  it('counts any other failed sweep', async () => {
+  it('gives any other failed sweep no category', async () => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     const answer = makeExecution({ error: 'AddressDeniedForCoin' });

@@ -49,9 +49,7 @@ interface SweeperOptions extends Partial<CreateSweeperOptions> {
   readonly providers?: readonly ProviderEntry[];
 }
 
-interface Paid extends Omit<Money, 'to' | 'coin'> {
-  readonly coin?: TestCoin;
-}
+type Paid = Omit<Money, 'to'>;
 
 const randomAddress = (): string => formatSuiAddress(randomBytes(32));
 
@@ -98,7 +96,7 @@ describe('SuiSweepExecutor', () => {
     await Promise.all([redis.quit(), dataSource.destroy()]);
   });
 
-  async function useWallet(money: Omit<Money, 'to'>): Promise<void> {
+  async function useWallet(money: Paid): Promise<void> {
     signing = new SigningService({
       kms: new LocalKms({
         secp256k1Keys: { ours: toHex(randomBytes(32)) },

@@ -110,7 +110,6 @@ export const INVENTED_RECORDS: NetworkRecords = {
     scheme: `${FAMILY}/1`,
     status: 'active',
     anchor: ANCHOR,
-    treasury: ANCHOR,
     deployTx: 'Tx0',
     deployBlock: 0,
   },

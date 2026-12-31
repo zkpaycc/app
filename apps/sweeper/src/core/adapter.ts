@@ -87,12 +87,14 @@ export interface PreparedTx {
   sign(): Promise<SignedTx>;
 }
 
+/** Why a mined transaction failed when no payment in it is to blame. */
+export type RevertCategory = 'item_changed' | 'chain_busy';
+
 export interface MinedOutcome {
   readonly txHash: string;
   readonly succeeded: boolean;
   readonly revertReason?: string;
-  /** No payment is to blame. Split a batch to find the one that changed, or keep it whole when the chain was too busy. */
-  readonly retryWithoutPenalty?: 'split' | 'whole';
+  readonly revertCategory?: RevertCategory;
   readonly itemFailures?: readonly ItemFailure[];
 }
 

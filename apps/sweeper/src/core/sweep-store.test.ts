@@ -549,10 +549,10 @@ describe('SweepStore', () => {
       expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
     });
 
-    it('retries without counting an attempt when retryWithoutPenalty is set, backing off on repeat', async () => {
+    it('retries without counting an attempt when no payment is to blame, backing off on repeat', async () => {
       await settle({
         revertReason: 'A coin changed before the sweep ran',
-        retryWithoutPenalty: 'split',
+        revertCategory: 'item_changed',
       });
 
       expect(await listStatuses()).toEqual(['reverted']);
@@ -569,7 +569,7 @@ describe('SweepStore', () => {
       await store.settle([second], {
         txHash: second.txHash,
         revertReason: 'A coin changed before the sweep ran',
-        retryWithoutPenalty: 'split',
+        revertCategory: 'item_changed',
       });
 
       const [afterRepeat] = (await listBalances()) as {
@@ -593,30 +593,20 @@ describe('SweepStore', () => {
     });
 
     describe('and failed for two payments counts against neither', () => {
-      let both: OperatorTxEntity;
-
       beforeEach(async () => {
         await pay();
         await pay();
-        both = await store.reserve(sign({ nonce: '9' }), await listDue());
+        operatorTx = await store.reserve(sign({ nonce: '9' }), await listDue());
       });
-
-      const settleBoth = async (
-        change: Partial<Parameters<SweepStore['settle']>[1]>,
-      ): Promise<UnsweptBalanceEntity[]> => {
-        await store.settle([both], { txHash: both.txHash, ...change });
-        const balances = await dataSource.getRepository(UnsweptBalanceEntity).find();
-        return balances.filter(({ digest }) => !digest.equals(payment.digest));
-      };
 
       it.each([
         ['when one of them may have caused it', {}],
-        ['when one of them changed on the chain', { retryWithoutPenalty: 'split' }],
+        ['when one of them changed on the chain', { revertCategory: 'item_changed' }],
       ] as const)('and splits them %s', async (_, change) => {
-        const balances = await settleBoth({ revertReason: 'atomic abort', ...change });
+        await settle({ revertReason: 'atomic abort', ...change });
 
-        const released = { attempts: 0, maxBatchSize: 1, lastError: 'atomic abort', operatorTxId: null };
-        expect(balances).toMatchObject([released, released]);
+        const released = { attempts: 0, maxBatchSize: 1, lastError: 'atomic abort' };
+        expect(await listDue()).toMatchObject([released, released]);
         expect(await listStatuses()).toEqual(['signed', 'reverted']);
         expect(logs).toContainEqual(
           expect.objectContaining({ message: 'sweep_bisected', balances: 2, next_batch_size: 1 }),
@@ -624,11 +614,10 @@ describe('SweepStore', () => {
       });
 
       it('and keeps them together when the chain was too busy', async () => {
-        const balances = await settleBoth({ revertReason: 'too busy', retryWithoutPenalty: 'whole' });
+        await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
 
-        const released = { attempts: 0, maxBatchSize: null, lastError: 'too busy', operatorTxId: null };
-        expect(balances).toMatchObject([released, released]);
-        expect(await listDue()).toHaveLength(2);
+        const released = { attempts: 0, maxBatchSize: null, lastError: 'too busy' };
+        expect(await listDue()).toMatchObject([released, released]);
       });
     });
 
@@ -712,7 +701,7 @@ describe('SweepStore', () => {
     it('count a failure once, however often they are mined', async () => {
       const { digest } = await pay();
       const operatorTx = await store.reserve(sign(), await listDue());
-      await settle(operatorTx, { failures: [{ digest, asset: USDC, reason: 'paused' }] });
+      await settle(operatorTx, { itemFailures: [{ digest, asset: USDC, reason: 'paused' }] });
 
       await store.reopen(SIGNER, 7n);
       await settle(operatorTx, { revertReason: 'out of gas' });
@@ -730,7 +719,7 @@ describe('SweepStore', () => {
 
     await store.settle([operatorTx], {
       txHash: operatorTx.txHash,
-      failures: [{ digest: payment.digest, asset: USDC, reason: 'paused' }],
+      itemFailures: [{ digest: payment.digest, asset: USDC, reason: 'paused' }],
     });
 
     expect(await listBalances()).toMatchObject([

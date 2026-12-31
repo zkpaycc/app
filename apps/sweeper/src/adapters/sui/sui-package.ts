@@ -76,18 +76,15 @@ export function addSweep(
   }
 }
 
-export function sumSwept(
-  events: readonly SuiClientTypes.Event[],
-  packageId: string,
-): { readonly merchantAmount: bigint; readonly feeAmount: bigint } {
+export function sumSwept(events: readonly SuiClientTypes.Event[], packageId: string): bigint {
   const sweptType = `${moduleOf(packageId)}::Swept`;
-  const swept = events
+  return events
     .filter(({ eventType }) => eventType === sweptType)
-    .map((event) => SweptEvent.parse(event.bcs));
-  return {
-    merchantAmount: swept.reduce((sum, event) => sum + BigInt(event.merchantAmount), 0n),
-    feeAmount: swept.reduce((sum, event) => sum + BigInt(event.feeAmount), 0n),
-  };
+    .map((event) => SweptEvent.parse(event.bcs))
+    .reduce(
+      (sum, { merchantAmount, feeAmount }) => sum + BigInt(merchantAmount) + BigInt(feeAmount),
+      0n,
+    );
 }
 
 function moduleOf(packageId: string): string {

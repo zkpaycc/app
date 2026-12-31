@@ -174,8 +174,8 @@ describe('signing a Sui sweep', () => {
     it.each([
       ['another package', () => `${randomAddress()}::deposit::sweep_coins`],
       ['our registry instead of our package', () => `${registryId}::deposit::sweep_coins`],
-      ['another module', () => `${packageId}::treasury::sweep_coins`],
-      ['another function', () => `${packageId}::deposit::create_registry`],
+      ['another module', () => `${packageId}::other::sweep_coins`],
+      ['another function', () => `${packageId}::deposit::collect_fees`],
     ])('that calls %s', async (_, target) => {
       const call: Program = (t) => t.moveCall({ target: target() });
 
@@ -200,7 +200,7 @@ describe('signing a Sui sweep', () => {
       expect(await outcomeOf({ transaction })).toBe('payment_id_mismatch');
     });
 
-    it('with a sweep through a registry that pays its fee to somebody else', async () => {
+    it('with a sweep through a registry whose fees somebody else collects', async () => {
       const transaction = await encode([sweeping(sweep, randomAddress())]);
 
       expect(await outcomeOf({ transaction })).toBe('payment_id_mismatch');
