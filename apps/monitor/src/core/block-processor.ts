@@ -20,7 +20,6 @@ export interface SweepFact {
   readonly kind: 'swept' | 'deferred';
   readonly merchantAmount: bigint;
   readonly feeAmount: bigint;
-  readonly feeTo?: 'treasury' | 'destination';
   readonly sweptBy?: string;
 }
 
@@ -112,7 +111,6 @@ function toSweepFact(
       kind: settlement.kind === 'settled' ? 'swept' : 'deferred',
       merchantAmount: settlement.payoutAmount,
       feeAmount: settlement.feeAmount,
-      ...(settlement.feeTo === undefined ? {} : { feeTo: settlement.feeTo }),
       ...(settlement.executor === undefined ? {} : { sweptBy: settlement.executor }),
     },
   ];

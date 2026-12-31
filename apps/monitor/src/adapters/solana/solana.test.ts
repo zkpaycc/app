@@ -140,7 +140,6 @@ describe('Solana adapter', () => {
           asset: tokenAsset(usdc),
           merchantAmount: 995_000n,
           feeAmount: 5_000n,
-          feeTo: 'treasury',
           sweptBy: vm.payerAddress,
         },
       ]);
@@ -180,7 +179,6 @@ describe('Solana adapter', () => {
           asset: SOL,
           merchantAmount: 1_990_000n,
           feeAmount: 10_000n,
-          feeTo: 'treasury',
         },
         {
           kind: 'swept',
@@ -188,7 +186,6 @@ describe('Solana adapter', () => {
           asset: tokenAsset(usdc),
           merchantAmount: 995_000n,
           feeAmount: 5_000n,
-          feeTo: 'treasury',
         },
       ]);
     });

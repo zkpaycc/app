@@ -41,7 +41,6 @@ export interface BlockSettlement {
   readonly kind: 'settled' | 'deferred';
   readonly payoutAmount: bigint;
   readonly feeAmount: bigint;
-  readonly feeTo?: 'treasury' | 'destination';
   readonly executor?: string;
 }
 

@@ -148,7 +148,6 @@ function toBlockData(header: BlockHeader, transfers: readonly ScriptedTransfer[]
         kind: 'settled',
         payoutAmount: amount,
         feeAmount: 0n,
-        feeTo: 'destination',
       })),
   };
 }

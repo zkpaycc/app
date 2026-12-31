@@ -52,7 +52,6 @@ describe('BlockProcessor', () => {
           kind: 'settled',
           payoutAmount: 495n,
           feeAmount: 5n,
-          feeTo: 'treasury',
           executor: 'sweeper',
         },
         {
@@ -90,7 +89,6 @@ describe('BlockProcessor', () => {
         kind: 'swept',
         merchantAmount: 495n,
         feeAmount: 5n,
-        feeTo: 'treasury',
         sweptBy: 'sweeper',
       },
       {
