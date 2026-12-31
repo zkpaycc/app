@@ -72,7 +72,7 @@ run "a_collection_of_fees_pages" {
     error_message = "Each transaction must raise one alert, and Google opens only two a minute, so a label may not differ between the coins of one transaction."
   }
   assert {
-    condition     = strcontains(google_monitoring_alert_policy.fees_collected.documentation[0].content, "/scheme-rotation.md#fees-on-sui-collected-by-somebody-else")
+    condition     = strcontains(google_monitoring_alert_policy.fees_collected.documentation[0].content, "/scheme-rotation.md#fees-collected-on-sui")
     error_message = "The page must link its runbook."
   }
 }
