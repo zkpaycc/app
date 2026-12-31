@@ -1,4 +1,4 @@
-import { CHAIN_FAMILIES, RegistryProvider } from '@app/chain';
+import { CHAIN_FAMILIES } from '@app/chain';
 import { PaymentEntity, idColumnsOf } from '@app/db';
 import { formatPaymentRefWithHyphen } from '@app/domain';
 import { decodeId } from '@zkpay/core';
@@ -121,7 +121,6 @@ describe('the examples of the API reference', () => {
         nowMs: Date.parse(examples.SOLANA_SIGN_IN.issuedAt),
         address,
         nodeEnv: 'production',
-        registry: new RegistryProvider().client,
       }).responseExtra;
     const [, suiWallet = ''] = SIGN_IN.sui_text.split('\n');
 

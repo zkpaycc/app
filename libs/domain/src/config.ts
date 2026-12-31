@@ -90,7 +90,6 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
   REALTIME_PUSH_URL: z.url().optional(),
   REALTIME_PUSH_AUTH_MODE: z.enum(['gcp_oidc', 'none']).default('none'),
-  REALTIME_PUSH_AUDIENCE: z.url().optional(),
 });
 
 interface ProviderKeys {

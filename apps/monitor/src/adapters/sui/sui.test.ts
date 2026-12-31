@@ -204,7 +204,6 @@ describe('Sui adapter', () => {
         from: `${NETWORK}:${SENDER}`,
         asset: `${NETWORK}/slip44:784`,
         amount: 2_500_000_000n,
-        method: 'bal',
       },
     ]);
   });

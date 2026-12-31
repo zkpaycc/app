@@ -32,7 +32,6 @@ export interface SignInChallengeContext {
   readonly nowMs: number;
   readonly address?: string;
   readonly nodeEnv: string;
-  readonly registry: RegistryClient;
 }
 
 export interface VerifySignInContext {

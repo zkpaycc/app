@@ -136,7 +136,6 @@ function toBlockData(header: BlockHeader, transfers: readonly ScriptedTransfer[]
         to,
         asset,
         amount,
-        method: 'log',
       })),
     settlements: transfers
       .filter(({ isSweep }) => isSweep === true)

@@ -9,7 +9,6 @@ export interface CandidateTransfer {
   readonly from?: string;
   readonly asset: string;
   readonly amount: bigint;
-  readonly method: string;
 }
 
 export interface SweepFact {
@@ -90,7 +89,6 @@ export class BlockProcessor {
         ...(transfer.from === undefined ? {} : { from: transfer.from }),
         asset: transfer.asset,
         amount: transfer.amount,
-        method: transfer.method,
       },
     ];
   }

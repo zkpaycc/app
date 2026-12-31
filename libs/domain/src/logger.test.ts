@@ -38,9 +38,12 @@ describe('createLogger', () => {
   });
 
   it('leaves out what matters less than its level', () => {
-    logger.debug('request_received');
+    const quiet = createLogger('api', { sink: (line) => lines.push(line), minLevel: 'error' });
 
-    expect(lines).toEqual([]);
+    quiet.warn('request_refused');
+    quiet.error('request_failed');
+
+    expect(readEntries()).toMatchObject([{ message: 'request_failed' }]);
   });
 
   it('adds the fields of a child to its lines', () => {

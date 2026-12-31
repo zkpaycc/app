@@ -107,7 +107,6 @@ async function getOrCreateChannel(
       manager,
       scope,
       {
-        livemode: !network.testnet,
         network: network.caip2,
         asset: asset.id,
         referenceId,

@@ -24,7 +24,6 @@ describe('matchCandidateTransfer', () => {
     payment,
     asset: USDC,
     amount: 1n,
-    method: 'log',
     ...change,
   });
 

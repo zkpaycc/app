@@ -306,9 +306,7 @@ function monitorOf(chain: InventedChain): BlockAdapterFactory {
           if (signer === undefined) {
             return Promise.resolve({
               header,
-              transfers: [
-                { txHash, source: 'tx', to: deposit, asset: INVENTED_COIN, amount, method: 'block' },
-              ],
+              transfers: [{ txHash, source: 'tx', to: deposit, asset: INVENTED_COIN, amount }],
               settlements: [],
             });
           }

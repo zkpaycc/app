@@ -106,7 +106,7 @@ describe('BlockStore', () => {
 
     const paidIn = (number: bigint, hash: string, amount: bigint): MatchedBlock =>
       block(number, hash, {
-        candidates: [{ txHash: '0xa', source: 'log:0', payment, asset: USDC, amount, method: 'log' }],
+        candidates: [{ txHash: '0xa', source: 'log:0', payment, asset: USDC, amount }],
       });
 
     const readRow = async (): Promise<object | undefined> => {
@@ -143,7 +143,6 @@ describe('BlockStore', () => {
         payment,
         asset: `${NETWORK}/erc20:0x${'ee'.repeat(20)}`,
         amount: 1n,
-        method: 'log',
       }));
 
       await store.save({ ...paidIn(100n, 'old', 1n), candidates: unlisted.slice(60) }, at(1));

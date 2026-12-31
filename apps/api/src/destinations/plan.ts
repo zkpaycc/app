@@ -24,7 +24,6 @@ export interface DestinationSetItem {
 }
 
 export interface DestinationSetPlan {
-  readonly family: string;
   readonly livemode: boolean;
   readonly address: string;
   readonly items: readonly DestinationSetItem[];
@@ -89,7 +88,6 @@ export async function planDestinationSet(
 
   const address = items[0]?.wallet.address ?? destination;
   return {
-    family,
     livemode,
     address,
     items,
@@ -150,13 +148,11 @@ export async function findRetirable(
   return destination;
 }
 
-export function alreadyActive(param: string, networkName?: string): ApiDomainError {
+export function alreadyActive(param: string, networkName: string): ApiDomainError {
   return new ApiDomainError(
     409,
     API_ERROR_CODES.destinationAlreadyActive,
-    networkName === undefined
-      ? 'New payments can already go to this wallet.'
-      : `New payments on ${networkName} can already go to this wallet.`,
+    `New payments on ${networkName} can already go to this wallet.`,
     { param },
   );
 }

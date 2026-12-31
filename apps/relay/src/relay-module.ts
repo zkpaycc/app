@@ -16,7 +16,6 @@ import { createRelaySigningService } from './signing-service.js';
 
 export interface RelayModuleOverrides {
   readonly signing?: SigningService;
-  readonly transactionReader?: TransactionReader;
 }
 
 export class RelayModule implements ProcessModule {
@@ -53,14 +52,12 @@ export class RelayModule implements ProcessModule {
       logger.error('relay_without_key', { signer_backend: config.SIGNER_BACKEND });
       return;
     }
-    const transactionReader =
-      overrides.transactionReader ?? this.createTransactionReader(registry, logger);
     this.relay = new Relay({
       dataSource,
       databaseUrl: config.DATABASE_URL,
       redis,
       signing,
-      transactionReader,
+      transactionReader: this.createTransactionReader(registry, logger),
       signaturesPerSecond: config.RELAY_SIGNATURES_PER_SECOND,
       pollMs: config.RELAY_POLL_MS,
       maxAttempts: config.RELAY_MAX_ATTEMPTS,
@@ -99,7 +96,7 @@ export class RelayModule implements ProcessModule {
     dataSource: ModuleContext['dataSource'],
     logger: ModuleContext['logger'],
   ): LiveUpdates | undefined {
-    const { REALTIME_PUSH_URL, REALTIME_PUSH_AUTH_MODE, REALTIME_PUSH_AUDIENCE } = this.config;
+    const { REALTIME_PUSH_URL, REALTIME_PUSH_AUTH_MODE } = this.config;
     if (REALTIME_PUSH_URL === undefined) return undefined;
     const baseUrl = REALTIME_PUSH_URL.replace(/\/+$/, '');
     return new LiveUpdates({
@@ -107,7 +104,7 @@ export class RelayModule implements ProcessModule {
       baseUrl,
       getToken:
         REALTIME_PUSH_AUTH_MODE === 'gcp_oidc'
-          ? createIdentityTokenSource(REALTIME_PUSH_AUDIENCE ?? baseUrl)
+          ? createIdentityTokenSource(baseUrl)
           : undefined,
       logger,
     });
