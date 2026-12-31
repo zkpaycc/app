@@ -3,10 +3,8 @@ import { repeat, type StructuredLogger } from '@app/domain';
 import { FlowProducer, Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { ItemKey as BalanceKey } from './adapter.js';
-import type { SweepEconomics } from './economics.js';
 import type { BatchExecutionResult, CanSign, SweepEngine } from './sweep-engine.js';
 import type { SweepLease } from './sweep-lease.js';
-import type { SweepStore } from './sweep-store.js';
 
 const RENEW_LEASE_EVERY_MS = 10_000;
 const BATCH_LOCK_DURATION_MS = 60_000;
@@ -47,11 +45,8 @@ export interface RunSummary {
 export interface NetworkSweeperOptions {
   readonly network: string;
   readonly redis: Redis;
-  readonly store: SweepStore;
-  readonly economics: SweepEconomics;
   readonly lease: SweepLease;
   readonly engine: SweepEngine;
-  readonly anchors: readonly Buffer[];
   readonly pollMs: number;
   readonly maxBatchAttempts?: number | undefined;
   readonly batchRetryDelayMs?: number | undefined;
@@ -194,11 +189,6 @@ export class NetworkSweeper {
     );
   }
 
-  async runPassOnce(): Promise<void> {
-    if (!(await this.options.lease.renew())) return;
-    await this.options.engine.runPassOnce(this.canSign);
-  }
-
   async countPendingBatches(): Promise<number> {
     return this.batchesQueue.getJobCountByTypes('wait', 'active', 'delayed');
   }
@@ -269,10 +259,11 @@ export class NetworkSweeper {
       return { status: 'skipped' };
     }
     try {
-      return await engine.executeBatch(deserializeKeys(job.data.keys), this.canSign, {
-        followToTerminal: true,
-        signal: this.stopping.signal,
-      });
+      return await engine.executeBatch(
+        deserializeKeys(job.data.keys),
+        this.canSign,
+        this.stopping.signal,
+      );
     } catch (error) {
       // BullMQ counts an attempt only after the processor throws.
       // Stored before the throw, which lets the parent job run and look for what is due.
@@ -289,7 +280,7 @@ export class NetworkSweeper {
 
   private async handleParentRunComplete(job: Job<RunParentData>): Promise<RunSummary> {
     const { network, runId, batchCount } = job.data;
-    const { store, economics, anchors, logger } = this.options;
+    const { lease, engine, logger } = this.options;
     const [childrenValues, ignoredFailures] = await Promise.all([
       job.getChildrenValues<BatchExecutionResult>(),
       job.getIgnoredChildrenFailures(),
@@ -306,11 +297,8 @@ export class NetworkSweeper {
       failed_batches: failedBatches,
     });
 
-    if (!this.stopping.signal.aborted && (await this.options.lease.renew())) {
-      const thresholds = await economics.readThresholds();
-      if (await store.hasMoreDue(thresholds, anchors)) {
-        await this.triggerTick(`drain-${runId}`);
-      }
+    if (!this.stopping.signal.aborted && (await lease.renew()) && (await engine.hasMoreDue())) {
+      await this.triggerTick(`drain-${runId}`);
     }
     return summary;
   }

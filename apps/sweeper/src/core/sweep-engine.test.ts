@@ -14,6 +14,7 @@ import {
   recordTransfers,
 } from '../../../../test/payments.js';
 import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
+import { runSweepPass } from '../../../../test/sweep-pass.js';
 import type {
   AccountState,
   AdapterCapabilities,
@@ -162,6 +163,7 @@ describe('SweepEngine', () => {
       anchors: [anchor],
       logger,
       batchSize: 20,
+      watchTimeoutMs: 0,
       ...extra,
     });
   }
@@ -177,7 +179,7 @@ describe('SweepEngine', () => {
     });
     const engine = makeEngine(adapter);
 
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
 
     const rows = await dataSource.getRepository(UnsweptBalanceEntity).find();
     expect(rows).toHaveLength(4);
@@ -200,14 +202,14 @@ describe('SweepEngine', () => {
       cancelAfterMs: 300_000,
     });
 
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
     const [tx] = await dataSource.getRepository(OperatorTxEntity).find();
     expect(tx?.status).toBe('broadcast');
 
     await dataSource.query(
       `UPDATE operator_txs SET broadcast_at = now() - interval '65 seconds', created_at = now() - interval '65 seconds'`,
     );
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
     expect(buildReplacement).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -217,7 +219,7 @@ describe('SweepEngine', () => {
     await dataSource.query(
       `UPDATE operator_txs SET broadcast_at = now() - interval '6 minutes', created_at = now() - interval '6 minutes'`,
     );
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
 
     const allTxs = await dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
     expect(allTxs.map((t) => t.purpose)).toEqual(['sweep', 'cancel']);
@@ -233,14 +235,15 @@ describe('SweepEngine', () => {
       staleBumpAfterMs: 60_000,
       cancelAfterMs: 300_000,
     });
-    expect(await engineAfterCancel.reconcileWalletInFlight(WALLET, () => true)).toBe(false);
+    const planned = await engineAfterCancel.planRun(() => true);
+    expect(planned.batches.map((batch) => batch.length)).toEqual([1, 1]);
 
     const updated = await dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
     expect(updated.map((t) => t.status)).toEqual(['replaced', 'included']);
     const balances = await dataSource.getRepository(UnsweptBalanceEntity).find();
     expect(balances.every((b) => b.operatorTxId === null && b.maxBatchSize === 1)).toBe(true);
 
-    await engine.runPassOnce(() => true);
+    await expect(runSweepPass(engine)).rejects.toThrow('still pending');
     const afterUnblock = await dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
     expect(afterUnblock.map((t) => t.status)).toEqual(['replaced', 'included', 'broadcast']);
     expect(afterUnblock[2]?.digests).toHaveLength(1);
@@ -274,16 +277,16 @@ describe('SweepEngine', () => {
     const adapter = makeAdapter({ buildReplacement, broadcast });
     const engine = makeEngine(adapter);
 
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
     await dataSource.query(`UPDATE operator_txs SET broadcast_at = now() - interval '95 seconds'`);
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
     expect(buildReplacement).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ bumpStep: 0 }),
     );
 
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
     expect(buildReplacement).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
@@ -325,7 +328,7 @@ describe('SweepEngine', () => {
       ),
     });
 
-    await makeEngine(adapter).runPassOnce(() => true);
+    await runSweepPass(makeEngine(adapter));
 
     const badBal = await dataSource
       .getRepository(UnsweptBalanceEntity)
@@ -367,12 +370,11 @@ describe('SweepEngine', () => {
       ),
     });
 
-    await expect(makeEngine(adapter).runPassOnce(() => true)).resolves.toBeUndefined();
+    await expect(runSweepPass(makeEngine(adapter))).rejects.toThrow('cannot pay for the next sweep');
 
     const txs = await dataSource.getRepository(OperatorTxEntity).find();
     expect(txs).toHaveLength(1);
     expect(txs[0]?.digests[0]?.equals(cheap.digest)).toBe(true);
-    expect(logs).toContainEqual(expect.objectContaining({ message: 'sweeper_wallet_low' }));
   });
 
   it('retries an expired Solana transaction at once the first time, and later each time after that', async () => {
@@ -394,16 +396,16 @@ describe('SweepEngine', () => {
     });
     const engine = makeEngine(adapter);
 
-    await engine.runPassOnce(() => true);
-    await engine.reconcileWalletInFlight(WALLET, () => true);
+    await runSweepPass(engine);
+    await engine.planRun(() => true);
     let bal = await dataSource
       .getRepository(UnsweptBalanceEntity)
       .findOneByOrFail({ digest: payment.digest, asset: USDC });
     expect(bal.lastError).toBe('No block took the transaction in time');
     expect(bal.nextAttemptAt?.getTime() ?? Infinity).toBeLessThanOrEqual(Date.now() + 1_000);
 
-    await engine.runPassOnce(() => true);
-    await engine.reconcileWalletInFlight(WALLET, () => true);
+    await runSweepPass(engine);
+    await engine.planRun(() => true);
     bal = await dataSource
       .getRepository(UnsweptBalanceEntity)
       .findOneByOrFail({ digest: payment.digest, asset: USDC });
@@ -418,9 +420,7 @@ describe('SweepEngine', () => {
     });
     const engine = makeEngine(adapter, { inFlightPollMs: 15, watchTimeoutMs: 60 });
 
-    const result = await engine.executeBatch([{ digest: payment.digest, asset: USDC }], () => true, {
-      followToTerminal: true,
-    });
+    const result = await engine.executeBatch([{ digest: payment.digest, asset: USDC }], () => true);
 
     expect(result.status).toBe('pending');
     expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_watch_timeout_reached' }));
@@ -496,7 +496,7 @@ describe('SweepEngine', () => {
     const solo = await pay();
     const singlePlan = await engine.planRun(() => true);
     expect(singlePlan.batches).toEqual([[{ digest: solo.digest, asset: USDC }]]);
-    await engine.runPassOnce(() => true);
+    await runSweepPass(engine);
     expect(await dataSource.getRepository(OperatorTxEntity).find()).toHaveLength(1);
   });
 
@@ -531,7 +531,7 @@ describe('SweepEngine', () => {
       ),
     });
 
-    await makeEngine(adapter, { batchSize: 20 }).runPassOnce(() => true);
+    await runSweepPass(makeEngine(adapter, { batchSize: 20 }));
 
     const txs = await dataSource.getRepository(OperatorTxEntity).find();
     expect(txs).toHaveLength(1);

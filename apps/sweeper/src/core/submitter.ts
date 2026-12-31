@@ -132,64 +132,7 @@ export class BatchSubmitter {
     }
   }
 
-  async submitPrepared(
-    wallet: string,
-    items: readonly PreparedItem[],
-    context: AccountState,
-    canSign: CanSign,
-  ): Promise<void> {
-    const { adapter } = this.options;
-    const balances = items.map(({ item }) => item);
-    if (!canSign()) return;
-
-    let preparedTx: PreparedTx;
-    try {
-      preparedTx = await adapter.prepareTx(items, context);
-    } catch (error) {
-      const handled = await this.handlePerBatchFailure(balances, error);
-      if (handled !== null) return;
-      throw error;
-    }
-
-    if (preparedTx.feeCap > context.spendableNative) throw cannotPay(wallet);
-    await this.submitPreparedTx(items, preparedTx, canSign);
-  }
-
-  async submitPreparedTx(
-    items: readonly PreparedItem[],
-    preparedTx: PreparedTx,
-    canSign: CanSign,
-  ): Promise<void> {
-    const { store } = this.options;
-    const balances = items.map(({ item }) => item);
-    if (!canSign()) return;
-
-    let signed;
-    try {
-      signed = await preparedTx.sign();
-    } catch (error) {
-      const handled = await this.handlePerBatchFailure(balances, error);
-      if (handled !== null) return;
-      throw error;
-    }
-
-    if (!canSign()) return;
-
-    const stored = await store.reserve(
-      {
-        signerAddress: signed.signerAddress,
-        nonce: signed.nonce ?? null,
-        rawTx: signed.rawTx,
-        txHash: signed.txHash,
-        feeCap: signed.feeCap.toString(10),
-        validUntil: signed.validUntil ?? null,
-      },
-      balances,
-    );
-    await this.broadcastAndApply(stored, balances, false);
-  }
-
-  async handlePerBatchFailure(
+  private async handlePerBatchFailure(
     balances: readonly TransferItem[],
     error: unknown,
   ): Promise<BatchExecutionResult | null> {
@@ -318,7 +261,7 @@ export class BatchSubmitter {
       );
       reservation?.persisted();
 
-      const outcome = await this.broadcastAndApply(stored, balances, true);
+      const outcome = await this.broadcastAndApply(stored, balances);
       releaseContext();
       if (context.singleTxOnly === true) {
         // It changed what the wallet can spend, which the cached budget does not know.
@@ -338,14 +281,9 @@ export class BatchSubmitter {
   private async broadcastAndApply(
     stored: OperatorTxEntity,
     balances: readonly ItemKey[],
-    allowControlledResend: boolean,
   ): Promise<SubmitOutcome> {
     const { adapter, store, logger, network } = this.options;
-    const outcome = await this.broadcastWithControlledResend(
-      stored.rawTx,
-      stored.txHash,
-      allowControlledResend ? CONTROLLED_RESEND_ATTEMPTS : 1,
-    );
+    const outcome = await this.broadcastWithControlledResend(stored.rawTx, stored.txHash);
 
     if (outcome.kind === 'finalized') {
       await store.settle([stored], inclusionOf(outcome.outcome));
@@ -414,12 +352,11 @@ export class BatchSubmitter {
   private async broadcastWithControlledResend(
     rawTx: Buffer,
     txHash: string,
-    maxAttempts: number,
   ): Promise<BroadcastOutcome> {
     const { adapter } = this.options;
     for (let attempt = 1; ; attempt += 1) {
       const outcome = await adapter.broadcast(rawTx, txHash);
-      if (outcome.kind !== 'unclear' || attempt >= maxAttempts) {
+      if (outcome.kind !== 'unclear' || attempt >= CONTROLLED_RESEND_ATTEMPTS) {
         return outcome;
       }
       await sleep(CONTROLLED_RESEND_DELAY_MS * attempt);

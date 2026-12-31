@@ -18,8 +18,11 @@ import {
 } from '@app/signing';
 import {
   createNetworkSweeper,
+  createSweepEngine,
+  type CreateSweepEngineOptions,
   type CreateSweeperOptions,
   type NetworkSweeper,
+  type SweepEngine,
 } from '@app/sweeper';
 import type { INestApplication } from '@nestjs/common';
 import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
@@ -52,7 +55,7 @@ export interface RegisteredPayment {
   readonly depositAddress: Address;
 }
 
-interface SweeperOptions extends Partial<CreateSweeperOptions> {
+interface EngineOptions extends Partial<CreateSweepEngineOptions> {
   readonly chain?: AnvilChain;
 }
 
@@ -248,21 +251,30 @@ export class EvmForkHarness {
     return new SigningService({ ...signingOptionsWith(this.running.registry), ...change });
   }
 
-  createSweeper({ chain = this.ethereum, ...change }: SweeperOptions = {}): NetworkSweeper {
-    const { registry, signing } = this.running;
+  /** Leaves what it sent under way, for the next pass to follow. */
+  createSweepEngine({ chain = this.ethereum, ...change }: EngineOptions = {}): SweepEngine {
+    return createSweepEngine({ ...this.engineOptionsFor(chain), watchTimeoutMs: 0, ...change });
+  }
+
+  createSweeper(change: Partial<CreateSweeperOptions> = {}): NetworkSweeper {
     return createNetworkSweeper({
-      network: chain.network,
+      ...this.engineOptionsFor(this.ethereum),
       leaseHolder: 'fork-test',
-      dataSource: this.dataSource,
-      redis: this.redis,
-      registry,
-      pool: createPool(chain),
-      signing,
-      margin: 1.5,
-      pollMs: 5_000,
-      logger: createLogger('fork-test', { sink: () => {} }),
+      pollMs: 60_000,
       ...change,
     });
+  }
+
+  /** Runs the real queue until a node is asked for this, and stops it before the node answers. */
+  async stopSweeperDuring(method: string): Promise<void> {
+    const sweeper = this.createSweeper();
+    const stopped = new Promise<void>((resolve) => {
+      this.ethereum.proxy.beforeAnswering(method, () => {
+        resolve(sweeper.stop());
+      });
+    });
+    sweeper.start();
+    await stopped;
   }
 
   readPayment({ digest }: RegisteredPayment): Promise<PaymentEntity> {
@@ -279,6 +291,20 @@ export class EvmForkHarness {
 
   listForwards(): Promise<OperatorTxEntity[]> {
     return this.dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
+  }
+
+  private engineOptionsFor(chain: AnvilChain): CreateSweepEngineOptions {
+    const { registry, signing } = this.running;
+    return {
+      network: chain.network,
+      dataSource: this.dataSource,
+      redis: this.redis,
+      registry,
+      pool: createPool(chain),
+      signing,
+      margin: 1.5,
+      logger: createLogger('fork-test', { sink: () => {} }),
+    };
   }
 
   private async startServices(): Promise<Services> {

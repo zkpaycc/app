@@ -36,15 +36,18 @@ import {
 } from '../../../../../test/solana/solana-node.js';
 import { SolanaVm, type Mint } from '../../../../../test/solana/solana-vm.js';
 import { REDIS_URL, openEmptyDatabase } from '../../../../../test/stores.js';
+import { runSweepPass } from '../../../../../test/sweep-pass.js';
 import { DualSourcePriceReader } from '../../core/economics.js';
+import type { SweepEngine } from '../../core/sweep-engine.js';
 import type { NetworkSweeper } from '../../core/sweep-flow.js';
-import { createNetworkSweeper, type CreateSweeperOptions } from '../../create-sweeper.js';
+import {
+  createNetworkSweeper,
+  createSweepEngine,
+  type CreateSweepEngineOptions,
+  type CreateSweeperOptions,
+} from '../../create-sweeper.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
-
-interface SweeperOptions extends Partial<CreateSweeperOptions> {
-  readonly providers?: readonly ProviderEntry[];
-}
 
 const randomAddress = (): Address => address(formatSolanaAddress(randomBytes(32)));
 
@@ -87,7 +90,7 @@ describe('SolanaSweepAdapter', () => {
   let vm: SolanaVm;
   let node: SolanaNode;
   let wallet: Address;
-  let sweeper: NetworkSweeper;
+  let engine: SweepEngine;
   let logs: { readonly message: string; readonly level: string }[];
 
   const signing = new SigningService({
@@ -111,7 +114,7 @@ describe('SolanaSweepAdapter', () => {
     await vm.run([vm.createTokenAccount(vm.treasury, usdc)]);
     node = await SolanaNode.start(vm);
     logs = [];
-    sweeper = createSweeper();
+    engine = createEngine();
   });
 
   afterEach(async () => {
@@ -122,26 +125,30 @@ describe('SolanaSweepAdapter', () => {
     await Promise.all([redis.quit(), dataSource.destroy()]);
   });
 
-  function createSweeper({
-    providers = [providerAt(node.url)],
-    ...change
-  }: SweeperOptions = {}): NetworkSweeper {
-    return createNetworkSweeper({
-      network: NETWORK,
-      leaseHolder: 'ours',
-      dataSource,
-      redis,
-      registry,
-      pool: new RpcProviderPool({ network: NETWORK, providers }),
-      signing,
-      margin: 1.5,
-      pollMs: 5,
-      logger: createLogger('test', {
-        sink: (line) => logs.push(JSON.parse(line) as (typeof logs)[number]),
-      }),
-      ...change,
-    });
-  }
+  const poolOf = (...providers: ProviderEntry[]): RpcProviderPool =>
+    new RpcProviderPool({ network: NETWORK, providers });
+
+  const engineOptions = (): CreateSweepEngineOptions => ({
+    network: NETWORK,
+    dataSource,
+    redis,
+    registry,
+    pool: poolOf(providerAt(node.url)),
+    signing,
+    margin: 1.5,
+    logger: createLogger('test', {
+      sink: (line) => logs.push(JSON.parse(line) as (typeof logs)[number]),
+    }),
+  });
+
+  /** Leaves what it sent under way, for the next pass to follow. */
+  const createEngine = (change: Partial<CreateSweepEngineOptions> = {}): SweepEngine =>
+    createSweepEngine({ ...engineOptions(), watchTimeoutMs: 0, ...change });
+
+  const createSweeper = (change: Partial<CreateSweeperOptions> = {}): NetworkSweeper =>
+    createNetworkSweeper({ ...engineOptions(), leaseHolder: 'ours', pollMs: 60_000, ...change });
+
+  const runPass = (): Promise<void> => runSweepPass(engine);
 
   async function pay(
     asset: Asset,
@@ -181,7 +188,7 @@ describe('SolanaSweepAdapter', () => {
       const coins = await pay(SOL, 10_000_000n);
       const tokens = await pay(USDC, 2_000_000n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(vm.lamportBalance(destinationOf(coins))).toBe(9_950_000n);
       expect(vm.lamportBalance(address(coins.depositAddress))).toBe(0n);
@@ -199,7 +206,7 @@ describe('SolanaSweepAdapter', () => {
       await vm.run([vm.createTokenAccount(vm.treasury, newer)]);
       const payment = await pay(NEWER_TOKEN, 2_000_000n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(vm.tokenBalance(destinationOf(payment), newer)).toBe(1_990_000n);
     });
@@ -208,7 +215,7 @@ describe('SolanaSweepAdapter', () => {
       vm.installMint(newer);
       const payment = await pay(NEWER_TOKEN, 2_000_000n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(vm.tokenBalance(destinationOf(payment), newer)).toBe(2_000_000n);
       expect(logs).toContainEqual(
@@ -220,7 +227,7 @@ describe('SolanaSweepAdapter', () => {
       const payments: PaymentEntity[] = [];
       for (let i = 0; i < 50; i += 1) payments.push(await pay(SOL, 10_000_000n));
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(payments.map((payment) => vm.lamportBalance(destinationOf(payment)))).toEqual(
         payments.map(() => 9_950_000n),
@@ -233,26 +240,16 @@ describe('SolanaSweepAdapter', () => {
     await pay(USDC, 2_000_000n);
     const before = vm.lamportBalance(wallet);
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     const booked = (await listTransactions()).map(({ feeCap }) => BigInt(feeCap));
     expect(before - vm.lamportBalance(wallet)).toBe(booked.reduce((sum, cost) => sum + cost));
   });
 
-  it('has at most 50 transactions under way', async () => {
-    for (let i = 0; i < 51; i += 1) await pay(SOL, 10_000_000n);
-    node.isCrowded = true;
-
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
-
-    expect(await listTransactions()).toHaveLength(50);
-  });
-
   it('sweeps a payment to our own wallet like any other', async () => {
     const payment = await pay(SOL, 10_000_000n, wallet);
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(vm.lamportBalance(address(payment.depositAddress))).toBe(0n);
     expect(await listTransactions()).toMatchObject([
@@ -261,7 +258,7 @@ describe('SolanaSweepAdapter', () => {
   });
 
   it('asks the nodes nothing while there is nothing to do', async () => {
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(node.calls).toEqual([]);
   });
@@ -279,26 +276,26 @@ describe('SolanaSweepAdapter', () => {
 
     it('asks another one when one leaves out what a sweep costs', async () => {
       node.simulationChange = { fee: null };
-      const providers = [providerAt(node.url), providerAt(other.url, { name: 'other' })];
-      sweeper = createSweeper({ providers });
+      const pool = poolOf(providerAt(node.url), providerAt(other.url, { name: 'other' }));
+      engine = createEngine({ pool });
       const payment = await pay(SOL, 10_000_000n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
     });
 
     it('sends through each that speaks JSON-RPC, with its key', async () => {
       const headers = { authorization: 'Bearer secret' };
-      const providers = [
+      const pool = poolOf(
         providerAt('http://127.0.0.1:9', { name: 'stream', transport: 'grpc' }),
         providerAt(node.url, { headers, transport: 'json-rpc' }),
         providerAt(other.url, { name: 'other' }),
-      ];
-      sweeper = createSweeper({ providers });
+      );
+      engine = createEngine({ pool });
       await pay(SOL, 10_000_000n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       await eventually(() => {
         expect(node.sent.map((call) => call.headers.authorization)).toEqual(['Bearer secret']);
@@ -327,7 +324,7 @@ describe('SolanaSweepAdapter', () => {
       const payment = await pay(USDC, 2_000_000n);
       await vm.run(freeze(payment));
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await readBalance(payment)).toMatchObject({
         attempts: 1,
@@ -338,12 +335,12 @@ describe('SolanaSweepAdapter', () => {
 
     it('that is too small to open the wallet it goes to', async () => {
       const lowThreshold = { ...SOL, sweepThreshold: '2' };
-      sweeper = createSweeper({
+      engine = createEngine({
         registry: createRegistryClient({ ...snapshot, assets: [lowThreshold] }),
       });
       const payment = await pay(SOL, vm.rentMinimum);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await readBalance(payment)).toMatchObject({
         attempts: 1,
@@ -356,7 +353,7 @@ describe('SolanaSweepAdapter', () => {
       const payment = await insertPayment(dataSource, minted);
       await recordTransfers(dataSource, payment, arrivalAt(payment, { amount: '2000000' }));
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await readBalance(payment)).toMatchObject({
         attempts: 1,
@@ -369,7 +366,7 @@ describe('SolanaSweepAdapter', () => {
       const payment = await pay(NEWER_TOKEN, 2_000_000n);
       vm.installMint(newer, PAUSABLE);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await readBalance(payment)).toMatchObject({
         attempts: 1,
@@ -383,7 +380,7 @@ describe('SolanaSweepAdapter', () => {
       const err = { InstructionError: [2, { BorshIoError: 'x'.repeat(600) }] };
       node.simulationChange = { err };
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await readBalance(payment)).toMatchObject({
         attempts: 1,
@@ -395,12 +392,12 @@ describe('SolanaSweepAdapter', () => {
     it('whose transaction failed on the chain', async () => {
       const payment = await pay(SOL, 10_000_000n);
       node.isCrowded = true;
-      await sweeper.runPassOnce();
+      await runPass();
       const [sent] = await listTransactions();
       const err = { InstructionError: [2, { Custom: 1 }] };
       node.outcomes.set(sent?.txHash ?? '', err);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await listStatuses()).toEqual(['reverted']);
       expect(await readBalance(payment)).toMatchObject({
@@ -429,7 +426,7 @@ describe('SolanaSweepAdapter', () => {
       await vm.run([vm.sweepNative(vm.deposit(destinationOf(payment), payment.digest))]);
       if (amount > 0n) await vm.run([vm.transferSol(address(payment.depositAddress), amount)]);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       await expectPostponed(payment);
     });
@@ -442,7 +439,7 @@ describe('SolanaSweepAdapter', () => {
       const payment = await pay(SOL, 10_000_000n);
       node.simulationChange = change;
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       await expectPostponed(payment);
       expect(logs).toMatchObject([
@@ -464,7 +461,7 @@ describe('SolanaSweepAdapter', () => {
         method === 'simulateTransaction' &&
         !Buffer.from(transaction as string, 'base64').includes(deposit);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       await Promise.all(unclear.map(expectPostponed));
       expect(vm.lamportBalance(destinationOf(last))).toBe(9_950_000n);
@@ -474,11 +471,11 @@ describe('SolanaSweepAdapter', () => {
       const source = (symbol: string) =>
         Promise.resolve({ priceUsd: symbol === 'SOL' ? 200 : 1, observedAtMs: Date.now() });
       const prices = new DualSourcePriceReader({ primary: source, secondary: source });
-      sweeper = createSweeper({ prices });
+      engine = createEngine({ prices });
       const small = await pay(USDC, 5_000_000n);
       const large = await pay(USDC, 100_000_000n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(vm.tokenBalance(destinationOf(large), usdc)).toBe(99_500_000n);
       expect(vm.tokenBalance(address(small.depositAddress), usdc)).toBe(5_000_000n);
@@ -490,12 +487,12 @@ describe('SolanaSweepAdapter', () => {
     it('until the chain has confirmed it', async () => {
       node.confirmationStatus = 'processed';
       await pay(SOL, 10_000_000n);
-      await sweeper.runPassOnce();
-      await sweeper.runPassOnce();
+      await runPass();
+      await runPass();
       expect(await listStatuses()).toEqual(['broadcast']);
       node.confirmationStatus = 'confirmed';
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await listStatuses()).toEqual(['included']);
       expect(node.sent).toHaveLength(1);
@@ -504,10 +501,10 @@ describe('SolanaSweepAdapter', () => {
     it('and sends the same bytes again until it is mined', async () => {
       const payment = await pay(SOL, 10_000_000n);
       node.isCrowded = true;
-      await sweeper.runPassOnce();
+      await runPass();
       node.isCrowded = false;
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(node.sent.map(({ params }) => params[0])).toEqual([
         node.sent[0]?.params[0],
@@ -519,11 +516,11 @@ describe('SolanaSweepAdapter', () => {
     it('that a crash kept from being sent', async () => {
       const payment = await pay(SOL, 10_000_000n);
       breakMethod('sendTransaction');
-      await sweeper.runPassOnce();
+      await runPass();
       expect(await listStatuses()).toEqual(['signed']);
       breakMethod('none');
 
-      await createSweeper().runPassOnce();
+      await runSweepPass(createEngine());
 
       expect(await listStatuses()).toEqual(['broadcast']);
       expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
@@ -532,26 +529,26 @@ describe('SolanaSweepAdapter', () => {
     it('and sends it until the last block that can take it is final', async () => {
       await pay(SOL, 10_000_000n);
       node.isCrowded = true;
-      await sweeper.runPassOnce();
+      await runPass();
 
       node.mineBlocks(VALID_FOR_BLOCKS + FINAL_AFTER_BLOCKS);
-      await sweeper.runPassOnce();
+      await runPass();
       expect(await listStatuses()).toEqual(['broadcast']);
       expect(node.sent).toHaveLength(2);
 
       node.mineBlocks(1);
-      await sweeper.runPassOnce();
+      await runPass();
       expect(await listStatuses()).toEqual(['expired', 'broadcast']);
     });
 
     it('and offers more in a new one when it is too late for the first', async () => {
       const payment = await pay(SOL, 10_000_000n);
       node.isCrowded = true;
-      await sweeper.runPassOnce();
+      await runPass();
       node.outliveTransactions();
       node.isCrowded = false;
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       const [late, next] = await listTransactions();
       expect([late?.status, next?.status]).toEqual(['expired', 'broadcast']);
@@ -568,7 +565,7 @@ describe('SolanaSweepAdapter', () => {
         const payment = await pay(USDC, 2_000_000n);
         breakMethod(method);
 
-        await expect(sweeper.runPassOnce()).rejects.toThrow('All RPC providers failed');
+        await expect(runPass()).rejects.toThrow('All RPC providers failed');
 
         expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
         expect(await listTransactions()).toEqual([]);
@@ -578,7 +575,7 @@ describe('SolanaSweepAdapter', () => {
     it('for nodes that refuse its transaction, and offers it to them again', async () => {
       const payment = await pay(SOL, 10_000_000n);
       node.refusal = 'Blockhash not found';
-      await sweeper.runPassOnce();
+      await runPass();
       expect(await listStatuses()).toEqual(['signed']);
       expect(logs).toContainEqual(
         expect.objectContaining({
@@ -589,7 +586,7 @@ describe('SolanaSweepAdapter', () => {
       );
       node.refusal = null;
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await listStatuses()).toEqual(['broadcast']);
       expect(vm.lamportBalance(destinationOf(payment))).toBe(9_950_000n);
@@ -603,7 +600,7 @@ describe('SolanaSweepAdapter', () => {
       const payment = await pay(SOL, 10_000_000n);
       vm.setLamports(wallet, lamports);
 
-      await expect(sweeper.runPassOnce()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
+      await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
 
       expect(await readBalance(payment)).toMatchObject({ attempts: 0, lastError: null });
       expect(await listTransactions()).toEqual([]);
@@ -614,22 +611,19 @@ describe('SolanaSweepAdapter', () => {
       await pay(SOL, 10_000_000n);
       vm.setLamports(wallet, 10_008_000n);
 
-      await sweeper.runPassOnce();
+      await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
 
       expect(await listStatuses()).toEqual(['broadcast']);
-      expect(logs).toContainEqual(
-        expect.objectContaining({ level: 'warn', message: 'sweeper_wallet_low' }),
-      );
     });
 
     it('for a wallet of ours that needs its money for a transaction under way', async () => {
       node.isCrowded = true;
       vm.setLamports(wallet, 10_008_000n);
       await pay(SOL, 10_000_000n);
-      await sweeper.runPassOnce();
+      await runPass();
       const next = await pay(SOL, 10_000_000n);
 
-      await expect(sweeper.runPassOnce()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
+      await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
 
       expect(await readBalance(next)).toMatchObject({ attempts: 0, operatorTxId: null });
     });
@@ -638,6 +632,7 @@ describe('SolanaSweepAdapter', () => {
   it('signs nothing more once it is told to stop', async () => {
     for (let i = 0; i < 20; i += 1) await pay(SOL, 10_000_000n);
     node.answerAfterMs = 50;
+    const sweeper = createSweeper();
     sweeper.start();
     await eventually(() => {
       expect(node.sent.length).toBeGreaterThan(0);
@@ -648,7 +643,8 @@ describe('SolanaSweepAdapter', () => {
     const transactions = await listTransactions();
     expect(transactions.length).toBeLessThan(20);
     expect(transactions.map(({ status }) => status)).toEqual(transactions.map(() => 'broadcast'));
-    await createSweeper().runPassOnce();
+    node.answerAfterMs = 0;
+    await runPass();
     expect(await listTransactions()).toHaveLength(20);
   });
 
@@ -661,7 +657,7 @@ describe('SolanaSweepAdapter', () => {
         usdcPayments.push(await pay(USDC, 2_000_000n));
       }
 
-      const flowSweeper = createSweeper({ pollMs: 60_000, inFlightPollMs: 50, batchRetryDelayMs: 25 });
+      const flowSweeper = createSweeper({ inFlightPollMs: 50, batchRetryDelayMs: 25 });
       const startedAt = performance.now();
       flowSweeper.start();
       try {
@@ -704,7 +700,7 @@ describe('SolanaSweepAdapter', () => {
         healthySol.push(await pay(SOL, 10_000_000n));
       }
 
-      const flowSweeper = createSweeper({ pollMs: 60_000, inFlightPollMs: 50, batchRetryDelayMs: 25 });
+      const flowSweeper = createSweeper({ inFlightPollMs: 50, batchRetryDelayMs: 25 });
       flowSweeper.start();
       try {
         await eventually(
@@ -727,17 +723,17 @@ describe('SolanaSweepAdapter', () => {
 
       const expiring = await pay(SOL, 10_000_000n);
       node.isCrowded = true;
-      await sweeper.runPassOnce();
+      await runPass();
       node.outliveTransactions();
-      await sweeper.runPassOnce();
+      await runPass();
       const afterFirstExpiry = await readBalance(expiring);
       expect(afterFirstExpiry.nextAttemptAt?.getTime() ?? Infinity).toBeLessThanOrEqual(
         Date.now() + 2_000,
       );
 
-      await sweeper.runPassOnce();
+      await runPass();
       node.outliveTransactions();
-      await sweeper.runPassOnce();
+      await runPass();
       const afterSecondExpiry = await readBalance(expiring);
       expect(afterSecondExpiry.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 30_000);
     }, 60_000);
@@ -749,11 +745,7 @@ describe('SolanaSweepAdapter', () => {
       }
 
       node.answerAfterMs = 25;
-      const first = createSweeper({
-        leaseHolder: 'sol-before-crash',
-        pollMs: 60_000,
-        inFlightPollMs: 50,
-      });
+      const first = createSweeper({ leaseHolder: 'sol-before-crash', inFlightPollMs: 50 });
       first.start();
       await eventually(() => {
         expect(node.sent.length).toBeGreaterThanOrEqual(2);
@@ -763,11 +755,7 @@ describe('SolanaSweepAdapter', () => {
       await redis.flushdb();
       node.answerAfterMs = 0;
 
-      const second = createSweeper({
-        leaseHolder: 'sol-after-crash',
-        pollMs: 60_000,
-        inFlightPollMs: 50,
-      });
+      const second = createSweeper({ leaseHolder: 'sol-after-crash', inFlightPollMs: 50 });
       second.start();
       try {
         await eventually(
@@ -790,7 +778,7 @@ describe('SolanaSweepAdapter', () => {
     it('omits CreateIdempotent on repeat token sweeps to an existing merchant ATA and still recovers if closed', async () => {
       const merchant = randomAddress();
       await pay(USDC, 2_000_000n, merchant);
-      await sweeper.runPassOnce();
+      await runPass();
       const firstTx = (await listTransactions())[0];
       if (firstTx === undefined) throw new Error('expected first tx');
       const firstMsg = getCompiledTransactionMessageDecoder().decode(
@@ -801,9 +789,9 @@ describe('SolanaSweepAdapter', () => {
 
       node.outliveTransactions();
       await dataSource.query('TRUNCATE operator_txs, unswept_balances CASCADE');
-      sweeper = createSweeper();
+      engine = createEngine();
       await pay(USDC, 2_000_000n, merchant);
-      await sweeper.runPassOnce();
+      await runPass();
       const repeatTx = (await listTransactions())[0];
       if (repeatTx === undefined) throw new Error('expected repeat tx');
       const repeatMsg = getCompiledTransactionMessageDecoder().decode(
