@@ -128,6 +128,9 @@ export class NetworkSweeper {
     this.batchesWorker.on('error', (error) => {
       logger.warn('sweeper_batches_worker_error', { network, error });
     });
+    this.runsWorker.on('failed', (job, error) => {
+      logger.warn('sweep_tick_failed', { network, job: job?.name, error });
+    });
     this.batchesWorker.on('failed', (job, error) => {
       if (job === undefined) return;
       logger.warn('sweep_batch_failed', {

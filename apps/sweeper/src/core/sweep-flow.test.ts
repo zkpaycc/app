@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { OperatorTxEntity, UnsweptBalanceEntity, createRedisClient, type PaymentEntity } from '@app/db';
 import { createLogger } from '@app/domain';
+import { SigningPolicyError } from '@app/signing';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -174,6 +175,42 @@ describe('NetworkSweeper with the real queue', () => {
     await finishTick(sweeper);
     await eventually(async () => {
       expect(await dataSource.getRepository(OperatorTxEntity).count()).toBe(1);
+    });
+  });
+
+  it('logs why a tick failed, as when the signer refuses to raise a fee', async () => {
+    await dataSource.getRepository(OperatorTxEntity).insert({
+      network: NETWORK,
+      signerAddress: WALLET,
+      nonce: '0',
+      purpose: 'sweep',
+      rawTx: Buffer.from('waiting'),
+      txHash: `0x${randomBytes(32).toString('hex')}`,
+      feeCap: '100',
+      status: 'broadcast',
+      digests: [],
+      broadcastAt: new Date(Date.now() - 60_000),
+    });
+    const refusal = new SigningPolicyError('replace_bump_too_small', 'It has to offer more');
+
+    startSweeper(
+      instantAdapter({
+        capabilities: { ...instantAdapter().capabilities, supportsReplacement: true },
+        getTransactionStatus: () => Promise.resolve({ kind: 'pending', shouldResend: false }),
+        buildReplacement: () => Promise.reject(refusal),
+      }),
+    );
+
+    await eventually(() => {
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          level: 'warn',
+          message: 'sweep_tick_failed',
+          network: NETWORK,
+          job: 'tick',
+          error: { name: refusal.name, message: refusal.message, code: refusal.code },
+        }),
+      );
     });
   });
 
