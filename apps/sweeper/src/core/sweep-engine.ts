@@ -10,7 +10,7 @@ import type { SweepStore } from './sweep-store.js';
 export type { CanSign } from './reconciler.js';
 export type { BatchExecutionResult } from './submitter.js';
 
-const DEFAULT_RUN_LIMIT = 200;
+const RUN_LIMIT = 200;
 
 export interface SweepEngineOptions {
   readonly network: string;
@@ -20,30 +20,20 @@ export interface SweepEngineOptions {
   readonly anchors: readonly Buffer[];
   readonly logger: StructuredLogger;
   readonly batchSize?: number | undefined;
-  readonly runLimit?: number | undefined;
   readonly raiseFeeAfterMs?: number | undefined;
   readonly staleBumpAfterMs?: number | undefined;
   readonly cancelAfterMs?: number | undefined;
-  readonly maxBumpRefusals?: number | undefined;
   readonly inFlightPollMs?: number | undefined;
   readonly watchTimeoutMs?: number | undefined;
-  readonly inspectionTimeoutMs?: number | undefined;
-}
-
-export interface PlannedRun {
-  readonly batches: readonly ItemKey[][];
-  readonly hasInFlight: boolean;
 }
 
 export class SweepEngine {
   private readonly reconciler: InFlightReconciler;
   private readonly submitter: BatchSubmitter;
   private readonly batchSize: number;
-  private readonly runLimit: number;
 
   constructor(private readonly options: SweepEngineOptions) {
     this.batchSize = options.batchSize ?? 20;
-    this.runLimit = options.runLimit ?? DEFAULT_RUN_LIMIT;
 
     this.reconciler = new InFlightReconciler({
       network: options.network,
@@ -53,7 +43,6 @@ export class SweepEngine {
       raiseFeeAfterMs: options.raiseFeeAfterMs,
       staleBumpAfterMs: options.staleBumpAfterMs,
       cancelAfterMs: options.cancelAfterMs,
-      maxBumpRefusals: options.maxBumpRefusals,
       inFlightPollMs: options.inFlightPollMs,
       watchTimeoutMs: options.watchTimeoutMs,
     });
@@ -66,7 +55,6 @@ export class SweepEngine {
       anchors: options.anchors,
       logger: options.logger,
       batchSize: this.batchSize,
-      inspectionTimeoutMs: options.inspectionTimeoutMs,
     });
   }
 
@@ -74,25 +62,22 @@ export class SweepEngine {
     return this.options.adapter.capabilities;
   }
 
-  async planRun(canSign: CanSign): Promise<PlannedRun> {
+  async planRun(canSign: CanSign): Promise<ItemKey[][]> {
     const { adapter, store, economics, anchors } = this.options;
     const wallet = await adapter.getSignerAddress();
     const stillInFlight = await this.reconciler.reconcileWalletInFlight(wallet, canSign);
-    if (adapter.capabilities.accountModel === 'nonce' && stillInFlight) {
-      return { batches: [], hasInFlight: true };
-    }
-    if (!canSign()) return { batches: [], hasInFlight: stillInFlight };
+    if (adapter.capabilities.accountModel === 'nonce' && stillInFlight) return [];
+    if (!canSign()) return [];
 
     const thresholds = await economics.readThresholds();
-    const due = await store.listDue({ thresholds, anchors, limit: this.runLimit });
-    if (due.length === 0) return { batches: [], hasInFlight: stillInFlight };
+    const due = await store.listDue({ thresholds, anchors, limit: RUN_LIMIT });
+    if (due.length === 0) return [];
 
     const effectiveBatchSize = Math.min(this.batchSize, adapter.capabilities.maxBatchSize);
-    const batches = partitionForBatching(due, (item) => item, {
+    return partitionForBatching(due, (item) => item, {
       maxBatchSize: effectiveBatchSize,
       groupKey: adapter.batchGroupKey?.bind(adapter),
     }).flatMap((tier) => sliceDueIntoBatches(tier, effectiveBatchSize));
-    return { batches, hasInFlight: stillInFlight };
   }
 
   async executeBatch(
@@ -161,7 +146,7 @@ export class SweepEngine {
       0n,
       () => sameAddress(head.signerAddress, wallet) && canSign(),
     );
-    if (!stillWaiting) return { status: 'settled', txHash: head.txHash };
+    if (!stillWaiting) return { status: 'settled' };
     return this.reconciler.followTxToTerminal(wallet, head, canSign, signal);
   }
 }

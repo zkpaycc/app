@@ -85,7 +85,6 @@ function trialBudgetAt(gasPrice: bigint): bigint {
 }
 
 export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext> {
-  readonly family = 'sui';
   readonly network: string;
   readonly capabilities = SUI_CAPABILITIES;
 
@@ -333,7 +332,6 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
         feeCap,
         onChainAmount: sumSwept(events, this.packageId),
         estimatedCostNative: cost,
-        maxFeeNative: feeCap,
         batchWeight,
       },
     };

@@ -12,12 +12,11 @@ const INSPECTION_CONCURRENCY = 8;
 const LONGEST_LOOK_MS = 10_000;
 const LONGEST_INSPECTION_MS = 15_000;
 
+/** A balance that was not looked at in time is in no list. It stays due. */
 export interface InspectionResult<P extends PreparedItem> {
   readonly ready: readonly P[];
   readonly failures: readonly ItemFailure[];
   readonly postponed: readonly TransferItem[];
-  /** Not looked at in time. They stay due, so nothing is written for them. */
-  readonly unstarted: readonly TransferItem[];
 }
 
 export interface InspectBalancesOptions<
@@ -28,10 +27,12 @@ export interface InspectBalancesOptions<
   readonly adapter: Pick<TxAdapter<P, S>, 'simulate'>;
   readonly economics: Pick<SweepEconomics, 'coversCost'>;
   readonly logger: StructuredLogger;
-  readonly concurrency?: number;
-  readonly perItemTimeoutMs?: number;
-  readonly totalTimeoutMs?: number;
 }
+
+type Inspected<P extends PreparedItem> =
+  | { readonly kind: 'ready'; readonly prepared: P }
+  | { readonly kind: 'failed'; readonly failure: ItemFailure }
+  | { readonly kind: 'postponed' };
 
 export async function inspectBalances<
   P extends PreparedItem,
@@ -41,27 +42,10 @@ export async function inspectBalances<
   context: S,
   options: InspectBalancesOptions<P, S>,
 ): Promise<InspectionResult<P>> {
-  const {
-    network,
-    adapter,
-    economics,
-    logger,
-    concurrency = INSPECTION_CONCURRENCY,
-    perItemTimeoutMs = LONGEST_LOOK_MS,
-    totalTimeoutMs = LONGEST_INSPECTION_MS,
-  } = options;
+  if (balances.length === 0) return { ready: [], failures: [], postponed: [] };
 
-  if (balances.length === 0) {
-    return { ready: [], failures: [], postponed: [], unstarted: [] };
-  }
-
-  const deadline = performance.now() + totalTimeoutMs;
-  const outcomes = new Array<
-    | { readonly kind: 'ready'; readonly prepared: P }
-    | { readonly kind: 'failed'; readonly failure: ItemFailure }
-    | { readonly kind: 'postponed' }
-    | { readonly kind: 'unstarted' }
-  >(balances.length).fill({ kind: 'unstarted' });
+  const deadline = performance.now() + LONGEST_INSPECTION_MS;
+  const outcomes = new Array<Inspected<P> | undefined>(balances.length);
 
   let cursor = 0;
   const worker = async (): Promise<void> => {
@@ -73,24 +57,18 @@ export async function inspectBalances<
       cursor += 1;
       const balance = balances[index];
       if (balance === undefined) return;
-      const budgetMs = Math.min(perItemTimeoutMs, Math.max(1, remaining));
-      outcomes[index] = await inspectOne(balance, context, budgetMs, {
-        network,
-        adapter,
-        economics,
-        logger,
-      });
+      const budgetMs = Math.min(LONGEST_LOOK_MS, Math.max(1, remaining));
+      outcomes[index] = await inspectOne(balance, context, budgetMs, options);
     }
   };
 
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, balances.length) }, () => worker()),
+    Array.from({ length: Math.min(INSPECTION_CONCURRENCY, balances.length) }, () => worker()),
   );
 
   const ready: P[] = [];
   const failures: ItemFailure[] = [];
   const postponed: TransferItem[] = [];
-  const unstarted: TransferItem[] = [];
 
   for (let i = 0; i < balances.length; i += 1) {
     const balance = balances[i];
@@ -98,43 +76,24 @@ export async function inspectBalances<
     if (balance === undefined || outcome === undefined) continue;
     if (outcome.kind === 'ready') ready.push(outcome.prepared);
     else if (outcome.kind === 'failed') failures.push(outcome.failure);
-    else if (outcome.kind === 'postponed') postponed.push(balance);
-    else unstarted.push(balance);
+    else postponed.push(balance);
   }
 
-  return { ready, failures, postponed, unstarted };
+  return { ready, failures, postponed };
 }
 
 async function inspectOne<P extends PreparedItem, S extends AccountState>(
   balance: TransferItem,
   context: S,
   budgetMs: number,
-  {
-    network,
-    adapter,
-    economics,
-    logger,
-  }: Pick<InspectBalancesOptions<P, S>, 'network' | 'adapter' | 'economics' | 'logger'>,
-): Promise<
-  | { readonly kind: 'ready'; readonly prepared: P }
-  | { readonly kind: 'failed'; readonly failure: ItemFailure }
-  | { readonly kind: 'postponed' }
-> {
+  { network, adapter, economics, logger }: InspectBalancesOptions<P, S>,
+): Promise<Inspected<P>> {
   try {
     const found = await withTimeLimit(budgetMs, () => adapter.simulate(balance, context));
     if (found.kind === 'failed') {
       return { kind: 'failed', failure: { digest: balance.digest, asset: balance.asset, reason: found.reason } };
     }
     if (found.kind === 'skip') return { kind: 'postponed' };
-    if (found.kind === 'unavailable') {
-      logger.warn('sweep_not_simulated', {
-        network,
-        digest: balance.digest.toString('hex'),
-        asset: balance.asset,
-        error: new Error(found.reason),
-      });
-      return { kind: 'postponed' };
-    }
     const { prepared } = found;
     if (
       prepared.onChainAmount < balance.threshold ||

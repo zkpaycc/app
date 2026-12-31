@@ -212,19 +212,19 @@ export class NetworkSweeper {
       return { batchCount: 0 };
     }
 
-    const planned = await engine.planRun(this.canSign);
-    if (planned.batches.length === 0) return { batchCount: 0 };
+    const batches = await engine.planRun(this.canSign);
+    if (batches.length === 0) return { batchCount: 0 };
 
     const runId = randomUUID();
     await this.flowProducer.add({
       name: 'run',
       queueName: this.runsQueueName,
-      data: { network, runId, batchCount: planned.batches.length },
+      data: { network, runId, batchCount: batches.length },
       opts: {
         removeOnComplete: true,
         removeOnFail: FAILED_JOBS_KEPT,
       },
-      children: planned.batches.map((keys, batchIndex) => ({
+      children: batches.map((keys, batchIndex) => ({
         name: 'batch',
         queueName: this.batchesQueueName,
         data: {
@@ -246,9 +246,9 @@ export class NetworkSweeper {
     logger.info('sweep_run_scheduled', {
       network,
       run_id: runId,
-      batches: planned.batches.length,
+      batches: batches.length,
     });
-    return { runId, batchCount: planned.batches.length };
+    return { runId, batchCount: batches.length };
   }
 
   private async handleBatchJob(

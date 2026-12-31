@@ -105,7 +105,7 @@ The interface is `TxAdapter` in `apps/sweeper/src/core/adapter.ts`, and its `cap
 - `prepareTx(items, state)` builds the transaction and computes its exact `feeCap` before `SpendBudget` reserves funds or anything is signed.
 - `batchGroupKey(item)` optionally tells core which due items benefit from sharing a batch (grouped oldest-first within each isolation tier).
 
-`simulate` answers `failed` only for what the payment itself causes, because that counts as a failed attempt. When no provider answers it is `unavailable`. A mined transaction that failed for another reason says which one in `revertCategory`, and then it doesn't count either.
+`simulate` answers `failed` only for what the payment itself causes, because that counts as a failed attempt. When no provider answers, it throws. A mined transaction that failed for another reason says which one in `revertCategory`, and then it doesn't count either.
 
 ### Testing it
 

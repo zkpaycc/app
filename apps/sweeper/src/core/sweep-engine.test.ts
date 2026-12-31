@@ -92,7 +92,6 @@ describe('SweepEngine', () => {
       ...overrides.capabilities,
     };
     return {
-      family: 'eip155',
       network: NETWORK,
       capabilities,
       getSignerAddress: vi.fn().mockResolvedValue(WALLET),
@@ -104,15 +103,14 @@ describe('SweepEngine', () => {
             prepared: {
               item,
               onChainAmount: BigInt(WORTH),
-              estimatedCostNative: 10n,
-              maxFeeNative: 100n,
+              estimatedCostNative: 100n,
               batchWeight: 100_000n,
             },
           }),
       ),
       prepareTx: vi.fn().mockImplementation(
         (items: readonly PreparedItem[]): Promise<PreparedTx> => {
-          const feeCap = items.reduce((sum, i) => sum + i.maxFeeNative, 0n);
+          const feeCap = items.reduce((sum, item) => sum + item.estimatedCostNative, 0n);
           return Promise.resolve({
             feeCap,
             sign: () => {
@@ -186,8 +184,8 @@ describe('SweepEngine', () => {
     expect(rows.every((r) => r.maxBatchSize === 2 && r.attempts === 0)).toBe(true);
     expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_bisected', next_batch_size: 2 }));
 
-    const planned = await engine.planRun(() => true);
-    expect(planned.batches.map((b) => b.length)).toEqual([2, 2]);
+    const batches = await engine.planRun(() => true);
+    expect(batches.map((batch) => batch.length)).toEqual([2, 2]);
     expect(payments).toHaveLength(4);
   });
 
@@ -235,8 +233,8 @@ describe('SweepEngine', () => {
       staleBumpAfterMs: 60_000,
       cancelAfterMs: 300_000,
     });
-    const planned = await engineAfterCancel.planRun(() => true);
-    expect(planned.batches.map((batch) => batch.length)).toEqual([1, 1]);
+    const batches = await engineAfterCancel.planRun(() => true);
+    expect(batches.map((batch) => batch.length)).toEqual([1, 1]);
 
     const updated = await dataSource.getRepository(OperatorTxEntity).find({ order: { createdAt: 'ASC' } });
     expect(updated.map((t) => t.status)).toEqual(['replaced', 'included']);
@@ -360,8 +358,7 @@ describe('SweepEngine', () => {
           prepared: {
             item,
             onChainAmount: BigInt(WORTH),
-            estimatedCostNative: 10n,
-            maxFeeNative: item.digest.equals(expensive.digest) ? 2_000n : 100n,
+            estimatedCostNative: item.digest.equals(expensive.digest) ? 2_000n : 100n,
           },
         }),
       ),
@@ -482,8 +479,7 @@ describe('SweepEngine', () => {
     });
     const engine = makeEngine(adapter, { batchSize: 2 });
 
-    const planned = await engine.planRun(() => true);
-    expect(planned.batches).toEqual([
+    expect(await engine.planRun(() => true)).toEqual([
       [
         { digest: p1.digest, asset: USDC },
         { digest: p3.digest, asset: USDC },
@@ -494,13 +490,12 @@ describe('SweepEngine', () => {
     // Single due item executes immediately without waiting for batch to fill.
     await dataSource.query('TRUNCATE payments, operator_txs CASCADE');
     const solo = await pay();
-    const singlePlan = await engine.planRun(() => true);
-    expect(singlePlan.batches).toEqual([[{ digest: solo.digest, asset: USDC }]]);
+    expect(await engine.planRun(() => true)).toEqual([[{ digest: solo.digest, asset: USDC }]]);
     await runSweepPass(engine);
     expect(await dataSource.getRepository(OperatorTxEntity).find()).toHaveLength(1);
   });
 
-  it('uses prepareTx.feeCap rather than summing solo maxFeeNative when checking spendable funds', async () => {
+  it('sends a batch that the wallet can pay for, even if its sweeps would cost more one by one', async () => {
     await pay();
     await pay();
     const adapter = makeAdapter({

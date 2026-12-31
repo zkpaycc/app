@@ -73,7 +73,6 @@ const EVM_CAPABILITIES: AdapterCapabilities = {
 };
 
 export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext> {
-  readonly family = 'eip155';
   readonly network: string;
   readonly capabilities = EVM_CAPABILITIES;
 
@@ -141,7 +140,6 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
 
     const gasLimit = (needed * 5n) / 4n;
     const estimatedCostNative = needed * context.gasPrice;
-    const maxFeeNative = gasLimit * context.offer.maxFeePerGas;
 
     return {
       kind: 'ready',
@@ -150,7 +148,6 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
         call: { ...call, gasLimit },
         onChainAmount: amount,
         estimatedCostNative,
-        maxFeeNative,
         batchWeight: gasLimit,
       },
     };

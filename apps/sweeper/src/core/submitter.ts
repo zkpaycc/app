@@ -28,7 +28,6 @@ const CONTROLLED_RESEND_DELAY_MS = 100;
 
 export interface BatchExecutionResult {
   readonly status: 'settled' | 'pending' | 'already_swept' | 'bisected' | 'quarantined' | 'skipped';
-  readonly txHash?: string;
 }
 
 export type SubmitOutcome =
@@ -43,7 +42,6 @@ export interface SubmitterOptions {
   readonly anchors: readonly Buffer[];
   readonly logger: StructuredLogger;
   readonly batchSize: number;
-  readonly inspectionTimeoutMs?: number | undefined;
 }
 
 export class BatchSubmitter {
@@ -91,9 +89,6 @@ export class BatchSubmitter {
         adapter,
         economics,
         logger,
-        ...(this.options.inspectionTimeoutMs !== undefined && {
-          totalTimeoutMs: this.options.inspectionTimeoutMs,
-        }),
       });
       await store.fail(inspection.failures);
       await store.postpone(inspection.postponed);
@@ -287,7 +282,7 @@ export class BatchSubmitter {
 
     if (outcome.kind === 'finalized') {
       await store.settle([stored], inclusionOf(outcome.outcome));
-      return { kind: 'done', result: { status: 'settled', txHash: stored.txHash } };
+      return { kind: 'done', result: { status: 'settled' } };
     }
     if (outcome.kind === 'accepted') {
       await store.recordBroadcast(stored);
@@ -304,7 +299,7 @@ export class BatchSubmitter {
     }
 
     if (outcome.category === 'nonce_stale') {
-      await store.expire([stored], outcome.reason, 0);
+      await store.expire([stored], outcome.reason);
       throw new Error(`Nonce stale for ${stored.txHash}: ${outcome.reason}`);
     }
     if (outcome.category === 'nonce_ahead') {
@@ -319,7 +314,7 @@ export class BatchSubmitter {
     }
     if (outcome.category === 'insufficient_funds') {
       this.budget.invalidate();
-      await store.expire([stored], outcome.reason, 0);
+      await store.expire([stored], outcome.reason);
       throw cannotPay(stored.signerAddress);
     }
     if (outcome.category === 'permanent') {
@@ -334,7 +329,7 @@ export class BatchSubmitter {
       );
       if (verified.kind === 'mined') {
         await store.settle([stored], inclusionOf(verified.outcome));
-        return { kind: 'done', result: { status: 'settled', txHash: stored.txHash } };
+        return { kind: 'done', result: { status: 'settled' } };
       }
       await store.expireWithBackoff([stored], outcome.reason);
       return { kind: 'done', result: { status: 'bisected' } };

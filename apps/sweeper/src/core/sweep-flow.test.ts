@@ -113,7 +113,6 @@ describe('NetworkSweeper with the real queue', () => {
   /** The chain has each of its transactions for good as soon as it is sent. */
   function instantAdapter(change: Partial<TxAdapter> = {}): TxAdapter {
     return {
-      family: 'eip155',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 2,
@@ -132,7 +131,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 10n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: () =>
@@ -189,7 +187,6 @@ describe('NetworkSweeper with the real queue', () => {
     const batchSizes: number[] = [];
 
     const adapter: TxAdapter = {
-      family: 'eip155',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 20,
@@ -208,7 +205,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 10n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: (items: readonly PreparedItem[]): Promise<PreparedTx> =>
@@ -319,7 +315,6 @@ describe('NetworkSweeper with the real queue', () => {
     };
 
     const adapter: TxAdapter = {
-      family: 'solana',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 1,
@@ -340,7 +335,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 100n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: () =>
@@ -402,7 +396,6 @@ describe('NetworkSweeper with the real queue', () => {
     type MockSuiCtx = { readonly spendableNative: bigint; readonly holdsConsolidation?: boolean };
 
     const adapter: TxAdapter<PreparedItem, MockSuiCtx> = {
-      family: 'sui',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 1,
@@ -449,7 +442,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 100n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: (_items, ctx) =>

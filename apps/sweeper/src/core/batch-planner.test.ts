@@ -19,7 +19,6 @@ function itemOf(batchWeight: bigint, maxBatchSize: number | null = null): Prepar
     },
     onChainAmount: 1_000_000n,
     estimatedCostNative: 1_000n,
-    maxFeeNative: 2_000n,
     batchWeight,
   };
 }

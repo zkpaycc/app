@@ -5,7 +5,7 @@ export async function runSweepPass(
   engine: Pick<SweepEngine, 'planRun' | 'executeBatch'>,
 ): Promise<void> {
   const canSign = () => true;
-  const { batches } = await engine.planRun(canSign);
+  const batches = await engine.planRun(canSign);
   const executions: Promise<unknown>[] = [];
   for (const keys of batches) {
     executions.push(engine.executeBatch(keys, canSign));

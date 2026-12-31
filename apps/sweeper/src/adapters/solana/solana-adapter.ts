@@ -69,7 +69,6 @@ export interface SolanaPreparedBalance extends PreparedItem {
 export class SolanaSweepAdapter
   implements TxAdapter<SolanaPreparedBalance, SolanaContext>
 {
-  readonly family = 'solana';
   readonly network: string;
   readonly capabilities = SOLANA_CAPABILITIES;
 
@@ -321,7 +320,6 @@ export class SolanaSweepAdapter
         feeCap,
         onChainAmount: amount,
         estimatedCostNative: feeCap,
-        maxFeeNative: feeCap,
       },
     };
   }

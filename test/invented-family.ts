@@ -372,7 +372,6 @@ function sweeperOf(chain: InventedChain): AdapterFactory {
   return {
     family: FAMILY,
     createAdapter: ({ network, signing }) => ({
-      family: FAMILY,
       network,
       capabilities: {
         maxBatchSize: 1,
@@ -393,7 +392,6 @@ function sweeperOf(chain: InventedChain): AdapterFactory {
             item,
             onChainAmount: amount,
             estimatedCostNative: 0n,
-            maxFeeNative: 0n,
           },
         });
       },

@@ -20,9 +20,6 @@ export interface CreateSweepEngineOptions {
   readonly signing: SigningService;
   readonly margin: number;
   readonly batchSize?: number | undefined;
-  readonly raiseFeeAfterMs?: number | undefined;
-  readonly staleBumpAfterMs?: number | undefined;
-  readonly cancelAfterMs?: number | undefined;
   readonly inFlightPollMs?: number | undefined;
   readonly watchTimeoutMs?: number | undefined;
   readonly prices?: DualSourcePriceReader | undefined;
@@ -63,9 +60,6 @@ export function createSweepEngine(options: CreateSweepEngineOptions): SweepEngin
     anchors: deployedAnchors(registry, network),
     logger,
     batchSize: options.batchSize,
-    raiseFeeAfterMs: options.raiseFeeAfterMs,
-    staleBumpAfterMs: options.staleBumpAfterMs,
-    cancelAfterMs: options.cancelAfterMs,
     inFlightPollMs: options.inFlightPollMs,
     watchTimeoutMs: options.watchTimeoutMs,
   });

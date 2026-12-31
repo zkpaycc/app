@@ -11,7 +11,7 @@ export type CanSign = () => boolean;
 const DEFAULT_RAISE_FEE_AFTER_MS = 30_000;
 const DEFAULT_STALE_BUMP_AFTER_MS = 90_000;
 const DEFAULT_CANCEL_AFTER_MS = 5 * 60_000;
-const DEFAULT_MAX_BUMP_REFUSALS = 4;
+const MAX_BUMP_REFUSALS = 4;
 const DEFAULT_IN_FLIGHT_POLL_MS = 2_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 180_000;
 
@@ -23,21 +23,18 @@ export interface ReconcilerOptions {
   readonly raiseFeeAfterMs?: number | undefined;
   readonly staleBumpAfterMs?: number | undefined;
   readonly cancelAfterMs?: number | undefined;
-  readonly maxBumpRefusals?: number | undefined;
   readonly inFlightPollMs?: number | undefined;
   readonly watchTimeoutMs?: number | undefined;
 }
 
 export interface WatchResult {
   readonly status: 'settled' | 'pending';
-  readonly txHash: string;
 }
 
 export class InFlightReconciler {
   private readonly raiseFeeAfterMs: number;
   private readonly staleBumpAfterMs: number;
   private readonly cancelAfterMs: number;
-  private readonly maxBumpRefusals: number;
   private readonly inFlightPollMs: number;
   private readonly watchTimeoutMs: number;
 
@@ -45,7 +42,6 @@ export class InFlightReconciler {
     this.raiseFeeAfterMs = options.raiseFeeAfterMs ?? DEFAULT_RAISE_FEE_AFTER_MS;
     this.staleBumpAfterMs = options.staleBumpAfterMs ?? DEFAULT_STALE_BUMP_AFTER_MS;
     this.cancelAfterMs = options.cancelAfterMs ?? DEFAULT_CANCEL_AFTER_MS;
-    this.maxBumpRefusals = options.maxBumpRefusals ?? DEFAULT_MAX_BUMP_REFUSALS;
     this.inFlightPollMs = options.inFlightPollMs ?? DEFAULT_IN_FLIGHT_POLL_MS;
     this.watchTimeoutMs = options.watchTimeoutMs ?? DEFAULT_WATCH_TIMEOUT_MS;
   }
@@ -106,7 +102,7 @@ export class InFlightReconciler {
     const deadline = Date.now() + this.watchTimeoutMs;
 
     for (;;) {
-      if (signal?.aborted) return { status: 'pending', txHash: initialTx.txHash };
+      if (signal?.aborted) return { status: 'pending' };
       if (Date.now() >= deadline) {
         logger.warn('sweep_watch_timeout_reached', {
           network,
@@ -114,16 +110,14 @@ export class InFlightReconciler {
           nonce: initialTx.nonce,
           watch_timeout_ms: this.watchTimeoutMs,
         });
-        return { status: 'pending', txHash: initialTx.txHash };
+        return { status: 'pending' };
       }
 
       await sleep(this.inFlightPollMs, undefined, { signal }).catch(() => {});
-      if (signal?.aborted) return { status: 'pending', txHash: initialTx.txHash };
+      if (signal?.aborted) return { status: 'pending' };
 
       const active = (await store.listInFlight()).filter((tx) => sameLogicalTx(tx, initialTx));
-      if (active.length === 0) {
-        return { status: 'settled', txHash: initialTx.txHash };
-      }
+      if (active.length === 0) return { status: 'settled' };
 
       const stillWaiting = await this.reconcileGroup(
         initialTx.signerAddress,
@@ -134,7 +128,7 @@ export class InFlightReconciler {
       if (!stillWaiting) {
         const reloaded = await store.listInFlight();
         if (!reloaded.some((tx) => sameLogicalTx(tx, initialTx))) {
-          return { status: 'settled', txHash: active.at(-1)?.txHash ?? initialTx.txHash };
+          return { status: 'settled' };
         }
       }
     }
@@ -170,7 +164,7 @@ export class InFlightReconciler {
       } else if (adapter.capabilities.accountModel === 'expiry') {
         await store.expireWithBackoff(versions, status.reason);
       } else {
-        await store.expire(versions, status.reason, 0);
+        await store.expire(versions, status.reason);
       }
       return false;
     }
@@ -189,7 +183,6 @@ export class InFlightReconciler {
           await store.expire(
             versions,
             `No transaction with nonce ${status.fromNonce.toString(10)} is left`,
-            0,
           );
           return false;
         }
@@ -217,7 +210,7 @@ export class InFlightReconciler {
 
     if (
       canCancel &&
-      (totalAgeMs >= this.cancelAfterMs || expiredReplacements >= this.maxBumpRefusals)
+      (totalAgeMs >= this.cancelAfterMs || expiredReplacements >= MAX_BUMP_REFUSALS)
     ) {
       const cancelled = await this.tryCancel(
         versions,
@@ -351,7 +344,7 @@ export class InFlightReconciler {
       return;
     }
     if (result.kind === 'refused') {
-      await store.expire([replacement], result.reason, 0);
+      await store.expire([replacement], result.reason);
       logger.warn('sweep_replacement_refused', {
         network,
         tx_hash: replacement.txHash,
@@ -378,7 +371,7 @@ export class InFlightReconciler {
       await store.recordBroadcast(transaction);
     } else if (result.kind === 'refused') {
       if (result.category === 'insufficient_funds') {
-        await store.expire([transaction], result.reason, 0);
+        await store.expire([transaction], result.reason);
         throw new InsufficientFundsError(
           transaction.signerAddress,
           `The nodes refused ${transaction.txHash}: ${result.reason}`,

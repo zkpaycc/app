@@ -62,7 +62,6 @@ export interface PreparedItem {
   readonly item: TransferItem;
   readonly onChainAmount: bigint;
   readonly estimatedCostNative: bigint;
-  readonly maxFeeNative: bigint;
   readonly batchWeight?: bigint;
 }
 
@@ -70,8 +69,7 @@ export type SimulationOutcome<P extends PreparedItem = PreparedItem> =
   | { readonly kind: 'ready'; readonly prepared: P }
   | { readonly kind: 'skip'; readonly reason?: string }
   /** Counts as a failed attempt, so only for what the payment itself causes. */
-  | { readonly kind: 'failed'; readonly reason: string }
-  | { readonly kind: 'unavailable'; readonly reason: string };
+  | { readonly kind: 'failed'; readonly reason: string };
 
 export interface SignedTx {
   readonly signerAddress: string;
@@ -137,7 +135,6 @@ export interface TxAdapter<
   Prepared extends PreparedItem = PreparedItem,
   State extends AccountState = AccountState,
 > {
-  readonly family: string;
   readonly network: string;
   readonly capabilities: AdapterCapabilities;
 
