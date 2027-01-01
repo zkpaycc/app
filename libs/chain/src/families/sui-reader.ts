@@ -15,7 +15,8 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
     );
   return {
     chainIdentifier: () => ask('chainIdentifier', (reader) => reader.chainIdentifier()),
-    getPackage: (id) => ask('getPackage', (reader) => reader.getPackage(id)),
+    getPublishTransaction: (packageId) =>
+      ask('getPublishTransaction', (reader) => reader.getPublishTransaction(packageId)),
     getObject: (id) => ask('getObject', (reader) => reader.getObject(id)),
     getBalance: (owner, coinType) =>
       ask('getBalance', (reader) => reader.getBalance(owner, coinType)),

@@ -90,6 +90,7 @@ flowchart LR
 - `finality.readFinalChain` is that proof. It gives the newest final height and the hash of the final block at any height below, and a payment is confirmed when its block has that hash. On EVM chains this follows the parent hashes down from the final block. `known` has the headers that the monitor has read, which saves most of the calls.
 - `scanner.tip(atLeast)` gives the newest height, and has to ask another node when one is below `atLeast`. With a `hash`, `readBlock` may only return that block. `listHeights` is for chains that skip heights, as Solana does.
 - A stream can leave blocks out, so its chain needs a scanner too. When the provider filters by address, take the addresses from `session.addresses`, and set `incomplete` on a block that it picked before it knew all of them. The scanner then reads that block in full.
+- `feeCollections` of a block is for a contract that keeps its fees, as the one on Sui does. The monitor logs each of them as `monitor_fees_collected`, which raises an alert.
 - `listFacts` is for what the registry states and the chain can change, such as the block from which an EVM chain logs transfers of its own coin. The monitor compares the two at the start and once a day, and logs `chain_watch_mismatch` when they differ.
 
 ### The sweeper adapter
@@ -104,7 +105,7 @@ The interface is `TxAdapter` in `apps/sweeper/src/core/adapter.ts`, and its `cap
 - `prepareTx(items, state)` builds the transaction and computes its exact `feeCap` before `SpendBudget` reserves funds or anything is signed.
 - `batchGroupKey(item)` optionally tells core which due items benefit from sharing a batch (grouped oldest-first within each isolation tier).
 
-`simulate` answers `failed` only for what the payment itself causes, because that counts as a failed attempt. When no provider answers it is `unavailable`.
+`simulate` answers `failed` only for what the payment itself causes, because that counts as a failed attempt. When no provider answers it is `unavailable`. A mined transaction that failed for another reason says which one in `revertCategory`, and then it doesn't count either.
 
 ### Testing it
 

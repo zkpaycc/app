@@ -14,13 +14,25 @@ import type {
   ItemKey as BalanceKey,
   ItemRef as ClaimedBalance,
   MinedOutcome,
+  RevertCategory,
   TrackedTx as InFlightRecord,
   TransferItem as DueBalance,
 } from './adapter.js';
 
 export type { BalanceKey, ClaimedBalance, DueBalance, SweepFailure };
 
-const LOOK_AGAIN = `now() + least(greatest(now() - b.waiting_since, interval '1 minute'), interval '1 day')`;
+const afterTheWaitSince = (since: string, atMost: string): string =>
+  `now() + least(greatest(now() - ${since}, interval '1 minute'), interval '${atMost}')`;
+const LOOK_AGAIN = afterTheWaitSince('b.waiting_since', '1 day');
+/** `$2` is the reason of this failure. */
+const AT_ONCE_THEN_LOOK_AGAIN = `CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END`;
+/** `$1` are the versions of the transaction. */
+const NEWEST_OF_THE_BATCH = `(SELECT max(waiting_since) FROM unswept_balances WHERE operator_tx_id = ANY($1::uuid[]))`;
+const TRY_AGAIN: Readonly<Record<RevertCategory, string>> = {
+  item_changed: AT_ONCE_THEN_LOOK_AGAIN,
+  /** One time for the whole batch, as each transaction makes a busy chain busier and costs gas. */
+  chain_busy: afterTheWaitSince(NEWEST_OF_THE_BATCH, '1 hour'),
+};
 /** A mined sweep is final by then on every network, and recorded if it moved money. */
 const IN_AN_HOUR = `now() + interval '1 hour'`;
 /** Each sweep that is mined costs gas, and a destination can make it fail on purpose. */
@@ -32,20 +44,12 @@ export type SignedTransaction = Pick<
 > &
   Partial<Pick<OperatorTxEntity, 'nonce' | 'validUntil'>>;
 
-export interface Inclusion {
-  readonly txHash: string;
-  readonly revertReason?: string;
-  readonly retryWithoutPenalty?: boolean;
-  readonly failures?: readonly SweepFailure[];
-}
+export type Inclusion = Omit<MinedOutcome, 'succeeded'>;
 
-export function inclusionOf(outcome: MinedOutcome): Inclusion {
-  return {
-    txHash: outcome.txHash,
-    ...(outcome.succeeded ? {} : { revertReason: outcome.revertReason ?? 'The transaction failed' }),
-    ...(outcome.retryWithoutPenalty ? { retryWithoutPenalty: true } : {}),
-    ...(outcome.itemFailures !== undefined && { failures: outcome.itemFailures }),
-  };
+export function inclusionOf({ succeeded, revertReason, ...outcome }: MinedOutcome): Inclusion {
+  return succeeded
+    ? outcome
+    : { ...outcome, revertReason: revertReason ?? 'The transaction failed' };
 }
 
 /** Only one of the transactions with the same nonce is mined, so the most expensive one counts. */
@@ -297,7 +301,7 @@ export class SweepStore {
   }
 
   async settle(versions: readonly InFlightRecord[], inclusion: Inclusion): Promise<void> {
-    const { txHash, revertReason, retryWithoutPenalty, failures = [] } = inclusion;
+    const { txHash, revertReason, revertCategory, itemFailures = [] } = inclusion;
     const status = revertReason === undefined ? 'included' : 'reverted';
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
@@ -312,7 +316,7 @@ export class SweepStore {
           `SELECT digest, asset FROM unswept_balances WHERE operator_tx_id = ANY($1::uuid[])`,
           [idsOf(versions)],
         );
-        if (claimed.length > 1) {
+        if (claimed.length > 1 && revertCategory !== 'chain_busy') {
           const released = unwrapReturningRows<BalanceKey>(
             await manager.query(
               `UPDATE unswept_balances
@@ -330,13 +334,13 @@ export class SweepStore {
             next_batch_size: nextCap,
             reason: revertReason,
           });
-        } else if (retryWithoutPenalty === true) {
-          // Skip `awaitRecord` so `b.last_error` stays intact for the `IS DISTINCT FROM` check below.
+        } else if (revertCategory !== undefined) {
+          // `awaitRecord` would clear `b.last_error`, which decides whether to try again at once.
           await manager.query(
             `UPDATE unswept_balances AS b
              SET operator_tx_id = NULL,
                  mined_tx_id = NULL,
-                 next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
+                 next_attempt_at = ${TRY_AGAIN[revertCategory]},
                  last_error = $2
              WHERE b.operator_tx_id = ANY($1::uuid[])`,
             [idsOf(versions), revertReason],
@@ -351,7 +355,7 @@ export class SweepStore {
         }
       } else {
         await awaitRecord(manager, versions);
-        await this.countFailures(manager, failures, SWEEP_AGAIN);
+        await this.countFailures(manager, itemFailures, SWEEP_AGAIN);
       }
       await deleteEmptyBalances(manager, digestsIn(versions));
     });
@@ -489,7 +493,7 @@ export class SweepStore {
         await manager.query(
           `UPDATE unswept_balances AS b
            SET operator_tx_id = NULL,
-               next_attempt_at = CASE WHEN b.last_error IS DISTINCT FROM $2 THEN now() ELSE ${LOOK_AGAIN} END,
+               next_attempt_at = ${AT_ONCE_THEN_LOOK_AGAIN},
                last_error = $2
            WHERE b.operator_tx_id = ANY($1::uuid[])
            RETURNING b.digest, b.asset`,

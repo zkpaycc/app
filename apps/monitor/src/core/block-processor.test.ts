@@ -52,7 +52,6 @@ describe('BlockProcessor', () => {
           kind: 'settled',
           payoutAmount: 495n,
           feeAmount: 5n,
-          feeTo: 'treasury',
           executor: 'sweeper',
         },
         {
@@ -90,7 +89,6 @@ describe('BlockProcessor', () => {
         kind: 'swept',
         merchantAmount: 495n,
         feeAmount: 5n,
-        feeTo: 'treasury',
         sweptBy: 'sweeper',
       },
       {
@@ -165,6 +163,33 @@ describe('BlockProcessor', () => {
         mint: MINT,
         account: OTHER_ACCOUNT,
         tx_hash: 'tx-non-ata',
+      },
+    ]);
+  });
+
+  it('reports every collection of the fees', async () => {
+    const warnings: object[] = [];
+    const processor = new BlockProcessor({
+      payments: lookupOf(),
+      logger: createLogger('test', { sink: (line) => warnings.push(JSON.parse(line) as object) }),
+    });
+    const asset = 'sui:testnet/slip44:784';
+
+    await processor.match({
+      header: HEADER,
+      transfers: [],
+      settlements: [],
+      feeCollections: [{ txHash: 'tx', asset, amount: 7n, collectedBy: STRANGER }],
+    });
+
+    expect(warnings).toMatchObject([
+      {
+        level: 'warn',
+        message: 'monitor_fees_collected',
+        tx_hash: 'tx',
+        asset,
+        amount: '7',
+        collected_by: STRANGER,
       },
     ]);
   });

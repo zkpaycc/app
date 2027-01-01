@@ -78,7 +78,6 @@ export class SolanaRecordReader {
               source: buildSolanaSweepSource(deposit, ordinal),
               payoutAmount: sweep.merchantAmount,
               feeAmount: sweep.feeAmount,
-              feeTo: sweep.feeAmount > 0n ? 'treasury' : 'destination',
             }
           : {
               ...common,

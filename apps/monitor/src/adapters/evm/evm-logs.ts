@@ -36,7 +36,6 @@ export interface SweepLog {
   readonly kind: 'swept' | 'deferred';
   readonly merchantAmount: bigint;
   readonly feeAmount: bigint;
-  readonly feeTo?: 'treasury' | 'destination';
 }
 
 export function isNativeLog({ address }: RpcLog): boolean {
@@ -101,7 +100,6 @@ export function readSweepLog(
       kind: 'swept',
       merchantAmount: args.amount,
       feeAmount: args.fee,
-      feeTo: args.feeToTreasury ? 'treasury' : 'destination',
     };
   } catch {
     return null;

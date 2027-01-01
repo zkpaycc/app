@@ -177,7 +177,6 @@ describe('EvmScanner.readBlock', () => {
         asset: `${BASE}/erc20:${TOKEN}`,
         payoutAmount: 995n,
         feeAmount: 5n,
-        feeTo: 'treasury',
       },
       {
         address: DEPOSIT,

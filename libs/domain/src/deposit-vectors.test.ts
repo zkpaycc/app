@@ -8,7 +8,6 @@ import {
   type SolanaAccountInfo,
   type SolanaReader,
   type SuiObjectInfo,
-  type SuiPackageInfo,
   type SuiReader,
 } from '@zkpay/core';
 import { eip155Adapter } from '@zkpay/sdk/evm';
@@ -99,20 +98,10 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
         readonly objectId: string;
         readonly type: string;
         readonly ownerType: string;
-        readonly contentsBase64: string;
       } | null
     >
   >;
-  const packages = (chainRead['getPackage'] ?? {}) as Readonly<
-    Record<
-      string,
-      {
-        readonly packageId: string;
-        readonly immutable: boolean;
-        readonly modulesBase64: Readonly<Record<string, string>>;
-      } | null
-    >
-  >;
+  const publishes = (chainRead['getPublishTransaction'] ?? {}) as Readonly<Record<string, string>>;
 
   return {
     chainIdentifier(): Promise<string> {
@@ -127,27 +116,15 @@ function buildStrictSuiReplayReader(chainRead: Readonly<Record<string, unknown>>
       }
       const entry = objects[id];
       if (entry === null || entry === undefined) return Promise.resolve(null);
-      const content: SuiObjectMetadata = {
-        ownerType: entry.ownerType,
-        contents: new Uint8Array(Buffer.from(entry.contentsBase64, 'base64')),
-      };
+      const content: SuiObjectMetadata = { ownerType: entry.ownerType };
       return Promise.resolve({ objectId: entry.objectId, type: entry.type, content });
     },
-    getPackage(id: string): Promise<SuiPackageInfo | null> {
-      if (!(id in packages)) {
-        return Promise.reject(new Error(`Unrecorded Sui getPackage(${id})`));
+    getPublishTransaction(packageId: string): Promise<Uint8Array> {
+      const publish = publishes[packageId];
+      if (publish === undefined) {
+        return Promise.reject(new Error(`Unrecorded Sui getPublishTransaction(${packageId})`));
       }
-      const entry = packages[id];
-      if (entry === null || entry === undefined) return Promise.resolve(null);
-      const modules: Record<string, Uint8Array> = {};
-      for (const [modName, b64] of Object.entries(entry.modulesBase64)) {
-        modules[modName] = new Uint8Array(Buffer.from(b64, 'base64'));
-      }
-      return Promise.resolve({
-        packageId: entry.packageId,
-        modules,
-        immutable: entry.immutable,
-      });
+      return Promise.resolve(new Uint8Array(Buffer.from(publish, 'base64')));
     },
     listCoins() {
       return Promise.reject(new Error('Unrecorded Sui listCoins call'));

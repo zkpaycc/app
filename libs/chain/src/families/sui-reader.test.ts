@@ -4,6 +4,7 @@ import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
 import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { providerAt } from '../../../../test/provider-at.js';
+import { grpcWebAnswer } from '../../../../test/sui/grpc-web-answer.js';
 import { RpcProviderPool } from '../provider-pool.js';
 import { createPoolSuiReader } from './sui-reader.js';
 
@@ -11,7 +12,6 @@ const NETWORK = 'sui:testnet';
 const PACKAGE_ID = `0x${'aa'.repeat(32)}`;
 const PUBLISHER = `0x${'22'.repeat(32)}`;
 const PUBLIC_GRAPHQL_URL = getPublicRpcs(NETWORK).find((url) => url.endsWith('/graphql'));
-const GRPC_HEADER_BYTES = 5;
 
 const FULLNODE = providerAt('https://fullnode.example.test', {
   name: 'fullnode',
@@ -42,35 +42,20 @@ async function buildPublishBytes(): Promise<Uint8Array> {
   return tx.build();
 }
 
-function grpcFrame(flag: number, payload: Uint8Array): Buffer {
-  const header = Buffer.alloc(GRPC_HEADER_BYTES);
-  header.writeUInt8(flag, 0);
-  header.writeUInt32BE(payload.length, 1);
-  return Buffer.concat([header, payload]);
-}
-
-function grpcReply(message: Uint8Array): Response {
-  const trailers = grpcFrame(0x80, Buffer.from('grpc-status: 0\r\n'));
-  return new Response(Buffer.concat([grpcFrame(0, message), trailers]), {
-    headers: { 'content-type': 'application/grpc-web+proto' },
-  });
-}
-
 function prunedFullnode(method: string, publishDigest: string): Response {
   if (method === 'BatchGetObjects') {
     const object = GrpcTypes.Object.create({
       objectId: PACKAGE_ID,
       previousTransaction: publishDigest,
-      package: { storageId: PACKAGE_ID, modules: [] },
     });
-    return grpcReply(
+    return grpcWebAnswer(
       GrpcTypes.BatchGetObjectsResponse.toBinary({
         objects: [GrpcTypes.GetObjectResult.create({ result: { oneofKind: 'object', object } })],
       }),
     );
   }
   const error = { code: 5, message: 'Transaction not found', details: [] };
-  return grpcReply(
+  return grpcWebAnswer(
     GrpcTypes.BatchGetTransactionsResponse.toBinary({
       transactions: [
         GrpcTypes.GetTransactionResult.create({ result: { oneofKind: 'error', error } }),
@@ -81,10 +66,11 @@ function prunedFullnode(method: string, publishDigest: string): Response {
 
 describe('createPoolSuiReader on a full node that pruned the publish transaction', () => {
   let historyUrls: string[];
+  let publishBytes: Uint8Array;
 
   beforeEach(async () => {
     historyUrls = [];
-    const publishBytes = await buildPublishBytes();
+    publishBytes = await buildPublishBytes();
     const publishDigest = TransactionDataBuilder.getDigestFromBytes(publishBytes);
     vi.stubGlobal('fetch', (input: string | URL) => {
       const url = String(input);
@@ -109,19 +95,17 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
       providers: [FULLNODE, PAID_GRAPHQL],
       url: PUBLIC_GRAPHQL_URL,
     },
-  ])('proves the package immutable from $source', async ({ providers, url }) => {
+  ])('reads it from $source', async ({ providers, url }) => {
     const pool = new RpcProviderPool({ network: NETWORK, providers });
 
-    const suiPackage = await createPoolSuiReader(pool).getPackage(PACKAGE_ID);
-
-    expect(suiPackage).toMatchObject({ packageId: PACKAGE_ID, immutable: true });
+    expect(await createPoolSuiReader(pool).getPublishTransaction(PACKAGE_ID)).toEqual(publishBytes);
     expect(historyUrls).toEqual([url]);
   });
 
   it('asks no public node on a mainnet', async () => {
     const pool = new RpcProviderPool({ network: 'sui:mainnet', providers: [FULLNODE] });
 
-    await expect(createPoolSuiReader(pool).getPackage(PACKAGE_ID)).rejects.toThrow(
+    await expect(createPoolSuiReader(pool).getPublishTransaction(PACKAGE_ID)).rejects.toThrow(
       'could not be read: Incomplete answer from https://fullnode.example.test: Transaction not found',
     );
     expect(historyUrls).toEqual([]);
@@ -133,9 +117,7 @@ describe('createPoolSuiReader on a full node that pruned the publish transaction
       providers: [PAID_FULLNODE, FULLNODE, GRAPHQL],
     });
 
-    expect(await createPoolSuiReader(pool).getPackage(PACKAGE_ID)).toMatchObject({
-      immutable: true,
-    });
+    expect(await createPoolSuiReader(pool).getPublishTransaction(PACKAGE_ID)).toEqual(publishBytes);
     expect(historyUrls).toEqual([GRAPHQL.url]);
   });
 });

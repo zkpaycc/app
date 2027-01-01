@@ -1256,7 +1256,7 @@
             ]
           },
           "fee_amount": {
-            "description": "The fees that the contract paid zkpay on those forwards, in the smallest unit of `asset`.",
+            "description": "The fees that the contract took for zkpay on those forwards, in the smallest unit of `asset`.",
             "example": "50000",
             "type": "string"
           },
@@ -2153,7 +2153,7 @@
             "type": "string"
           },
           "fee_amount": {
-            "description": "The fee that the contract paid zkpay, in the smallest unit of `asset`.",
+            "description": "The fee that the contract took for zkpay, in the smallest unit of `asset`.",
             "example": "50000",
             "type": "string"
           },

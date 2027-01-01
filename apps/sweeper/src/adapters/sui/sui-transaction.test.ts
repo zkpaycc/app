@@ -27,7 +27,6 @@ function makeTerms(gasCoins: readonly { objectId: string; version: string; diges
     contract: {
       packageId: randomAddress(),
       registry: sharedObject(),
-      freezeList: sharedObject(),
       accumulatorRoot: sharedObject(),
     },
     chain: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',

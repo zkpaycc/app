@@ -48,7 +48,6 @@ export function blockThatSweeps(payments: readonly PaymentEntity[]): MatchedBloc
       kind: 'swept',
       merchantAmount: AMOUNT - FEE,
       feeAmount: FEE,
-      feeTo: 'treasury',
     })),
   };
 }

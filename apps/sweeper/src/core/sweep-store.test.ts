@@ -31,6 +31,13 @@ import {
 
 const SIGNER = `0x${'0f'.repeat(20)}`;
 
+interface ListedBalance {
+  readonly attempts: number;
+  readonly error: string | null;
+  readonly claimed: boolean;
+  readonly minutes: number | null;
+}
+
 describe('SweepStore', () => {
   const { anchor } = paymentOf();
   let dataSource: DataSource;
@@ -88,7 +95,7 @@ describe('SweepStore', () => {
   const updateBalances = (change: string): Promise<unknown> =>
     dataSource.query(`UPDATE unswept_balances SET ${change}`);
 
-  const listBalances = (): Promise<object[]> =>
+  const listBalances = (): Promise<ListedBalance[]> =>
     dataSource.query(
       `SELECT attempts, last_error AS error, operator_tx_id IS NOT NULL AS claimed,
               round(extract(epoch FROM next_attempt_at - now()) / 60)::int AS minutes
@@ -549,10 +556,10 @@ describe('SweepStore', () => {
       expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
     });
 
-    it('retries without counting an attempt when retryWithoutPenalty is set, backing off on repeat', async () => {
+    it('retries without counting an attempt when no payment is to blame, backing off on repeat', async () => {
       await settle({
         revertReason: 'A coin changed before the sweep ran',
-        retryWithoutPenalty: true,
+        revertCategory: 'item_changed',
       });
 
       expect(await listStatuses()).toEqual(['reverted']);
@@ -569,18 +576,32 @@ describe('SweepStore', () => {
       await store.settle([second], {
         txHash: second.txHash,
         revertReason: 'A coin changed before the sweep ran',
-        retryWithoutPenalty: true,
+        revertCategory: 'item_changed',
       });
 
-      const [afterRepeat] = (await listBalances()) as {
-        readonly attempts: number;
-        readonly error: string;
-        readonly minutes: number;
-      }[];
+      const [afterRepeat] = await listBalances();
       expect(afterRepeat?.attempts).toBe(0);
       expect(afterRepeat?.error).toBe('A coin changed before the sweep ran');
       expect(afterRepeat?.minutes).toBeGreaterThanOrEqual(1);
     });
+
+    it.each([
+      ['1 second', 1],
+      ['10 minutes', 10],
+      ['9 days', 60],
+    ])(
+      'counts no attempt when the chain was too busy, and waits when the payment is %s old',
+      async (age, minutes) => {
+        await updateBalances(`waiting_since = now() - interval '${age}'`);
+
+        await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
+
+        expect(await listStatuses()).toEqual(['reverted']);
+        expect(await listBalances()).toEqual([
+          { attempts: 0, error: 'too busy', claimed: false, minutes },
+        ]);
+      },
+    );
 
     it('is the last one after the third failure, as each costs gas', async () => {
       await updateBalances('attempts = 2');
@@ -592,26 +613,45 @@ describe('SweepStore', () => {
       expect(logs).toContainEqual(expect.objectContaining({ message: 'sweep_given_up' }));
     });
 
-    it('bisects a multi-item reverted transaction without counting attempts against the payments', async () => {
-      const first = await insertPayment(dataSource);
-      const second = await insertPayment(dataSource);
-      await recordTransfers(dataSource, first, arrivalAt(first));
-      await recordTransfers(dataSource, second, arrivalAt(second));
-      const both = await store.reserve(sign({ nonce: '9' }), await listDue());
-
-      await store.settle([both], { txHash: both.txHash, revertReason: 'atomic abort' });
-
-      expect(await dataSource.getRepository(OperatorTxEntity).findOneByOrFail({ id: both.id })).toMatchObject({
-        status: 'reverted',
+    describe('and failed for two payments counts against neither', () => {
+      beforeEach(async () => {
+        await pay();
+        await pay();
+        operatorTx = await store.reserve(sign({ nonce: '9' }), await listDue());
       });
-      const balances = await dataSource.getRepository(UnsweptBalanceEntity).find({
-        where: [{ digest: first.digest }, { digest: second.digest }],
+
+      it.each([
+        ['when one of them may have caused it', {}],
+        ['when one of them changed on the chain', { revertCategory: 'item_changed' }],
+      ] as const)('and splits them %s', async (_, change) => {
+        await settle({ revertReason: 'atomic abort', ...change });
+
+        const released = { attempts: 0, maxBatchSize: 1, lastError: 'atomic abort' };
+        expect(await listDue()).toMatchObject([released, released]);
+        expect(await listStatuses()).toEqual(['signed', 'reverted']);
+        expect(logs).toContainEqual(
+          expect.objectContaining({ message: 'sweep_bisected', balances: 2, next_batch_size: 1 }),
+        );
       });
-      expect(balances).toHaveLength(2);
-      expect(balances.every((b) => b.attempts === 0 && b.maxBatchSize === 1 && b.lastError === 'atomic abort')).toBe(true);
-      expect(logs).toContainEqual(
-        expect.objectContaining({ message: 'sweep_bisected', balances: 2, next_batch_size: 1 }),
-      );
+
+      it('and keeps them together when the chain was too busy, for as long as the newer one waited', async () => {
+        const [newer] = operatorTx.digests;
+        await dataSource.query(
+          `UPDATE unswept_balances
+           SET waiting_since = now() - CASE digest WHEN $1 THEN 10 ELSE 40 END * interval '1 minute'`,
+          [newer],
+        );
+
+        await settle({ revertReason: 'too busy', revertCategory: 'chain_busy' });
+
+        const released = { attempts: 0, error: 'too busy', claimed: false, minutes: 10 };
+        const balances = await listBalances();
+        expect(balances.filter(({ claimed }) => !claimed)).toEqual([released, released]);
+
+        await updateBalances('next_attempt_at = now()');
+        const whole = { maxBatchSize: null };
+        expect(await listDue()).toMatchObject([whole, whole]);
+      });
     });
 
     it('settles the other transactions of its nonce', async () => {
@@ -694,7 +734,7 @@ describe('SweepStore', () => {
     it('count a failure once, however often they are mined', async () => {
       const { digest } = await pay();
       const operatorTx = await store.reserve(sign(), await listDue());
-      await settle(operatorTx, { failures: [{ digest, asset: USDC, reason: 'paused' }] });
+      await settle(operatorTx, { itemFailures: [{ digest, asset: USDC, reason: 'paused' }] });
 
       await store.reopen(SIGNER, 7n);
       await settle(operatorTx, { revertReason: 'out of gas' });
@@ -712,7 +752,7 @@ describe('SweepStore', () => {
 
     await store.settle([operatorTx], {
       txHash: operatorTx.txHash,
-      failures: [{ digest: payment.digest, asset: USDC, reason: 'paused' }],
+      itemFailures: [{ digest: payment.digest, asset: USDC, reason: 'paused' }],
     });
 
     expect(await listBalances()).toMatchObject([

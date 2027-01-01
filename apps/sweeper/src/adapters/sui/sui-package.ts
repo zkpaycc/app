@@ -31,7 +31,6 @@ export interface SharedObject {
 export interface SuiContract {
   readonly packageId: string;
   readonly registry: SharedObject;
-  readonly freezeList: SharedObject;
   readonly accumulatorRoot: SharedObject;
 }
 
@@ -51,10 +50,7 @@ export function addSweep(
   const module = moduleOf(contract.packageId);
   const coinType = coinTypeOf(asset);
   const typeArguments = [coinType];
-  const parties = [
-    tx.sharedObjectRef({ ...contract.registry, mutable: true }),
-    tx.sharedObjectRef({ ...contract.freezeList, mutable: false }),
-  ];
+  const registry = tx.sharedObjectRef({ ...contract.registry, mutable: true });
   const payment = [
     tx.pure.address(formatSuiAddress(destination)),
     tx.pure.vector('u8', [...digest]),
@@ -67,7 +63,7 @@ export function addSweep(
     tx.moveCall({
       target: `${module}::sweep_coins`,
       typeArguments,
-      arguments: [...parties, received, ...payment],
+      arguments: [registry, received, ...payment],
     });
   }
   if (includeBalance) {
@@ -75,23 +71,20 @@ export function addSweep(
     tx.moveCall({
       target: `${module}::sweep_balance`,
       typeArguments,
-      arguments: [...parties, accumulatorRoot, ...payment],
+      arguments: [registry, accumulatorRoot, ...payment],
     });
   }
 }
 
-export function sumSwept(
-  events: readonly SuiClientTypes.Event[],
-  packageId: string,
-): { readonly merchantAmount: bigint; readonly feeAmount: bigint } {
+export function sumSwept(events: readonly SuiClientTypes.Event[], packageId: string): bigint {
   const sweptType = `${moduleOf(packageId)}::Swept`;
-  const swept = events
+  return events
     .filter(({ eventType }) => eventType === sweptType)
-    .map((event) => SweptEvent.parse(event.bcs));
-  return {
-    merchantAmount: swept.reduce((sum, event) => sum + BigInt(event.merchantAmount), 0n),
-    feeAmount: swept.reduce((sum, event) => sum + BigInt(event.feeAmount), 0n),
-  };
+    .map((event) => SweptEvent.parse(event.bcs))
+    .reduce(
+      (sum, { merchantAmount, feeAmount }) => sum + BigInt(merchantAmount) + BigInt(feeAmount),
+      0n,
+    );
 }
 
 function moduleOf(packageId: string): string {

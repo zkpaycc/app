@@ -1,14 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import type { RpcProviderPool } from '@app/chain';
+import { RpcProviderPool } from '@app/chain';
 import { createLogger } from '@app/domain';
 import type { SigningService } from '@app/signing';
 import type { SuiClientTypes } from '@mysten/sui/client';
+import type { SuiGrpcClient } from '@mysten/sui/grpc';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
-import { describe, expect, it, vi } from 'vitest';
-import type { TransferItem } from '../../core/adapter.js';
-import { COIN_CONFLICT_REASON, SuiSweepAdapter } from './sui-adapter.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { providerAt } from '../../../../../test/provider-at.js';
+import { CANCELLED_TRANSACTION } from '../../../../../test/sui/cancelled-transaction.js';
+import { grpcWebAnswer } from '../../../../../test/sui/grpc-web-answer.js';
+import type { MinedOutcome, TransferItem } from '../../core/adapter.js';
+import { COIN_CONFLICT_REASON, CONGESTION_REASON, SuiSweepAdapter } from './sui-adapter.js';
 import { SuiChain, type Execution } from './sui-chain.js';
+import type { SuiNodes } from './sui-nodes.js';
 import type { Coin } from './sui-package.js';
 
 const WALLET = formatSuiAddress(randomBytes(32));
@@ -20,7 +25,7 @@ const REGISTRY_ID = formatSuiAddress(randomBytes(32));
 const PACKAGE_ID = formatSuiAddress(randomBytes(32));
 const VALID_DIGEST = '11111111111111111111111111111111';
 
-function makeBalance(lastError: string | null = null): TransferItem {
+function makeBalance(change: Partial<TransferItem> = {}): TransferItem {
   return {
     digest: DIGEST,
     asset: 'sui:testnet/slip44:784',
@@ -29,8 +34,9 @@ function makeBalance(lastError: string | null = null): TransferItem {
     depositAddress: DEPOSIT,
     destination: DEST,
     attempts: 0,
-    lastError,
+    lastError: null,
     maxBatchSize: null,
+    ...change,
   };
 }
 
@@ -42,6 +48,7 @@ function makeExecution(overrides: Partial<Execution> = {}): Execution {
   return {
     error: null,
     isReceiveAbort: false,
+    isCancelledForCongestion: false,
     gasUsed: 1_000_000n,
     rebate: 100_000n,
     events: [],
@@ -69,7 +76,23 @@ function makeAdapter(): SuiSweepAdapter {
   });
 }
 
-describe('SuiChain.listCoins', () => {
+function makeChain(core: object): SuiChain {
+  const chain = new SuiChain({} as RpcProviderPool, {
+    packageId: PACKAGE_ID,
+    registryId: REGISTRY_ID,
+  });
+  const { nodes } = chain as unknown as { nodes: SuiNodes };
+  vi.spyOn(nodes, 'read').mockImplementation((_label, question) =>
+    question({ core } as SuiGrpcClient, new AbortController().signal),
+  );
+  return chain;
+}
+
+describe('SuiChain', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('paginates, filters out non-AddressOwner party coins, sorts descending, and slices to limit', async () => {
     const pages: SuiClientTypes.ListCoinsResponse[] = [
       {
@@ -122,25 +145,7 @@ describe('SuiChain.listCoins', () => {
     ];
     let callIndex = 0;
     const listCoinsMock = vi.fn().mockImplementation(() => Promise.resolve(pages[callIndex++]));
-    const fakePool = {
-      read: (_op: string, _opts: unknown, fn: (p: unknown, signal: AbortSignal) => Promise<unknown>) =>
-        fn({ core: { listCoins: listCoinsMock } }, new AbortController().signal),
-    } as unknown as RpcProviderPool;
-
-    const chain = new SuiChain(fakePool, { packageId: PACKAGE_ID, registryId: REGISTRY_ID });
-    vi.spyOn(
-      (chain as unknown as {
-        nodes: {
-          read: (
-            op: string,
-            fn: (client: unknown, signal: AbortSignal) => Promise<unknown>,
-          ) => Promise<unknown>;
-        };
-      }).nodes,
-      'read',
-    ).mockImplementation((_op, fn) =>
-      fn({ core: { listCoins: listCoinsMock } }, new AbortController().signal),
-    );
+    const chain = makeChain({ listCoins: listCoinsMock });
 
     const coins = await chain.listCoins(DEPOSIT, SUI_NATIVE_COIN_TYPE, 2);
 
@@ -149,6 +154,24 @@ describe('SuiChain.listCoins', () => {
       { objectId: '0xlarge', balance: 5_000n },
       { objectId: '0xmedium', balance: 2_000n },
     ]);
+  });
+
+  it('tells a transaction that Sui cancelled because the Registry was busy', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(grpcWebAnswer(CANCELLED_TRANSACTION)));
+    const pool = new RpcProviderPool({
+      network: 'sui:testnet',
+      providers: [providerAt('https://node.example.test')],
+    });
+    const chain = new SuiChain(pool, { packageId: PACKAGE_ID, registryId: REGISTRY_ID });
+
+    await expect(chain.findTransaction('digest-1')).resolves.toMatchObject({
+      error: expect.stringContaining('ExecutionCancelledDueToSharedObjectCongestion') as string,
+      isCancelledForCongestion: true,
+      isReceiveAbort: false,
+      gasUsed: 1_988_000n,
+      rebate: 987_901n,
+      events: [],
+    });
   });
 });
 
@@ -162,7 +185,6 @@ describe('SuiSweepAdapter', () => {
       contract: {
         packageId: PACKAGE_ID,
         registry: shared(),
-        freezeList: shared(),
         accumulatorRoot: shared(),
       },
     });
@@ -187,17 +209,14 @@ describe('SuiSweepAdapter', () => {
     expect(state.spendableNative).toBe(5_000_000_000n);
   });
 
-  it('retries with only the largest coin after receive abort and skips if it aborts again', async () => {
+  it('leaves dust out after a receive abort, and skips if it aborts again', async () => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
     vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(0n);
     const largest = makeCoin(formatSuiAddress(randomBytes(32)), 100_000n);
     const dust = makeCoin(formatSuiAddress(randomBytes(32)), 1n);
-    const listCoins = vi
-      .spyOn(chain, 'listCoins')
-      .mockResolvedValueOnce([largest, dust])
-      .mockResolvedValueOnce([largest]);
+    vi.spyOn(chain, 'listCoins').mockResolvedValue([largest, dust]);
     const simulate = vi
       .spyOn(chain, 'simulate')
       .mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }))
@@ -206,18 +225,13 @@ describe('SuiSweepAdapter', () => {
     const context = await adapter.getAccountState(WALLET, 0n, 0);
     const outcome = await adapter.simulate(makeBalance(), context);
 
-    expect(listCoins).toHaveBeenNthCalledWith(1, DEPOSIT, SUI_NATIVE_COIN_TYPE, 500);
-    expect(listCoins).toHaveBeenNthCalledWith(2, DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
     expect(simulate).toHaveBeenCalledTimes(2);
     expect(outcome).toMatchObject({
       kind: 'ready',
       prepared: { depositCoins: [largest], includeBalance: false, batchWeight: 22n },
     });
 
-    listCoins.mockResolvedValueOnce([largest]);
-    simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
-    listCoins.mockResolvedValueOnce([largest]);
-    simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
+    simulate.mockResolvedValue(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
 
     await expect(adapter.simulate(makeBalance(), context)).resolves.toEqual({
       kind: 'skip',
@@ -225,19 +239,29 @@ describe('SuiSweepAdapter', () => {
     });
   });
 
-  it('starts with limit=1 when the previous failure was a coin conflict', async () => {
+  it.each([
+    ['dust', { inBalance: 0n, coins: [600n, 500n, 1n], taken: 2 }],
+    ['nothing that is worth more than 1%', { inBalance: 0n, coins: [600n, 500n, 12n], taken: 3 }],
+    ['nothing that the threshold needs', { inBalance: 0n, coins: [999n, 1n], taken: 2 }],
+    ['dust next to an address balance', { inBalance: 700n, coins: [500n, 1n], taken: 1 }],
+    ['all coins next to a large address balance', { inBalance: 5_000n, coins: [9n, 1n], taken: 0 }],
+    ['nothing for a balance of 1 unit, which stays', { inBalance: 1n, coins: [999n, 5n], taken: 2 }],
+  ])('leaves out %s after a coin changed', async (_, { inBalance, coins, taken }) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
-    vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(0n);
-    const largest = makeCoin(formatSuiAddress(randomBytes(32)), 100_000n);
-    const listCoins = vi.spyOn(chain, 'listCoins').mockResolvedValueOnce([largest]);
-    vi.spyOn(chain, 'simulate').mockResolvedValueOnce(makeExecution());
-
+    vi.spyOn(chain, 'readAddressBalance').mockResolvedValue(inBalance);
+    const listed = coins.map((worth) => makeCoin(formatSuiAddress(randomBytes(32)), worth));
+    vi.spyOn(chain, 'listCoins').mockResolvedValue(listed);
+    vi.spyOn(chain, 'simulate').mockResolvedValue(makeExecution());
     const context = await adapter.getAccountState(WALLET, 0n, 0);
-    await adapter.simulate(makeBalance(COIN_CONFLICT_REASON), context);
 
-    expect(listCoins).toHaveBeenCalledWith(DEPOSIT, SUI_NATIVE_COIN_TYPE, 1);
+    const outcome = await adapter.simulate(
+      makeBalance({ threshold: 1_000n, lastError: COIN_CONFLICT_REASON }),
+      context,
+    );
+
+    expect(outcome).toMatchObject({ prepared: { depositCoins: listed.slice(0, taken) } });
   });
 
   it('skips empty deposits without calling simulate, and weights coin/balance/object counts', async () => {
@@ -312,22 +336,39 @@ describe('SuiSweepAdapter', () => {
     );
   });
 
-  it('marks receive abort broadcasts as retryWithoutPenalty without counting a failure', async () => {
+  it.each<[string, Partial<Execution>, Partial<MinedOutcome>]>([
+    [
+      'whose coin has changed',
+      { error: 'MoveAbort(3)', isReceiveAbort: true },
+      { revertReason: COIN_CONFLICT_REASON, revertCategory: 'item_changed' },
+    ],
+    [
+      'that the chain cancels because the Registry is busy',
+      { error: 'ExecutionCancelledDueToSharedObjectCongestion', isCancelledForCongestion: true },
+      { revertReason: CONGESTION_REASON, revertCategory: 'chain_busy' },
+    ],
+  ])('blames no payment for a sweep %s', async (_name, failure, cause) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
-    vi.spyOn(chain, 'send').mockResolvedValue({
-      reception: 'accepted',
-      answer: makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }),
-    });
+    const answer = makeExecution(failure);
+    vi.spyOn(chain, 'send').mockResolvedValue({ reception: 'accepted', answer });
 
     await expect(adapter.broadcast(Buffer.of(1), 'digest-1')).resolves.toEqual({
       kind: 'finalized',
-      outcome: {
-        txHash: 'digest-1',
-        succeeded: false,
-        revertReason: COIN_CONFLICT_REASON,
-        retryWithoutPenalty: true,
-      },
+      outcome: { txHash: 'digest-1', succeeded: false, ...cause },
+    });
+  });
+
+  it('gives any other failed sweep no category', async () => {
+    const adapter = makeAdapter();
+    const chain = stubChain(adapter);
+    const answer = makeExecution({ error: 'AddressDeniedForCoin' });
+    vi.spyOn(chain, 'send').mockResolvedValue({ reception: 'accepted', answer });
+
+    const revertReason = 'The transaction failed: AddressDeniedForCoin';
+    await expect(adapter.broadcast(Buffer.of(1), 'digest-1')).resolves.toEqual({
+      kind: 'finalized',
+      outcome: { txHash: 'digest-1', succeeded: false, revertReason },
     });
   });
 });

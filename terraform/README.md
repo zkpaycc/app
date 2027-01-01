@@ -250,7 +250,6 @@ To undo a Terraform change, revert its commit and apply. To go back to an earlie
 
 - One from before a network was opened or moved to a new contract. It does not know the network or the contract, so payments there would be missed or not forwarded. Close the network with `issuance_closed_networks` instead.
 - One from before the last edit of `CoreV2Schema`, once the database was reset ([Resetting the testnet database](#resetting-the-testnet-database)).
-- One from before `v2.0.20261226-8aea982cfb3e-6220ff`. It reads its networks from two variables that Terraform no longer sets, so it serves none and still reports that it is healthy.
 
 ## RPC providers and their keys
 
@@ -275,7 +274,7 @@ Set the project and region first, from the `app` repo, and check the line it pri
 source scripts/gcp-login.sh
 ```
 
-Run this before you approve the deploy of a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. On the old schema the new `worker` never gets ready, so the rollout puts the old `monitor` and `worker` back and never updates `api`.
+Run this before you approve the deploy of a release that edits `CoreV2Schema` in place. The migration table already lists that migration, so `migrate` skips it on the existing database, and only an empty one gets the new schema. On the old schema the new `worker` never gets ready, so the rollout puts the old `monitor` and `worker` back and never updates `api`. Run it also before a release that moves a network to another contract. Nothing serves the payments of the earlier one any more, and they would stay in the database.
 
 **Never run this once a mainnet is open.** It permanently deletes every account, API key, webhook endpoint and payment. No money moves, but a deposit that is not forwarded yet is never found or forwarded again, even if its payment id is registered again, because the monitor only looks forward. Have everything that matters forwarded first. `api`, `monitor` and `worker` are down from step 1 until step 5 is done.
 

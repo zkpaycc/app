@@ -24,7 +24,7 @@ const registry = createRegistryClient(getSnapshot());
 const deployment = registry.getSchemeDeployment(NETWORK, 'sui/1');
 if (deployment === undefined) throw new Error(`No package is deployed on ${NETWORK}`);
 const { anchor: registryId, packageId = '' } = deployment;
-const { freezeListObjectId, accumulatorRootObjectId } = schemeConstants();
+const { accumulatorRootObjectId } = schemeConstants();
 
 const randomAddress = (): string => formatSuiAddress(randomBytes(32));
 
@@ -81,10 +81,7 @@ describe('signing a Sui sweep', () => {
       through = registryId,
     ): Program =>
     (transaction) => {
-      const parties = [
-        shared(transaction, through, true),
-        shared(transaction, freezeListObjectId),
-      ];
+      const contract = shared(transaction, through, true);
       const payment = [
         transaction.pure.address(destination),
         transaction.pure.vector('u8', [...digest]),
@@ -96,12 +93,12 @@ describe('signing a Sui sweep', () => {
       transaction.moveCall({
         target: `${packageId}::deposit::sweep_coins`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [...parties, coins, ...payment],
+        arguments: [contract, coins, ...payment],
       });
       transaction.moveCall({
         target: `${packageId}::deposit::sweep_balance`,
         typeArguments: [SUI_NATIVE_COIN_TYPE],
-        arguments: [...parties, shared(transaction, accumulatorRootObjectId), ...payment],
+        arguments: [contract, shared(transaction, accumulatorRootObjectId), ...payment],
       });
     };
 
@@ -177,8 +174,8 @@ describe('signing a Sui sweep', () => {
     it.each([
       ['another package', () => `${randomAddress()}::deposit::sweep_coins`],
       ['our registry instead of our package', () => `${registryId}::deposit::sweep_coins`],
-      ['another module', () => `${packageId}::treasury::sweep_coins`],
-      ['another function', () => `${packageId}::deposit::create_registry`],
+      ['another module', () => `${packageId}::other::sweep_coins`],
+      ['another function', () => `${packageId}::deposit::collect_fees`],
     ])('that calls %s', async (_, target) => {
       const call: Program = (t) => t.moveCall({ target: target() });
 
@@ -203,7 +200,7 @@ describe('signing a Sui sweep', () => {
       expect(await outcomeOf({ transaction })).toBe('payment_id_mismatch');
     });
 
-    it('with a sweep through a registry that pays its fee to somebody else', async () => {
+    it('with a sweep through a registry whose fees somebody else collects', async () => {
       const transaction = await encode([sweeping(sweep, randomAddress())]);
 
       expect(await outcomeOf({ transaction })).toBe('payment_id_mismatch');

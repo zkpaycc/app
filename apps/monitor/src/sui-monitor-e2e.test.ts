@@ -24,9 +24,8 @@ const SUI_ASSET = `${NETWORK}/slip44:784`;
 const USDC_ASSET = encodeSuiCoinCaip19(NETWORK, USDC_TYPE);
 
 const bytesOf = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
-const addressOf = (byte: number): string => formatSuiAddress(bytesOf(byte));
 
-const SENDER = addressOf(0x12);
+const SENDER = formatSuiAddress(bytesOf(0x12));
 const MERCHANT = bytesOf(0x33);
 
 describe('the monitor on Sui', () => {
@@ -266,7 +265,6 @@ describe('the monitor on Sui', () => {
     const { deposit, digest } = await registerDeposit(USDC_ASSET, 2_000_000n);
     const inputs = [
       { objectId: formatSuiAddress(REGISTRY) },
-      { objectId: addressOf(0xcf) },
       {},
       { pure: MERCHANT },
       { pure: bcs.byteVector().serialize(digest).toBytes() },

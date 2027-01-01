@@ -13,7 +13,7 @@ import {
   type Snapshot,
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
-import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
+import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { findProgram, runInBackground } from '../child-process.js';
 import { findFreePort } from '../free-port.js';
 import { openTemporaryFolder } from '../temporary-folder.js';
@@ -30,7 +30,7 @@ export interface Money {
   readonly coins?: readonly bigint[];
   readonly partyCoins?: readonly bigint[];
   readonly balance?: bigint;
-  readonly coin?: Pick<TestCoin, 'type' | 'supply'> | undefined;
+  readonly coin?: TestCoin | undefined;
 }
 
 export interface SuiConnectionInfo {
@@ -126,7 +126,7 @@ export class SuiNetwork {
     const listChanged = (type: RegExp): string[] =>
       Object.keys(objectTypes).filter((id) => type.test(objectTypes[id] ?? ''));
     const published = effects.changedObjects.find(({ outputState }) => outputState === 'PackageWrite');
-    return { listChanged, packageId: published?.objectId ?? '' };
+    return { digest, listChanged, packageId: published?.objectId ?? '' };
   }
 
   async waitFor(digest: string): Promise<void> {
@@ -169,6 +169,33 @@ export class SuiNetwork {
       }
     }
     await this.run(transaction);
+  }
+
+  async findFeesField(coinType: string): Promise<string> {
+    const { anchor, packageId = '' } = this.deployment;
+    const { dynamicFields } = await this.client.core.listDynamicFields({ parentId: anchor });
+    const type = `${packageId}::deposit::FeesKey<${coinType}>`;
+    const found = dynamicFields.find(({ name }) => name.type === type);
+    if (found === undefined) throw new Error(`The Registry holds no fees in ${coinType}`);
+    return found.fieldId;
+  }
+
+  async collectFees(coinType: string): Promise<string> {
+    const { anchor, packageId = '' } = this.deployment;
+    const owner = this.bank.toSuiAddress();
+    const { objects } = await this.client.core.listOwnedObjects({
+      owner,
+      type: `${packageId}::deposit::FeeCollectorCap`,
+    });
+    const [cap = ''] = objects.map(({ objectId }) => objectId);
+    const transaction = new Transaction();
+    const fees = transaction.moveCall({
+      target: `${packageId}::deposit::collect_fees`,
+      typeArguments: [coinType],
+      arguments: [transaction.object(anchor), transaction.object(cap)],
+    });
+    transaction.transferObjects([fees], owner);
+    return (await this.run(transaction)).digest;
   }
 
   async readBalance(owner: string, coinType: string = SUI_NATIVE_COIN_TYPE) {
@@ -220,10 +247,9 @@ export class SuiNetwork {
   }
 
   private async deployContract(): Promise<void> {
-    const deployer = this.bank.toSuiAddress();
-    const { packageId } = await this.run(buildImmutablePublishTx(deployer));
-    const created = await this.run(buildCreateRegistryTx(deployer, packageId));
-    const [anchor = ''] = created.listChanged(/::deposit::Registry$/);
+    const publish = buildImmutablePublishTx(this.bank.toSuiAddress());
+    const { packageId, listChanged } = await this.run(publish);
+    const [anchor = ''] = listChanged(/::deposit::Registry$/);
     this.setDeployment(anchor, packageId);
   }
 }

@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import type { SuiCheckpoint, SuiTransaction } from '@app/chain';
 import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import { normalizeSuiAddress } from '@zkpay/sdk/sui';
-import type { BlockData, BlockSettlement, BlockTransfer } from '../../core/adapter.js';
+import type {
+  BlockData,
+  BlockSettlement,
+  BlockTransfer,
+  FeeCollection,
+} from '../../core/adapter.js';
 import { encodeSuiCoinCaip19, toFullCoinType } from './sui-coin-type.js';
 import { SuiSweepReader, type SuiSweep } from './sui-sweeps.js';
 
@@ -55,12 +60,23 @@ export class SuiRecordReader {
         ...sweeps.map((sweep) => this.toSettled(sweep)),
         ...refusals.map((refusal) => this.toDeferred(refusal)),
       ],
+      feeCollections: successful.flatMap((tx) => this.listFeeCollections(tx)),
     };
   }
 
   private listSweeps(tx: SuiTransaction): Sweep[] {
     const sweeps = this.sweepReader?.listSweeps(tx) ?? [];
     return sweeps.map((sweep) => ({ ...sweep, tx }));
+  }
+
+  private listFeeCollections(tx: SuiTransaction): FeeCollection[] {
+    const collections = this.sweepReader?.listFeeCollections(tx) ?? [];
+    return collections.map(({ coinType, amount }) => ({
+      txHash: tx.digest,
+      asset: encodeSuiCoinCaip19(this.network, coinType),
+      amount,
+      collectedBy: normalizeSuiAddress(tx.sender),
+    }));
   }
 
   private toTransfer({ tx, deposit, coinType, amount }: Credit): BlockTransfer {
@@ -83,7 +99,6 @@ export class SuiRecordReader {
       kind: 'settled',
       payoutAmount: merchantAmount,
       feeAmount,
-      feeTo: feeAmount > 0n ? 'treasury' : 'destination',
     };
   }
 
