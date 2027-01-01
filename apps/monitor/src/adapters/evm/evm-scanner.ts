@@ -128,7 +128,6 @@ export class EvmScanner implements BlockScanner {
           to,
           amount,
           asset: resolvedAsset,
-          method: isNative ? 'eip7708' : 'log',
         },
       ];
     });
@@ -152,14 +151,13 @@ export class EvmScanner implements BlockScanner {
           to: to.toLowerCase(),
           amount: BigInt(value),
           asset: this.network.nativeAsset,
-          method: 'tx',
         },
       ];
     });
   }
 
   private toSettlement({ receipt, index, sweep }: LocatedSweep): BlockSettlement {
-    const { deposit, token, kind, merchantAmount, feeAmount, feeTo } = sweep;
+    const { deposit, token, kind, merchantAmount, feeAmount } = sweep;
     return {
       txHash: receipt.transactionHash.toLowerCase(),
       source: buildEvmLogSource(index),
@@ -168,7 +166,6 @@ export class EvmScanner implements BlockScanner {
       kind: kind === 'swept' ? 'settled' : 'deferred',
       payoutAmount: merchantAmount,
       feeAmount,
-      ...(feeTo === undefined ? {} : { feeTo }),
       executor: getAddress(receipt.from),
     };
   }

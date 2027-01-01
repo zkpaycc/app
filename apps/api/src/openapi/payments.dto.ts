@@ -130,7 +130,7 @@ export class PayerSettlementDto implements PayerSettlementProjection {
 
   @ApiProperty({
     example: FORWARD.fee_amount,
-    description: 'The fee that the contract paid zkpay, in the smallest unit of `asset`.',
+    description: 'The fee that the contract took for zkpay, in the smallest unit of `asset`.',
   })
   fee_amount!: string;
 

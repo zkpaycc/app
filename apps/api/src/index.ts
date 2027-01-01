@@ -1,30 +1,16 @@
 import type { AddressInfo } from 'node:net';
 import { RegistryProvider, listServedNetworks } from '@app/chain';
 import { DATABASE_LIMITS, createAppDataSource, createIdleRetiringRedisClient } from '@app/db';
-import { createLogger, parseApiConfig, type ApiConfig } from '@app/domain';
-import type { INestApplication } from '@nestjs/common';
-import type { Redis } from 'ioredis';
-import type { DataSource } from 'typeorm';
+import { createLogger, parseApiConfig } from '@app/domain';
 import { createApiNestApp } from './api-app.js';
 import { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
 export { createApiNestApp } from './api-app.js';
 export { ApiRuntimeService } from './runtime/api-runtime.service.js';
 
-export interface RunningApiApp {
-  readonly app: INestApplication;
-  readonly config: ApiConfig;
-  readonly dataSource: DataSource;
-  readonly redis: Redis;
-  readonly registry: RegistryProvider;
-  readonly runtime: ApiRuntimeService;
-  readonly port: number;
-  shutdown(): Promise<void>;
-}
-
 export async function startApiProcess(
   env: Readonly<Record<string, string | undefined>>,
-): Promise<RunningApiApp> {
+): Promise<{ shutdown(): Promise<void> }> {
   const config = parseApiConfig(env);
   const logger = createLogger('api', {
     minLevel: config.NODE_ENV === 'test' ? 'error' : 'info',
@@ -60,5 +46,5 @@ export async function startApiProcess(
     await Promise.allSettled([redis.quit(), dataSource.destroy()]);
   };
 
-  return { app, config, dataSource, redis, registry, runtime, port, shutdown };
+  return { shutdown };
 }

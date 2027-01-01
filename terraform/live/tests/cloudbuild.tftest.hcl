@@ -8,7 +8,6 @@ run "a_person_approves_every_deploy" {
   variables {
     project_id                      = "test-project"
     region                          = "us-central1"
-    environment                     = "live"
     github_connection_name          = "test-connection"
     github_repository               = "acme/app"
     artifact_registry_repository    = "registry.example.test/app"

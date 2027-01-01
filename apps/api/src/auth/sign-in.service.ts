@@ -30,7 +30,7 @@ export class SignInService {
       failClosed: true,
     });
     const { auth } = requireFamily(asked.family);
-    const { config, registry, redis } = this.runtime;
+    const { config, redis } = this.runtime;
     const origin = parseOrigin(asked.origin, config.NODE_ENV);
     const nonce = generateChallengeNonce();
     const now = new Date();
@@ -42,7 +42,6 @@ export class SignInService {
       nowMs: now.getTime(),
       ...(asked.address === undefined ? {} : { address: asked.address }),
       nodeEnv: config.NODE_ENV,
-      registry: registry.client,
     });
     await keepOnce(redis, nonceKey(nonce), stored, NONCE_TTL_SECONDS);
     return {

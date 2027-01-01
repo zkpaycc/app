@@ -33,7 +33,6 @@ describe('signing in with a Solana wallet', () => {
     nowMs: 0,
     address: wallet.address,
     nodeEnv: 'production',
-    registry,
   });
 
   function signIn(body: Record<string, unknown>, nodeEnv = 'production') {
@@ -105,7 +104,6 @@ describe('signing in with a Solana wallet', () => {
         issuedAtIso: '',
         nowMs: 0,
         nodeEnv: 'production',
-        registry,
       }),
     ).toThrow('Query parameter "address" is required for solana sign-in.');
   });

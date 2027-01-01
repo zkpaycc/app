@@ -1,4 +1,4 @@
-import { CHAIN_FAMILIES, RegistryProvider } from '@app/chain';
+import { CHAIN_FAMILIES } from '@app/chain';
 import { PaymentEntity, idColumnsOf } from '@app/db';
 import { formatPaymentRefWithHyphen } from '@app/domain';
 import { decodeId } from '@zkpay/core';
@@ -18,12 +18,21 @@ import { warningsAbout } from '../payments/warnings.js';
 import type { PaymentRequest } from '../schemas/create-payment.js';
 import * as examples from './examples.dto.js';
 
-const { ACCOUNT, CHECKOUT, DESTINATION, EVENT, FORWARD, INVITE, PAYMENT, SIGN_IN, TRANSFER } =
-  examples;
+const {
+  ACCOUNT,
+  CHECKOUT,
+  DESTINATION,
+  EVENT,
+  FORWARD,
+  INVITE,
+  NEW_DESTINATION,
+  PAYMENT,
+  SIGN_IN,
+  TRANSFER,
+} = examples;
 
 const PUBLIC_TEST_WORDS = 'test test test test test test test test test test test junk';
 const SOMETHING = expect.any(String) as unknown;
-const NEW_DESTINATION = { networks: [PAYMENT.network], destination: examples.DESTINATION_WALLET };
 const NEW_STAFF = { family: 'eip155', address: examples.STAFF_WALLET, role: 'staff' };
 
 describe('the examples of the API reference', () => {
@@ -112,7 +121,6 @@ describe('the examples of the API reference', () => {
         nowMs: Date.parse(examples.SOLANA_SIGN_IN.issuedAt),
         address,
         nodeEnv: 'production',
-        registry: new RegistryProvider().client,
       }).responseExtra;
     const [, suiWallet = ''] = SIGN_IN.sui_text.split('\n');
 

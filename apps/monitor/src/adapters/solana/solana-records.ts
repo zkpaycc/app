@@ -41,7 +41,6 @@ export class SolanaRecordReader {
       from,
       asset: this.assetId(token),
       amount,
-      method: 'delta',
       ...(token === null
         ? {}
         : {
@@ -78,7 +77,6 @@ export class SolanaRecordReader {
               source: buildSolanaSweepSource(deposit, ordinal),
               payoutAmount: sweep.merchantAmount,
               feeAmount: sweep.feeAmount,
-              feeTo: sweep.feeAmount > 0n ? 'treasury' : 'destination',
             }
           : {
               ...common,

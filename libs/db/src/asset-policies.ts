@@ -11,7 +11,6 @@ const WHOLE_NUMBER = /^\d+$/;
 const AssetPolicySchema = z.object({
   network: z.string(),
   asset: z.string(),
-  minAmount: z.string().regex(WHOLE_NUMBER),
   sweepThreshold: z.string().regex(WHOLE_NUMBER),
   inputs: z.record(z.string(), z.unknown()),
 });
@@ -37,10 +36,7 @@ export async function publishAssetPolicy(
 ): Promise<AssetPolicy> {
   const key = keyOf(next.network, next.asset);
   const current = await readAssetPolicy(redis, key, logger);
-  const isKept =
-    current !== null &&
-    hardlyDiffer(current.sweepThreshold, next.sweepThreshold) &&
-    hardlyDiffer(current.minAmount, next.minAmount);
+  const isKept = current !== null && hardlyDiffer(current.sweepThreshold, next.sweepThreshold);
   const published = isKept ? current : next;
   await redis.set(key, JSON.stringify(published), 'EX', LIFETIME_SECONDS);
   return published;

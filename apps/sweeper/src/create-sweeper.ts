@@ -11,69 +11,57 @@ import { NetworkSweeper } from './core/sweep-flow.js';
 import { SweepLease } from './core/sweep-lease.js';
 import { SweepStore } from './core/sweep-store.js';
 
-export interface CreateSweeperOptions {
+export interface CreateSweepEngineOptions {
   readonly network: string;
-  readonly leaseHolder: string;
   readonly dataSource: DataSource;
   readonly redis: Redis;
   readonly registry: RegistryClient;
   readonly pool: RpcProviderPool;
   readonly signing: SigningService;
   readonly margin: number;
-  readonly pollMs: number;
   readonly batchSize?: number | undefined;
-  readonly maxBatchAttempts?: number | undefined;
-  readonly batchRetryDelayMs?: number | undefined;
-  readonly raiseFeeAfterMs?: number | undefined;
-  readonly staleBumpAfterMs?: number | undefined;
-  readonly cancelAfterMs?: number | undefined;
   readonly inFlightPollMs?: number | undefined;
+  readonly watchTimeoutMs?: number | undefined;
   readonly prices?: DualSourcePriceReader | undefined;
   readonly logger: StructuredLogger;
 }
 
+export interface CreateSweeperOptions extends CreateSweepEngineOptions {
+  readonly leaseHolder: string;
+  readonly pollMs: number;
+  readonly maxBatchAttempts?: number | undefined;
+  readonly batchRetryDelayMs?: number | undefined;
+}
+
 export function createNetworkSweeper(options: CreateSweeperOptions): NetworkSweeper {
-  const { network, leaseHolder, dataSource, redis, registry, pool, signing, logger } = options;
-  const { margin, pollMs, prices } = options;
-  const family = SWEEPER_FAMILIES.get(registry.getNetwork(network)?.family ?? '');
-  if (family === undefined) throw new Error(`No sweeper is known for ${network}`);
-
-  const store = new SweepStore(dataSource, network, logger);
-  const economics = new SweepEconomics({ network, registry, redis, margin, prices, logger });
-  const anchors = deployedAnchors(registry, network);
-  const adapter = family.createAdapter({
-    network,
-    pool,
-    registry,
-    signing,
-    logger,
-  });
-  const engine = new SweepEngine({
-    network,
-    adapter,
-    store,
-    economics,
-    anchors,
-    logger,
-    batchSize: options.batchSize,
-    raiseFeeAfterMs: options.raiseFeeAfterMs,
-    staleBumpAfterMs: options.staleBumpAfterMs,
-    cancelAfterMs: options.cancelAfterMs,
-    inFlightPollMs: options.inFlightPollMs,
-  });
-
+  const { network, redis, leaseHolder, logger } = options;
   return new NetworkSweeper({
     network,
     redis,
-    store,
-    economics,
     lease: new SweepLease(redis, network, leaseHolder),
-    engine,
-    anchors,
-    pollMs,
+    engine: createSweepEngine(options),
+    pollMs: options.pollMs,
     maxBatchAttempts: options.maxBatchAttempts,
     batchRetryDelayMs: options.batchRetryDelayMs,
     logger,
+  });
+}
+
+export function createSweepEngine(options: CreateSweepEngineOptions): SweepEngine {
+  const { network, dataSource, redis, registry, pool, signing, margin, prices, logger } = options;
+  const family = SWEEPER_FAMILIES.get(registry.getNetwork(network)?.family ?? '');
+  if (family === undefined) throw new Error(`No sweeper is known for ${network}`);
+
+  return new SweepEngine({
+    network,
+    adapter: family.createAdapter({ network, pool, registry, signing, logger }),
+    store: new SweepStore(dataSource, network, logger),
+    economics: new SweepEconomics({ network, registry, redis, margin, prices, logger }),
+    anchors: deployedAnchors(registry, network),
+    logger,
+    batchSize: options.batchSize,
+    inFlightPollMs: options.inFlightPollMs,
+    watchTimeoutMs: options.watchTimeoutMs,
   });
 }
 

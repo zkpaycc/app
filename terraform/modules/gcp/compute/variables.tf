@@ -8,11 +8,6 @@ variable "region" {
   type        = string
 }
 
-variable "environment" {
-  description = "Deployment environment label (live)."
-  type        = string
-}
-
 variable "vpc_name" {
   description = "VPC network name for Cloud Run Direct VPC egress."
   type        = string

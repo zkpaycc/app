@@ -1,5 +1,5 @@
 locals {
-  name_prefix               = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  name_prefix               = "zkpay"
   repo_slug                 = replace(var.github_repository, "/", "-")
   approval_emails_enabled   = length(var.approval_notification_emails) > 0
   approval_integration_name = "${local.name_prefix}-deploy-approval-email"

@@ -31,8 +31,8 @@ describe('BlockProcessor', () => {
     const raw: BlockData = {
       header: HEADER,
       transfers: [
-        { txHash: 'tx1', source: 'delta:1', to: STRANGER, asset: ASSET, amount: 10n, method: 'delta' },
-        { txHash: 'tx2', source: 'delta:2', to: DEPOSIT, from: `${NETWORK}:payer`, asset: ASSET, amount: 500n, method: 'delta' },
+        { txHash: 'tx1', source: 'delta:1', to: STRANGER, asset: ASSET, amount: 10n },
+        { txHash: 'tx2', source: 'delta:2', to: DEPOSIT, from: `${NETWORK}:payer`, asset: ASSET, amount: 500n },
       ],
       settlements: [
         {
@@ -52,7 +52,6 @@ describe('BlockProcessor', () => {
           kind: 'settled',
           payoutAmount: 495n,
           feeAmount: 5n,
-          feeTo: 'treasury',
           executor: 'sweeper',
         },
         {
@@ -78,7 +77,6 @@ describe('BlockProcessor', () => {
         from: `${NETWORK}:payer`,
         asset: ASSET,
         amount: 500n,
-        method: 'delta',
       },
     ]);
     expect(matched.sweepFacts).toEqual([
@@ -90,7 +88,6 @@ describe('BlockProcessor', () => {
         kind: 'swept',
         merchantAmount: 495n,
         feeAmount: 5n,
-        feeTo: 'treasury',
         sweptBy: 'sweeper',
       },
       {
@@ -129,7 +126,6 @@ describe('BlockProcessor', () => {
           to: STRANGER,
           asset: ASSET,
           amount: 100n,
-          method: 'delta',
           accountRef: { account: OTHER_ACCOUNT, assetRef: MINT, qualifier: 'Tokenkeg' },
         },
         {
@@ -138,7 +134,6 @@ describe('BlockProcessor', () => {
           to: DEPOSIT,
           asset: ASSET,
           amount: 200n,
-          method: 'delta',
           accountRef: { account: OTHER_ACCOUNT, assetRef: MINT, qualifier: 'Tokenkeg' },
         },
         {
@@ -147,7 +142,6 @@ describe('BlockProcessor', () => {
           to: DEPOSIT,
           asset: ASSET,
           amount: 300n,
-          method: 'delta',
           accountRef: { account: ATA, assetRef: MINT, qualifier: 'Tokenkeg' },
         },
       ],
@@ -165,6 +159,33 @@ describe('BlockProcessor', () => {
         mint: MINT,
         account: OTHER_ACCOUNT,
         tx_hash: 'tx-non-ata',
+      },
+    ]);
+  });
+
+  it('reports every collection of the fees', async () => {
+    const warnings: object[] = [];
+    const processor = new BlockProcessor({
+      payments: lookupOf(),
+      logger: createLogger('test', { sink: (line) => warnings.push(JSON.parse(line) as object) }),
+    });
+    const asset = 'sui:testnet/slip44:784';
+
+    await processor.match({
+      header: HEADER,
+      transfers: [],
+      settlements: [],
+      feeCollections: [{ txHash: 'tx', asset, amount: 7n, collectedBy: STRANGER }],
+    });
+
+    expect(warnings).toMatchObject([
+      {
+        level: 'warn',
+        message: 'monitor_fees_collected',
+        tx_hash: 'tx',
+        asset,
+        amount: '7',
+        collected_by: STRANGER,
       },
     ]);
   });

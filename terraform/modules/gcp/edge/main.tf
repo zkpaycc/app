@@ -1,5 +1,5 @@
 locals {
-  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  name_prefix = "zkpay"
 
   # A Cloud Armor rule takes at most 10 ranges.
   cloudflare_cidr_chunks = chunklist(concat(var.cloudflare_ipv4_cidrs, var.cloudflare_ipv6_cidrs), 10)

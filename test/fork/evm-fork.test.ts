@@ -19,6 +19,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../eventually.js';
+import { runSweepPass } from '../sweep-pass.js';
 import type { Receipt } from './anvil-chain.js';
 import {
   FORK_TEST_ACCOUNTS,
@@ -47,9 +48,9 @@ describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profil
   }
 
   async function forwardDue(): Promise<OperatorTxEntity[]> {
-    const sweeper = harness.createSweeper();
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    const engine = harness.createSweepEngine();
+    await runSweepPass(engine);
+    await runSweepPass(engine);
     await confirmNewBlocks();
     return harness.listForwards();
   }
@@ -499,8 +500,8 @@ describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profil
         exceptions: expect.arrayContaining(['wrong_network']) as unknown,
       });
 
-      await harness.createSweeper({ chain: base }).runPassOnce();
-      await harness.createSweeper().runPassOnce();
+      await runSweepPass(harness.createSweepEngine({ chain: base }));
+      await runSweepPass(harness.createSweepEngine());
       expect(await harness.listForwards()).toEqual([]);
       expect(await base.readBalance(payment.depositAddress, base.usdc)).toBe(USDC_AMOUNT);
     });
@@ -588,16 +589,16 @@ describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profil
       const sentBefore = await countSent();
 
       await ethereum.rpc('evm_setAutomine', [false]);
-      await harness.createSweeper().runPassOnce();
+      await runSweepPass(harness.createSweepEngine());
       const [sent] = await harness.listForwards();
       expect(sent).toMatchObject({ status: 'broadcast' });
 
       await harness.dataSource.query(
         `UPDATE operator_txs SET status = 'signed', broadcast_at = NULL`,
       );
-      await harness.createSweeper().runPassOnce();
+      await runSweepPass(harness.createSweepEngine());
       await ethereum.mineBlock();
-      await harness.createSweeper().runPassOnce();
+      await runSweepPass(harness.createSweepEngine());
       const txHash = sent?.txHash;
       expect(await harness.listForwards()).toMatchObject([{ txHash, status: 'included' }]);
       expect(await countSent()).toBe(sentBefore + 1);

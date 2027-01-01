@@ -30,7 +30,7 @@ describe('webhook endpoints of a merchant', () => {
   let scope: OwnerScope;
 
   const scopeOf = (merchantId: string): OwnerScope =>
-    createOwnerScope({ merchantId, role: 'owner', via: 'session' });
+    createOwnerScope({ merchantId, via: 'session' });
 
   beforeAll(async () => {
     dataSource = await openEmptyDatabase();

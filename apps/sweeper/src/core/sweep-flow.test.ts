@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { OperatorTxEntity, UnsweptBalanceEntity, createRedisClient, type PaymentEntity } from '@app/db';
 import { createLogger } from '@app/domain';
+import { SigningPolicyError } from '@app/signing';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
+import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../../../../test/eventually.js';
 import {
   NETWORK,
@@ -14,12 +16,7 @@ import {
   recordTransfers,
 } from '../../../../test/payments.js';
 import { REDIS_URL, openEmptyDatabase } from '../../../../test/stores.js';
-import type {
-  AdapterCapabilities,
-  PreparedItem,
-  PreparedTx,
-  TxAdapter,
-} from './adapter.js';
+import type { PreparedItem, PreparedTx, TxAdapter } from './adapter.js';
 import { SweepEconomics } from './economics.js';
 import { SweepEngine } from './sweep-engine.js';
 import { NetworkSweeper } from './sweep-flow.js';
@@ -102,11 +99,8 @@ describe('NetworkSweeper with the real queue', () => {
     const sweeper = new NetworkSweeper({
       network: NETWORK,
       redis,
-      store,
-      economics,
       lease: new SweepLease(redis, NETWORK, 'ours'),
       engine,
-      anchors: [anchor],
       pollMs: overrides.pollMs ?? 300_000,
       maxBatchAttempts: overrides.maxBatchAttempts ?? 5,
       batchRetryDelayMs: overrides.batchRetryDelayMs ?? 30,
@@ -117,6 +111,109 @@ describe('NetworkSweeper with the real queue', () => {
     return sweeper;
   }
 
+  function instantAdapter(change: Partial<TxAdapter> = {}): TxAdapter {
+    return {
+      network: NETWORK,
+      capabilities: {
+        maxBatchSize: 2,
+        workerConcurrency: 1,
+        accountModel: 'nonce',
+        supportsReplacement: false,
+        supportsCancel: false,
+        synchronousFinality: true,
+      },
+      getSignerAddress: () => Promise.resolve(WALLET),
+      getAccountState: () => Promise.resolve({ spendableNative: 10n ** 18n }),
+      simulate: (item) =>
+        Promise.resolve({
+          kind: 'ready',
+          prepared: {
+            item,
+            onChainAmount: BigInt(WORTH),
+            estimatedCostNative: 10n,
+          },
+        }),
+      prepareTx: () =>
+        Promise.resolve({
+          feeCap: 100n,
+          sign: () =>
+            Promise.resolve({
+              signerAddress: WALLET,
+              nonce: null,
+              rawTx: Buffer.from('ok'),
+              txHash: `0x${randomBytes(32).toString('hex')}`,
+              feeCap: 100n,
+            }),
+        }),
+      broadcast: (_raw, txHash) =>
+        Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } }),
+      getTransactionStatus: ([tx]) =>
+        Promise.resolve({ kind: 'mined', outcome: { txHash: tx?.txHash ?? '', succeeded: true } }),
+      ...change,
+    };
+  }
+
+  async function finishTick(sweeper: NetworkSweeper): Promise<void> {
+    const runs = new Queue(sweeper.runsQueueName, { connection: redis, skipVersionCheck: true });
+    await sweeper.triggerTick('tick-of-the-test');
+    await eventually(async () => {
+      expect(await runs.getJob('tick-of-the-test')).toBeUndefined();
+    });
+    await runs.close();
+  }
+
+  it('sweeps nothing while another sweeper has the lease', async () => {
+    await pay(1);
+    const lease = new SweepLease(redis, NETWORK, 'theirs');
+    await lease.renew();
+    const sweeper = startSweeper(instantAdapter());
+
+    await finishTick(sweeper);
+    expect(logs).toEqual([]);
+
+    await lease.release();
+    await finishTick(sweeper);
+    await eventually(async () => {
+      expect(await dataSource.getRepository(OperatorTxEntity).count()).toBe(1);
+    });
+  });
+
+  it('logs why a tick failed, as when the signer refuses to raise a fee', async () => {
+    await dataSource.getRepository(OperatorTxEntity).insert({
+      network: NETWORK,
+      signerAddress: WALLET,
+      nonce: '0',
+      purpose: 'sweep',
+      rawTx: Buffer.from('waiting'),
+      txHash: `0x${randomBytes(32).toString('hex')}`,
+      feeCap: '100',
+      status: 'broadcast',
+      digests: [],
+      broadcastAt: new Date(Date.now() - 60_000),
+    });
+    const refusal = new SigningPolicyError('replace_bump_too_small', 'It has to offer more');
+
+    startSweeper(
+      instantAdapter({
+        capabilities: { ...instantAdapter().capabilities, supportsReplacement: true },
+        getTransactionStatus: () => Promise.resolve({ kind: 'pending', shouldResend: false }),
+        buildReplacement: () => Promise.reject(refusal),
+      }),
+    );
+
+    await eventually(() => {
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          level: 'warn',
+          message: 'sweep_tick_failed',
+          network: NETWORK,
+          job: 'tick',
+          error: { name: refusal.name, message: refusal.message, code: refusal.code },
+        }),
+      );
+    });
+  });
+
   it('sweeps 65 EVM payments in batches of 20, one after the other', async () => {
     await pay(65);
     let activeBroadcasts = 0;
@@ -126,7 +223,6 @@ describe('NetworkSweeper with the real queue', () => {
     const batchSizes: number[] = [];
 
     const adapter: TxAdapter = {
-      family: 'eip155',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 20,
@@ -145,7 +241,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 10n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: (items: readonly PreparedItem[]): Promise<PreparedTx> =>
@@ -208,60 +303,14 @@ describe('NetworkSweeper with the real queue', () => {
     if (poisoned === undefined) throw new Error('expected payment');
     let poisonedAttempts = 0;
 
-    const capabilities: AdapterCapabilities = {
-      maxBatchSize: 2,
-      workerConcurrency: 1,
-      accountModel: 'nonce',
-      supportsReplacement: false,
-      supportsCancel: false,
-      synchronousFinality: true,
-    };
-
-    const adapter: TxAdapter = {
-      family: 'eip155',
-      network: NETWORK,
-      capabilities,
-      getSignerAddress: () => Promise.resolve(WALLET),
-      getAccountState: () => Promise.resolve({ spendableNative: 10n ** 18n }),
-      simulate: (item) =>
-        Promise.resolve({
-          kind: 'ready',
-          prepared: {
-            item,
-            onChainAmount: BigInt(WORTH),
-            estimatedCostNative: 10n,
-            maxFeeNative: 100n,
-          },
-        }),
-      prepareTx: (items: readonly PreparedItem[]) =>
-        Promise.resolve({
-          feeCap: 100n,
-          sign: () => {
-            if (items.some(({ item }) => item.digest.equals(poisoned.digest))) {
-              poisonedAttempts += 1;
-              return Promise.reject(new Error('transient RPC failure on batch 0'));
-            }
-            return Promise.resolve({
-              signerAddress: WALLET,
-              nonce: null,
-              rawTx: Buffer.from('ok'),
-              txHash: `0x${randomBytes(32).toString('hex')}`,
-              feeCap: 100n,
-            });
-          },
-        }),
-      broadcast: (_raw, txHash) =>
-        Promise.resolve({ kind: 'finalized', outcome: { txHash, succeeded: true } }),
-      getTransactionStatus: ([tx]) =>
-        Promise.resolve({ kind: 'mined', outcome: { txHash: tx?.txHash ?? '', succeeded: true } }),
-    };
-
-    vi.spyOn(adapter, 'getAccountState').mockImplementation((_wallet, _caps, _count, balances) => {
-      if (balances.length === 2 && balances.some((b) => b.digest.equals(poisoned.digest))) {
-        poisonedAttempts += 1;
-        return Promise.reject(new Error('All RPC providers failed'));
-      }
-      return Promise.resolve({ spendableNative: 10n ** 18n });
+    const adapter = instantAdapter({
+      getAccountState: (_wallet, _caps, _count, balances) => {
+        if (balances.some(({ digest }) => digest.equals(poisoned.digest))) {
+          poisonedAttempts += 1;
+          return Promise.reject(new Error('All RPC providers failed'));
+        }
+        return Promise.resolve({ spendableNative: 10n ** 18n });
+      },
     });
 
     startSweeper(adapter, { batchSize: 2, maxBatchAttempts: 5, batchRetryDelayMs: 25 });
@@ -302,7 +351,6 @@ describe('NetworkSweeper with the real queue', () => {
     };
 
     const adapter: TxAdapter = {
-      family: 'solana',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 1,
@@ -323,7 +371,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 100n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: () =>
@@ -385,7 +432,6 @@ describe('NetworkSweeper with the real queue', () => {
     type MockSuiCtx = { readonly spendableNative: bigint; readonly holdsConsolidation?: boolean };
 
     const adapter: TxAdapter<PreparedItem, MockSuiCtx> = {
-      family: 'sui',
       network: NETWORK,
       capabilities: {
         maxBatchSize: 1,
@@ -432,7 +478,6 @@ describe('NetworkSweeper with the real queue', () => {
             item,
             onChainAmount: BigInt(WORTH),
             estimatedCostNative: 100n,
-            maxFeeNative: 100n,
           },
         }),
       prepareTx: (_items, ctx) =>

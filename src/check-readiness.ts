@@ -11,17 +11,15 @@ import {
 type Env = Readonly<Record<string, string | undefined>>;
 
 export async function checkWorkerReadiness(args: readonly string[], env: Env): Promise<boolean> {
-  const { REDIS_URL, REDIS_TLS_CA_CERT, IMAGE_TAG } = parseReadinessConfig(env);
+  const { REDIS_URL, REDIS_TLS_CA_CERT, IMAGE_TAG: expectedImageTag } = parseReadinessConfig(env);
   const { values: flags } = parseArgs({
     args: [...args],
     options: {
-      'expected-tag': { type: 'string', default: IMAGE_TAG },
       roles: { type: 'string', default: WORKER_ROLES.join(',') },
       'timeout-ms': { type: 'string', default: '300000' },
       'poll-ms': { type: 'string', default: '3000' },
     },
   });
-  const expectedImageTag = flags['expected-tag'];
   const roles = parseRoles(flags.roles);
   const timeoutMs = parseMilliseconds('--timeout-ms', flags['timeout-ms']);
   const pollIntervalMs = parseMilliseconds('--poll-ms', flags['poll-ms']);

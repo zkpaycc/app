@@ -36,7 +36,6 @@ export interface SweepLog {
   readonly kind: 'swept' | 'deferred';
   readonly merchantAmount: bigint;
   readonly feeAmount: bigint;
-  readonly feeTo?: 'treasury' | 'destination';
 }
 
 export function isNativeLog({ address }: RpcLog): boolean {
@@ -45,11 +44,11 @@ export function isNativeLog({ address }: RpcLog): boolean {
 
 export function readTransferLog(
   { address, topics, data }: RpcLog,
-  factory?: string,
+  factory: string,
 ): TransferLog | null {
   const topic = topics[0]?.toLowerCase();
   if (topic === RECEIVED_TOPIC) {
-    if (factory === undefined || address.toLowerCase() !== factory.toLowerCase()) return null;
+    if (address.toLowerCase() !== factory.toLowerCase()) return null;
     try {
       const { args } = decodeEventLog({
         abi: RECEIVED_ABI,
@@ -80,10 +79,10 @@ export function readTransferLog(
 
 export function readSweepLog(
   { address, topics, data }: RpcLog,
-  factory?: string,
+  factory: string,
 ): SweepLog | null {
   if (!SWEEP_TOPICS.has(topics[0]?.toLowerCase() ?? '')) return null;
-  if (factory !== undefined && address.toLowerCase() !== factory.toLowerCase()) return null;
+  if (address.toLowerCase() !== factory.toLowerCase()) return null;
   try {
     const { eventName, args } = decodeEventLog({
       abi: SWEEP_ABI,
@@ -101,7 +100,6 @@ export function readSweepLog(
       kind: 'swept',
       merchantAmount: args.amount,
       feeAmount: args.fee,
-      feeTo: args.feeToTreasury ? 'treasury' : 'destination',
     };
   } catch {
     return null;

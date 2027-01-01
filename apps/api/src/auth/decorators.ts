@@ -89,14 +89,13 @@ export function tryGetOwnerScope({ auth }: { readonly auth: RequestAuth }): Owne
     case 'api_key':
       return createOwnerScope({
         merchantId: auth.merchantId,
-        role: null,
         via: 'api_key',
         testMode: auth.testMode,
       });
     case 'session':
       return auth.merchantId === null
         ? null
-        : createOwnerScope({ merchantId: auth.merchantId, role: auth.role, via: 'session' });
+        : createOwnerScope({ merchantId: auth.merchantId, via: 'session' });
   }
 }
 

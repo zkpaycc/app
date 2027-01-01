@@ -1,5 +1,5 @@
 locals {
-  name_prefix = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  name_prefix = "zkpay"
 }
 
 resource "google_kms_key_ring" "operators" {

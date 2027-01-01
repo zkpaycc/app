@@ -112,15 +112,10 @@ function assetAddressOf(asset: string): Address {
   return start === -1 ? zeroAddress : getAddress(asset.slice(start + ERC20.length));
 }
 
-/** A transaction made for an older contract calls functions that this ABI does not have. */
 function decodeAssets(data: Hex): readonly (Address | undefined)[] {
-  try {
-    const { functionName, args } = decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data });
-    if (functionName === 'sweepMany') return args[0].map(({ assets }) => assets[0]);
-    return functionName === 'sweep' ? [args[2][0]] : [];
-  } catch {
-    return [];
-  }
+  const { functionName, args } = decodeFunctionData({ abi: ZKPAY_DEPOSIT_FACTORY_ABI, data });
+  if (functionName === 'sweepMany') return args[0].map(({ assets }) => assets[0]);
+  return functionName === 'sweep' ? [args[2][0]] : [];
 }
 
 function keyOf(deposit: string, asset: Address | undefined): string {

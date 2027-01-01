@@ -1,8 +1,3 @@
-output "keyring_id" {
-  description = "Cloud KMS keyring resource ID."
-  value       = google_kms_key_ring.operators.id
-}
-
 output "evm_operator_key_id" {
   description = "Cloud KMS CryptoKey ID for the EVM (and EIP-712 webhook) secp256k1 HSM key."
   value       = google_kms_crypto_key.evm_operator.id

@@ -1,5 +1,6 @@
 import type { SuiDeniedTransaction, SuiMoveCall, SuiTransaction } from '@app/chain';
 import { bcs } from '@mysten/sui/bcs';
+import { deriveDynamicFieldID } from '@mysten/sui/utils';
 import type { SchemeDeployment } from '@zkpay/registry';
 import {
   deriveSuiDepositRaw,
@@ -19,7 +20,15 @@ export const SweptEvent = bcs.struct('Swept', {
   feeAmount: bcs.u64(),
 });
 
+export const FeesCollectedEvent = bcs.struct('FeesCollected', {
+  registry: bcs.Address,
+  coinType: bcs.string(),
+  amount: bcs.u64(),
+});
+
 const SWEEP_FUNCTIONS = ['sweep_coins', 'sweep_balance'];
+/** Move gives a struct without fields one that is `false`. */
+const EMPTY_STRUCT = Uint8Array.of(0);
 
 export interface SuiSweep {
   readonly eventIndex: number;
@@ -29,19 +38,23 @@ export interface SuiSweep {
   readonly feeAmount: bigint;
 }
 
+export interface SuiFeeCollection {
+  readonly coinType: string;
+  readonly amount: bigint;
+}
+
 interface Payout {
   readonly deposit: string;
-  readonly destination: string;
+  /** The issuer of the coin stops the payout by blocking one of them. */
+  readonly parties: readonly string[];
 }
 
 export class SuiSweepReader {
   private readonly module: string;
-  private readonly treasury: string;
 
-  constructor({ packageId, treasury }: SchemeDeployment) {
+  constructor({ packageId }: SchemeDeployment) {
     if (typeof packageId !== 'string') throw new Error('The Sui deployment names no package');
     this.module = `${normalizeSuiAddress(packageId)}::deposit`;
-    this.treasury = normalizeSuiAddress(treasury);
   }
 
   listSweeps({ events }: SuiTransaction): SuiSweep[] {
@@ -60,16 +73,22 @@ export class SuiSweepReader {
     });
   }
 
+  listFeeCollections({ events }: SuiTransaction): SuiFeeCollection[] {
+    return events.flatMap(({ type, contents }) => {
+      if (type !== `${this.module}::FeesCollected`) return [];
+      const { coinType, amount } = FeesCollectedEvent.parse(contents);
+      return [{ coinType: toFullCoinType(coinType), amount: BigInt(amount) }];
+    });
+  }
+
   /** Anybody can make a sweep fail in other ways, which says nothing about the money. */
   listRefusedDeposits({ coinType, deniedAddress, calls }: SuiDeniedTransaction): string[] {
     const deposits = calls.flatMap((call) => {
       const payout = this.readPayout(call, toFullCoinType(coinType));
       if (payout === null) return [];
-      const { deposit, destination } = payout;
       const isRefused =
-        deniedAddress === undefined ||
-        [deposit, destination, this.treasury].includes(normalizeSuiAddress(deniedAddress));
-      return isRefused ? [deposit] : [];
+        deniedAddress === undefined || payout.parties.includes(normalizeSuiAddress(deniedAddress));
+      return isRefused ? [payout.deposit] : [];
     });
     return [...new Set(deposits)];
   }
@@ -81,16 +100,24 @@ export class SuiSweepReader {
     const isSweep = SWEEP_FUNCTIONS.some((name) => target === `${this.module}::${name}`);
     if (!isSweep || toFullCoinType(coinType) !== wantedType) return null;
     const registryId = inputs[0]?.objectId;
-    const destination = inputs[3]?.pure;
-    const digest = inputs[4]?.pure;
+    const destination = inputs[2]?.pure;
+    const digest = inputs[3]?.pure;
     if (registryId === undefined || destination?.length !== 32 || digest?.length !== 33) {
       return null;
     }
-    const deposit = deriveSuiDepositRaw(
-      parseSuiAddress(registryId),
-      destination,
-      bcs.byteVector().parse(digest),
+    const deposit = formatSuiAddress(
+      deriveSuiDepositRaw(
+        parseSuiAddress(registryId),
+        destination,
+        bcs.byteVector().parse(digest),
+      ),
     );
-    return { deposit: formatSuiAddress(deposit), destination: formatSuiAddress(destination) };
+    const fees = deriveDynamicFieldID(
+      registryId,
+      `${this.module}::FeesKey<${wantedType}>`,
+      EMPTY_STRUCT,
+    );
+    const registry = normalizeSuiAddress(registryId);
+    return { deposit, parties: [deposit, formatSuiAddress(destination), registry, fees] };
   }
 }

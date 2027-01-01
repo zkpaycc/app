@@ -1,8 +1,9 @@
 import { Transaction } from '@mysten/sui/transactions';
 import type { Asset } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/sui';
 import compiled from './coin/test_coin.json' with { type: 'json' };
 import { NETWORK, type SuiNetwork } from './sui-network.js';
+
+const FREEZE_LIST_OBJECT_ID = '0xcf';
 
 export class TestCoin {
   readonly asset: Asset;
@@ -22,7 +23,6 @@ export class TestCoin {
       standard: 'sui-coin',
       contract: type,
       sweepThreshold: '1000000',
-      minAmount: '1000000',
     };
   }
 
@@ -51,7 +51,7 @@ export class TestCoin {
       target: `0x2::coin_regulation::${name}`,
       typeArguments: [this.type],
       arguments: [
-        transaction.object(schemeConstants().freezeListObjectId),
+        transaction.object(FREEZE_LIST_OBJECT_ID),
         transaction.object(this.cap),
         ...addresses.map((address) => transaction.pure.address(address)),
       ],

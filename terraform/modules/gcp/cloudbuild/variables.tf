@@ -8,11 +8,6 @@ variable "region" {
   type        = string
 }
 
-variable "environment" {
-  description = "Environment label (live)."
-  type        = string
-}
-
 variable "github_connection_name" {
   description = "Existing Cloud Build 2nd-gen GitHub connection name in var.region."
   type        = string
@@ -96,10 +91,4 @@ variable "approval_notification_emails" {
   description = "Recipient email addresses for native Google Application Integration PENDING approval emails (sent from noreply-application-integration@google.com)."
   type        = list(string)
   default     = []
-}
-
-variable "labels" {
-  description = "Common labels applied to Cloud Build resources."
-  type        = map(string)
-  default     = {}
 }

@@ -15,7 +15,7 @@ import { times } from './traffic.js';
 
 describe('webhooks after a year of payments', () => {
   const dataSource = createAppDataSource(DATABASE_URL);
-  const owner = { merchantId: BIGGEST_MERCHANT, role: 'owner', via: 'session' } as const;
+  const owner = { merchantId: BIGGEST_MERCHANT, via: 'session' } as const;
   let endpointId: string;
   let paymentDigest: Buffer;
 

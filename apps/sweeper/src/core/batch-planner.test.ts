@@ -19,7 +19,6 @@ function itemOf(batchWeight: bigint, maxBatchSize: number | null = null): Prepar
     },
     onChainAmount: 1_000_000n,
     estimatedCostNative: 1_000n,
-    maxFeeNative: 2_000n,
     batchWeight,
   };
 }
@@ -137,7 +136,7 @@ describe('planBatches', () => {
     expect(batches.flat()).toEqual(items);
   });
 
-  it('always emits 1-item batches when maxBatchSize is 1 (Solana/Sui)', () => {
+  it('always emits 1-item batches when maxBatchSize is 1 (Solana)', () => {
     const items = Array.from({ length: 5 }, () => itemOf(100n));
     const batches = planBatches(items, { maxBatchSize: 1 });
 

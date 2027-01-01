@@ -360,7 +360,9 @@
             "description": "The body that you will send to the route of the change, without the nonce and the signature. If the path of that route has an id, add it as `destination_id`, `endpoint_id` or `wallet_id`.",
             "example": {
               "destination": "0x1111111111111111111111111111111111111111",
-              "family": "eip155"
+              "networks": [
+                "eip155:84532"
+              ]
             },
             "type": "object"
           }
@@ -838,18 +840,12 @@
           "signed_by": {
             "description": "The wallet that signed the text, as a CAIP-10 account id.",
             "example": "eip155:84532:0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "signed_text": {
             "description": "The text that the owner wallet signed, so that you can check the signature yourself.",
             "example": "zkpay: add a destination\n\nMerchant: Acme Ltd (7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e)\nOrigin: https://app.zkpay.cc\nMode: test\nNetwork: Base Sepolia (eip155:84532)\nNew destination: 0x1111111111111111111111111111111111111111\nApplies to: new ids only; issued ids keep paying their own destination\nNonce: a38caa2e82d26142e6ec0f4bda813be4\nIssued At: 2026-12-27T09:04:30Z",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "status": {
             "description": "`active`: new payments on this network can go to it. `replaced`: another wallet took its place on this network. `retired`: you retired it on this network. Payments that already pay the wallet keep paying it in every case.",
@@ -1256,7 +1252,7 @@
             ]
           },
           "fee_amount": {
-            "description": "The fees that the contract paid zkpay on those forwards, in the smallest unit of `asset`.",
+            "description": "The fees that the contract took for zkpay on those forwards, in the smallest unit of `asset`.",
             "example": "50000",
             "type": "string"
           },
@@ -2153,7 +2149,7 @@
             "type": "string"
           },
           "fee_amount": {
-            "description": "The fee that the contract paid zkpay, in the smallest unit of `asset`.",
+            "description": "The fee that the contract took for zkpay, in the smallest unit of `asset`.",
             "example": "50000",
             "type": "string"
           },
@@ -4945,7 +4941,7 @@
     },
     "/v2/registry": {
       "get": {
-        "description": "Returns the networks, assets, minimums and contracts that zkpay knows, as one JSON file. The `x-zkpay-registry-sha256` header holds the SHA-256 hash of the file.",
+        "description": "Returns the networks, assets and contracts that zkpay knows, as one JSON file. The `x-zkpay-registry-sha256` header holds the SHA-256 hash of the file.",
         "operationId": "HealthController_getRegistry",
         "parameters": [],
         "responses": {

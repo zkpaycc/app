@@ -27,9 +27,8 @@ data "cloudflare_zone" "root" {
 module "gcp_network" {
   source = "../modules/gcp/network"
 
-  project_id  = var.project_id
-  region      = var.region
-  environment = local.environment
+  project_id = var.project_id
+  region     = var.region
 
   depends_on = [google_project_service.apis]
 }
@@ -51,8 +50,6 @@ module "cloudflare_edge" {
   support_inbox           = var.support_inbox
   manage_support_mail     = var.manage_support_mail
   dmarc_report_address    = var.dmarc_report_address
-  manage_zone_settings    = true
-  manage_edge_rate_limits = true
   api_origin_ip           = module.gcp_network.api_origin_ip
   realtime_worker_service = "zkpay-realtime"
   pages_project_prefix    = "zkpay"
@@ -63,7 +60,6 @@ module "gcp_kms" {
 
   project_id                   = var.project_id
   region                       = var.region
-  environment                  = local.environment
   worker_service_account_email = local.sa_emails.worker
   quota_contact_email          = var.quota_contact_email
   labels                       = local.labels
@@ -76,7 +72,6 @@ module "gcp_data" {
 
   project_id                   = var.project_id
   region                       = var.region
-  environment                  = local.environment
   vpc_id                       = module.gcp_network.vpc_id
   psa_connection_id            = module.gcp_network.psa_connection_id
   memorystore_psc_policy_id    = module.gcp_network.memorystore_psc_policy_id
@@ -97,7 +92,6 @@ module "gcp_compute" {
 
   project_id               = var.project_id
   region                   = var.region
-  environment              = local.environment
   vpc_name                 = module.gcp_network.vpc_name
   cloudrun_subnet_name     = module.gcp_network.cloudrun_subnet_name
   worker_network_tag       = module.gcp_network.worker_network_tag
@@ -132,7 +126,6 @@ module "gcp_edge" {
 
   project_id                   = var.project_id
   region                       = var.region
-  environment                  = local.environment
   api_hostname                 = local.api_hostname
   api_service_name             = module.gcp_compute.api_service_name
   api_origin_address_self_link = module.gcp_network.api_origin_address_self_link
@@ -174,7 +167,6 @@ module "gcp_cloudbuild" {
 
   project_id                      = var.project_id
   region                          = var.region
-  environment                     = local.environment
   github_connection_name          = var.cloudbuild_github_connection_name
   github_repository               = var.cloudbuild_github_repository
   artifact_registry_repository    = module.gcp_compute.artifact_registry_repository
@@ -186,7 +178,6 @@ module "gcp_cloudbuild" {
   migrate_job_name                = module.gcp_compute.migrate_job_name
   check_readiness_job_name        = module.gcp_compute.check_readiness_job_name
   approval_notification_emails    = coalesce(var.cloudbuild_approval_emails, [var.team_email])
-  labels                          = local.labels
   runtime_service_account_emails  = local.sa_emails
 
   depends_on = [google_project_service.apis]

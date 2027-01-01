@@ -61,7 +61,7 @@ describe('BlockQueue', () => {
     isRead.resolve(undefined);
     await queue.stopReading();
 
-    expect(read.mock.calls).toEqual([[{ number: 101n }], [{ number: 101n, hash: '0xb' }]]);
+    expect(read.mock.calls).toEqual([[101n], [101n]]);
   });
 
   it('gives up a block after seven failed attempts, and tells once', async () => {
@@ -73,7 +73,7 @@ describe('BlockQueue', () => {
     await eventually(() => {
       expect(onGivenUp).toHaveBeenCalled();
     });
-    expect(onGivenUp.mock.calls).toEqual([[{ number: 101n }, error]]);
+    expect(onGivenUp.mock.calls).toEqual([[101n, error]]);
     expect(read).toHaveBeenCalledTimes(7);
     expect(await queue.countUnread()).toBe(0);
   });
@@ -84,7 +84,7 @@ describe('BlockQueue', () => {
     queue.startReading();
 
     await eventually(() => {
-      expect(read).toHaveBeenCalledWith({ number: 101n });
+      expect(read).toHaveBeenCalledWith(101n);
     });
     expect(onGivenUp).not.toHaveBeenCalled();
   });
@@ -95,7 +95,7 @@ describe('BlockQueue', () => {
     queue.startReading();
 
     await eventually(() => {
-      expect(onGivenUp).toHaveBeenCalledExactlyOnceWith({ number: 101n }, expect.any(Error));
+      expect(onGivenUp).toHaveBeenCalledExactlyOnceWith(101n, expect.any(Error));
     });
     expect(read).not.toHaveBeenCalled();
     expect(await queue.countUnread()).toBe(0);

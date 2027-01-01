@@ -46,7 +46,7 @@ What the chains need:
 - Solana is read over JSON-RPC. You can add a Yellowstone gRPC endpoint (`"transport": "grpc"`), which sends the blocks as they are made.
 - Sui is followed over gRPC (`"transport": "grpc"`). At least one provider has to work without a key or any other header, because the objects of a payment are read without one. On mainnet also name a GraphQL endpoint without a key (`"transport": "graphql"`), because full nodes drop old transactions, and one of those is needed to check the contract.
 
-A payment is confirmed once its block is final. The registry says when that is on each network. To count blocks instead, add `"confirmations": { "eip155:11155111": 12 }` next to `"networks"`.
+A payment is confirmed once its block is final. The registry says when that is on each network.
 
 ## Is it working
 

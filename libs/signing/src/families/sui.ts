@@ -30,7 +30,7 @@ type Argument = MoveCall['arguments'][number];
 
 const SWEEP_FUNCTIONS = new Set(['sweep_coins', 'sweep_balance']);
 /** Where both take the registry, the destination and the digest. */
-const SWEEP_ARGUMENTS = [0, 3, 4];
+const SWEEP_ARGUMENTS = [0, 2, 3];
 const SEND_FUNDS = `${normalizeSuiAddress('0x2')}::coin::send_funds`;
 
 export const suiSigningDriver: SigningFamilyDriver<SuiSweepRequest, string> = {

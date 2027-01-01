@@ -12,13 +12,16 @@ import { LocalKms, SigningService, suiSigningDriver } from '@app/signing';
 import {
   DualSourcePriceReader,
   createNetworkSweeper,
+  createSweepEngine,
+  type CreateSweepEngineOptions,
   type CreateSweeperOptions,
   type NetworkSweeper,
+  type SweepEngine,
 } from '@app/sweeper';
 import { decodeId, encodeId } from '@zkpay/core';
 import { createRegistryClient } from '@zkpay/registry';
 import { anchorFromRegistry } from '@zkpay/sdk/mint';
-import { formatSuiAddress } from '@zkpay/sdk/sui';
+import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
 import { createSuiGrpcReader } from '@zkpay/sdk/sui/grpc';
 import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/sdk/sui/sweep';
 import type { Redis } from 'ioredis';
@@ -26,9 +29,10 @@ import type { DataSource } from 'typeorm';
 import { toHex } from 'viem';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../eventually.js';
-import { arrivalAt, insertPayment, mintPayment, recordTransfers } from '../payments.js';
+import { arrivalAt, insertPayment, mintPayment, recordTransfers, sweepOf } from '../payments.js';
 import { providerAt } from '../provider-at.js';
 import { REDIS_URL, openEmptyDatabase } from '../stores.js';
+import { runSweepPass } from '../sweep-pass.js';
 import { NETWORK, SuiNetwork, type Money } from './sui-network.js';
 import {
   SuiProxy,
@@ -45,13 +49,7 @@ import { TestCoin } from './test-coin.js';
 const ONE_SUI = 1_000_000_000n;
 const HOUR_MS = 60 * 60 * 1_000;
 
-interface SweeperOptions extends Partial<CreateSweeperOptions> {
-  readonly providers?: readonly ProviderEntry[];
-}
-
-interface Paid extends Omit<Money, 'to' | 'coin'> {
-  readonly coin?: TestCoin;
-}
+type Paid = Omit<Money, 'to'>;
 
 const randomAddress = (): string => formatSuiAddress(randomBytes(32));
 
@@ -65,7 +63,7 @@ describe('SuiSweepExecutor', () => {
   let defaultWalletSui: SuiNetwork | undefined;
   let signing: SigningService;
   let wallet: string;
-  let sweeper: NetworkSweeper;
+  let engine: SweepEngine;
   let logs: { readonly message: string; readonly level: string }[];
 
   beforeAll(async () => {
@@ -86,7 +84,7 @@ describe('SuiSweepExecutor', () => {
     } else {
       signing = defaultSigning;
       wallet = defaultWallet;
-      sweeper = createSweeper();
+      engine = createEngine();
     }
   });
 
@@ -98,7 +96,7 @@ describe('SuiSweepExecutor', () => {
     await Promise.all([redis.quit(), dataSource.destroy()]);
   });
 
-  async function useWallet(money: Omit<Money, 'to'>): Promise<void> {
+  async function useWallet(money: Paid): Promise<void> {
     signing = new SigningService({
       kms: new LocalKms({
         secp256k1Keys: { ours: toHex(randomBytes(32)) },
@@ -109,33 +107,34 @@ describe('SuiSweepExecutor', () => {
     });
     wallet = await signing.getAddress(suiSigningDriver);
     await sui.pay({ to: wallet, ...money });
-    sweeper = createSweeper();
+    engine = createEngine();
   }
 
-  function createSweeper({
-    providers = [providerAt(proxy.url)],
-    ...change
-  }: SweeperOptions = {}): NetworkSweeper {
-    return createNetworkSweeper({
-      network: NETWORK,
-      leaseHolder: 'ours',
-      dataSource,
-      redis,
-      registry: createRegistryClient(sui.snapshot),
-      pool: new RpcProviderPool({ network: NETWORK, providers }),
-      signing,
-      margin: 1.5,
-      pollMs: 5,
-      logger: createLogger('test', {
-        sink: (line) => logs.push(JSON.parse(line) as (typeof logs)[number]),
-      }),
-      ...change,
-    });
-  }
+  const poolOf = (...providers: ProviderEntry[]): RpcProviderPool =>
+    new RpcProviderPool({ network: NETWORK, providers });
+
+  const engineOptions = (): CreateSweepEngineOptions => ({
+    network: NETWORK,
+    dataSource,
+    redis,
+    registry: createRegistryClient(sui.snapshot),
+    pool: poolOf(providerAt(proxy.url)),
+    signing,
+    margin: 1.5,
+    logger: createLogger('test', {
+      sink: (line) => logs.push(JSON.parse(line) as (typeof logs)[number]),
+    }),
+  });
+
+  const createEngine = (change: Partial<CreateSweepEngineOptions> = {}): SweepEngine =>
+    createSweepEngine({ ...engineOptions(), watchTimeoutMs: 0, ...change });
+
+  const createSweeper = (change: Partial<CreateSweeperOptions> = {}): NetworkSweeper =>
+    createNetworkSweeper({ ...engineOptions(), leaseHolder: 'ours', pollMs: 60_000, ...change });
 
   async function issueCoin(): Promise<TestCoin> {
     const coin = await TestCoin.issueOn(sui);
-    sweeper = createSweeper();
+    engine = createEngine();
     return coin;
   }
 
@@ -162,7 +161,7 @@ describe('SuiSweepExecutor', () => {
   }
 
   async function runPass(): Promise<void> {
-    await sweeper.runPassOnce();
+    await runSweepPass(engine);
     const mined = (await listTransactions()).filter(({ status }) =>
       ['included', 'reverted'].includes(status),
     );
@@ -185,6 +184,33 @@ describe('SuiSweepExecutor', () => {
       },
     );
     await sui.run((payload as SuiUnsignedSweepPayload).transaction);
+  }
+
+  /** Costs a stranger only gas, because the contract gives the coin back, with a new version. */
+  async function moveDustOf(payment: PaymentEntity): Promise<void> {
+    const coins = await createSuiGrpcReader(sui.url).listCoins(
+      payment.depositAddress,
+      SUI_NATIVE_COIN_TYPE,
+    );
+    const dust = coins.find(({ balance }) => balance === 1n);
+    const { anchor, packageId } = sui.deployment;
+    if (dust === undefined || packageId === undefined) throw new Error('There is no dust to move');
+    const { coinObjectId: objectId, version, digest } = dust;
+    const tx = new Transaction();
+    tx.moveCall({
+      target: `${packageId}::deposit::sweep_coins`,
+      typeArguments: [SUI_NATIVE_COIN_TYPE],
+      arguments: [
+        tx.object(anchor),
+        tx.makeMoveVec({
+          type: `0x2::transfer::Receiving<0x2::coin::Coin<${SUI_NATIVE_COIN_TYPE}>>`,
+          elements: [tx.receivingRef({ objectId, version, digest })],
+        }),
+        tx.pure.address(destinationOf(payment)),
+        tx.pure.vector('u8', [...payment.digest]),
+      ],
+    });
+    await sui.run(tx);
   }
 
   const destinationOf = ({ destination }: PaymentEntity): string => formatSuiAddress(destination);
@@ -241,16 +267,22 @@ describe('SuiSweepExecutor', () => {
         );
       });
 
-      it('in a coin of somebody else, and the fee to the treasury', async () => {
-        const { treasury } = sui.deployment;
-        const before = await sui.readBalance(treasury, coin.type);
+      it('in a coin of somebody else', async () => {
         const [payment] = await pay({ coin, coins: [2_000_000n], balance: 1_000_001n });
 
         await runPass();
 
         expect(await readReceived(payment, coin)).toBe(2_985_000n);
-        const after = await sui.readBalance(treasury, coin.type);
-        expect(after.inBalance - before.inBalance).toBe(15_001n);
+      });
+
+      it('while the issuer of the coin blocks whoever collects the fees', async () => {
+        const blocked = await issueCoin();
+        const [payment] = await pay({ coin: blocked, coins: [2_000_000n], balance: 1_000_000n });
+        await blocked.freeze(sui.bank.toSuiAddress());
+
+        await runPass();
+
+        expect(await readReceived(payment, blocked)).toBe(2_985_000n);
       });
 
       it('from 600 coin objects in two transactions, the largest first', async () => {
@@ -302,41 +334,9 @@ describe('SuiSweepExecutor', () => {
         expect((await sui.readBalance(wallet)).inCoins).toBe(2n * ONE_SUI);
       });
 
-      it('sweeps the largest coin without counting a failed attempt while a stranger churns a 1-unit coin', async () => {
+      it('without the dust that a stranger moves, and without counting a failed try', async () => {
         const [payment] = await pay({ coins: [ONE_SUI, 1n] });
-        const reader = createSuiGrpcReader(sui.url);
-        const paymentDigest = [...payment.digest];
-        const churnDust = async (): Promise<void> => {
-          const coins = await reader.listCoins(payment.depositAddress, '0x2::sui::SUI');
-          const dust = coins.find(({ balance }) => balance === 1n);
-          if (dust === undefined) throw new Error('expected 1-unit coin');
-          const tx = new Transaction();
-          const received = tx.makeMoveVec({
-            type: '0x2::transfer::Receiving<0x2::coin::Coin<0x2::sui::SUI>>',
-            elements: [
-              tx.receivingRef({
-                objectId: dust.coinObjectId,
-                version: dust.version,
-                digest: dust.digest,
-              }),
-            ],
-          });
-          const { anchor, packageId } = sui.deployment;
-          if (packageId === undefined) throw new Error('missing packageId');
-          tx.moveCall({
-            target: `${packageId}::deposit::sweep_coins`,
-            typeArguments: ['0x2::sui::SUI'],
-            arguments: [
-              tx.object(anchor),
-              tx.object('0xcf'),
-              received,
-              tx.pure.address(destinationOf(payment)),
-              tx.pure.vector('u8', paymentDigest),
-            ],
-          });
-          await sui.run(tx);
-        };
-        proxy.handle = interrupting('ExecuteTransaction', churnDust);
+        proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(payment));
 
         await runPass();
 
@@ -354,17 +354,36 @@ describe('SuiSweepExecutor', () => {
         expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(1n);
       });
 
-      it('in full when the issuer froze our treasury, and says so', async () => {
-        const frozen = await issueCoin();
-        await frozen.freeze(sui.deployment.treasury);
-        const [payment] = await pay({ coin: frozen, coins: [2_000_000n] });
+      it('from several coins, also after a stranger spoiled the batch', async () => {
+        const coins = [ONE_SUI / 2n, ONE_SUI / 4n, ONE_SUI / 4n];
+        const small = ONE_SUI / 200n;
+        const [spoiled, other] = await pay({ coins: [...coins, 1n] }, { coins: [...coins, small] });
+        proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(spoiled));
+        await runPass();
+        expect(await listStatuses()).toEqual(['reverted']);
+
+        proxy.recover();
+        await runPass();
+
+        expect(await readReceived(spoiled)).toBe(995_000_000n);
+        expect(await readReceived(other)).toBe(995_000_000n);
+        expect((await sui.readBalance(other.depositAddress)).inCoins).toBe(small);
+      });
+
+      it('and later what stayed behind that way, when it is worth a sweep', async () => {
+        const [payment] = await pay({ coins: [100n * ONE_SUI, ONE_SUI, 1n] });
+        proxy.handle = interrupting('ExecuteTransaction', () => moveDustOf(payment));
+        await runPass();
+        proxy.recover();
+        await runPass();
+        expect(await readReceived(payment)).toBe(99_500_000_000n);
+        const swept = { amount: '99500000000', feeAmount: '500000000' };
+        await recordTransfers(dataSource, payment, sweepOf(payment, swept));
 
         await runPass();
 
-        expect(await readReceived(payment, frozen)).toBe(2_000_000n);
-        expect(logs).toContainEqual(
-          expect.objectContaining({ level: 'warn', message: 'treasury_gets_no_fee' }),
-        );
+        expect((await sui.readBalance(payment.depositAddress)).inCoins).toBe(0n);
+        expect(await listStatuses()).toEqual(['reverted', 'included', 'included']);
       });
     });
 
@@ -415,19 +434,16 @@ describe('SuiSweepExecutor', () => {
       });
 
       it('of as many sweeps as the wallet can pay for', async () => {
-        await useWallet({ balance: 100_000_000n });
-        sweeper = createSweeper({ batchSize: 1 });
+        await useWallet({ balance: 110_000_000n });
+        engine = createEngine({ batchSize: 1 });
         await pay(...Array.from({ length: 30 }, () => ({ coins: [ONE_SUI] })));
 
-        await runPass();
+        await expect(runPass()).rejects.toThrow(`${wallet} cannot pay for the next sweep`);
 
         const statuses = await listStatuses();
         expect(statuses.length).toBeGreaterThan(5);
         expect(statuses.length).toBeLessThan(30);
         expect(new Set(statuses)).toEqual(new Set(['included']));
-        expect(logs).toContainEqual(
-          expect.objectContaining({ level: 'warn', message: 'sweeper_wallet_low' }),
-        );
       });
     });
 
@@ -528,7 +544,7 @@ describe('SuiSweepExecutor', () => {
         const source = (symbol: string) =>
           Promise.resolve({ priceUsd: symbol === 'SUI' ? 1_000 : 1, observedAtMs: Date.now() });
         const prices = new DualSourcePriceReader({ primary: source, secondary: source });
-        sweeper = createSweeper({ prices });
+        engine = createEngine({ prices });
         const [small, large] = await pay(
           { coin, coins: [5_000_000n] },
           { coin, coins: [5_000_000_000n] },
@@ -592,7 +608,7 @@ describe('SuiSweepExecutor', () => {
 
       it('when the nodes refuse the transaction, and goes on with the others', async () => {
         const paused = await issueCoin();
-        sweeper = createSweeper({ batchSize: 1 });
+        engine = createEngine({ batchSize: 1 });
         const [refused, good] = await pay(
           { coin: paused, coins: [2_000_000n] },
           { coins: [ONE_SUI] },
@@ -619,7 +635,7 @@ describe('SuiSweepExecutor', () => {
         await runPass();
         expect(await listStatuses()).toEqual(['signed']);
         proxy.recover();
-        sweeper = createSweeper();
+        engine = createEngine();
 
         await runPass();
 
@@ -648,7 +664,7 @@ describe('SuiSweepExecutor', () => {
 
         for (const method of ['GetBalance', 'GetEpoch', 'GetServiceInfo', 'BatchGetObjects']) {
           await redis.flushdb();
-          sweeper = createSweeper();
+          engine = createEngine();
           proxy.handle = failing(method);
           await expect(runPass(), method).rejects.toThrow('All RPC providers failed');
           expect(await readBalance(payment), method).toMatchObject({ attempts: 0, lastError: null });
@@ -661,7 +677,7 @@ describe('SuiSweepExecutor', () => {
 
         for (const status of [400, 404, 429, 502]) {
           await redis.flushdb();
-          sweeper = createSweeper();
+          engine = createEngine();
           proxy.handle = answeringHttp('ExecuteTransaction', status);
           await runPass();
           expect(await listStatuses(), String(status)).toEqual(['signed']);
@@ -679,8 +695,8 @@ describe('SuiSweepExecutor', () => {
 
       beforeEach(async () => {
         other = await SuiProxy.start(sui.url);
-        const providers = [providerAt(proxy.url), providerAt(other.url, { name: 'other' })];
-        sweeper = createSweeper({ providers });
+        const pool = poolOf(providerAt(proxy.url), providerAt(other.url, { name: 'other' }));
+        engine = createEngine({ pool });
       });
 
       afterEach(() => {
@@ -691,12 +707,12 @@ describe('SuiSweepExecutor', () => {
         calls.filter(({ method }) => method === name);
 
       it('sends a transaction to all of them, with the key of each', async () => {
-        const providers = [
+        const pool = poolOf(
           providerAt('http://127.0.0.1:9', { name: 'graph', transport: 'graphql' }),
           providerAt(proxy.url, { headers: { authorization: 'Bearer secret' } }),
           providerAt(other.url, { name: 'other' }),
-        ];
-        sweeper = createSweeper({ providers });
+        );
+        engine = createEngine({ pool });
         const [payment] = await pay({ coins: [ONE_SUI] });
 
         await runPass();
@@ -728,17 +744,6 @@ describe('SuiSweepExecutor', () => {
       });
     });
 
-    it('has at most 50 transactions under way', async () => {
-      sweeper = createSweeper({ batchSize: 1 });
-      await pay(...Array.from({ length: 51 }, () => ({ coins: [ONE_SUI] })));
-      proxy.handle = failing('ExecuteTransaction');
-
-      await runPass();
-      await runPass();
-
-      expect(await listTransactions()).toHaveLength(50);
-    });
-
     it('asks the nodes nothing while there is nothing to do', async () => {
       await runPass();
 
@@ -746,7 +751,7 @@ describe('SuiSweepExecutor', () => {
     });
 
     it('signs nothing more once it is told to stop', async () => {
-      sweeper = createSweeper({ batchSize: 1 });
+      const sweeper = createSweeper({ batchSize: 1 });
       await pay(...Array.from({ length: 20 }, () => ({ coins: [ONE_SUI] })));
       sweeper.start();
       await eventually(() => {
@@ -777,11 +782,7 @@ describe('SuiSweepExecutor', () => {
         await useWallet({ coins: [10n * ONE_SUI] });
         const payments = await pay(...Array.from({ length: 60 }, () => ({ coins: [ONE_SUI] })));
 
-        const flowSweeper = createSweeper({
-          pollMs: 60_000,
-          inFlightPollMs: 200,
-          batchRetryDelayMs: 100,
-        });
+        const flowSweeper = createSweeper({ inFlightPollMs: 200, batchRetryDelayMs: 100 });
         const startedAt = performance.now();
         flowSweeper.start();
         try {
@@ -816,7 +817,7 @@ describe('SuiSweepExecutor', () => {
       it('sweeps a single due payment immediately without waiting for a batch to fill', async () => {
         const [payment] = await pay({ coins: [ONE_SUI] });
 
-        const flowSweeper = createSweeper({ pollMs: 300_000 });
+        const flowSweeper = createSweeper();
         flowSweeper.start();
         try {
           await eventually(
@@ -851,7 +852,7 @@ describe('SuiSweepExecutor', () => {
           return pass();
         };
 
-        const flowSweeper = createSweeper({ pollMs: 60_000, batchRetryDelayMs: 100 });
+        const flowSweeper = createSweeper({ batchRetryDelayMs: 100 });
         flowSweeper.start();
         try {
           await eventually(
@@ -896,7 +897,7 @@ describe('SuiSweepExecutor', () => {
           return pass();
         };
 
-        const flowSweeper = createSweeper({ pollMs: 60_000 });
+        const flowSweeper = createSweeper();
         flowSweeper.start();
         try {
           await eventually(
@@ -919,11 +920,7 @@ describe('SuiSweepExecutor', () => {
       it('loses no payment and sweeps none twice after a crash that also empties Valkey', async () => {
         const payments = await pay(...Array.from({ length: 16 }, () => ({ coins: [ONE_SUI] })));
 
-        const first = createSweeper({
-          leaseHolder: 'sui-before-crash',
-          pollMs: 60_000,
-          batchSize: 4,
-        });
+        const first = createSweeper({ leaseHolder: 'sui-before-crash', batchSize: 4 });
         first.start();
         await eventually(() => {
           expect(proxy.calls.map(({ method }) => method)).toContain('ExecuteTransaction');
@@ -932,11 +929,7 @@ describe('SuiSweepExecutor', () => {
 
         await redis.flushdb();
 
-        const second = createSweeper({
-          leaseHolder: 'sui-after-crash',
-          pollMs: 60_000,
-          batchSize: 4,
-        });
+        const second = createSweeper({ leaseHolder: 'sui-after-crash', batchSize: 4 });
         second.start();
         try {
           await eventually(

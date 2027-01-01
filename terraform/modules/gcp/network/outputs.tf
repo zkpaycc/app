@@ -18,11 +18,6 @@ output "vpc_name" {
   value       = google_compute_network.vpc.name
 }
 
-output "cloudrun_subnet_id" {
-  description = "Direct VPC egress subnet ID for Cloud Run services and worker pools."
-  value       = google_compute_subnetwork.cloudrun.id
-}
-
 output "cloudrun_subnet_name" {
   description = "Direct VPC egress subnet name."
   value       = google_compute_subnetwork.cloudrun.name

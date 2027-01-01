@@ -8,7 +8,7 @@ import { lookupOf } from '../../../../test/payment-lookup.js';
 import { ScriptedChain } from '../../../../test/scripted-chain.js';
 import { REDIS_URL } from '../../../../test/stores.js';
 import { BlockProcessor } from './block-processor.js';
-import { BlockQueue, type QueuedBlock } from './block-queue.js';
+import { BlockQueue } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { KnownHeaders } from './known-headers.js';
@@ -18,7 +18,7 @@ const NETWORK = 'eip155:8453';
 describe('BlockReader', () => {
   let redis: Redis;
   let blocks: BlockQueue;
-  let queued: QueuedBlock[];
+  let queued: bigint[];
 
   beforeEach(() => {
     redis = new Redis(REDIS_URL);
@@ -26,7 +26,7 @@ describe('BlockReader', () => {
     blocks = new BlockQueue({
       name: 'blocks',
       redis,
-      read: (block) => Promise.resolve(void queued.push(block)),
+      read: (height) => Promise.resolve(void queued.push(height)),
       onGivenUp: () => undefined,
       onError: () => undefined,
     });
@@ -39,7 +39,7 @@ describe('BlockReader', () => {
     await redis.quit();
   });
 
-  it('queues a replaced block by the hash that the next one names', async () => {
+  it('queues a replaced block even while its height waits to be read', async () => {
     const { client: registry } = new RegistryProvider();
     const chain = new ScriptedChain(NETWORK);
     const dataSource = createAppDataSource('postgresql://unused');
@@ -54,15 +54,15 @@ describe('BlockReader', () => {
     });
     chain.addBlocks(100n, 101n);
     await reader.read(101n);
+    await blocks.add([{ number: 101n }]);
     chain.rollBackTo(100n);
     chain.addBlocks(101n, 102n);
 
     await reader.read(102n);
     blocks.startReading();
 
-    const { header } = await chain.readBlock(102n);
     await eventually(() => {
-      expect(queued).toEqual([{ number: 101n, hash: header.parentHash }]);
+      expect(queued).toEqual([101n, 101n]);
     });
   });
 });

@@ -5,7 +5,6 @@ mock_provider "cloudflare" {}
 variables {
   project_id                   = "test-project"
   region                       = "us-central1"
-  environment                  = "live"
   worker_service_account_email = "worker@example.test"
   quota_contact_email          = "owner@example.test"
 }

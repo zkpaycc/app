@@ -1,9 +1,10 @@
 import type { OperatorTxEntity } from '@app/db';
 import { DailyGasCap, LocalKms, eip155SigningDriver } from '@app/signing';
-import type { NetworkSweeper } from '@app/sweeper';
+import type { SweepEngine } from '@app/sweeper';
 import { numberToHex, parseGwei, parseTransaction, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runSweepPass } from '../sweep-pass.js';
 import { FORK_TEST_ACCOUNTS, shouldRunDefaultForkSuite } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
@@ -14,16 +15,18 @@ const PLENTY = 10n ** 20n;
 describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined (osaka)', () => {
   const harness = useForkHarness('osaka');
   const { ethereum } = harness;
-  let sweeper: NetworkSweeper;
+  let engine: SweepEngine;
 
   beforeEach(async () => {
     await setGasMoney(PLENTY);
     ethereum.proxy.answer('eth_maxPriorityFeePerGas', { result: numberToHex(TIP) });
-    sweeper = harness.createSweeper();
+    engine = harness.createSweepEngine();
   });
 
   const setGasMoney = (amount: bigint): Promise<unknown> =>
     ethereum.rpc('anvil_setBalance', [FORK_TEST_ACCOUNTS.operatorAddress, numberToHex(amount)]);
+
+  const runPass = (): Promise<void> => runSweepPass(engine);
 
   const listOutcomes = async (): Promise<string[][]> =>
     (await harness.listForwards()).map(({ txHash, status }) => [txHash, status]);
@@ -41,7 +44,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
   async function sendForwardThatWaits(): Promise<OperatorTxEntity> {
     await receivePayment();
     await ethereum.rpc('evm_setAutomine', [false]);
-    await sweeper.runPassOnce();
+    await runPass();
     const [forward] = await harness.listForwards();
     if (forward === undefined) throw new Error('No forward was sent');
     return forward;
@@ -74,7 +77,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
   async function raiseFee(gwei = 100): Promise<OperatorTxEntity> {
     setGasPrice(gwei);
     await waitAMinute();
-    await sweeper.runPassOnce();
+    await runPass();
     return newestForward();
   }
 
@@ -91,12 +94,12 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
   it('keeps its fee while fresh or valid, then raises it as often as the market does', async () => {
     const forward = await sendForwardThatWaits();
     setGasPrice(100);
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
 
     ethereum.proxy.answer('eth_gasPrice', (_, ask) => ask());
     await waitAMinute();
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
 
     await raiseFee(100);
@@ -108,9 +111,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
     const forward = await sendForwardThatWaits();
     setGasPrice(100);
     await waitAMinute();
-    ethereum.proxy.beforeAnswering('eth_gasPrice', () => sweeper.stop());
 
-    await sweeper.runPassOnce();
+    await harness.stopSweeperDuring('eth_gasPrice');
 
     expect(await listOutcomes()).toEqual([[forward.txHash, 'broadcast']]);
   });
@@ -123,7 +125,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
     const send = vi.fn();
     ethereum.proxy.beforeAnswering('eth_sendRawTransaction', send);
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(send).toHaveBeenCalledOnce();
     expect(await harness.listForwards()).toHaveLength(1);
@@ -134,14 +136,14 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
     const replacement = await raiseFee();
     await mineOnly(original, replacement);
 
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await listOutcomes()).toEqual([
       [original.txHash, 'included'],
       [replacement.txHash, 'replaced'],
     ]);
 
     await receivePayment();
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await harness.listForwards()).toHaveLength(3);
   });
 
@@ -151,7 +153,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
     expect(replacement.txHash).not.toBe(original.txHash);
     await mineOnly(replacement);
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(await listOutcomes()).toEqual([
       [original.txHash, 'replaced'],
@@ -167,8 +169,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
       first = await receivePayment();
       next = await receivePayment();
       await setNextTry(next, `now() + interval '1 hour'`);
-      await sweeper.runPassOnce();
-      await sweeper.runPassOnce();
+      await runPass();
+      await runPass();
       expect(await listStatuses()).toEqual(['included']);
       await ethereum.rpc('evm_setAutomine', [false]);
     });
@@ -177,12 +179,12 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
       const original = await newestForward();
       await ethereum.rpc('anvil_rollback', [1]);
       await setNextTry(first, 'now()');
-      await sweeper.runPassOnce();
-      await sweeper.runPassOnce();
+      await expect(runPass()).rejects.toThrow('Chain reorg detected');
+      await runPass();
 
       const replacement = await raiseFee();
       await mineOnly(replacement);
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await listOutcomes()).toEqual([
         [original.txHash, 'replaced'],
@@ -193,22 +195,22 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
     describe('that the one before it was in', () => {
       beforeEach(async () => {
         await setNextTry(next, 'now()');
-        await sweeper.runPassOnce();
+        await runPass();
         expect(await listStatuses()).toEqual(['included', 'broadcast']);
 
         await ethereum.rpc('anvil_rollback', [1]);
-        await sweeper.runPassOnce();
+        await runPass();
         expect(await listStatuses()).toEqual(['signed', 'broadcast']);
       });
 
       it('lets that one go first', async () => {
-        await sweeper.runPassOnce();
+        await runPass();
 
         expect(await listStatuses()).toEqual(['broadcast', 'broadcast']);
       });
 
       it('lets that one have a higher fee only if the wallet can pay for both', async () => {
-        await sweeper.runPassOnce();
+        await runPass();
         const [earlier, later] = await harness.listForwards();
         const { gas = 0n } = parseTransaction(
           toHex(earlier?.rawTx ?? Buffer.of()) as `0x02${string}`,
@@ -226,10 +228,10 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
 
       it('starts over with the nonce of that one when the nodes refuse it', async () => {
         await setGasMoney(1n);
-        await expect(sweeper.runPassOnce()).rejects.toThrow('The nodes refused');
+        await expect(runPass()).rejects.toThrow('The nodes refused');
         await setGasMoney(PLENTY);
 
-        await sweeper.runPassOnce();
+        await runPass();
 
         expect(await listStatuses()).toEqual(['expired', 'expired', 'broadcast']);
         const [refused, , last] = await harness.listForwards();
@@ -267,7 +269,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
         caps: { [ethereum.network]: BigInt(forward.feeCap) },
         readSpent: () => Promise.resolve(BigInt(forward.feeCap)),
       });
-      sweeper = harness.createSweeper({ signing: harness.createSigning({ dailyGasCap }) });
+      engine = harness.createSweepEngine({ signing: harness.createSigning({ dailyGasCap }) });
 
       await expect(raiseFee()).rejects.toThrow('today');
 
@@ -278,7 +280,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
       const key = generatePrivateKey();
       await ethereum.rpc('anvil_setBalance', [privateKeyToAddress(key), numberToHex(10n ** 20n)]);
       const kms = new LocalKms({ secp256k1Keys: { operator: key }, nodeEnv: 'test' });
-      sweeper = harness.createSweeper({ signing: harness.createSigning({ kms }) });
+      engine = harness.createSweepEngine({ signing: harness.createSigning({ kms }) });
       await setNextTry(next, 'now()');
 
       await raiseFee();
@@ -294,9 +296,9 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a forward that waits to be mined 
     const forward = await sendForwardThatWaits();
     await ethereum.rpc('anvil_dropTransaction', [forward.txHash]);
 
-    await sweeper.runPassOnce();
+    await runPass();
     await mineOnly(forward);
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(await listOutcomes()).toEqual([[forward.txHash, 'included']]);
   });

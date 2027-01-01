@@ -50,7 +50,7 @@ const COST = 5_000n;
 
 const registry = createRegistryClient(getSnapshot());
 const deployment = registry.getSchemeDeployment(NETWORK, 'solana/1');
-if (deployment === undefined) throw new Error(`No program is deployed on ${NETWORK}`);
+if (deployment?.treasury === undefined) throw new Error(`No program is deployed on ${NETWORK}`);
 const programAddress = address(deployment.anchor);
 const treasury = address(deployment.treasury);
 

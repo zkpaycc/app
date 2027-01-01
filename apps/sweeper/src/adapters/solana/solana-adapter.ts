@@ -69,7 +69,6 @@ export interface SolanaPreparedBalance extends PreparedItem {
 export class SolanaSweepAdapter
   implements TxAdapter<SolanaPreparedBalance, SolanaContext>
 {
-  readonly family = 'solana';
   readonly network: string;
   readonly capabilities = SOLANA_CAPABILITIES;
 
@@ -85,7 +84,9 @@ export class SolanaSweepAdapter
     const { network, registry, pool } = options;
     this.network = network;
     const deployment = registry.getSchemeDeployment(network, 'solana/1');
-    if (deployment === undefined) throw new Error(`No program is known for ${network}`);
+    if (deployment?.treasury === undefined) {
+      throw new Error(`No program with a treasury is known for ${network}`);
+    }
     this.program = address(deployment.anchor);
     this.treasury = address(deployment.treasury);
     this.chain = new SolanaChain(pool);
@@ -319,7 +320,6 @@ export class SolanaSweepAdapter
         feeCap,
         onChainAmount: amount,
         estimatedCostNative: feeCap,
-        maxFeeNative: feeCap,
       },
     };
   }

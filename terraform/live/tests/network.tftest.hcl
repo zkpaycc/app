@@ -13,7 +13,6 @@ mock_provider "cloudflare" {}
 variables {
   project_id           = "test-project"
   region               = "us-central1"
-  environment          = "live"
   cloudrun_subnet_cidr = "10.10.0.0/20"
   psa_prefix_length    = 20
 }

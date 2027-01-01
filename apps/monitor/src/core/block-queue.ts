@@ -13,15 +13,14 @@ export interface QueuedBlock {
 
 interface BlockJob {
   readonly height: string;
-  readonly hash?: string | undefined;
 }
 
 export interface BlockQueueOptions {
   readonly name: string;
   readonly redis: Redis;
   readonly retryDelayMs?: number | undefined;
-  readonly read: (block: QueuedBlock) => Promise<void>;
-  readonly onGivenUp: (block: QueuedBlock, error: Error) => void;
+  readonly read: (height: bigint) => Promise<void>;
+  readonly onGivenUp: (height: bigint, error: Error) => void;
   readonly onError: (error: Error) => void;
 }
 
@@ -53,10 +52,7 @@ export class BlockQueue {
     await this.queue.addBulk(
       blocks.map((block) => ({
         name: 'block',
-        data: {
-          height: block.number.toString(10),
-          hash: block.hash,
-        },
+        data: { height: block.number.toString(10) },
         opts: {
           jobId: jobIdOf(block),
           attempts: MAX_ATTEMPTS,
@@ -83,17 +79,14 @@ export class BlockQueue {
   private createWorker(): Worker<BlockJob> {
     const { name, redis, read, onGivenUp, onError } = this.options;
     const connection = redis.duplicate({ maxRetriesPerRequest: null });
-    const blockOf = ({ data: { height, hash } }: Job<BlockJob>): QueuedBlock => ({
-      number: BigInt(height),
-      hash,
-    });
-    const worker = new Worker<BlockJob>(name, (job) => read(blockOf(job)), {
+    const heightOf = ({ data }: Job<BlockJob>): bigint => BigInt(data.height);
+    const worker = new Worker<BlockJob>(name, (job) => read(heightOf(job)), {
       connection,
       concurrency: CONCURRENT_READS,
       maxStalledCount: MAX_ATTEMPTS,
     });
     worker.on('failed', (job, error) => {
-      if (job?.finishedOn !== undefined) onGivenUp(blockOf(job), error);
+      if (job?.finishedOn !== undefined) onGivenUp(heightOf(job), error);
     });
     worker.on('closed', () => {
       connection.disconnect();

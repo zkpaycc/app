@@ -25,7 +25,7 @@ describe('formatUtcSeconds', () => {
 
 describe('naturalCompareSource', () => {
   it('compares numbers by value and everything else by its letters', () => {
-    const sorted = ['inner:0', 'inner:0.2', 'inner:0.10', 'inner:1', 'log:2', 'log:3', 'log:10'];
+    const sorted = ['delta:Gk7', 'delta:Gk7:2', 'delta:Gk7:10', 'delta:Gk12', 'log:2', 'log:10'];
 
     expect(sorted.toReversed().sort(naturalCompareSource)).toEqual(sorted);
   });
