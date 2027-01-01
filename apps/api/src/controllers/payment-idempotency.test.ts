@@ -238,6 +238,7 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
           { quote_expiry: '2036-01-31T12:00:01Z' },
         ],
       ],
+      ['asset', [{}, { asset: 'ETH' }]],
     ])('keeps a channel for each %s', async (_label, terms) => {
       const requests = terms.map((term, i) => ({ body: { ...CHANNEL, ...term }, key: `key-${String(i)}` }));
       const ids: string[] = [];
@@ -250,6 +251,33 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
         const again = await bodyOf(send(merchant.testKey, body, `${key}-again`), 200);
         expect(again).toMatchObject({ id: ids[i] });
       }
+    });
+
+    it('never hands out a payment that is paid only once', async () => {
+      const single = { ...PRICE, kind: 'single', reference_id: CHANNEL.reference_id };
+      const paidOnce = await create(merchant.testKey, single, 'another-key');
+
+      const channel = await create(merchant.testKey, { ...CHANNEL, amount: PRICE.amount });
+
+      expect(channel).toMatchObject({ kind: 'per_customer' });
+      expect(channel.id).not.toBe(paidOnce.id);
+    });
+
+    it('gives the newest of several channels', async () => {
+      const separate = { ...CHANNEL, reuse_channel: false };
+      await create(merchant.testKey, separate, 'first');
+      const newest = await create(merchant.testKey, separate, 'second');
+
+      expect(await bodyOf(send(merchant.testKey, CHANNEL), 200)).toMatchObject({ id: newest.id });
+    });
+
+    it('warns about the wallet of a new channel', async () => {
+      await signForSolana();
+      const onSolana = { ...CHANNEL, network: 'solana-devnet', asset: 'SOL' };
+
+      expect(await create(merchant.testKey, onSolana)).toMatchObject({
+        warnings: [{ code: 'solana_unfunded_destination' }],
+      });
     });
 
     it('warns about a small amount each time', async () => {
