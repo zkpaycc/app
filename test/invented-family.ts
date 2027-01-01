@@ -5,7 +5,7 @@ import {
   FAMILY_SPECS,
   type BackendFamilySpec,
 } from '@app/domain';
-import { MONITOR_FAMILIES, type BlockAdapterFactory, type BlockHeader } from '@app/monitor';
+import { MONITOR_FAMILIES, type BlockAdapterFactory, type BlockHeader, type BlockMoves } from '@app/monitor';
 import { SIGNING_FAMILIES, eip155SigningDriver, type SigningFamilyDriver } from '@app/signing';
 import { SWEEPER_FAMILIES, type AdapterFactory, type PreparedItem } from '@app/sweeper';
 import {
@@ -88,7 +88,7 @@ export class InventedChain {
 
 export function addInventedFamily(resources: AsyncDisposableStack, chain: InventedChain): void {
   resources.defer(FAMILY_SPECS.add(spec));
-  resources.defer(CHAIN_FAMILIES.add(chainDriverOf(chain)));
+  resources.defer(CHAIN_FAMILIES.add(chainDriver));
   resources.defer(MONITOR_FAMILIES.add(monitorOf(chain)));
   resources.defer(SIGNING_FAMILIES.add(signingDriver));
   resources.defer(SWEEPER_FAMILIES.add(sweeperOf(chain)));
@@ -205,42 +205,11 @@ const spec: BackendFamilySpec = {
     Promise.resolve([{ code: 'invented_warning', message: 'This chain was invented.' }]),
 };
 
-function chainDriverOf(chain: InventedChain): ChainFamilyDriver {
-  return {
-    family: FAMILY,
-    createReader: () => ({}),
-    getTransaction({ network, txHash }) {
-      const found = chain.transactionByHash(txHash);
-      if (found === undefined) {
-        return Promise.resolve({ status: 'not_found', headBlock: chain.height });
-      }
-      const { blockNumber, transaction } = found;
-      const transfers =
-        transaction.signer === undefined
-          ? [
-              {
-                asset: INVENTED_COIN,
-                to: transaction.deposit,
-                from: null,
-                amount: transaction.amount,
-                source: 'tx',
-              },
-            ]
-          : [];
-      return Promise.resolve({
-        status: 'found',
-        transaction: {
-          network: network.caip2,
-          txHash: transaction.hash,
-          status: 'succeeded',
-          finalized: true,
-          blockNumber,
-          transfers,
-        },
-      });
-    },
-    servesOtherNetwork: () => Promise.resolve(false),
-    auth: {
+const chainDriver: ChainFamilyDriver = {
+  family: FAMILY,
+  createReader: () => ({}),
+  servesOtherNetwork: () => Promise.resolve(false),
+  auth: {
     issueSignInChallenge({ nonce, origin, nowMs, address = '' }) {
       const wallet = spec.canonicalAccountAddress(address);
       const text = `${wallet} signs in to ${origin} with ${nonce}`;
@@ -270,9 +239,8 @@ function chainDriverOf(chain: InventedChain): ChainFamilyDriver {
       };
     },
     verifyTextSignature: ({ address, text, signature }) => isSignedBy(address, text, signature),
-    },
-  };
-}
+  },
+};
 
 function isSignedBy(wallet: string, message: string, signature: string): Promise<boolean> {
   return verifyMessage({
@@ -288,51 +256,47 @@ function monitorOf(chain: InventedChain): BlockAdapterFactory {
     createAdapter: ({ network }) => ({
       family: FAMILY,
       network,
-      finality: {
-        readFinalChain: () =>
-          Promise.resolve({
-            height: chain.height,
-            hashAt: (height) => Promise.resolve(hashOfBlock(height)),
-          }),
-      },
       scanner: {
         tip: () => Promise.resolve(chain.height),
+        finalHeight: () => Promise.resolve(chain.height),
         readBlock(height) {
           const transaction = chain.transactionIn(height);
-          const header = headerOf(height, transaction);
-          if (transaction === undefined) {
-            return Promise.resolve({ header, transfers: [], settlements: [] });
-          }
-          const { hash: txHash, deposit, amount, signer } = transaction;
-          if (signer === undefined) {
-            return Promise.resolve({
-              header,
-              transfers: [{ txHash, source: 'tx', to: deposit, asset: INVENTED_COIN, amount }],
-              settlements: [],
-            });
-          }
-          const feeAmount = amount / 200n;
-          const payoutAmount = amount - feeAmount;
           return Promise.resolve({
-            header,
-            transfers: [],
-            settlements: [
-              {
-                txHash,
-                source: 'tx',
-                address: deposit,
-                asset: INVENTED_COIN,
-                kind: 'settled',
-                payoutAmount,
-                feeAmount,
-                executor: signer,
-              },
-            ],
+            header: headerOf(height, transaction),
+            providerName: 'node',
+            ...movesOf(transaction),
           });
+        },
+        async *viewTransaction({ txHash }) {
+          const found = await Promise.resolve(chain.transactionByHash(txHash));
+          const value = {
+            finalHeight: chain.height,
+            found: found
+              ? {
+                  height: found.blockNumber,
+                  time: found.transaction.time,
+                  ...movesOf(found.transaction),
+                }
+              : null,
+          };
+          yield { status: 'answered', value };
         },
       },
     }),
   };
+}
+
+function movesOf(transaction: Transaction | undefined): BlockMoves {
+  if (transaction === undefined) return { transfers: [], settlements: [] };
+  const { hash: txHash, deposit, amount, signer } = transaction;
+  const move = { txHash, source: 'tx', asset: INVENTED_COIN };
+  if (signer === undefined) {
+    return { transfers: [{ ...move, to: deposit, amount }], settlements: [] };
+  }
+  const feeAmount = amount / 200n;
+  const payoutAmount = amount - feeAmount;
+  const settlement = { ...move, address: deposit, payoutAmount, feeAmount, executor: signer };
+  return { transfers: [], settlements: [{ ...settlement, kind: 'settled' }] };
 }
 
 function headerOf(number: bigint, transaction: Transaction | undefined): BlockHeader {

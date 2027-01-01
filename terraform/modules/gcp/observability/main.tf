@@ -359,3 +359,31 @@ resource "google_monitoring_alert_policy" "fees_collected" {
     content   = "Runbook: ${var.runbook_base_url}/scheme-rotation.md#fees-collected-on-sui\n\n`$${log.extracted_label.collected_by}` collected fees on $${log.extracted_label.network}, in transaction `$${log.extracted_label.tx_hash}`. The log lines `monitor_fees_collected` have the coins and amounts. Nothing can revoke a `FeeCollectorCap`, so follow the runbook if nobody planned this. Payouts to merchants go on."
   }
 }
+
+resource "google_monitoring_alert_policy" "payment_disputed" {
+  project               = var.project_id
+  display_name          = "[${var.environment}] [page] RPC providers disagree about a payment"
+  combiner              = "OR"
+  notification_channels = [google_monitoring_notification_channel.pager.id]
+
+  conditions {
+    display_name = "The RPC providers disagree about a payment"
+    condition_matched_log {
+      filter = "resource.type=\"cloud_run_worker_pool\" AND resource.labels.worker_pool_name=\"${var.monitor_worker_pool_name}\" AND jsonPayload.message=\"monitor_payment_disputed\""
+      label_extractors = {
+        for field in ["network", "tx_hash"] : field => "EXTRACT(jsonPayload.${field})"
+      }
+    }
+  }
+
+  alert_strategy {
+    notification_rate_limit {
+      period = "3600s"
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Runbook: ${var.runbook_base_url}/rpc-outage-and-reorg.md#4-providers-disagree-about-a-payment\n\nThe RPC providers of $${log.extracted_label.network} disagree about transaction `$${log.extracted_label.tx_hash}`. The payment stays unconfirmed while they do, or was given up if it was never recorded, and the merchant gets no webhook about it. Either a provider made the payment up, or the one that denies it is wrong."
+  }
+}

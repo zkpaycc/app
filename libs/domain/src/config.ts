@@ -86,7 +86,6 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   RELAY_POLL_MS: z.coerce.number().int().min(100).max(10000).default(1000),
   RELAY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(20),
   RELAY_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1000).max(10000).default(5000),
-  RELAY_VERIFY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(10000).default(4000),
   ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
   REALTIME_PUSH_URL: z.url().optional(),
   REALTIME_PUSH_AUTH_MODE: z.enum(['gcp_oidc', 'none']).default('none'),
@@ -108,7 +107,7 @@ export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & ProviderKeys & {
   readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
   readonly signerEvacuateTo: string | undefined;
 };
-export type RelayConfig = z.infer<typeof RelayEnvSchema> & ProviderKeys & {
+export type RelayConfig = z.infer<typeof RelayEnvSchema> & {
   readonly kmsWebhookKeyNames: readonly string[];
   readonly localWebhookPrivateKeys: readonly string[];
 };
@@ -241,13 +240,11 @@ export function parseSweeperConfig(env: Environment): SweeperConfig {
 
 export function parseRelayConfig(env: Environment): RelayConfig {
   const parsed = parseEnv(RelayEnvSchema, env);
-  assertListOfNodesInProduction(parsed);
   assertKmsSignerInProduction(parsed);
   assertPublicWebhooksInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
   return {
     ...parsed,
-    providerAuth: parseProviderAuth(env),
     kmsWebhookKeyNames: parseUniqueCsv(parsed.KMS_WEBHOOK_KEY_NAMES),
     localWebhookPrivateKeys: parseUniqueCsv(parsed.LOCAL_WEBHOOK_PRIVATE_KEYS),
   };

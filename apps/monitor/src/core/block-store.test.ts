@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NETWORK, USDC, insertPayment } from '../../../../test/payments.js';
 import { openEmptyDatabase } from '../../../../test/stores.js';
 import { SuiRecordReader } from '../adapters/sui/sui-records.js';
+import type { BlockId } from './adapter.js';
 import { BlockProcessor, type MatchedBlock } from './block-processor.js';
 import { BlockStore } from './block-store.js';
 import { WatchedPayments, type WatchedPayment } from './watched-payments.js';
@@ -43,6 +44,10 @@ describe('BlockStore', () => {
     ...found,
   });
 
+  const settle = async (place: BlockId, status: 'confirmed' | 'dropped'): Promise<void> => {
+    await store.settle(place, status, await store.pendingMoves(place));
+  };
+
   const watched = (payment: PaymentEntity): WatchedPayment => ({
     digest: payment.digest,
     network: payment.network,
@@ -68,6 +73,7 @@ describe('BlockStore', () => {
     const gain = (coinType: string) => ({ address: deposit, coinType, amount: 100n });
 
     const raw = new SuiRecordReader(SUI, registry).read({
+      providerName: 'node',
       sequenceNumber: 8n,
       digest: 'digest-8',
       previousDigest: 'digest-7',
@@ -87,7 +93,7 @@ describe('BlockStore', () => {
       logger: createLogger('test', { sink: () => undefined }),
     });
     await new BlockStore({ network: SUI, dataSource, registry }).save(
-      await processor.match(raw),
+      { header: raw.header, ...(await processor.match(raw)) },
       at(0),
     );
 
@@ -146,7 +152,8 @@ describe('BlockStore', () => {
       }));
 
       await store.save({ ...paidIn(100n, 'old', 1n), candidates: unlisted.slice(60) }, at(1));
-      await store.save({ ...paidIn(101n, 'new', 1n), candidates: unlisted }, at(2));
+      const wanted = await store.leaveOutUnwanted({ candidates: unlisted, sweepFacts: [] });
+      await store.save({ ...paidIn(101n, 'new', 1n), ...wanted }, at(2));
 
       const blocks = await dataSource.query<object[]>(
         'SELECT block_hash AS hash, count(*)::int AS transfers FROM transfers GROUP BY block_hash',
@@ -156,11 +163,28 @@ describe('BlockStore', () => {
 
     it('leaves a block that is not final for any other one', async () => {
       await store.save(paidIn(100n, 'old', 100n), at(2));
-      await store.drop({ number: 100n, hash: 'old' });
+      await settle({ number: 100n, hash: 'old' }, 'dropped');
       await store.save(paidIn(101n, 'new', 60n), at(1));
 
       expect(await readRow()).toMatchObject({ hash: 'new', status: 'detected', pending: '60' });
     });
+  });
+
+  it('settles only the moves it is told, and none that is in another block by now', async () => {
+    const payment = watched(await insertPayment(dataSource));
+    const paid = (txHash: string) => ({ txHash, source: 'log:0', payment, asset: USDC, amount: 1n });
+    const old = block(100n, 'old', { candidates: ['0xa', '0xb', '0xc'].map(paid) });
+    await store.save(old, at(1));
+    const [first, , third] = await store.pendingMoves(old.header);
+    await store.save(block(101n, 'new', { candidates: [paid('0xc')] }), at(2));
+
+    await store.settle(old.header, 'confirmed', [first, third].filter((move) => move !== undefined));
+
+    expect(await dataSource.query('SELECT tx_hash, status FROM transfers ORDER BY tx_hash')).toEqual([
+      { tx_hash: '0xa', status: 'confirmed' },
+      { tx_hash: '0xb', status: 'detected' },
+      { tx_hash: '0xc', status: 'detected' },
+    ]);
   });
 
   describe('a sweep', () => {
@@ -203,7 +227,7 @@ describe('BlockStore', () => {
       await store.save(block(100n, 'old', sweepOf(payment)), at(1));
       expect(await readConfirmedSweep(payment)).toBeNull();
 
-      await store.confirm({ number: 100n, hash: 'old' });
+      await settle({ number: 100n, hash: 'old' }, 'confirmed');
       const confirmed = await readConfirmedSweep(payment);
       expect(confirmed).toMatchObject({
         digest: payment.digest,
@@ -219,7 +243,7 @@ describe('BlockStore', () => {
 
       await store.save(block(100n, 'old', sweepOf(before)), at(1));
       await store.save(block(100n, 'new', sweepOf(after)), at(2));
-      await store.confirm({ number: 100n, hash: 'new' });
+      await settle({ number: 100n, hash: 'new' }, 'confirmed');
 
       expect(await readConfirmedSweep(before)).toBeNull();
       expect(await readConfirmedSweep(after)).toMatchObject({

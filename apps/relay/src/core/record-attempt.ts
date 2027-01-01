@@ -26,22 +26,11 @@ export async function recordUnsendable(
   dataSource: DataSource,
   delivery: TakenDelivery,
   error: string,
-  durationMs = 0,
 ): Promise<void> {
-  const attempt = { statusCode: null, error, durationMs, signerAddress: null };
+  const attempt = { statusCode: null, error, durationMs: 0, signerAddress: null };
   await dataSource.transaction((manager) =>
     recordOutcome(manager, { ...delivery, isLast: true }, attempt),
   );
-}
-
-export async function recordVerificationDeferred(
-  dataSource: DataSource,
-  delivery: TakenDelivery,
-  error: string,
-  durationMs: number,
-): Promise<void> {
-  const attempt = { statusCode: null, error, durationMs, signerAddress: null };
-  await dataSource.transaction((manager) => recordOutcome(manager, delivery, attempt));
 }
 
 async function recordHealth(

@@ -1,5 +1,6 @@
 import { StructuredLogger } from '@app/domain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collect } from '../../../test/collect.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { callJsonRpc, type JsonRpcBatchItemResult } from './json-rpc.js';
 import { RpcProviderPool, type CallOptions, type RpcProviderPoolOptions } from './provider-pool.js';
@@ -257,6 +258,146 @@ describe('RpcProviderPool', () => {
       await readHeight(pool);
 
       expect(await readHeight(pool, BLOCK)).toBe('0x1');
+    });
+  });
+
+  describe('hearing one node of each company', () => {
+    const ONE = { name: 'one', url: 'https://node.one.test' };
+    const ONE_TOO = { name: 'one too', url: 'https://stream.one.test' };
+    const OTHER = { name: 'other', url: 'https://node.other.test' };
+
+    async function hear(
+      entries: readonly Partial<ProviderEntry>[],
+      options: { readonly besides?: string; readonly down?: readonly string[] } = {},
+    ): Promise<readonly string[]> {
+      const { besides, down = [] } = options;
+      const answers = newPool(entries).readEach(
+        'getTransaction',
+        { ...HEAD, besides },
+        ({ name }) =>
+          down.includes(name) ? Promise.reject(new Error('is down')) : Promise.resolve(name),
+      );
+      const heard: string[] = [];
+      for await (const answer of answers) {
+        heard.push(answer.status === 'answered' ? answer.value : String(answer.reason));
+      }
+      return heard;
+    }
+
+    it('asks only one of two nodes that belong together', async () => {
+      expect(await hear([ONE, ONE_TOO, OTHER])).toEqual(['one', 'other']);
+    });
+
+    it('leaves out the company of the provider that the caller has heard already', async () => {
+      expect(await hear([ONE, ONE_TOO, OTHER], { besides: 'one too' })).toEqual(['other']);
+      expect(await hear([ONE, ONE_TOO], { besides: 'one' })).toEqual([]);
+    });
+
+    it('asks the next node of a company when one does not answer', async () => {
+      expect(await hear([ONE, ONE_TOO, OTHER], { down: ['one'] })).toEqual(['one too', 'other']);
+    });
+
+    it('ends with the companies that do not answer, and why', async () => {
+      expect(await hear([ONE, OTHER], { down: ['one'] })).toEqual([
+        'other',
+        'Error: one: is down',
+      ]);
+    });
+
+    it('tells of a company that gets a pause too', async () => {
+      const pool = newPool([ONE, OTHER]);
+      const limited = new RateLimitedError('one', 'HTTP 429', { retryAfterMs: 15_000 });
+      await pool.read('getSlot', HEAD, ({ name }) =>
+        name === 'one' ? Promise.reject(limited) : Promise.resolve(name),
+      );
+
+      const answers = await collect(
+        pool.readEach('getSlot', HEAD, ({ name }) => Promise.resolve(name)),
+      );
+
+      expect(answers).toMatchObject([
+        { value: 'other' },
+        {
+          status: 'failed',
+          reason: { message: 'one.test is not available right now' },
+        },
+      ]);
+    });
+
+    describe('that does not answer', () => {
+      let pool: RpcProviderPool;
+      let isSilent: boolean;
+
+      beforeEach(() => {
+        pool = newPool([ONE]);
+        isSilent = true;
+      });
+
+      async function statusAfter(seconds: number): Promise<string | undefined> {
+        vi.advanceTimersByTime(seconds * 1_000);
+        const [answer] = await collect(
+          pool.readEach('getTransaction', HEAD, () =>
+            isSilent ? Promise.reject(new Error('HTTP 503')) : Promise.resolve('0x1'),
+          ),
+        );
+        return answer?.status;
+      }
+
+      it('calls it down after a minute', async () => {
+        expect([await statusAfter(0), await statusAfter(59), await statusAfter(1)]).toEqual([
+          'failed',
+          'failed',
+          'down',
+        ]);
+      });
+
+      it('starts the minute again with every answer', async () => {
+        await statusAfter(0);
+        isSilent = false;
+        await statusAfter(50);
+        isSilent = true;
+
+        expect([await statusAfter(10), await statusAfter(59)]).toEqual(['failed', 'failed']);
+      });
+
+      it('does not count the time in which nobody asked it', async () => {
+        await statusAfter(0);
+
+        expect(await statusAfter(600)).toBe('failed');
+      });
+    });
+
+    it('asks nobody else once the caller has heard enough', async () => {
+      const asked: string[] = [];
+      const answers = newPool([ONE, OTHER]).readEach('getSlot', HEAD, ({ name }) => {
+        asked.push(name);
+        return Promise.resolve(name);
+      });
+
+      for await (const answer of answers) if (answer.status === 'answered') break;
+
+      expect(asked).toEqual(['one']);
+    });
+
+    it('takes every address for a company of its own, as it names none', async () => {
+      const local = ['http://127.0.0.1:8545', 'http://127.0.0.1:8546', 'http://localhost:8545'];
+
+      const heard = await hear(local.map((url, index) => ({ name: String(index), url })));
+
+      expect(heard).toEqual(['0', '1', '2']);
+    });
+
+    it('sends several calls to each as one request', async () => {
+      const calls = [{ method: 'eth_blockNumber', params: [] }, { method: 'eth_call', params: [] }];
+
+      const answers = await collect(
+        newPool().jsonRpcBatchEach(calls, BLOCK, (results: Answers) => results),
+      );
+
+      expect(answers).toMatchObject([
+        { value: [{ result: '0x1' }, { result: '0x' }] },
+        { value: [{ result: '0x2' }, { result: '0x' }] },
+      ]);
     });
   });
 

@@ -1,11 +1,3 @@
-import {
-  createProviderPool,
-  createTransactionReader,
-  listServedNetworks,
-  resolveProviders,
-  type RpcProviderPool,
-  type TransactionReader,
-} from '@app/chain';
 import { parseRelayConfig, type RelayConfig } from '@app/domain';
 import type { ModuleContext, ProcessModule } from '@app/process-host';
 import type { SigningService } from '@app/signing';
@@ -57,39 +49,16 @@ export class RelayModule implements ProcessModule {
       databaseUrl: config.DATABASE_URL,
       redis,
       signing,
-      transactionReader: this.createTransactionReader(registry, logger),
       signaturesPerSecond: config.RELAY_SIGNATURES_PER_SECOND,
       pollMs: config.RELAY_POLL_MS,
       maxAttempts: config.RELAY_MAX_ATTEMPTS,
       httpTimeoutMs: config.RELAY_HTTP_TIMEOUT_MS,
-      verifyTimeoutMs: config.RELAY_VERIFY_TIMEOUT_MS,
       allowLocalhost: config.ALLOW_LOCAL_WEBHOOKS,
       liveUpdates: this.createLiveUpdates(dataSource, logger),
       logger,
     });
     this.relay.start();
     logger.info('relay_started', { signer_backend: config.SIGNER_BACKEND });
-  }
-
-  private createTransactionReader(
-    registry: ModuleContext['registry'],
-    logger: ModuleContext['logger'],
-  ): TransactionReader {
-    const client = registry.client;
-    const pools = new Map<string, RpcProviderPool>();
-    const resolved = resolveProviders(this.config, listServedNetworks(client));
-    for (const { network, providers } of resolved) {
-      pools.set(
-        network.caip2,
-        createProviderPool({
-          network,
-          providers,
-          answerWithinMs: this.config.RELAY_VERIFY_TIMEOUT_MS,
-          logger,
-        }),
-      );
-    }
-    return createTransactionReader({ registry: client, pools });
   }
 
   private createLiveUpdates(

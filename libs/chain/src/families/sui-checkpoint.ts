@@ -1,25 +1,46 @@
 import type { GrpcTypes } from '@mysten/sui/grpc';
-import { checkpointPartyCoinDeltas, subtractPartyCoinDeltas } from './sui-party.js';
+import type { ProviderEntry } from '../rpc-config.js';
+import {
+  checkpointPartyCoinDeltas,
+  subtractPartyCoinDeltas,
+  transactionPartyCoinDeltas,
+} from './sui-party.js';
 
-export const DIGEST_FIELDS = ['sequence_number', 'digest'];
+/** Read from a transaction alike, in its checkpoint or alone. */
+const EXECUTION_FIELDS = [
+  'digest',
+  'transaction.sender',
+  'transaction.kind',
+  'effects.status',
+  'balance_changes',
+  'events.events.event_type',
+  'events.events.contents',
+];
 
 export const CHECKPOINT_FIELDS = [
   'sequence_number',
   'digest',
   'summary.previous_digest',
   'summary.timestamp',
-  'transactions.digest',
-  'transactions.transaction.sender',
-  'transactions.transaction.kind',
-  'transactions.effects.status',
-  'transactions.balance_changes',
-  'transactions.events.events.event_type',
-  'transactions.events.events.contents',
+  ...EXECUTION_FIELDS.map((field) => `transactions.${field}`),
   'objects.objects.owner',
   'objects.objects.object_type',
   'objects.objects.balance',
   'objects.objects.previous_transaction',
 ];
+
+export const TRANSACTION_FIELDS = [
+  ...EXECUTION_FIELDS,
+  'checkpoint',
+  'timestamp',
+  'effects.changed_objects',
+  'objects.objects.object_id',
+  'objects.objects.version',
+  'objects.objects.object_type',
+  'objects.objects.balance',
+];
+
+type Timestamp = NonNullable<GrpcTypes.GetServiceInfoResponse['timestamp']>;
 
 export interface SuiBalanceChange {
   readonly address: string;
@@ -55,34 +76,63 @@ export interface SuiDeniedTransaction {
   readonly calls: readonly SuiMoveCall[];
 }
 
-export interface SuiCheckpoint {
+export interface SuiExecutions {
   readonly sequenceNumber: bigint;
-  readonly digest: string;
-  readonly previousDigest: string;
   readonly time: Date;
   readonly successful: readonly SuiTransaction[];
   /** Transactions that failed for any other reason are left out. */
   readonly denied: readonly SuiDeniedTransaction[];
 }
 
-export function toSuiDigest({ digest }: GrpcTypes.Checkpoint): string {
-  return need(digest, 'its digest');
+export interface SuiTransactionView {
+  readonly newestCheckpoint: bigint;
+  /** `null` when no checkpoint holds the transaction. */
+  readonly execution: SuiExecutions | null;
 }
 
-export function toSuiCheckpoint(checkpoint: GrpcTypes.Checkpoint): SuiCheckpoint {
+export interface SuiCheckpoint extends SuiExecutions {
+  readonly providerName: string;
+  readonly digest: string;
+  readonly previousDigest: string;
+}
+
+export function toSuiCheckpoint(
+  checkpoint: GrpcTypes.Checkpoint,
+  { name }: ProviderEntry,
+): SuiCheckpoint {
   const { sequenceNumber, digest, summary, transactions } = checkpoint;
-  const { seconds, nanos } = need(summary?.timestamp, 'its time');
   const partyByTx = checkpointPartyCoinDeltas(checkpoint);
-  const isSuccessful = (tx: GrpcTypes.ExecutedTransaction): boolean =>
-    need(tx.effects?.status?.success, 'the outcome of a transaction');
   return {
+    providerName: name,
     sequenceNumber: need(sequenceNumber, 'its number'),
     digest: need(digest, 'its digest'),
     previousDigest: need(summary?.previousDigest, 'the digest of the one before'),
-    time: new Date(Number(seconds) * 1_000 + Math.floor(nanos / 1_000_000)),
-    successful: transactions
-      .filter(isSuccessful)
-      .map((tx) => toTransaction(tx, partyByTx.get(need(tx.digest, 'the digest of a transaction')))),
+    time: toDate(need(summary?.timestamp, 'its time')),
+    ...sortByOutcome(transactions, (tx) =>
+      partyByTx.get(need(tx.digest, 'the digest of a transaction')),
+    ),
+  };
+}
+
+/** `null` until a checkpoint holds the transaction. */
+export function toSuiExecution(tx: GrpcTypes.ExecutedTransaction): SuiExecutions | null {
+  const { checkpoint: sequenceNumber, timestamp } = tx;
+  if (sequenceNumber === undefined) return null;
+  return {
+    sequenceNumber,
+    time: toDate(need(timestamp, 'the time of a transaction')),
+    ...sortByOutcome([tx], transactionPartyCoinDeltas),
+  };
+}
+
+function sortByOutcome(
+  transactions: readonly GrpcTypes.ExecutedTransaction[],
+  partyDeltasOf: (tx: GrpcTypes.ExecutedTransaction) => ReadonlyMap<string, bigint> | undefined,
+): Pick<SuiExecutions, 'successful' | 'denied'> {
+  const isSuccessful = ({ effects }: GrpcTypes.ExecutedTransaction): boolean =>
+    need(effects?.status?.success, 'the outcome of a transaction');
+  return {
+    successful: transactions.filter(isSuccessful).map((tx) => toTransaction(tx, partyDeltasOf(tx))),
     denied: transactions.filter((tx) => !isSuccessful(tx)).flatMap(toDeniedTransaction),
   };
 }
@@ -147,6 +197,10 @@ function listMoveCalls({ transaction }: GrpcTypes.ExecutedTransaction): SuiMoveC
       },
     ];
   });
+}
+
+export function toDate({ seconds, nanos }: Timestamp): Date {
+  return new Date(Number(seconds) * 1_000 + Math.floor(nanos / 1_000_000));
 }
 
 function need<T>(value: T | undefined, what: string): T {

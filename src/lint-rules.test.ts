@@ -336,12 +336,6 @@ describe('the lint rules', () => {
       `import type { SigningFamilyDriver } from './families/contract.js';
        export type Check = SigningFamilyDriver;`,
     ],
-    [
-      'the relay queries blockchain data through @app/chain generic adapters',
-      'apps/relay/src/core/event-verifier.ts',
-      `import type { TransactionReader } from '@app/chain';
-       export type Check = TransactionReader;`,
-    ],
   ])('let in code in which %s', async (_use, file, code) => {
     expect(await listBrokenRules(file, code)).toEqual([]);
   });

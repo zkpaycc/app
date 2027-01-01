@@ -1,5 +1,5 @@
+import { finalityOf } from '@app/chain';
 import type { BlockAdapter, BlockAdapterOptions } from '../../core/adapter.js';
-import { EvmFinality } from './evm-finality.js';
 import { EvmNetwork } from './evm-network.js';
 import { EvmScanner } from './evm-scanner.js';
 
@@ -12,7 +12,6 @@ export function createEvmAdapter({
   return {
     family: 'eip155',
     network: id,
-    scanner: new EvmScanner(network, pool),
-    finality: new EvmFinality(id, pool, registry),
+    scanner: new EvmScanner(network, pool, finalityOf(registry, id)),
   };
 }

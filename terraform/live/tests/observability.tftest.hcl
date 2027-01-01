@@ -77,6 +77,26 @@ run "a_collection_of_fees_pages" {
   }
 }
 
+run "a_disputed_payment_pages" {
+  command = plan
+  module {
+    source = "../modules/gcp/observability"
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.payment_disputed.conditions[0].condition_matched_log[0].filter, "resource.labels.worker_pool_name=\"test-monitor\" AND jsonPayload.message=\"monitor_payment_disputed\"")
+    error_message = "It must match the line that `monitor` logs while the providers disagree."
+  }
+  assert {
+    condition     = sort(keys(google_monitoring_alert_policy.payment_disputed.conditions[0].condition_matched_log[0].label_extractors)) == tolist(["network", "tx_hash"])
+    error_message = "The line comes every few seconds, so a label may not differ between those of one transaction."
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.payment_disputed.documentation[0].content, "/rpc-outage-and-reorg.md#4-providers-disagree-about-a-payment")
+    error_message = "The page must link its runbook."
+  }
+}
+
 run "valkey_alerts_link_the_valkey_runbook" {
   command = plan
   module {

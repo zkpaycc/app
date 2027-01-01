@@ -1,5 +1,12 @@
 import type { StructuredLogger } from '@app/domain';
-import type { BlockAdapter, BlockData, BlockHeader, BlockSettlement, BlockTransfer } from './adapter.js';
+import type {
+  BlockAdapter,
+  BlockData,
+  BlockHeader,
+  BlockMoves,
+  BlockSettlement,
+  BlockTransfer,
+} from './adapter.js';
 import type { PaymentLookup, WatchedPayment } from './watched-payments.js';
 
 export interface CandidateTransfer {
@@ -22,10 +29,13 @@ export interface SweepFact {
   readonly sweptBy?: string;
 }
 
-export interface MatchedBlock {
-  readonly header: BlockHeader;
+export interface MatchedMoves {
   readonly candidates: readonly CandidateTransfer[];
   readonly sweepFacts: readonly SweepFact[];
+}
+
+export interface MatchedBlock extends MatchedMoves {
+  readonly header: BlockHeader;
 }
 
 export interface BlockProcessorOptions {
@@ -37,24 +47,20 @@ export interface BlockProcessorOptions {
 export class BlockProcessor {
   constructor(private readonly options: BlockProcessorOptions) {}
 
-  async match(block: BlockData): Promise<MatchedBlock> {
-    this.reportFeeCollections(block);
+  async match({ transfers, settlements }: BlockMoves): Promise<MatchedMoves> {
     const addresses = [
-      ...block.transfers.map(({ to }) => to),
-      ...block.settlements.map(({ address }) => address),
+      ...transfers.map(({ to }) => to),
+      ...settlements.map(({ address }) => address),
     ];
     const watched = await this.options.payments.byAddress(addresses);
 
-    const candidates = block.transfers.flatMap((transfer) =>
-      this.toCandidate(transfer, watched),
-    );
-    const sweepFacts = block.settlements.flatMap((settlement) =>
-      toSweepFact(settlement, watched),
-    );
-    return { header: block.header, candidates, sweepFacts };
+    return {
+      candidates: transfers.flatMap((transfer) => this.toCandidate(transfer, watched)),
+      sweepFacts: settlements.flatMap((settlement) => toSweepFact(settlement, watched)),
+    };
   }
 
-  private reportFeeCollections({ feeCollections = [] }: BlockData): void {
+  reportFeeCollections({ feeCollections = [] }: BlockData): void {
     for (const { txHash, asset, amount, collectedBy } of feeCollections) {
       this.options.logger.warn('monitor_fees_collected', {
         tx_hash: txHash,

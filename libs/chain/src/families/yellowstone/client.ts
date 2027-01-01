@@ -25,6 +25,7 @@ const UPLOAD_BYTES_PER_MS = 1_000;
 
 /** Holds only the transactions that touched a subscribed account. */
 export interface YellowstoneBlock {
+  readonly providerName: string;
   readonly slot: bigint;
   readonly blockhash: string;
   readonly parentSlot: bigint;
@@ -88,7 +89,7 @@ export class YellowstoneClient {
           await refreshAccounts();
           const filterIsBehind = filterUpdates.finishBlock(update.blockMeta.slot);
           const block = assembler.finish(update.blockMeta);
-          if (block !== null) await onBlock({ ...block, filterIsBehind });
+          if (block !== null) await onBlock({ ...block, providerName: provider.name, filterIsBehind });
           lastBlockAt = Date.now();
         }
       },
@@ -135,7 +136,7 @@ class BlockAssembler {
   }
 
   /** We may join the first block halfway. After a resume it is one that we already have. */
-  finish(meta: BlockMetaMessage): Omit<YellowstoneBlock, 'filterIsBehind'> | null {
+  finish(meta: BlockMetaMessage): Omit<YellowstoneBlock, 'providerName' | 'filterIsBehind'> | null {
     if (meta.parentSlot >= meta.slot) {
       throw new Error(`Solana block ${String(meta.slot)} names a parent that is not before it`);
     }

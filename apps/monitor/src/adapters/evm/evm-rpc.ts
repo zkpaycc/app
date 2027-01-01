@@ -1,11 +1,23 @@
 import { isHex } from 'viem';
 import type { BlockHeader } from '../../core/adapter.js';
+import type { RpcLog } from './evm-logs.js';
 
 export interface RpcTransaction {
   readonly hash: string;
   readonly from: string;
   readonly to?: string | null;
   readonly value: string;
+  /** `null` until a block holds the transaction. */
+  readonly blockNumber: string | null;
+}
+
+export interface RpcReceipt {
+  readonly transactionHash: string;
+  readonly blockHash: string;
+  readonly blockNumber: string;
+  readonly from: string;
+  readonly status: string;
+  readonly logs: readonly RpcLog[];
 }
 
 export interface RpcBlock {

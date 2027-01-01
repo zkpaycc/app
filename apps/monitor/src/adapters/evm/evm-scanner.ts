@@ -1,61 +1,56 @@
 import {
+  assertKeepsUp,
+  callJsonRpc,
+  highest,
   reachesHeight,
   resultOf,
   type BatchAnswers,
+  type CompanyAnswer,
+  type Finality,
   type ProviderEntry,
   type RpcProviderPool,
 } from '@app/chain';
-import { getAddress, zeroAddress } from 'viem';
 import type {
   BlockData,
   BlockHeader,
   BlockScanner,
-  BlockSettlement,
-  BlockTransfer,
+  TransactionMoves,
+  TransactionQuestion,
+  TransactionView,
 } from '../../core/adapter.js';
-import {
-  buildEvmLogSource,
-  buildEvmNativeTxSource,
-  isNativeLog,
-  readSweepLog,
-  readTransferLog,
-  type RpcLog,
-  type SweepLog,
-} from './evm-logs.js';
 import type { EvmNetwork } from './evm-network.js';
-import { toHeader, toHex, toQuantity, type RpcBlock, type RpcTransaction } from './evm-rpc.js';
-
-interface RpcReceipt {
-  readonly transactionHash: string;
-  readonly blockHash: string;
-  readonly from: string;
-  readonly status: string;
-  readonly logs: readonly RpcLog[];
-}
+import { EvmRecordReader } from './evm-records.js';
+import {
+  toHeader,
+  toHex,
+  toQuantity,
+  type RpcBlock,
+  type RpcReceipt,
+  type RpcTransaction,
+} from './evm-rpc.js';
 
 type ContentAnswers = BatchAnswers<[RpcBlock | null, readonly RpcReceipt[] | null]>;
+type TransactionAnswers = BatchAnswers<
+  [RpcReceipt | null, RpcTransaction | null, RpcBlock | null, RpcBlock | null]
+>;
 
 interface BlockContent {
   readonly header: BlockHeader;
+  readonly providerName: string;
   readonly transactions: RpcBlock['transactions'];
   readonly receipts: readonly RpcReceipt[];
 }
 
-interface LocatedLog {
-  readonly receipt: RpcReceipt;
-  readonly log: RpcLog;
-  readonly index: number;
-}
-
-interface LocatedSweep extends Omit<LocatedLog, 'log'> {
-  readonly sweep: SweepLog;
-}
-
 export class EvmScanner implements BlockScanner {
+  private readonly records: EvmRecordReader;
+
   constructor(
     private readonly network: EvmNetwork,
     private readonly pool: RpcProviderPool,
-  ) {}
+    private readonly finality: Finality,
+  ) {
+    this.records = new EvmRecordReader(network);
+  }
 
   tip(atLeast: bigint): Promise<bigint> {
     return this.pool.jsonRpc(
@@ -66,23 +61,68 @@ export class EvmScanner implements BlockScanner {
     );
   }
 
+  async finalHeight(): Promise<bigint> {
+    const { tag, depth } = this.finality;
+    const heights = await this.pool.readAll(
+      'eth_getBlockByNumber',
+      { methodClass: 'finality', requireTransport: 'json-rpc' },
+      async (provider, signal) => {
+        const params = [tag, false];
+        const head = await callJsonRpc<RpcBlock>(provider, 'eth_getBlockByNumber', params, signal);
+        return toHeader(need(head, `"${tag}" block`)).number;
+      },
+    );
+    return highest(heights) - depth;
+  }
+
   async readBlock(height: bigint, hash?: string): Promise<BlockData> {
-    const { header, transactions, receipts } = await this.readContent(height, hash);
-    const logs = listLogs(receipts);
-    const hasNativeLogs = logs.some(({ log }) => isNativeLog(log));
-    const transfers = [
-      ...this.listLogTransfers(logs),
-      ...(hasNativeLogs ? [] : this.listValueTransfers(transactions, receipts)),
-    ];
-    const settlements = logs.flatMap(({ log, ...place }): BlockSettlement[] => {
-      const sweep = readSweepLog(log, this.network.factory);
-      return sweep === null ? [] : [this.toSettlement({ ...place, sweep })];
-    });
-    return {
-      header,
-      transfers,
-      settlements,
+    const { header, providerName, transactions, receipts } = await this.readContent(height, hash);
+    return { header, providerName, ...this.records.read(transactions, receipts) };
+  }
+
+  /** One provider answers for the transaction, its block and what is final. */
+  viewTransaction({
+    txHash,
+    height,
+    besides,
+  }: TransactionQuestion): AsyncIterable<CompanyAnswer<TransactionView>> {
+    const { tag, depth } = this.finality;
+    return this.pool.jsonRpcBatchEach(
+      [
+        { method: 'eth_getTransactionReceipt', params: [txHash] },
+        { method: 'eth_getTransactionByHash', params: [txHash] },
+        { method: 'eth_getBlockByNumber', params: [toHex(height), false] },
+        { method: 'eth_getBlockByNumber', params: [tag, false] },
+      ],
+      { methodClass: 'transaction', besides },
+      ([receipt, transaction, block, head]: TransactionAnswers) => {
+        const { number, time } = toHeader(need(resultOf(head), `"${tag}" block`));
+        assertKeepsUp(time);
+        const found = this.toMoves(resultOf(receipt), resultOf(transaction), resultOf(block));
+        return { finalHeight: number - depth, found };
+      },
+    );
+  }
+
+  /** `block` is the one at the height where the transaction should be. */
+  private toMoves(
+    receipt: RpcReceipt | null,
+    transaction: RpcTransaction | null,
+    block: RpcBlock | null,
+  ): TransactionMoves | null {
+    if (receipt === null && transaction?.blockNumber == null) return null;
+    if (receipt === null || transaction === null) {
+      throw new Error('The node has only the receipt or only the transaction');
+    }
+    const found = {
+      height: BigInt(receipt.blockNumber),
+      blockHash: receipt.blockHash.toLowerCase(),
+      ...this.records.read([transaction], [receipt]),
     };
+    const header = block && toHeader(block);
+    if (header?.number !== found.height) return found;
+    if (header.hash === found.blockHash) return { ...found, time: header.time };
+    throw new Error(`The receipt does not fit block ${header.number.toString(10)}`);
   }
 
   private async readContent(height: bigint, hash: string | undefined): Promise<BlockContent> {
@@ -99,75 +139,12 @@ export class EvmScanner implements BlockScanner {
         isSuitable: servesReceipts,
         isInconclusive: (found) => found === null,
       },
-      (answers: ContentAnswers) => toContent(height, answers),
+      (answers: ContentAnswers, { name }: ProviderEntry) => toContent(height, answers, name),
     );
     if (content === null) {
       throw new Error(`No node of ${this.network.id} has block ${height.toString(10)}`);
     }
     return content;
-  }
-
-  private listLogTransfers(logs: readonly LocatedLog[]): BlockTransfer[] {
-    return logs.flatMap(({ receipt, log, index }) => {
-      const transfer = readTransferLog(log, this.network.factory);
-      if (transfer === null) return [];
-      const { emitter, from, to, amount, isReceived, asset } = transfer;
-      const isNative = isNativeLog(log);
-      const resolvedAsset = isReceived
-        ? asset === null || asset === undefined
-          ? this.network.nativeAsset
-          : this.network.tokenAsset(asset)
-        : isNative
-          ? this.network.nativeAsset
-          : this.network.tokenAsset(emitter);
-      return [
-        {
-          txHash: receipt.transactionHash.toLowerCase(),
-          source: buildEvmLogSource(index),
-          from: `${this.network.id}:${getAddress(from)}`,
-          to,
-          amount,
-          asset: resolvedAsset,
-        },
-      ];
-    });
-  }
-
-  private listValueTransfers(
-    transactions: BlockContent['transactions'],
-    receipts: readonly RpcReceipt[],
-  ): BlockTransfer[] {
-    const succeeded = new Set(
-      receipts.filter(isSuccessful).map(({ transactionHash }) => transactionHash.toLowerCase()),
-    );
-    return transactions.filter(sendsValue).flatMap(({ hash, from, to, value }) => {
-      const txHash = hash.toLowerCase();
-      if (!succeeded.has(txHash)) return [];
-      return [
-        {
-          txHash,
-          source: buildEvmNativeTxSource(),
-          from: `${this.network.id}:${getAddress(from)}`,
-          to: to.toLowerCase(),
-          amount: BigInt(value),
-          asset: this.network.nativeAsset,
-        },
-      ];
-    });
-  }
-
-  private toSettlement({ receipt, index, sweep }: LocatedSweep): BlockSettlement {
-    const { deposit, token, kind, merchantAmount, feeAmount } = sweep;
-    return {
-      txHash: receipt.transactionHash.toLowerCase(),
-      source: buildEvmLogSource(index),
-      address: deposit,
-      asset: token === zeroAddress ? this.network.nativeAsset : this.network.tokenAsset(token),
-      kind: kind === 'swept' ? 'settled' : 'deferred',
-      payoutAmount: merchantAmount,
-      feeAmount,
-      executor: getAddress(receipt.from),
-    };
   }
 }
 
@@ -175,6 +152,7 @@ export class EvmScanner implements BlockScanner {
 function toContent(
   height: bigint,
   [blockAnswer, receiptsAnswer]: ContentAnswers,
+  providerName: string,
 ): BlockContent | null {
   const block = resultOf(blockAnswer);
   const receipts = block && resultOf(receiptsAnswer);
@@ -185,23 +163,14 @@ function toContent(
     receipts.length === transactions.length &&
     receipts.every(({ blockHash }) => blockHash.toLowerCase() === hash.toLowerCase());
   if (!isComplete) throw new Error(`The receipts do not fit block ${height.toString(10)}`);
-  return { header: toHeader(block), transactions, receipts };
+  return { header: toHeader(block), providerName, transactions, receipts };
 }
 
 function servesReceipts({ capabilities }: ProviderEntry): boolean {
   return capabilities.blockReceipts !== false;
 }
 
-function listLogs(receipts: readonly RpcReceipt[]): LocatedLog[] {
-  return receipts
-    .filter(isSuccessful)
-    .flatMap((receipt) => receipt.logs.map((log, index) => ({ receipt, log, index })));
-}
-
-function isSuccessful({ status }: RpcReceipt): boolean {
-  return status === '0x1';
-}
-
-function sendsValue(tx: string | RpcTransaction): tx is RpcTransaction & { readonly to: string } {
-  return typeof tx !== 'string' && Boolean(tx.to) && BigInt(tx.value) > 0n;
+function need<T>(value: T | null, what: string): T {
+  if (value === null) throw new Error(`The node has no ${what}`);
+  return value;
 }

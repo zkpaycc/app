@@ -8,7 +8,7 @@ import {
   createSuiAdapter,
   type BlockAdapter,
   type BlockData,
-  type MatchedBlock,
+  type MatchedMoves,
 } from '@app/monitor';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import { Transaction } from '@mysten/sui/transactions';
@@ -97,7 +97,7 @@ describe('the Sui monitor on a real network', () => {
     transaction: Transaction,
     payments: readonly Payment[],
     change: () => Promise<unknown> = () => Promise.resolve(),
-  ): Promise<MatchedBlock> {
+  ): Promise<MatchedMoves> {
     const bytes = await transaction.build({ client: sui.client });
     await change();
     const result = await sui.client.core.signAndExecuteTransaction({

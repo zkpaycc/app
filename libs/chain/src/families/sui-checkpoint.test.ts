@@ -1,9 +1,14 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
 import { describe, expect, it } from 'vitest';
-import { toSuiCheckpoint } from './sui-checkpoint.js';
+import { providerAt } from '../../../../test/provider-at.js';
+import { toSuiCheckpoint, toSuiExecution } from './sui-checkpoint.js';
 
 const SENDER = `0x${'12'.repeat(32)}`;
 const COIN = `0x${'0c'.repeat(32)}::usdc::USDC`;
+
+const PROVIDER = providerAt('https://node.test');
+
+const TIMESTAMP = { seconds: 1_798_000_000n, nanos: 0 };
 
 type Checkpoint = Parameters<typeof GrpcTypes.Checkpoint.create>[0];
 
@@ -11,7 +16,7 @@ const complete = (): GrpcTypes.Checkpoint =>
   GrpcTypes.Checkpoint.create({
     sequenceNumber: 8n,
     digest: 'digest-8',
-    summary: { previousDigest: 'digest-7', timestamp: { seconds: 1_798_000_000n, nanos: 0 } },
+    summary: { previousDigest: 'digest-7', timestamp: TIMESTAMP },
     transactions: [
       {
         digest: 'paid',
@@ -69,7 +74,8 @@ const complete = (): GrpcTypes.Checkpoint =>
 
 describe('toSuiCheckpoint', () => {
   it('keeps the transactions that succeeded and those that an issuer denied', () => {
-    expect(toSuiCheckpoint(complete())).toEqual({
+    expect(toSuiCheckpoint(complete(), PROVIDER)).toEqual({
+      providerName: 'node',
       sequenceNumber: 8n,
       digest: 'digest-8',
       previousDigest: 'digest-7',
@@ -120,7 +126,7 @@ describe('toSuiCheckpoint', () => {
     const part = partOf(checkpoint) as Record<string, unknown>;
     expect(part[field]).toBeDefined();
     part[field] = undefined;
-    expect(() => toSuiCheckpoint(checkpoint)).toThrow('The Sui checkpoint came without');
+    expect(() => toSuiCheckpoint(checkpoint, PROVIDER)).toThrow('The Sui checkpoint came without');
   });
 
   describe('party-object (CONSENSUS_ADDRESS) coin exclusion', () => {
@@ -166,6 +172,7 @@ describe('toSuiCheckpoint', () => {
           ],
           { objects: [partyObj(DEPOSIT, 'party-only', 7_000n)] },
         ),
+        PROVIDER,
       );
 
       expect(result.successful[0]?.balanceChanges).toEqual([]);
@@ -195,6 +202,7 @@ describe('toSuiCheckpoint', () => {
             ],
           },
         ),
+        PROVIDER,
       );
 
       expect(result.successful[0]?.balanceChanges).toEqual([
@@ -232,6 +240,7 @@ describe('toSuiCheckpoint', () => {
             ],
           },
         ),
+        PROVIDER,
       );
 
       expect(result.successful.map(({ digest, balanceChanges }) => ({ digest, balanceChanges }))).toEqual([
@@ -245,6 +254,79 @@ describe('toSuiCheckpoint', () => {
           balanceChanges: [{ address: OTHER_DEPOSIT, coinType: FULL_SUI, amount: 4_000n }],
         },
       ]);
+    });
+  });
+});
+
+describe('toSuiExecution', () => {
+  it('shows a transaction as its checkpoint does', () => {
+    const { sequenceNumber, time, successful, denied } = toSuiCheckpoint(complete(), PROVIDER);
+
+    const shown = complete().transactions.map((tx) =>
+      toSuiExecution({ ...tx, checkpoint: sequenceNumber, timestamp: TIMESTAMP }),
+    );
+
+    expect(shown).toEqual([
+      { sequenceNumber, time, successful, denied: [] },
+      { sequenceNumber, time, successful: [], denied },
+      { sequenceNumber, time, successful: [], denied: [] },
+    ]);
+  });
+
+  it('shows nothing before a checkpoint holds the transaction', () => {
+    expect(complete().transactions.map(toSuiExecution)).toEqual([null, null, null]);
+  });
+
+  describe('with party-object (CONSENSUS_ADDRESS) coins', () => {
+    const DEPOSIT = `0x${'aa'.repeat(32)}`;
+    const SUI = `0x${'0'.repeat(63)}2::sui::SUI`;
+    const COIN_OBJECT = '0x2::coin::Coin<0x2::sui::SUI>';
+    const OBJECT = `0x${'bb'.repeat(32)}`;
+    const party = { kind: GrpcTypes.Owner_OwnerKind.CONSENSUS_ADDRESS, address: DEPOSIT };
+    const normal = { kind: GrpcTypes.Owner_OwnerKind.ADDRESS, address: DEPOSIT };
+    const becomesParty = { outputVersion: 2n, outputOwner: party };
+    const becomesNormal = {
+      inputVersion: 2n,
+      inputOwner: party,
+      outputVersion: 3n,
+      outputOwner: normal,
+    };
+
+    it.each([
+      ['leaves out money that only the sender controls', ['7000'], becomesParty, []],
+      ['keeps the other part of the money', ['12000'], becomesParty, [5_000n]],
+      ['shows a party coin that became a normal one', [], becomesNormal, [7_000n]],
+    ])('%s', (_, reported, change, shown) => {
+      const { transactions } = GrpcTypes.Checkpoint.create({
+        transactions: [
+          {
+            checkpoint: 8n,
+            timestamp: TIMESTAMP,
+            digest: 'tx',
+            transaction: { sender: SENDER },
+            effects: {
+              status: { success: true },
+              changedObjects: [{ objectId: OBJECT, objectType: COIN_OBJECT, ...change }],
+            },
+            objects: {
+              objects: [
+                { objectId: OBJECT, version: 2n, objectType: COIN_OBJECT, balance: 7_000n },
+              ],
+            },
+            balanceChanges: reported.map((amount) => ({
+              address: DEPOSIT,
+              coinType: SUI,
+              amount,
+            })),
+          },
+        ],
+      });
+
+      const [execution] = transactions.map(toSuiExecution);
+
+      expect(execution?.successful[0]?.balanceChanges).toEqual(
+        shown.map((amount) => ({ address: DEPOSIT, coinType: SUI, amount })),
+      );
     });
   });
 });

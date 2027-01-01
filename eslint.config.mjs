@@ -98,7 +98,7 @@ const OUR_RULES = {
     files: ['apps/relay/src/**/*.ts'],
     ignores: [TESTS],
     refuses: [importOf(/^(?:viem|@solana\/kit|@mysten\/sui)(?:\/|$)/)],
-    message: 'Relay is chain-agnostic; query blockchain data through @app/chain generic adapters.',
+    message: 'The relay reads no chain; it sends the events that the monitor wrote.',
   },
   'sweeper-adapters-no-business-logic': {
     files: ['apps/sweeper/src/adapters/**/*.ts'],

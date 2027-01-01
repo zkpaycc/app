@@ -20,7 +20,7 @@ import {
 } from '../../../../test/webhooks.js';
 import { takeDelivery, type TakenDelivery } from './delivery-store.js';
 import type { Lane } from './lanes.js';
-import { recordAttempt, recordVerificationDeferred, type Attempt } from './record-attempt.js';
+import { recordAttempt, type Attempt } from './record-attempt.js';
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
@@ -274,19 +274,6 @@ describe('recordAttempt', () => {
       await makeDue();
       await record(await take('failing', 'hooks.example.com'), ANSWERED);
       expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
-    });
-
-    it('keeps an endpoint healthy when only the check on the chain has to wait', async () => {
-      await setUp();
-      const taken = await take();
-
-      await recordVerificationDeferred(dataSource, taken, 'onchain_unavailable:rpc_behind', 42);
-
-      expect(await reload()).toMatchObject({ status: 'active', failingSince: null });
-      expect(await readDelivery(dataSource, key)).toMatchObject({
-        status: 'retrying',
-        attemptLog: [{ error: 'onchain_unavailable:rpc_behind', durationMs: 42 }],
-      });
     });
 
     it('leaves alone what the merchant changed during the attempt', async () => {

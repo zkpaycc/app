@@ -26,7 +26,6 @@
     "@app/signing": "workspace:*",
     "bullmq": "catalog:",
     "ioredis": "catalog:",
-    "lru-cache": "catalog:",
     "typeorm": "catalog:"
   }
 }

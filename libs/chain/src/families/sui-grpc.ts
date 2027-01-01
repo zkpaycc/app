@@ -1,22 +1,29 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
-import { GrpcChannels } from '../grpc/channels.js';
-import type { CallOptions, RpcProviderPool } from '../provider-pool.js';
-import { reachesHeight } from '../reaches-height.js';
+import { GrpcChannels, GrpcStatusError } from '../grpc/channels.js';
+import { assertKeepsUp } from '../keeps-up.js';
+import type { CompanyAnswer, RpcProviderPool } from '../provider-pool.js';
+import { highest, reachesHeight } from '../reaches-height.js';
 import type { ProviderEntry } from '../rpc-config.js';
 import {
   CHECKPOINT_FIELDS,
-  DIGEST_FIELDS,
+  TRANSACTION_FIELDS,
+  toDate,
   toSuiCheckpoint,
-  toSuiDigest,
+  toSuiExecution,
   type SuiCheckpoint,
+  type SuiExecutions,
+  type SuiTransactionView,
 } from './sui-checkpoint.js';
 
 const GET_SERVICE_INFO = '/sui.rpc.v2.LedgerService/GetServiceInfo';
 const GET_CHECKPOINT = '/sui.rpc.v2.LedgerService/GetCheckpoint';
+const GET_TRANSACTION = '/sui.rpc.v2.LedgerService/GetTransaction';
 const SUBSCRIBE_CHECKPOINTS = '/sui.rpc.v2.SubscriptionService/SubscribeCheckpoints';
 
 /** Sui makes about four checkpoints a second, so this much silence means a dead connection. */
 const STREAM_SILENCE_TIMEOUT_MS = 30_000;
+
+const NOT_FOUND = 5;
 
 /** Native HTTP/2, as some nodes, such as PublicNode's, refuse the gRPC-web of the Sui SDK. */
 export class SuiCheckpointClient {
@@ -32,22 +39,65 @@ export class SuiCheckpointClient {
     return this.pool.read(
       'GetServiceInfo',
       { methodClass: 'head', requireTransport: 'grpc', ...reachesHeight(atLeast) },
+      async (provider, signal) => (await this.readNewest(provider, signal)).sequenceNumber,
+    );
+  }
+
+  async readHighestTip(): Promise<bigint> {
+    const heights = await this.pool.readAll(
+      'GetServiceInfo',
+      { methodClass: 'finality', requireTransport: 'grpc' },
+      async (provider, signal) => (await this.readNewest(provider, signal)).sequenceNumber,
+    );
+    return highest(heights);
+  }
+
+  readCheckpoint(sequenceNumber: bigint): Promise<SuiCheckpoint> {
+    const request = GrpcTypes.GetCheckpointRequest.toBinary({
+      checkpointId: { oneofKind: 'sequenceNumber', sequenceNumber },
+      readMask: { paths: CHECKPOINT_FIELDS },
+    });
+    return this.pool.read(
+      'GetCheckpoint',
+      { methodClass: 'block', requireTransport: 'grpc' },
       async (provider, signal) => {
-        const { checkpointHeight } = await getServiceInfo(this.channels, provider, signal);
-        if (checkpointHeight === undefined) throw new Error('The node names no newest checkpoint');
-        return checkpointHeight;
+        const response = await this.channels.unary(provider, GET_CHECKPOINT, request, signal);
+        const { checkpoint } = GrpcTypes.GetCheckpointResponse.fromBinary(response);
+        if (checkpoint?.sequenceNumber !== sequenceNumber) {
+          throw new Error(`The node lacks checkpoint ${sequenceNumber.toString(10)}`);
+        }
+        return toSuiCheckpoint(checkpoint, provider);
       },
     );
   }
 
-  readCheckpoint(sequenceNumber: bigint): Promise<SuiCheckpoint> {
-    const options = { methodClass: 'block', fields: CHECKPOINT_FIELDS } as const;
-    return this.getCheckpoint(sequenceNumber, options, toSuiCheckpoint);
-  }
-
-  readDigest(sequenceNumber: bigint): Promise<string> {
-    const options = { methodClass: 'finality', fields: DIGEST_FIELDS } as const;
-    return this.getCheckpoint(sequenceNumber, options, toSuiDigest);
+  /** One provider answers both, for the transaction and for its newest checkpoint. */
+  viewTransaction<T>(
+    digest: string,
+    besides: string | undefined,
+    parse: (view: SuiTransactionView) => T,
+  ): AsyncIterable<CompanyAnswer<T>> {
+    const request = GrpcTypes.GetTransactionRequest.toBinary({
+      digest,
+      readMask: { paths: TRANSACTION_FIELDS },
+    });
+    return this.pool.readEach(
+      'GetTransaction',
+      {
+        methodClass: 'transaction',
+        requireTransport: 'grpc',
+        rateLimitCost: 2,
+        besides,
+      },
+      async (provider, signal) => {
+        const [execution, newest] = await Promise.all([
+          this.findExecution(provider, request, signal),
+          this.readNewest(provider, signal),
+        ]);
+        assertKeepsUp(newest.time);
+        return parse({ newestCheckpoint: newest.sequenceNumber, execution });
+      },
+    );
   }
 
   async subscribe(
@@ -63,7 +113,7 @@ export class SuiCheckpointClient {
         silenceTimeoutMs: STREAM_SILENCE_TIMEOUT_MS,
         async onMessage(message) {
           const { checkpoint } = GrpcTypes.SubscribeCheckpointsResponse.fromBinary(message);
-          if (checkpoint) await onCheckpoint(toSuiCheckpoint(checkpoint));
+          if (checkpoint) await onCheckpoint(toSuiCheckpoint(checkpoint, provider));
         },
       });
       stream.send(request);
@@ -72,27 +122,30 @@ export class SuiCheckpointClient {
     });
   }
 
-  private getCheckpoint<T>(
-    sequenceNumber: bigint,
-    { fields, methodClass }: Pick<CallOptions, 'methodClass'> & { readonly fields: string[] },
-    parse: (checkpoint: GrpcTypes.Checkpoint) => T,
-  ): Promise<T> {
-    const request = GrpcTypes.GetCheckpointRequest.toBinary({
-      checkpointId: { oneofKind: 'sequenceNumber', sequenceNumber },
-      readMask: { paths: fields },
-    });
-    return this.pool.read(
-      'GetCheckpoint',
-      { methodClass, requireTransport: 'grpc' },
-      async (provider, signal) => {
-        const response = await this.channels.unary(provider, GET_CHECKPOINT, request, signal);
-        const { checkpoint } = GrpcTypes.GetCheckpointResponse.fromBinary(response);
-        if (checkpoint?.sequenceNumber !== sequenceNumber) {
-          throw new Error(`The node lacks checkpoint ${sequenceNumber.toString(10)}`);
-        }
-        return parse(checkpoint);
-      },
-    );
+  private async readNewest(
+    provider: ProviderEntry,
+    signal: AbortSignal,
+  ): Promise<Pick<SuiCheckpoint, 'sequenceNumber' | 'time'>> {
+    const { checkpointHeight, timestamp } = await getServiceInfo(this.channels, provider, signal);
+    if (checkpointHeight === undefined || timestamp === undefined) {
+      throw new Error('The node does not describe its newest checkpoint');
+    }
+    return { sequenceNumber: checkpointHeight, time: toDate(timestamp) };
+  }
+
+  private async findExecution(
+    provider: ProviderEntry,
+    request: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<SuiExecutions | null> {
+    try {
+      const response = await this.channels.unary(provider, GET_TRANSACTION, request, signal);
+      const { transaction } = GrpcTypes.GetTransactionResponse.fromBinary(response);
+      return transaction === undefined ? null : toSuiExecution(transaction);
+    } catch (error) {
+      if (error instanceof GrpcStatusError && error.status === NOT_FOUND) return null;
+      throw error;
+    }
   }
 }
 

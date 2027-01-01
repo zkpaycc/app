@@ -14,6 +14,8 @@ const NOT_FOUND = 5;
 export class SuiNode {
   readonly checkpoints = new Map<bigint, GrpcTypes.Checkpoint>();
   readonly askedFields: (readonly string[] | undefined)[] = [];
+  /** How old the newest checkpoint is, whatever its own time says. */
+  secondsBehind = 0;
 
   private constructor(
     readonly url: string,
@@ -49,11 +51,28 @@ export class SuiNode {
     );
   }
 
+  private findTransaction(digest: string | undefined): GrpcTypes.ExecutedTransaction | undefined {
+    for (const [checkpoint, { transactions, summary }] of this.checkpoints) {
+      const found = transactions.find((tx) => tx.digest === digest);
+      if (found === undefined) continue;
+      const transaction = GrpcTypes.ExecutedTransaction.clone({ ...found, checkpoint });
+      return summary?.timestamp ? { ...transaction, timestamp: summary.timestamp } : transaction;
+    }
+    return undefined;
+  }
+
   private answer(method: string | undefined, request: Uint8Array): readonly Uint8Array[] {
     switch (method) {
       case 'GetServiceInfo': {
         const checkpointHeight = [...this.checkpoints.keys()].at(-1) ?? 0n;
-        return [GrpcTypes.GetServiceInfoResponse.toBinary({ checkpointHeight })];
+        const seconds = BigInt(Math.floor(Date.now() / 1_000) - this.secondsBehind);
+        const timestamp = { seconds, nanos: 0 };
+        return [GrpcTypes.GetServiceInfoResponse.toBinary({ checkpointHeight, timestamp })];
+      }
+      case 'GetTransaction': {
+        const { digest } = GrpcTypes.GetTransactionRequest.fromBinary(request);
+        const transaction = this.findTransaction(digest);
+        return transaction ? [GrpcTypes.GetTransactionResponse.toBinary({ transaction })] : [];
       }
       case 'GetCheckpoint': {
         const { checkpointId, readMask } = GrpcTypes.GetCheckpointRequest.fromBinary(request);

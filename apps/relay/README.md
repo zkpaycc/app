@@ -1,6 +1,6 @@
 # `@app/relay`
 
-The relay turns the rows of the `events` table into signed webhooks, and pushes the state of a payment to open checkout pages. It knows no chain: everything it needs from one goes through `@app/chain`, and ESLint refuses a chain SDK here. How that interface works is in [docs/generic-chain-adapters.md](../../docs/generic-chain-adapters.md).
+The relay turns the rows of the `events` table into signed webhooks, and pushes the state of a payment to open checkout pages. It knows no chain and reads none, and ESLint refuses a chain SDK here. The monitor checks every payment on the chain before it writes the event, see [apps/monitor/README.md](../monitor/README.md#how-it-works).
 
 ## Running it
 
@@ -13,21 +13,16 @@ Without a signing key the relay sends nothing and never reports ready. With `SIG
 | `RELAY_SIGNATURES_PER_SECOND` | 30 | The most signatures a second, for all relays together |
 | `RELAY_MAX_ATTEMPTS` | 20 | Attempts before a delivery is given up |
 | `RELAY_HTTP_TIMEOUT_MS` | 5000 | Time for one request, from the DNS lookup to the end of the answer |
-| `RELAY_VERIFY_TIMEOUT_MS` | 4000 | Time to look the transaction up on the chain |
 | `RELAY_POLL_MS` | 1000 | How often it looks for work that no notification announced |
 | `ALLOW_LOCAL_WEBHOOKS` | `false` | Also sends to this machine, for development |
 | `REALTIME_PUSH_URL` | none | Where updates for checkout pages go. Without it none are sent |
-
-The networks and their RPC providers are configured as for the other processes, see [libs/chain/src/rpc-config.ts](../../libs/chain/src/rpc-config.ts).
 
 ## From an event to a webhook
 
 1. `hand-out.ts` opens a delivery for every endpoint that wants the event: those of the merchant, and the URL that a payment names for itself.
 2. `relay.ts` lists the receivers with something due and gives them turns in the queue of their lane.
-3. `courier.ts` takes the oldest due delivery of the receiver, checks the event against the chain, signs it and sends it.
+3. `courier.ts` takes the oldest due delivery of the receiver, signs it and sends it.
 4. `record-attempt.ts` stores how the attempt ended, and `endpoint-health.ts` what that says about the endpoint.
-
-The check looks the transaction up and compares its outcome and amounts with the event. If they contradict each other, the delivery fails with `onchain_invalid` and nothing is sent. If no node can tell yet, it is tried again on the same schedule. Neither counts against the endpoint.
 
 ## Retries
 

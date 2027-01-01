@@ -1,10 +1,5 @@
 import { nativeAssetId } from '@zkpay/core';
-import type {
-  BlockData,
-  BlockHeader,
-  BlockSettlement,
-  BlockTransfer,
-} from '../../core/adapter.js';
+import type { BlockMoves, BlockSettlement, BlockTransfer } from '../../core/adapter.js';
 import { isCanonicalSolanaAccount, type SolanaToken } from './solana-account.js';
 import type { SolanaBalanceChange } from './solana-balances.js';
 import type { SolanaSweep } from './solana-sweeps.js';
@@ -23,10 +18,9 @@ type ReadTransaction = SuccessfulTransaction & {
 export class SolanaRecordReader {
   constructor(private readonly network: string) {}
 
-  read(header: BlockHeader, transactions: readonly SuccessfulTransaction[]): BlockData {
+  read(transactions: readonly SuccessfulTransaction[]): BlockMoves {
     const read = transactions.map((tx) => ({ ...tx, credits: [...listCredits(tx)] }));
     return {
-      header,
       transfers: read.flatMap((tx) => this.toTransfers(tx)),
       settlements: read.flatMap((tx) => this.toSettlements(tx)),
     };

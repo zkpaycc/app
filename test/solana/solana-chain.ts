@@ -32,7 +32,8 @@ function blockSeconds(slot: number): number {
 
 export class SolanaChain {
   finalizedSlot = 0;
-  readonly unlisted = new Set<number>();
+  /** How old the newest block is, whatever its own time says. */
+  secondsBehind = 0;
   readonly wrongParentSlots = new Map<number, number>();
   omittedField: string | undefined;
   servesFullBlocks = true;
@@ -121,13 +122,9 @@ export class SolanaChain {
       parentSlot,
       blockHeight: slot,
       blockTime: time,
-      ...(transactionDetails === 'none'
-        ? {}
-        : {
-            transactions: block.transactions.map(
-              transactionDetails === 'full' ? withoutTopLevelHeights : toAccountsEntry,
-            ),
-          }),
+      transactions: block.transactions.map(
+        transactionDetails === 'full' ? withoutTopLevelHeights : toAccountsEntry,
+      ),
     };
     return Object.fromEntries(
       Object.entries(response).filter(([field]) => field !== this.omittedField),
@@ -160,10 +157,7 @@ export class SolanaChain {
       case 'getBlocks': {
         const [from, to, { commitment }] = params as [number, number, { commitment: string }];
         const end = Math.min(to, lastSlot(commitment));
-        const listed = [...node.blocks.keys()].filter(
-          (slot) => slot >= from && slot <= end && !this.unlisted.has(slot),
-        );
-        return { result: listed };
+        return { result: [...node.blocks.keys()].filter((slot) => slot >= from && slot <= end) };
       }
       case 'getBlock': {
         const [slot, config] = params as [
@@ -177,10 +171,34 @@ export class SolanaChain {
         const result = this.blockResponse(slot, config.transactionDetails, node);
         return result === null ? { error: SLOT_SKIPPED } : { result };
       }
+      case 'getTransaction': {
+        const [signature, { commitment }] = params as [string, { commitment: string }];
+        return { result: findTransaction(node.blocks, signature, lastSlot(commitment)) };
+      }
+      case 'getAccountInfo': {
+        const [, { commitment }] = params as [string, { commitment: string }];
+        const unixTimestamp = Math.floor(Date.now() / 1_000) - this.secondsBehind;
+        const info = { slot: lastSlot(commitment), unixTimestamp };
+        return { result: { value: { data: { parsed: { type: 'clock', info } } } } };
+      }
       default:
         return { error: { code: -32601, message: 'Method not found' } };
     }
   }
+}
+
+function findTransaction(
+  blocks: SolanaNodeState['blocks'],
+  signature: string,
+  lastSlot: number,
+): object | null {
+  for (const [slot, { transactions }] of blocks) {
+    const found = transactions.find((tx) => tx.transaction.signatures[0] === signature);
+    if (found !== undefined && slot <= lastSlot) {
+      return { slot, blockTime: blockSeconds(slot), ...withoutTopLevelHeights(found) };
+    }
+  }
+  return null;
 }
 
 /** Nodes older than Agave 2 report no stack height on top-level instructions. */

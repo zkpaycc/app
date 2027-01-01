@@ -1,4 +1,3 @@
-import type { TransactionReader } from '@app/chain';
 import { WebhookBodyTooLargeError, renderEvent, withTimeLimit } from '@app/domain';
 import { SsrfHttpError, SsrfSafeClient } from '@app/http';
 import { SigningService, hashWebhookBody } from '@app/signing';
@@ -9,19 +8,9 @@ import {
   type SentEvent,
   type TakenDelivery,
 } from './delivery-store.js';
-import { EventVerifier } from './event-verifier.js';
 import type { Lane } from './lanes.js';
-import {
-  recordAttempt,
-  recordUnsendable,
-  recordVerificationDeferred,
-  type Attempt,
-} from './record-attempt.js';
-import {
-  DEFAULT_HTTP_TIMEOUT_MS,
-  DEFAULT_MAX_ATTEMPTS,
-  DEFAULT_VERIFY_TIMEOUT_MS,
-} from './retry-policy.js';
+import { recordAttempt, recordUnsendable, type Attempt } from './record-attempt.js';
+import { DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_ATTEMPTS } from './retry-policy.js';
 
 const SIGNATURE_TIMEOUT_MS = 3_000;
 
@@ -29,10 +18,8 @@ export interface CourierOptions {
   readonly dataSource: DataSource;
   readonly signing: SigningService;
   readonly allowLocalhost: boolean;
-  readonly transactionReader?: TransactionReader | undefined;
   readonly maxAttempts?: number | undefined;
   readonly httpTimeoutMs?: number | undefined;
-  readonly verifyTimeoutMs?: number | undefined;
 }
 
 interface SignedWebhook {
@@ -48,7 +35,6 @@ export class SignatureError extends Error {
 
 export class Courier {
   private readonly client: SsrfSafeClient;
-  private readonly verifier: EventVerifier | undefined;
   private readonly maxAttempts: number;
   private readonly stopping = new AbortController();
 
@@ -58,13 +44,6 @@ export class Courier {
       allowLocalhost: options.allowLocalhost,
       limits: { totalMs: options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS },
     });
-    this.verifier =
-      options.transactionReader === undefined
-        ? undefined
-        : new EventVerifier({
-            transactionReader: options.transactionReader,
-            timeoutMs: options.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS,
-          });
   }
 
   async deliverNext(lane: Lane, receiver: string): Promise<void> {
@@ -91,34 +70,6 @@ export class Courier {
     if (body === null) {
       await recordUnsendable(dataSource, delivery, 'body_too_large');
       return;
-    }
-
-    if (this.verifier !== undefined) {
-      const verifyStartedAt = performance.now();
-      const verified = await this.verifier.verify(delivery.event, this.stopping.signal);
-      const verifyDurationMs = Math.round(performance.now() - verifyStartedAt);
-      if (verified.status === 'invalid') {
-        await recordUnsendable(
-          dataSource,
-          delivery,
-          `onchain_invalid:${verified.reason}`,
-          verifyDurationMs,
-        );
-        return;
-      }
-      if (verified.status === 'unavailable') {
-        if (this.stopping.signal.aborted) {
-          await giveBackDelivery(dataSource.manager, delivery);
-          return;
-        }
-        await recordVerificationDeferred(
-          dataSource,
-          delivery,
-          `onchain_unavailable:${verified.reason}`,
-          verifyDurationMs,
-        );
-        return;
-      }
     }
 
     let webhook: SignedWebhook;
