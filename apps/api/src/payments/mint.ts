@@ -11,13 +11,13 @@ import { parseWalletForNetwork } from '../destinations/wallet.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import type { PaymentTerms } from '../schemas/create-payment.js';
 
-export interface ResolvedMintTerms {
+interface ResolvedMintTerms {
   readonly network: Network;
   readonly asset: Asset;
   readonly destination: Buffer;
 }
 
-export async function resolveMintTerms(
+async function resolveMintTerms(
   terms: PaymentTerms,
   scope: OwnerScope | null,
   runtime: ApiRuntimeService,
