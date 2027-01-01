@@ -313,12 +313,12 @@ Run this before you approve the deploy of a release that edits `CoreV2Schema` in
    gcloud sql databases create zkpay --instance=zkpay-pg18 --project="$PROJECT_ID"
    ```
 
-4. Start everything again. No process gets ready before the schema exists, which is fine until the next step.
+4. Start everything again. No process gets ready before the next step has built the schema, and without `--async` the first command would wait for that.
 
    ```bash
-   gcloud run services update zkpay-api --project="$PROJECT_ID" --region="$REGION" --scaling=auto
+   gcloud run services update zkpay-api --project="$PROJECT_ID" --region="$REGION" --scaling=auto --async
    for pool in zkpay-monitor zkpay-worker; do
-     gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=1
+     gcloud beta run worker-pools update "$pool" --project="$PROJECT_ID" --region="$REGION" --scaling=1 --async
    done
    ```
 
