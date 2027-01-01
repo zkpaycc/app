@@ -549,7 +549,7 @@ describe('SweepStore', () => {
 
     it('retries without counting an attempt when no payment is to blame, backing off on repeat', async () => {
       await settle({
-        revertReason: 'A coin changed before the sweep ran',
+        revertReason: 'The money changed before the sweep ran',
         revertCategory: 'item_changed',
       });
 
@@ -557,7 +557,7 @@ describe('SweepStore', () => {
       expect(await listBalances()).toEqual([
         {
           attempts: 0,
-          error: 'A coin changed before the sweep ran',
+          error: 'The money changed before the sweep ran',
           claimed: false,
           minutes: 0,
         },
@@ -566,13 +566,13 @@ describe('SweepStore', () => {
       const second = await store.reserve(sign({ nonce: '8' }), await listDue());
       await store.settle([second], {
         txHash: second.txHash,
-        revertReason: 'A coin changed before the sweep ran',
+        revertReason: 'The money changed before the sweep ran',
         revertCategory: 'item_changed',
       });
 
       const [afterRepeat] = await listBalances();
       expect(afterRepeat?.attempts).toBe(0);
-      expect(afterRepeat?.error).toBe('A coin changed before the sweep ran');
+      expect(afterRepeat?.error).toBe('The money changed before the sweep ran');
       expect(afterRepeat?.minutes).toBeGreaterThanOrEqual(1);
     });
 

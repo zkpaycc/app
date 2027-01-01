@@ -238,14 +238,14 @@ catalogs:
       specifier: npm:typescript@7.1.2
       version: 7.1.2
     '@zkpay/core':
-      specifier: 2.11.0
-      version: 2.11.0
+      specifier: 2.12.0
+      version: 2.12.0
     '@zkpay/registry':
-      specifier: 2.11.0
-      version: 2.11.0
+      specifier: 2.12.0
+      version: 2.12.0
     '@zkpay/sdk':
-      specifier: 2.11.0
-      version: 2.11.0
+      specifier: 2.12.0
+      version: 2.12.0
     bullmq:
       specifier: 6.9.0
       version: 6.9.0
@@ -390,13 +390,13 @@ importers:
         version: typescript@7.1.2
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       eslint:
         specifier: 'catalog:'
         version: 10.17.0(jiti@2.7.0)
@@ -462,13 +462,13 @@ importers:
         version: 12.7.3(@nestjs/common@12.7.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.7.3)(rxjs@7.8.2)
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       express:
         specifier: 'catalog:'
         version: 5.3.0
@@ -520,13 +520,13 @@ importers:
         version: 2.5.1
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       bullmq:
         specifier: 'catalog:'
         version: 6.9.0(ioredis@6.2.0)(pg@8.23.1)
@@ -601,13 +601,13 @@ importers:
         version: 8.6.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       bullmq:
         specifier: 'catalog:'
         version: 6.9.0(ioredis@6.2.0)(pg@8.23.1)
@@ -640,13 +640,13 @@ importers:
         version: 2.5.1
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       siphash:
         specifier: 'catalog:'
         version: 1.2.0
@@ -667,10 +667,10 @@ importers:
         version: 2.5.1
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       ioredis:
         specifier: 'catalog:'
         version: 6.2.0
@@ -688,13 +688,13 @@ importers:
     dependencies:
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       ulid:
         specifier: 'catalog:'
         version: 3.0.2
@@ -747,13 +747,13 @@ importers:
         version: 8.6.0(@typescript/typescript6@6.0.2)
       '@zkpay/core':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/registry':
         specifier: 'catalog:'
-        version: 2.11.0
+        version: 2.12.0
       '@zkpay/sdk':
         specifier: 'catalog:'
-        version: 2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
+        version: 2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))
       viem:
         specifier: 'catalog:'
         version: 2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7)
@@ -2213,17 +2213,17 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@zkpay/core@2.11.0':
-    resolution: {integrity: sha512-yT5j889GjmpY4SOfLdEUfWI/KqwxzJbXUkDFlnuKyTzaz/Qi5SWvo5FVPISsVYHa4s/20CPMdrkBSaMqSfx9Ug==}
+  '@zkpay/core@2.12.0':
+    resolution: {integrity: sha512-3x1O0c+ssMDWQzRYnUyoO8QxP8/vfyjUBAff1vYF5Ql6Qxcip+nePOul+6HYgOtYcEoQHQ7XVXgbNlbLKc71Yw==}
     engines: {node: '>=26'}
 
-  '@zkpay/registry@2.11.0':
-    resolution: {integrity: sha512-1cEAqdPb+jdiS5WcGx4NCyYi3pYYLjhcuItuPIEtTcsCNmL6jaTuIl11Xe5svjd3ujTnsvB1Ct9xxdAzKvyzxw==}
+  '@zkpay/registry@2.12.0':
+    resolution: {integrity: sha512-0WsIHSTNlxDdHoA/57rEr9iz4tBqJCG4yg6nPiD/zOjcFmOi6SeRm1bXBG08eDGw7MQleGBP5HxTsCagMJCWxg==}
     engines: {node: '>=26'}
     hasBin: true
 
-  '@zkpay/sdk@2.11.0':
-    resolution: {integrity: sha512-k49LI6o7PXCJD+gNZZLQTcwSdAURKkZaWr+vH/mdPQPobISkNHOJtD6ezan0IPpB6DzIS9kt1ESgZSxKBi5kiA==}
+  '@zkpay/sdk@2.12.0':
+    resolution: {integrity: sha512-M0gVV/Bsy0uak/h0q0vceF8/9+/Qt4fCZ4suwUv0GDRMoSyUUvADEnqdJjrYYmjHuaV16x0+jIVaDjzETiCmFQ==}
     engines: {node: '>=26'}
     peerDependencies:
       '@mysten/sui': ^3.2.0
@@ -5343,20 +5343,20 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@zkpay/core@2.11.0':
+  '@zkpay/core@2.12.0':
     dependencies:
       '@noble/hashes': 2.5.1
       '@scure/base': 2.5.1
 
-  '@zkpay/registry@2.11.0': {}
+  '@zkpay/registry@2.12.0': {}
 
-  '@zkpay/sdk@2.11.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))':
+  '@zkpay/sdk@2.12.0(@mysten/sui@3.2.0(@typescript/typescript6@6.0.2))(@solana/kit@8.6.0(@typescript/typescript6@6.0.2))(viem@2.58.14(@typescript/typescript6@6.0.2)(zod@4.6.7))':
     dependencies:
       '@noble/hashes': 2.5.1
       '@noble/secp256k1': 3.3.0
       '@scure/base': 2.5.1
-      '@zkpay/core': 2.11.0
-      '@zkpay/registry': 2.11.0
+      '@zkpay/core': 2.12.0
+      '@zkpay/registry': 2.12.0
     optionalDependencies:
       '@mysten/sui': 3.2.0(@typescript/typescript6@6.0.2)
       '@solana/kit': 8.6.0(@typescript/typescript6@6.0.2)

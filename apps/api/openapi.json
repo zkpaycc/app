@@ -44,7 +44,7 @@
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
-            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`.",
+            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_is_token`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`.",
             "example": "invalid_id",
             "type": "string",
             "x-known-values": [
@@ -56,6 +56,7 @@
               "destination_already_active",
               "destination_already_retired",
               "destination_invalid",
+              "destination_is_token",
               "destination_managed_by_account",
               "destination_not_pinned",
               "destination_rejects_native",

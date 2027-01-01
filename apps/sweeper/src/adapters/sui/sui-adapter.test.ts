@@ -11,7 +11,7 @@ import { providerAt } from '../../../../../test/provider-at.js';
 import { CANCELLED_TRANSACTION } from '../../../../../test/sui/cancelled-transaction.js';
 import { grpcWebAnswer } from '../../../../../test/sui/grpc-web-answer.js';
 import type { MinedOutcome, TransferItem } from '../../core/adapter.js';
-import { COIN_CONFLICT_REASON, CONGESTION_REASON, SuiSweepAdapter } from './sui-adapter.js';
+import { CONFLICT_REASON, CONGESTION_REASON, SuiSweepAdapter } from './sui-adapter.js';
 import { SuiChain, type Execution } from './sui-chain.js';
 import type { SuiNodes } from './sui-nodes.js';
 import type { Coin } from './sui-package.js';
@@ -47,7 +47,7 @@ function makeCoin(objectId: string, balance: bigint, version = '1'): Coin {
 function makeExecution(overrides: Partial<Execution> = {}): Execution {
   return {
     error: null,
-    isReceiveAbort: false,
+    isConflict: false,
     isCancelledForCongestion: false,
     gasUsed: 1_000_000n,
     rebate: 100_000n,
@@ -156,6 +156,28 @@ describe('SuiChain', () => {
     ]);
   });
 
+  it.each([
+    ['took a coin first', 'transfer', '3', true],
+    ['emptied the address balance first', 'funds_accumulator', '5', true],
+    ['has nothing to do with the failure', 'deposit', '5', false],
+  ])('tells whether somebody else %s', async (_case, module, abortCode, isConflict) => {
+    const error = {
+      $kind: 'MoveAbort',
+      message: 'abort',
+      MoveAbort: { abortCode, location: { package: '0x2', module } },
+    };
+    const gasUsed = { computationCost: '1', storageCost: '1', storageRebate: '0' };
+    const failed = { status: { success: false, error }, effects: { gasUsed }, events: [] };
+    const chain = makeChain({
+      simulateTransaction: () => Promise.resolve({ FailedTransaction: failed }),
+    });
+
+    await expect(chain.simulate(Uint8Array.of(1))).resolves.toMatchObject({
+      error: 'abort',
+      isConflict,
+    });
+  });
+
   it('tells a transaction that Sui cancelled because the Registry was busy', async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(grpcWebAnswer(CANCELLED_TRANSACTION)));
     const pool = new RpcProviderPool({
@@ -167,7 +189,7 @@ describe('SuiChain', () => {
     await expect(chain.findTransaction('digest-1')).resolves.toMatchObject({
       error: expect.stringContaining('ExecutionCancelledDueToSharedObjectCongestion') as string,
       isCancelledForCongestion: true,
-      isReceiveAbort: false,
+      isConflict: false,
       gasUsed: 1_988_000n,
       rebate: 987_901n,
       events: [],
@@ -219,7 +241,7 @@ describe('SuiSweepAdapter', () => {
     vi.spyOn(chain, 'listCoins').mockResolvedValue([largest, dust]);
     const simulate = vi
       .spyOn(chain, 'simulate')
-      .mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }))
+      .mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(3)', isConflict: true }))
       .mockResolvedValueOnce(makeExecution());
 
     const context = await adapter.getAccountState(WALLET, 0n, 0);
@@ -231,22 +253,41 @@ describe('SuiSweepAdapter', () => {
       prepared: { depositCoins: [largest], includeBalance: false, batchWeight: 22n },
     });
 
-    simulate.mockResolvedValue(makeExecution({ error: 'MoveAbort(3)', isReceiveAbort: true }));
+    simulate.mockResolvedValue(makeExecution({ error: 'MoveAbort(3)', isConflict: true }));
 
     await expect(adapter.simulate(makeBalance(), context)).resolves.toEqual({
       kind: 'skip',
-      reason: COIN_CONFLICT_REASON,
+      reason: CONFLICT_REASON,
+    });
+  });
+
+  it('reads the address balance again after somebody else took it', async () => {
+    const adapter = makeAdapter();
+    const chain = stubChain(adapter);
+    vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
+    vi.spyOn(chain, 'readAddressBalance').mockResolvedValueOnce(5_000n).mockResolvedValue(0n);
+    const coin = makeCoin(formatSuiAddress(randomBytes(32)), 600n);
+    vi.spyOn(chain, 'listCoins').mockResolvedValue([coin]);
+    vi.spyOn(chain, 'simulate')
+      .mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(5)', isConflict: true }))
+      .mockResolvedValueOnce(makeExecution());
+    const context = await adapter.getAccountState(WALLET, 0n, 0);
+
+    await expect(adapter.simulate(makeBalance(), context)).resolves.toMatchObject({
+      kind: 'ready',
+      prepared: { depositCoins: [coin], includeBalance: false },
     });
   });
 
   it.each([
-    ['dust', { inBalance: 0n, coins: [600n, 500n, 1n], taken: 2 }],
-    ['nothing that is worth more than 1%', { inBalance: 0n, coins: [600n, 500n, 12n], taken: 3 }],
-    ['nothing that the threshold needs', { inBalance: 0n, coins: [999n, 1n], taken: 2 }],
-    ['dust next to an address balance', { inBalance: 700n, coins: [500n, 1n], taken: 1 }],
-    ['all coins next to a large address balance', { inBalance: 5_000n, coins: [9n, 1n], taken: 0 }],
-    ['nothing for a balance of 1 unit, which stays', { inBalance: 1n, coins: [999n, 5n], taken: 2 }],
-  ])('leaves out %s after a coin changed', async (_, { inBalance, coins, taken }) => {
+    ['dust', { inBalance: 0n, coins: [600n, 500n, 1n], taken: 2, takesBalance: false }],
+    ['nothing that is worth more than 1%', { inBalance: 0n, coins: [600n, 500n, 12n], taken: 3, takesBalance: false }],
+    ['nothing that the threshold needs', { inBalance: 0n, coins: [999n, 1n], taken: 2, takesBalance: false }],
+    ['dust next to an address balance', { inBalance: 700n, coins: [500n, 1n], taken: 1, takesBalance: true }],
+    ['all coins next to a large address balance', { inBalance: 5_000n, coins: [9n, 1n], taken: 0, takesBalance: true }],
+    ['an address balance of dust next to coins', { inBalance: 2n, coins: [600n, 500n], taken: 2, takesBalance: false }],
+    ['nothing for a balance of 1 unit, which stays', { inBalance: 1n, coins: [999n, 5n], taken: 2, takesBalance: false }],
+  ])('leaves out %s after a conflict', async (_, { inBalance, coins, taken, takesBalance }) => {
     const adapter = makeAdapter();
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
@@ -257,11 +298,13 @@ describe('SuiSweepAdapter', () => {
     const context = await adapter.getAccountState(WALLET, 0n, 0);
 
     const outcome = await adapter.simulate(
-      makeBalance({ threshold: 1_000n, lastError: COIN_CONFLICT_REASON }),
+      makeBalance({ threshold: 1_000n, lastError: CONFLICT_REASON }),
       context,
     );
 
-    expect(outcome).toMatchObject({ prepared: { depositCoins: listed.slice(0, taken) } });
+    expect(outcome).toMatchObject({
+      prepared: { depositCoins: listed.slice(0, taken), includeBalance: takesBalance },
+    });
   });
 
   it('skips empty deposits without calling simulate, and weights coin/balance/object counts', async () => {
@@ -338,8 +381,8 @@ describe('SuiSweepAdapter', () => {
   it.each<[string, Partial<Execution>, Partial<MinedOutcome>]>([
     [
       'whose coin has changed',
-      { error: 'MoveAbort(3)', isReceiveAbort: true },
-      { revertReason: COIN_CONFLICT_REASON, revertCategory: 'item_changed' },
+      { error: 'MoveAbort(3)', isConflict: true },
+      { revertReason: CONFLICT_REASON, revertCategory: 'item_changed' },
     ],
     [
       'that the chain cancels because the Registry is busy',

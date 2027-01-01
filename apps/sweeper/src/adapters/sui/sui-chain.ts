@@ -2,7 +2,7 @@ import type { RpcProviderPool } from '@app/chain';
 import { cleanForeignText } from '@app/domain';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import { schemeConstants } from '@zkpay/sdk/sui';
-import { isSuiReceiveAbort } from '@zkpay/sdk/sui/sweep';
+import { isSuiSweepConflict } from '@zkpay/sdk/sui/sweep';
 import type { BroadcastResult } from '../broadcast.js';
 import { SuiNodes, SuiNotFoundError } from './sui-nodes.js';
 import type { Coin, SharedObject, SuiContract } from './sui-package.js';
@@ -14,7 +14,8 @@ const MAX_COIN_PAGES = 20;
 
 export interface Execution {
   readonly error: string | null;
-  readonly isReceiveAbort: boolean;
+  /** Somebody else was faster with a coin or with the address balance. */
+  readonly isConflict: boolean;
   readonly isCancelledForCongestion: boolean;
   /** Before the rebate is taken off. */
   readonly gasUsed: bigint;
@@ -147,7 +148,7 @@ export class SuiChain {
     const { computationCost, storageCost, storageRebate } = effects.gasUsed;
     return {
       error: status.error && cleanForeignText(status.error.message),
-      isReceiveAbort: isSuiReceiveAbort(status.error),
+      isConflict: isSuiSweepConflict(status.error),
       isCancelledForCongestion: status.error?.$kind === 'CongestedObjects',
       gasUsed: BigInt(computationCost) + BigInt(storageCost),
       rebate: BigInt(storageRebate),

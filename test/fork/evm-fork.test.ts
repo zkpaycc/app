@@ -506,13 +506,19 @@ describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profil
       expect(await base.readBalance(payment.depositAddress, base.usdc)).toBe(USDC_AMOUNT);
     });
 
-    it('refuses a payment to a wallet that cannot take ETH, and stores nothing', async () => {
-      const destination = harness.contracts.rejectEthDest;
-      const id = await harness.mintPaymentId({ destination, amount: ETH_AMOUNT });
+    it.each<[string, () => Address, string]>([
+      [
+        'a wallet that cannot take ETH',
+        () => harness.contracts.rejectEthDest,
+        'destination_rejects_native',
+      ],
+      ['a token contract', () => usdc, 'destination_is_token'],
+    ])('refuses a payment to %s, and stores nothing', async (_name, destinationOf, code) => {
+      const id = await harness.mintPaymentId({ destination: destinationOf(), amount: ETH_AMOUNT });
 
       const response = await harness.postPayment(id, webhookReceiver.url).expect(422);
 
-      expect(response.body).toMatchObject({ error: { code: 'destination_rejects_native' } });
+      expect(response.body).toMatchObject({ error: { code } });
       expect(await harness.dataSource.getRepository(PaymentEntity).count()).toBe(0);
     });
 

@@ -18,7 +18,14 @@ import { withOpenNetworks, writeRegistry } from './registry.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from './stores.js';
 
 export * from './api-callers.js';
-export { REFUSING_WALLET, SEPOLIA, SOLANA_DEVNET, SUI_TESTNET, UNREADABLE_WALLET } from './api-nodes.js';
+export {
+  REFUSING_WALLET,
+  SEPOLIA,
+  SOLANA_DEVNET,
+  SUI_TESTNET,
+  TOKEN_CONTRACT,
+  UNREADABLE_WALLET,
+} from './api-nodes.js';
 
 const NETWORKS = [...EVM_NETWORKS, SOLANA_DEVNET, SUI_TESTNET];
 
