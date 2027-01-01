@@ -29,7 +29,6 @@ export interface BlockTransfer {
   /** CAIP-19. */
   readonly asset: string;
   readonly amount: bigint;
-  readonly method: string;
   readonly accountRef?: ReceivingAccountRef;
 }
 

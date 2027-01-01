@@ -437,11 +437,7 @@ export class SweepStore {
   }
 
   /** Says nothing about the payments, so it counts no attempt. */
-  async expire(
-    versions: readonly InFlightRecord[],
-    reason: string,
-    retryInSeconds = 0,
-  ): Promise<void> {
+  async expire(versions: readonly InFlightRecord[], reason: string): Promise<void> {
     await this.change(digestsIn(versions), async (manager) => {
       await manager.query(
         `UPDATE operator_txs SET status = 'expired', updated_at = now() WHERE id = ANY($1::uuid[])`,
@@ -450,11 +446,10 @@ export class SweepStore {
       const released = unwrapReturningRows<BalanceKey>(
         await manager.query(
           `UPDATE unswept_balances
-           SET operator_tx_id = NULL, last_error = $2,
-               next_attempt_at = now() + $3::int * interval '1 second'
+           SET operator_tx_id = NULL, last_error = $2, next_attempt_at = now()
            WHERE operator_tx_id = ANY($1::uuid[])
            RETURNING digest, asset`,
-          [idsOf(versions), reason, retryInSeconds],
+          [idsOf(versions), reason],
         ),
       );
       await deleteEmptyBalances(manager, digestsOf(released));

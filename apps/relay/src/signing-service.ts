@@ -1,18 +1,17 @@
 import type { RegistryProvider } from '@app/chain';
 import type { RelayConfig } from '@app/domain';
-import { GcpKms, LocalKms, SigningService, type Kms } from '@app/signing';
+import { GcpKms, LocalKms, SigningService } from '@app/signing';
 
 export function createRelaySigningService(
   config: RelayConfig,
   registry: RegistryProvider,
-  kms?: Kms,
 ): SigningService | undefined {
   if (config.SIGNER_BACKEND === 'kms') {
     if (config.kmsWebhookKeyNames.length === 0) {
       return undefined;
     }
     return new SigningService({
-      kms: kms ?? new GcpKms(),
+      kms: new GcpKms(),
       registry: registry.client,
       webhookKeyIds: config.kmsWebhookKeyNames,
     });

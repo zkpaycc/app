@@ -31,7 +31,6 @@ export function blockThatPays(payments: readonly PaymentEntity[]): MatchedBlock 
       payment: watched(payment),
       asset: payment.asset,
       amount: AMOUNT,
-      method: 'log',
     })),
   };
 }

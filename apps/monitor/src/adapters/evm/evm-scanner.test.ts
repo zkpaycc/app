@@ -166,7 +166,6 @@ describe('EvmScanner.readBlock', () => {
         to: DEPOSIT,
         amount: 1000n,
         asset: NATIVE,
-        method: 'log',
       },
     ]);
     expect(settlements).toMatchObject([
@@ -227,7 +226,7 @@ describe('EvmScanner.readBlock', () => {
       const { transfers } = await read([nodeWith([paid], height)], { network: SEPOLIA, height });
 
       expect(transfers).toMatchObject([
-        { source: 'log:0', to: DEPOSIT, amount: 7n, asset: `${SEPOLIA}/slip44:60`, method: 'eip7708' },
+        { source: 'log:0', to: DEPOSIT, amount: 7n, asset: `${SEPOLIA}/slip44:60` },
       ]);
     });
 

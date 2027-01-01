@@ -116,7 +116,6 @@ describe('SweepEconomics', () => {
       const policy = {
         network: BNB_CHAIN,
         asset: usdt,
-        minAmount: '0',
         sweepThreshold: sweepThreshold.toString(10),
         inputs: {},
       };
@@ -180,7 +179,6 @@ describe('SweepEconomics', () => {
 
 describe('computeThresholdsFromCosts', () => {
   const costs = {
-    firstSweepCostUsd: 0.0228,
     repeatSweepCostUsd: 0.0114,
     assetPriceUsd: 1,
     assetDecimals: 6,
@@ -188,16 +186,13 @@ describe('computeThresholdsFromCosts', () => {
     margin: 1.5,
   };
 
-  it('finds the amounts whose 0.5% pays for a sweep with the margin', () => {
-    expect(computeThresholdsFromCosts(costs)).toEqual({
-      minAmount: 6_840_000n,
-      sweepThreshold: 3_420_000n,
-    });
+  it('finds the amount whose 0.5% pays for a sweep with the margin', () => {
+    expect(computeThresholdsFromCosts(costs)).toBe(3_420_000n);
   });
 
   it('never goes below the threshold of the registry', () => {
-    expect(
-      computeThresholdsFromCosts({ ...costs, registryThreshold: 4_000_000n }).sweepThreshold,
-    ).toBe(4_000_000n);
+    expect(computeThresholdsFromCosts({ ...costs, registryThreshold: 4_000_000n })).toBe(
+      4_000_000n,
+    );
   });
 });

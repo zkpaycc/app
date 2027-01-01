@@ -24,7 +24,7 @@ describe('the destinations of a merchant', () => {
       .getRepository(MerchantEntity)
       .save([{ displayName: 'Owner Ltd' }, { displayName: 'Stranger Ltd' }]);
     const [first, second] = merchants.map(({ id: merchantId }) =>
-      createOwnerScope({ merchantId, role: 'owner', via: 'session' }),
+      createOwnerScope({ merchantId, via: 'session' }),
     );
     if (first === undefined || second === undefined) throw new Error('Two merchants expected');
     [owner, stranger] = [first, second];

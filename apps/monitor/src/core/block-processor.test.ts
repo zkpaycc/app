@@ -31,8 +31,8 @@ describe('BlockProcessor', () => {
     const raw: BlockData = {
       header: HEADER,
       transfers: [
-        { txHash: 'tx1', source: 'delta:1', to: STRANGER, asset: ASSET, amount: 10n, method: 'delta' },
-        { txHash: 'tx2', source: 'delta:2', to: DEPOSIT, from: `${NETWORK}:payer`, asset: ASSET, amount: 500n, method: 'delta' },
+        { txHash: 'tx1', source: 'delta:1', to: STRANGER, asset: ASSET, amount: 10n },
+        { txHash: 'tx2', source: 'delta:2', to: DEPOSIT, from: `${NETWORK}:payer`, asset: ASSET, amount: 500n },
       ],
       settlements: [
         {
@@ -77,7 +77,6 @@ describe('BlockProcessor', () => {
         from: `${NETWORK}:payer`,
         asset: ASSET,
         amount: 500n,
-        method: 'delta',
       },
     ]);
     expect(matched.sweepFacts).toEqual([
@@ -127,7 +126,6 @@ describe('BlockProcessor', () => {
           to: STRANGER,
           asset: ASSET,
           amount: 100n,
-          method: 'delta',
           accountRef: { account: OTHER_ACCOUNT, assetRef: MINT, qualifier: 'Tokenkeg' },
         },
         {
@@ -136,7 +134,6 @@ describe('BlockProcessor', () => {
           to: DEPOSIT,
           asset: ASSET,
           amount: 200n,
-          method: 'delta',
           accountRef: { account: OTHER_ACCOUNT, assetRef: MINT, qualifier: 'Tokenkeg' },
         },
         {
@@ -145,7 +142,6 @@ describe('BlockProcessor', () => {
           to: DEPOSIT,
           asset: ASSET,
           amount: 300n,
-          method: 'delta',
           accountRef: { account: ATA, assetRef: MINT, qualifier: 'Tokenkeg' },
         },
       ],

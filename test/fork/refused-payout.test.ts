@@ -1,6 +1,7 @@
-import type { NetworkSweeper } from '@app/sweeper';
+import type { SweepEngine } from '@app/sweeper';
 import { concat, encodeErrorResult, getAddress, size, toHex, type Address, type Hex } from 'viem';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { runSweepPass } from '../sweep-pass.js';
 import { shouldRunDefaultForkSuite } from './config.js';
 import { TEST_CONTRACTS } from './fixtures/bytecodes.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
@@ -33,10 +34,10 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a payout that is refused (osaka)'
   const harness = useForkHarness('osaka');
   const { ethereum } = harness;
   const { usdc } = ethereum;
-  let sweeper: NetworkSweeper;
+  let engine: SweepEngine;
 
   beforeEach(async () => {
-    sweeper = harness.createSweeper();
+    engine = harness.createSweepEngine();
     await ethereum.rpc('anvil_setBalance', [DESTINATION, '0x0']);
     await ethereum.rpc('anvil_setBalance', [OTHER_DESTINATION, '0x0']);
   });
@@ -79,9 +80,11 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a payout that is refused (osaka)'
   const isPayoutOf = ({ depositAddress }: RegisteredPayment, transaction: unknown): boolean =>
     (transaction as { readonly from: string }).from === depositAddress;
 
+  const runPass = (): Promise<void> => runSweepPass(engine);
+
   async function runPassWhenDue(): Promise<void> {
     await harness.dataSource.query('UPDATE unswept_balances SET next_attempt_at = now()');
-    await sweeper.runPassOnce();
+    await runPass();
   }
 
   it.each([
@@ -91,8 +94,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a payout that is refused (osaka)'
     const { payment, refusePayout, acceptPayout, readPaidOut } = await pay();
     await refusePayout();
 
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
     await runPassWhenDue();
     await runPassWhenDue();
 
@@ -115,8 +118,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a payout that is refused (osaka)'
   ])('holds up no other payment when its text %s', async (_, message, told) => {
     const { payment } = await payContractWallet();
     await ethereum.rpc('anvil_setCode', [DESTINATION, revertsWith(message)]);
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
     await receive('ETH', ETH_AMOUNT, undefined, OTHER_DESTINATION);
 
     await runPassWhenDue();
@@ -138,7 +141,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a payout that is refused (osaka)'
         : ask(),
     );
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 1, lastError: 'frozen' });
     expect(await harness.listForwards()).toEqual([]);

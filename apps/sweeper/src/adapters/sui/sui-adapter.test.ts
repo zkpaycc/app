@@ -318,7 +318,6 @@ describe('SuiSweepAdapter', () => {
       feeCap: 4_000_000n,
       onChainAmount: 100n,
       estimatedCostNative: 1_000_000n,
-      maxFeeNative: 4_000_000n,
       batchWeight: 22n,
     });
 

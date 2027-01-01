@@ -21,7 +21,6 @@ const ETH: Asset = {
 const POLICY: AssetPolicy = {
   network: ETH.network,
   asset: ETH.id,
-  minAmount: '2000',
   sweepThreshold: '1000',
   inputs: {},
 };
@@ -77,8 +76,8 @@ describe('sweep figures of an asset', () => {
   describe.each([
     ['cut off', JSON.stringify(POLICY).slice(0, -1)],
     ['no whole number', JSON.stringify({ ...POLICY, sweepThreshold: '1.5' })],
-    ['no number', JSON.stringify({ ...POLICY, minAmount: 'many' })],
-    ['missing', JSON.stringify({ ...POLICY, minAmount: undefined })],
+    ['no number', JSON.stringify({ ...POLICY, sweepThreshold: 'many' })],
+    ['missing', JSON.stringify({ ...POLICY, sweepThreshold: undefined })],
   ])('a stored figure that is %s', (_, stored) => {
     beforeEach(async () => {
       await redis.set(KEY, stored);
@@ -103,18 +102,21 @@ describe('sweep figures of an asset', () => {
       await redis.expire(KEY, 60);
     });
 
-    it('are left out while they differ by 20% or less, which renews the current ones', async () => {
-      const kept = await publish({ sweepThreshold: '1200', minAmount: '1600', inputs: { run: 2 } });
+    it.each(['1200', '800'])(
+      'are left out while they differ by 20% or less, which renews the current ones: %s',
+      async (sweepThreshold) => {
+        const kept = await publish({ sweepThreshold, inputs: { run: 2 } });
 
-      expect(kept).toMatchObject({ sweepThreshold: '1000', minAmount: '2000', inputs: { run: 1 } });
-      expect(await readSweepThreshold(redis, ETH, logger)).toBe(1000n);
-      expect(await redis.ttl(KEY)).toBeGreaterThan(24 * 60 * 60 - 60);
-    });
+        expect(kept).toMatchObject({ sweepThreshold: '1000', inputs: { run: 1 } });
+        expect(await readSweepThreshold(redis, ETH, logger)).toBe(1000n);
+        expect(await redis.ttl(KEY)).toBeGreaterThan(24 * 60 * 60 - 60);
+      },
+    );
 
-    it.each([{ sweepThreshold: '1201' }, { sweepThreshold: '799' }, { minAmount: '2401' }])(
-      'replace the current ones when they differ by more: %j',
-      async (change) => {
-        expect(await publish(change)).toMatchObject(change);
+    it.each(['1201', '799'])(
+      'replace the current ones when they differ by more: %s',
+      async (sweepThreshold) => {
+        expect(await publish({ sweepThreshold })).toMatchObject({ sweepThreshold });
       },
     );
   });

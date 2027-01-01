@@ -5,9 +5,7 @@ import {
   encodeAbiParameters,
   encodeErrorResult,
   encodeEventTopics,
-  encodeFunctionData,
   getAddress,
-  parseAbi,
   zeroAddress,
   type Address,
   type Hex,
@@ -144,23 +142,6 @@ describe('listFailures', () => {
       payoutDeferred(stranger, bad.depositAddress, TOKEN),
     ];
     expect(failuresIn(logs)).toEqual([]);
-  });
-
-  it('finds only refused payouts in a batch that was made for an older contract', () => {
-    const data = encodeFunctionData({
-      abi: parseAbi([
-        'function sweepMany((address destination, bytes32 digest, address[] assets)[] items)',
-      ]),
-      args: [swept.map(toSweepCall)],
-    });
-    const logs = [
-      sweepFailed(FACTORY, 0, good.depositAddress, RAN_OUT_OF_GAS),
-      payoutDeferred(FACTORY, bad.depositAddress, TOKEN),
-    ];
-
-    expect(listFailures(logs, { factory: FACTORY, data }, swept)).toEqual([
-      { digest: bad.digest, asset: TOKEN_ID, reason: 'The destination refused the payout' },
-    ]);
   });
 
   function failuresIn(logs: RpcLog[]): ReturnType<typeof listFailures> {

@@ -9,7 +9,6 @@ run "the_load_balancer_requires_the_cloudflare_certificate" {
   variables {
     project_id                   = "test-project"
     region                       = "us-central1"
-    environment                  = "live"
     api_hostname                 = "api.example.test"
     api_service_name             = "zkpay-api"
     api_origin_address_self_link = "projects/test-project/global/addresses/zkpay-api"

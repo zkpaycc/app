@@ -65,7 +65,6 @@ describe('LiveUpdates', () => {
       {
         id: newest.id,
         type: 'payment.state_changed',
-        state_version: 7,
         payment: expect.objectContaining({ id, sequence: 7, transfers: [] }) as unknown,
       },
     ]);

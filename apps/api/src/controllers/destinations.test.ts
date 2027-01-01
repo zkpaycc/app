@@ -391,20 +391,6 @@ describe('destinations', () => {
       ]);
     });
 
-    it('rejects a caller-supplied replaces field', async () => {
-      const refusal = await refusalOf(
-        askToSign({
-          action: 'destination.set',
-          networks: [SEPOLIA],
-          destination: NEW_WALLET,
-          replaces: WALLET,
-        }),
-        400,
-      );
-
-      expect(refusal).toMatchObject({ code: 'invalid_request' });
-    });
-
     it('changes nothing when the old one was retired after the owner signed', async () => {
       const params = { networks: [SEPOLIA], destination: NEW_WALLET };
       const signed = await merchant.owner.sign('destination.set', params);

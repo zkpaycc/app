@@ -4,7 +4,6 @@ mock_provider "google-beta" {}
 variables {
   project_id                = "test-project"
   region                    = "us-central1"
-  environment               = "live"
   vpc_id                    = "projects/test-project/global/networks/zkpay-vpc"
   psa_connection_id         = "psa"
   memorystore_psc_policy_id = "psc"

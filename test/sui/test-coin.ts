@@ -23,7 +23,6 @@ export class TestCoin {
       standard: 'sui-coin',
       contract: type,
       sweepThreshold: '1000000',
-      minAmount: '1000000',
     };
   }
 

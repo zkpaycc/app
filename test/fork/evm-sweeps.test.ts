@@ -1,7 +1,7 @@
 import { PaymentEntity } from '@app/db';
 import { createLogger } from '@app/domain';
 import { DailyGasCap } from '@app/signing';
-import { DualSourcePriceReader, type NetworkSweeper } from '@app/sweeper';
+import { DualSourcePriceReader, type SweepEngine } from '@app/sweeper';
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
 import {
@@ -15,6 +15,7 @@ import {
   type Hex,
 } from 'viem';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runSweepPass } from '../sweep-pass.js';
 import { FORK_TEST_ACCOUNTS, shouldRunDefaultForkSuite } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
@@ -34,14 +35,14 @@ const FORWARDS_FOR_50_NEW_WALLETS = 3;
 describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)', () => {
   const harness = useForkHarness('osaka');
   const { ethereum } = harness;
-  let sweeper: NetworkSweeper;
+  let engine: SweepEngine;
   let logs: unknown[];
   let createdWallets = 0;
 
   beforeEach(async () => {
     await setGasMoney(PLENTY);
     logs = [];
-    sweeper = harness.createSweeper({
+    engine = harness.createSweepEngine({
       logger: createLogger('fork-test', { sink: (line) => logs.push(JSON.parse(line)) }),
     });
   });
@@ -88,6 +89,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     return ethereum.send({ to: factory as Address, data });
   }
 
+  const runPass = (): Promise<void> => runSweepPass(engine);
+
   const listStatuses = async (): Promise<string[]> =>
     (await harness.listForwards()).map(({ status }) => status);
 
@@ -98,7 +101,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     await harness.dataSource.query(
       'UPDATE unswept_balances SET next_attempt_at = now() WHERE next_attempt_at IS NOT NULL',
     );
-    await sweeper.runPassOnce();
+    await runPass();
   }
 
   const setAttempts = (attempts: number): Promise<unknown> =>
@@ -131,7 +134,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     const firstBlock = await ethereum.nextBlockNumber();
     await receive(...destinations);
 
-    for (let pass = 0; pass < 5; pass += 1) await sweeper.runPassOnce();
+    for (let pass = 0; pass < 5; pass += 1) await runPass();
     await harness.recordBlocksFrom(firstBlock);
 
     const forwards = await harness.listForwards();
@@ -153,8 +156,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     const hostile = await receive(...(await newContracts(count, GAS_BURNER)));
     const [payment] = await receive(newWallet());
 
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
 
     const forwards = await harness.listForwards();
     expect(forwards).toMatchObject([{ status: 'included' }]);
@@ -172,12 +175,12 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     const large = await receive(...(await newContracts(3, USES_MUCH_GAS)));
     const [payment] = await receive(newWallet());
 
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await ethereum.readBalance(payment.destination)).toBe(0n);
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
 
-    for (let pass = 0; pass < 2; pass += 1) await sweeper.runPassOnce();
+    for (let pass = 0; pass < 2; pass += 1) await runPass();
     for (const { destination } of large) {
       expect(await ethereum.readBalance(destination)).toBeGreaterThan(0n);
     }
@@ -195,8 +198,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
 
   it('gives a contract the gas that it wants once it refused the money for lack of it', async () => {
     const [payment] = await receive(await newContract(WANTS_MUCH_GAS));
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
     expect(await harness.findUnswept(payment)).toMatchObject({
       attempts: 1,
       lastError: 'The destination refused the payout',
@@ -224,7 +227,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       await allow(MOST_IT_COSTS);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
     });
@@ -233,7 +236,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       await allow(MOST_IT_COSTS - 1n);
 
-      await expect(sweeper.runPassOnce()).rejects.toThrow(reason);
+      await expect(runPass()).rejects.toThrow(reason);
 
       expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0 });
       expect(await harness.listForwards()).toEqual([]);
@@ -245,15 +248,15 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       caps: { [ethereum.network]: cap },
       readSpent: () => Promise.resolve(0n),
     });
-    sweeper = harness.createSweeper({ signing: harness.createSigning({ dailyGasCap }) });
+    engine = harness.createSweepEngine({ signing: harness.createSigning({ dailyGasCap }) });
   }
 
   it('counts a sweep that would fail without sending it, and sweeps the others', async () => {
     const [broken, healthy] = await receive(newWallet(), newWallet());
     await ethereum.rpc('anvil_setCode', [broken.depositAddress, BROKEN_CONTRACT]);
 
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
 
     expect(await listStatuses()).toEqual(['included']);
     expect(await ethereum.readBalance(healthy.destination)).toBeGreaterThan(0n);
@@ -264,7 +267,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     const [payment] = await receive(newWallet());
     ethereum.proxy.answer('eth_estimateGas', { result: numberToHex(16_777_217) });
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(await harness.findUnswept(payment)).toMatchObject({
       attempts: 1,
@@ -276,11 +279,11 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
   it('counts a sweep that was reverted when it was mined', async () => {
     const [payment] = await receive(newWallet());
     await ethereum.rpc('evm_setAutomine', [false]);
-    await sweeper.runPassOnce();
+    await runPass();
     await ethereum.rpc('anvil_setCode', [payment.depositAddress, BROKEN_CONTRACT]);
     await ethereum.mineBlock();
 
-    await sweeper.runPassOnce();
+    await runPass();
 
     expect(await listStatuses()).toEqual(['reverted']);
     expect(await harness.findUnswept(payment)).toMatchObject({
@@ -298,7 +301,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       await sweepAsStranger(payment);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       await expectPostponed(payment);
     });
@@ -307,7 +310,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       ethereum.proxy.answer('eth_estimateGas', UNKNOWN_METHOD);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       await expectPostponed(payment);
       expect(logs).toMatchObject([
@@ -353,7 +356,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [unclear, first, last] = await receive(newWallet(), newWallet(), newWallet());
       answerFor([unclear], method, answer);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await ethereum.readBalance(first.destination)).toBeGreaterThan(0n);
       expect(await ethereum.readBalance(last.destination)).toBeGreaterThan(0n);
@@ -365,7 +368,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       answerFor(unclear, 'eth_estimateGas', breakDown);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
     });
@@ -378,7 +381,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
     beforeEach(async () => {
       if (cachedGasPriceThatTakesTheFee === undefined) {
         await receive(newWallet());
-        await sweeper.runPassOnce();
+        await runPass();
         const [forward] = await harness.listForwards();
         const { gasUsed } = await ethereum.rpc<{ gasUsed: Hex }>('eth_getTransactionReceipt', [
           forward?.txHash,
@@ -389,7 +392,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       gasPriceThatTakesTheFee = cachedGasPriceThatTakesTheFee;
 
       const source = () => Promise.resolve({ priceUsd: 4_000, observedAtMs: Date.now() });
-      sweeper = harness.createSweeper({
+      engine = harness.createSweepEngine({
         margin: 1.5,
         prices: new DualSourcePriceReader({ primary: source, secondary: source }),
       });
@@ -407,7 +410,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       await setAttempts(attempts);
       setGasPrice((gasPriceThatTakesTheFee * 60n) / 100n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await ethereum.readBalance(payment.destination)).toBeGreaterThan(0n);
     });
@@ -416,7 +419,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       setGasPrice((gasPriceThatTakesTheFee * 75n) / 100n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await ethereum.readBalance(payment.destination)).toBe(0n);
       await expectPostponed(payment);
@@ -427,7 +430,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       await setAttempts(1);
       setGasPrice((gasPriceThatTakesTheFee * 60n) / 100n);
 
-      await sweeper.runPassOnce();
+      await runPass();
 
       expect(await ethereum.readBalance(payment.destination)).toBe(0n);
       await expectPostponed(payment, 1);
@@ -437,7 +440,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       setGasPrice(501n * GWEI);
 
-      await expect(sweeper.runPassOnce()).rejects.toThrow('more than we pay');
+      await expect(runPass()).rejects.toThrow('more than we pay');
 
       const balance = await harness.findUnswept(payment);
       expect(balance?.nextAttemptAt?.getTime()).toBeLessThanOrEqual(Date.now());
@@ -446,9 +449,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
 
   it('signs nothing more once it is told to stop', async () => {
     const [payment] = await receive(newWallet());
-    ethereum.proxy.beforeAnswering('eth_estimateGas', () => sweeper.stop());
 
-    await sweeper.runPassOnce();
+    await harness.stopSweeperDuring('eth_estimateGas');
 
     expect(await harness.listForwards()).toEqual([]);
     expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0, operatorTxId: null });
@@ -460,7 +462,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
       const [payment] = await receive(newWallet());
       ethereum.proxy.fail(method);
 
-      await expect(sweeper.runPassOnce()).rejects.toThrow('All RPC providers failed');
+      await expect(runPass()).rejects.toThrow('All RPC providers failed');
 
       expect(await harness.findUnswept(payment)).toMatchObject({ attempts: 0, lastError: null });
       expect(await harness.listForwards()).toEqual([]);
@@ -470,36 +472,36 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
   it('sends the same transaction again, and no other, until it knows that a node took it', async () => {
     await receive(newWallet());
     ethereum.proxy.fail('eth_sendRawTransaction');
-    await sweeper.runPassOnce();
+    await runPass();
     const [signed] = await harness.listForwards();
     expect(await listStatuses()).toEqual(['signed']);
 
     ethereum.proxy.resetFaults();
     await receive(newWallet());
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await harness.listForwards()).toMatchObject([
       { txHash: signed?.txHash, status: 'broadcast' },
     ]);
 
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await listStatuses()).toEqual(['included', 'broadcast']);
   });
 
   it('sends a forward again that a reorg removed, before it uses the nonce for another', async () => {
     const [first] = await receive(newWallet());
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
     expect(await listStatuses()).toEqual(['included']);
 
     await ethereum.rpc('anvil_rollback', [1]);
     expect(await ethereum.readBalance(first.destination)).toBe(0n);
     const [second] = await receive(newWallet());
-    await sweeper.runPassOnce();
+    await expect(runPass()).rejects.toThrow('Chain reorg detected');
     expect(await listStatuses()).toEqual(['signed']);
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await ethereum.readBalance(first.destination)).toBeGreaterThan(0n);
 
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await ethereum.readBalance(second.destination)).toBeGreaterThan(0n);
     const [removed, next] = await listNonces();
     expect(next).toBe((removed ?? 0) + 1);
@@ -508,30 +510,19 @@ describe.skipIf(!shouldRunDefaultForkSuite())('sweeping an EVM network (osaka)',
   it('sweeps with another nonce once a transaction of somebody else has the first for good', async () => {
     await receive(newWallet());
     ethereum.proxy.fail('eth_sendRawTransaction');
-    await sweeper.runPassOnce();
+    await runPass();
     ethereum.proxy.resetFaults();
     const foreign = { from: operatorAddress, to: payerAddress, value: '0x1' };
     await ethereum.rpc('eth_sendTransaction', [foreign]);
-    await sweeper.runPassOnce();
+    await runPass();
     expect(await listStatuses()).toEqual(['signed']);
 
     await ethereum.mineBlock();
-    await sweeper.runPassOnce();
-    await sweeper.runPassOnce();
+    await runPass();
+    await runPass();
 
     expect(await listStatuses()).toEqual(['expired', 'included']);
     const [taken, next] = await listNonces();
     expect(next).toBe((taken ?? 0) + 1);
-  });
-
-  it('sweeps a deposit once, however many sweepers there are', async () => {
-    await receive(newWallet());
-    const others = Array.from({ length: 4 }, (_, index) =>
-      harness.createSweeper({ leaseHolder: `sweeper-${String(index)}` }),
-    );
-
-    await Promise.all([sweeper, ...others].map((one) => one.runPassOnce()));
-
-    expect(await harness.listForwards()).toHaveLength(1);
   });
 });

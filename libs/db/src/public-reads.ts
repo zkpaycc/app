@@ -2,7 +2,6 @@ import type { EntityManager } from 'typeorm';
 import { PaymentEntity } from './entities/index.js';
 
 export interface FoundArrival {
-  readonly network: string;
   readonly txHash: string;
   readonly source: string;
   readonly asset: string;
@@ -24,7 +23,7 @@ export function findArrivals(
   txHash: string,
 ): Promise<FoundArrival[]> {
   return manager.query<FoundArrival[]>(
-    `SELECT t.network, t.tx_hash AS "txHash", t.source, t.asset, t.amount::text AS amount, t.status,
+    `SELECT t.tx_hash AS "txHash", t.source, t.asset, t.amount::text AS amount, t.status,
             p.ref AS "paymentRef", p.status AS "paymentStatus", p.network AS "paymentNetwork"
      FROM transfers t
      LEFT JOIN payments p USING (digest)

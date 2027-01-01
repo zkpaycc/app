@@ -63,12 +63,12 @@ export class ChainMonitor {
       name: `zkpay-blocks-${network.replaceAll(':', '-')}`,
       redis,
       retryDelayMs: options.retryDelayMs,
-      read: ({ number }) => this.reader.read(number),
-      onGivenUp: ({ number }, error) => {
-        this.logger.warn('monitor_block_skipped', { block: number.toString(10), error });
+      read: (height) => this.reader.read(height),
+      onGivenUp: (height, error) => {
+        this.logger.warn('monitor_block_skipped', { block: height.toString(10), error });
       },
       onError: (error) => {
-        this.logger.warn('monitor_queue_failed', { queue: 'block', error });
+        this.logger.warn('monitor_queue_failed', { error });
       },
     });
     const { blocks } = this;
@@ -84,7 +84,7 @@ export class ChainMonitor {
   }
 
   start(): void {
-    this.startReading();
+    this.blocks.startReading();
     const { adapter, pollIntervalMs = POLL_INTERVAL_MS } = this.options;
     const { streamer } = adapter;
     this.loops = [
@@ -113,10 +113,6 @@ export class ChainMonitor {
     await this.feed.poll();
     while ((await this.blocks.countReady()) > 0) await sleep(DRAIN_CHECK_MS);
     await this.confirmFinalBlocks();
-  }
-
-  private startReading(): void {
-    this.blocks.startReading();
   }
 
   private async followStream(streamer: BlockStreamer): Promise<void> {

@@ -39,7 +39,7 @@ describe('events of a merchant', () => {
 
   beforeEach(async () => {
     merchantId = await insertMerchant(dataSource);
-    scope = createOwnerScope({ merchantId, role: 'owner', via: 'session' });
+    scope = createOwnerScope({ merchantId, via: 'session' });
   });
 
   afterAll(async () => {
@@ -186,7 +186,7 @@ describe('events of a merchant', () => {
     await insertDelivery(dataSource, test, endpoint);
     await insertDelivery(dataSource, live, endpoint);
     const keyOf = (testMode: boolean) =>
-      createOwnerScope({ merchantId, role: null, via: 'api_key', testMode });
+      createOwnerScope({ merchantId, via: 'api_key', testMode });
 
     for (const [filter, tests, lives] of [
       [{}, [test.id], [live.id]],

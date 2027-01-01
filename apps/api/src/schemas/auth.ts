@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { OWNER_ACTIONS, type OwnerActionName } from '../auth/actions/index.js';
-import { DESTINATION_WALLET, OWNER_WALLET, SIGN_IN, SITE } from '../openapi/examples.dto.js';
+import { NEW_DESTINATION, OWNER_WALLET, SIGN_IN, SITE } from '../openapi/examples.dto.js';
 import { oneLine } from './text.js';
 
 const family = oneLine(32).optional().meta({
@@ -54,7 +54,7 @@ export const createActionChallengeBody = z
     params: z.record(z.string(), z.unknown()).meta({
       description:
         'The body that you will send to the route of the change, without the nonce and the signature. If the path of that route has an id, add it as `destination_id`, `endpoint_id` or `wallet_id`.',
-      example: { family: 'eip155', destination: DESTINATION_WALLET },
+      example: NEW_DESTINATION,
     }),
   })
   .meta({ id: 'CreateActionChallengeRequestDto' });

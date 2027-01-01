@@ -8,11 +8,6 @@ variable "region" {
   type        = string
 }
 
-variable "environment" {
-  description = "Deployment environment label (live)."
-  type        = string
-}
-
 variable "cloudrun_subnet_cidr" {
   description = "CIDR block for the Cloud Run Direct VPC egress subnet."
   type        = string

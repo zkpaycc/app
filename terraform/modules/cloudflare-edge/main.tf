@@ -17,16 +17,15 @@ locals {
   # Published packages still name security@.
   support_addresses = toset(["support@${var.root_domain}", "security@${var.root_domain}"])
 
-  zone_tls_settings = var.manage_zone_settings ? {
+  zone_tls_settings = {
     ssl                      = "strict"
     min_tls_version          = "1.2"
     always_use_https         = "on"
     automatic_https_rewrites = "on"
     tls_1_3                  = "on"
-  } : {}
+  }
 
   aop_validity_hours     = 87600
-  manage_rate_limits     = coalesce(var.manage_edge_rate_limits, var.manage_zone_settings)
   rate_limit_host_clause = "http.host eq \"${var.api_hostname}\""
   rate_limited_posts     = "http.request.method eq \"POST\" and http.request.uri.path eq \"/v2/payments\""
   rate_limited_nonce     = "http.request.method in {\"GET\" \"HEAD\"} and http.request.uri.path eq \"/v2/auth/nonce\""
@@ -177,8 +176,6 @@ resource "cloudflare_authenticated_origin_pulls" "api" {
 
 # The rate limit compares exact paths, so doubled slashes and backslashes have to be merged first.
 resource "cloudflare_url_normalization_settings" "edge" {
-  count = local.manage_rate_limits ? 1 : 0
-
   zone_id = var.cloudflare_zone_id
   type    = "cloudflare"
   scope   = "incoming"
@@ -186,8 +183,6 @@ resource "cloudflare_url_normalization_settings" "edge" {
 
 # One rule with a 10 s window is all that the Free plan allows.
 resource "cloudflare_ruleset" "edge_rate_limits" {
-  count = local.manage_rate_limits ? 1 : 0
-
   depends_on = [cloudflare_url_normalization_settings.edge]
 
   zone_id     = var.cloudflare_zone_id

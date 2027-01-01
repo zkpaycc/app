@@ -1,11 +1,10 @@
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type LogLevel = 'info' | 'warn' | 'error';
 
 export type LogSink = (line: string) => void;
 
 export const REDACTED_VALUE = '[REDACTED]';
 
 const SEVERITY_MAP: Readonly<Record<LogLevel, string>> = {
-  debug: 'DEBUG',
   info: 'INFO',
   warn: 'WARNING',
   error: 'ERROR',
@@ -111,7 +110,6 @@ export interface StructuredLoggerOptions {
 }
 
 const LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
-  debug: 10,
   info: 20,
   warn: 30,
   error: 40,
@@ -162,10 +160,6 @@ export class StructuredLogger {
       ...redactedFields,
     };
     this.sink(JSON.stringify(entry));
-  }
-
-  debug(message: string, fields?: Readonly<Record<string, unknown>>): void {
-    this.log('debug', message, fields);
   }
 
   info(message: string, fields?: Readonly<Record<string, unknown>>): void {

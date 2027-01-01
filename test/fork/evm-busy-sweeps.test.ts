@@ -14,6 +14,7 @@ import {
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../eventually.js';
 import { REDIS_URL } from '../stores.js';
+import { runSweepPass } from '../sweep-pass.js';
 import { FORK_TEST_ACCOUNTS, shouldRunDefaultForkSuite } from './config.js';
 import { useForkHarness, type RegisteredPayment } from './harness.js';
 
@@ -181,8 +182,8 @@ describe.skipIf(!shouldRunDefaultForkSuite())(
       if (firstA === undefined || firstB === undefined) throw new Error('expected 2 payments');
 
       await ethereum.rpc('evm_setAutomine', [false]);
-      const sweeper = createLoggedSweeper({ batchSize: 2 });
-      await sweeper.runPassOnce();
+      const engine = harness.createSweepEngine({ batchSize: 2 });
+      await runSweepPass(engine);
 
       const [initial] = await harness.listForwards();
       expect(initial?.status).toBe('broadcast');
@@ -191,7 +192,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())(
       await harness.dataSource.query(
         `UPDATE operator_txs SET broadcast_at = now() - interval '95 seconds', created_at = now() - interval '95 seconds'`,
       );
-      await sweeper.runPassOnce();
+      await runSweepPass(engine);
       const afterStaleBump = await harness.listForwards();
       expect(afterStaleBump).toHaveLength(2);
       expect(afterStaleBump[1]?.purpose).toBe('sweep');
@@ -200,7 +201,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())(
       await harness.dataSource.query(
         `UPDATE operator_txs SET broadcast_at = now() - interval '6 minutes', created_at = now() - interval '6 minutes'`,
       );
-      await sweeper.runPassOnce();
+      await runSweepPass(engine);
 
       const afterCancel = await harness.listForwards();
       const cancelTx = afterCancel.at(-1);
@@ -217,13 +218,13 @@ describe.skipIf(!shouldRunDefaultForkSuite())(
       await ethereum.mineBlock();
       await ethereum.rpc('evm_setAutomine', [true]);
 
-      await sweeper.runPassOnce();
+      await runSweepPass(engine);
       const afterSettle = await harness.listForwards();
       expect(afterSettle.find((t) => t.id === initial?.id)?.status).toBe('replaced');
       expect(afterSettle.find((t) => t.id === cancelTx?.id)?.status).toBe('included');
 
-      await sweeper.runPassOnce();
-      await sweeper.runPassOnce();
+      await runSweepPass(engine);
+      await runSweepPass(engine);
       expect(await ethereum.readBalance(firstA.destination)).toBe((AMOUNT * 995n) / 1000n);
       expect(await ethereum.readBalance(firstB.destination)).toBe((AMOUNT * 995n) / 1000n);
     }, 90_000);

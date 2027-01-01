@@ -23,7 +23,6 @@ describe('signing in with a Sui wallet', () => {
     nowMs: 0,
     address,
     nodeEnv: 'production',
-    registry,
   });
   const text = (responseExtra?.['text'] as string | undefined) ?? expect.unreachable();
 
@@ -91,7 +90,6 @@ describe('signing in with a Sui wallet', () => {
         nowMs: 0,
         address: ' ',
         nodeEnv: 'production',
-        registry,
       }),
     ).toThrow('Query parameter "address" is required for sui sign-in.');
   });

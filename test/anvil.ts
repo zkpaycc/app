@@ -7,7 +7,6 @@ import {
   type TestClient,
   type WalletActions,
 } from 'viem';
-import { } from 'vitest';
 import { findProgram, runInBackground } from './child-process.js';
 import { eventually } from './eventually.js';
 import { findFreePort } from './free-port.js';

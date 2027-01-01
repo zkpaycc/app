@@ -81,13 +81,8 @@ export class SsrfSafeClient {
     }
   }
 
-  probe(url: string, signal?: AbortSignal): Promise<SsrfPostResponse> {
-    return this.post({
-      url,
-      headers: PROBE_HEADERS,
-      body: PROBE_BODY,
-      ...(signal !== undefined && { signal }),
-    });
+  probe(url: string): Promise<SsrfPostResponse> {
+    return this.post({ url, headers: PROBE_HEADERS, body: PROBE_BODY });
   }
 
   close(): void {

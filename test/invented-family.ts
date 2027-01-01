@@ -307,9 +307,7 @@ function monitorOf(chain: InventedChain): BlockAdapterFactory {
           if (signer === undefined) {
             return Promise.resolve({
               header,
-              transfers: [
-                { txHash, source: 'tx', to: deposit, asset: INVENTED_COIN, amount, method: 'block' },
-              ],
+              transfers: [{ txHash, source: 'tx', to: deposit, asset: INVENTED_COIN, amount }],
               settlements: [],
             });
           }
@@ -373,7 +371,6 @@ function sweeperOf(chain: InventedChain): AdapterFactory {
   return {
     family: FAMILY,
     createAdapter: ({ network, signing }) => ({
-      family: FAMILY,
       network,
       capabilities: {
         maxBatchSize: 1,
@@ -394,7 +391,6 @@ function sweeperOf(chain: InventedChain): AdapterFactory {
             item,
             onChainAmount: amount,
             estimatedCostNative: 0n,
-            maxFeeNative: 0n,
           },
         });
       },

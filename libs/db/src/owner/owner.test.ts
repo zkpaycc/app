@@ -36,9 +36,9 @@ describe('what a merchant can read', () => {
     test = await insertForwarded(merchantId, false);
     foreign = await insertForwarded(other?.id ?? '', true);
     scopes = {
-      liveKey: createOwnerScope({ merchantId, role: null, via: 'api_key', testMode: false }),
-      testKey: createOwnerScope({ merchantId, role: null, via: 'api_key', testMode: true }),
-      session: createOwnerScope({ merchantId, role: 'owner', via: 'session' }),
+      liveKey: createOwnerScope({ merchantId, via: 'api_key', testMode: false }),
+      testKey: createOwnerScope({ merchantId, via: 'api_key', testMode: true }),
+      session: createOwnerScope({ merchantId, via: 'session' }),
     };
   });
 

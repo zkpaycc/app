@@ -78,18 +78,6 @@ variable "dmarc_report_address" {
   default     = null
 }
 
-variable "manage_zone_settings" {
-  description = "Whether to manage the zone-level TLS settings."
-  type        = bool
-  default     = true
-}
-
-variable "manage_edge_rate_limits" {
-  description = "Whether to create the zone-level http_ratelimit ruleset (defaults to manage_zone_settings)."
-  type        = bool
-  default     = null
-}
-
 variable "api_origin_ip" {
   description = "Cloud-agnostic origin IPv4 address for the API load balancer (GCP ALB today; swap to AWS/Hetzner/Fly in one variable)."
   type        = string

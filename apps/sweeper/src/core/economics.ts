@@ -98,21 +98,13 @@ async function valueInUsd(
 }
 
 export function computeThresholdsFromCosts(costs: {
-  readonly firstSweepCostUsd: number;
   readonly repeatSweepCostUsd: number;
   readonly assetPriceUsd: number;
   readonly assetDecimals: number;
   readonly registryThreshold: bigint;
   readonly margin: number;
-}): { readonly minAmount: bigint; readonly sweepThreshold: bigint } {
-  const amountFor = (costUsd: number): bigint => {
-    const amount = (costUsd * costs.margin) / FEE_RATE / costs.assetPriceUsd;
-    return BigInt(Math.ceil(amount * 10 ** costs.assetDecimals));
-  };
-  const sweepThreshold = amountFor(costs.repeatSweepCostUsd);
-  return {
-    minAmount: amountFor(costs.firstSweepCostUsd),
-    sweepThreshold:
-      sweepThreshold > costs.registryThreshold ? sweepThreshold : costs.registryThreshold,
-  };
+}): bigint {
+  const amount = (costs.repeatSweepCostUsd * costs.margin) / FEE_RATE / costs.assetPriceUsd;
+  const threshold = BigInt(Math.ceil(amount * 10 ** costs.assetDecimals));
+  return threshold > costs.registryThreshold ? threshold : costs.registryThreshold;
 }

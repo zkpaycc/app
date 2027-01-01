@@ -8,11 +8,6 @@ variable "region" {
   type        = string
 }
 
-variable "environment" {
-  description = "Deployment environment label (live)."
-  type        = string
-}
-
 variable "api_hostname" {
   description = "FQDN served by the Global External Application Load Balancer (e.g. api.zkpay.cc)."
   type        = string

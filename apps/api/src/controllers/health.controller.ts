@@ -59,7 +59,7 @@ export class HealthController {
   @ApiOperation({
     summary: 'Get the registry',
     description:
-      'Returns the networks, assets, minimums and contracts that zkpay knows, as one JSON file. The `x-zkpay-registry-sha256` header holds the SHA-256 hash of the file.',
+      'Returns the networks, assets and contracts that zkpay knows, as one JSON file. The `x-zkpay-registry-sha256` header holds the SHA-256 hash of the file.',
   })
   @ApiResponse({ status: 200, ...ANY_JSON_OBJECT })
   getRegistry(@Res() res: Response): void {

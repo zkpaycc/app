@@ -128,7 +128,6 @@ export class EvmScanner implements BlockScanner {
           to,
           amount,
           asset: resolvedAsset,
-          method: isNative ? 'eip7708' : 'log',
         },
       ];
     });
@@ -152,7 +151,6 @@ export class EvmScanner implements BlockScanner {
           to: to.toLowerCase(),
           amount: BigInt(value),
           asset: this.network.nativeAsset,
-          method: 'tx',
         },
       ];
     });

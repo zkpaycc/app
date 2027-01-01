@@ -1,5 +1,5 @@
 locals {
-  name_prefix       = var.environment == "live" ? "zkpay" : "zkpay-${var.environment}"
+  name_prefix       = "zkpay"
   app_image         = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.backend.repository_id}/zkpay-app:${var.bootstrap_app_image_tag}"
   webhook_key_names = length(var.kms_webhook_key_names) > 0 ? var.kms_webhook_key_names : [var.kms_key_version_names.evm]
 

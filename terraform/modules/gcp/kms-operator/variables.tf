@@ -8,11 +8,6 @@ variable "region" {
   type        = string
 }
 
-variable "environment" {
-  description = "Deployment environment label (live)."
-  type        = string
-}
-
 variable "worker_service_account_email" {
   description = "Runtime service account email for `worker` (granted roles/cloudkms.signer on EVM, Sui, and Solana operator keys)."
   type        = string

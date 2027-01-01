@@ -124,7 +124,7 @@ describe('the database schema', () => {
       });
     });
 
-    it('enforces the new schema invariants across merchant, webhook, and sweeper tables', async () => {
+    it('enforces the schema invariants across merchant, webhook, and sweeper tables', async () => {
       await expect(
         dataSource.getRepository(MerchantEntity).insert({ displayName: '' }),
       ).rejects.toThrow('merchants_display_name_check');

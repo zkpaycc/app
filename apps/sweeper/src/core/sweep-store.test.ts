@@ -405,15 +405,6 @@ describe('SweepStore', () => {
 
       expect(await store.listInFlight()).toMatchObject([{ broadcastAt }]);
     });
-
-    it('sweeps the balances with another one a minute after it was refused', async () => {
-      await store.expire([operatorTx], 'no funds', 60);
-
-      expect(await store.listInFlight()).toEqual([]);
-      expect(await listBalances()).toEqual([
-        { attempts: 0, error: 'no funds', claimed: false, minutes: 1 },
-      ]);
-    });
   });
 
   it('lists the balances that a transaction or its replacement sweeps', async () => {
@@ -766,11 +757,11 @@ describe('SweepStore', () => {
     const payment = await pay();
     const operatorTx = await store.reserve(sign(), await listDue());
 
-    await store.expire([operatorTx], 'refused', 120);
+    await store.expire([operatorTx], 'refused');
 
     expect(await listStatuses()).toEqual(['expired']);
     expect(await listBalances()).toEqual([
-      { attempts: 0, error: 'refused', claimed: false, minutes: 2 },
+      { attempts: 0, error: 'refused', claimed: false, minutes: 0 },
     ]);
     expect(await reload(payment)).toMatchObject({ settlementStatus: 'none' });
   });

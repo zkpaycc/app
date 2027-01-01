@@ -41,7 +41,6 @@ export class SolanaRecordReader {
       from,
       asset: this.assetId(token),
       amount,
-      method: 'delta',
       ...(token === null
         ? {}
         : {

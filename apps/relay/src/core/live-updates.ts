@@ -131,7 +131,7 @@ export class LiveUpdates {
     const response = await fetch(`${this.options.baseUrl}/internal/publish/${view.id}`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ id, type, state_version: view.sequence, payment: view }),
+      body: JSON.stringify({ id, type, payment: view }),
       signal: AbortSignal.any([this.stopping.signal, AbortSignal.timeout(PUSH_TIMEOUT_MS)]),
     });
     await response.body?.cancel();

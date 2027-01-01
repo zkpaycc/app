@@ -140,7 +140,6 @@ export async function storeOrReuseChannel(
   manager: EntityManager,
   scope: OwnerScope,
   key: {
-    readonly livemode: boolean;
     readonly network: string;
     readonly asset: string;
     readonly referenceId: string;
@@ -193,7 +192,6 @@ async function findReusableChannel(
   manager: EntityManager,
   key: {
     readonly merchantId: string;
-    readonly livemode: boolean;
     readonly network: string;
     readonly anchor: Buffer;
     readonly asset: string;

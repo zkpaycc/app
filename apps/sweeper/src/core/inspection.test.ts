@@ -26,7 +26,6 @@ const readyOf = (item: TransferItem, onChainAmount = 1_000n): SimulationOutcome 
     item,
     onChainAmount,
     estimatedCostNative: 10n,
-    maxFeeNative: 20n,
   },
 });
 
@@ -45,15 +44,14 @@ describe('inspectBalances', () => {
   function run(
     balances: readonly TransferItem[],
     simulate: (balance: TransferItem) => Promise<SimulationOutcome>,
-    options: { coversCost?: boolean; totalTimeoutMs?: number } = {},
+    { coversCost = true } = {},
   ) {
     const logger = createLogger('test', { sink: (line) => logs.push(JSON.parse(line)) });
     return inspectBalances(balances, CONTEXT, {
       network: NETWORK,
       adapter: { simulate },
-      economics: { coversCost: () => Promise.resolve(options.coversCost ?? true) },
+      economics: { coversCost: () => Promise.resolve(coversCost) },
       logger,
-      ...(options.totalTimeoutMs !== undefined && { totalTimeoutMs: options.totalTimeoutMs }),
     });
   }
 
@@ -69,7 +67,6 @@ describe('inspectBalances', () => {
     expect(result.ready.map(({ item }) => item)).toEqual([good]);
     expect(result.failures).toEqual([{ digest: bad.digest, asset: bad.asset, reason: 'frozen' }]);
     expect(result.postponed).toEqual([early]);
-    expect(result.unstarted).toEqual([]);
     expect(logs).toEqual([]);
   });
 
@@ -127,10 +124,6 @@ describe('inspectBalances', () => {
     expect(result.failures).toEqual([]);
     expect(result.postponed.length).toBeGreaterThanOrEqual(8);
     expect(result.postponed.length).toBeLessThan(49);
-    expect(result.unstarted.length).toBe(50 - 1 - result.postponed.length);
-    for (const untouched of result.unstarted) {
-      expect(asked).not.toContain(untouched);
-      expect(result.postponed).not.toContain(untouched);
-    }
+    expect(new Set([fast, ...result.postponed])).toEqual(new Set(asked));
   });
 });

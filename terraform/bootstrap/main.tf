@@ -6,21 +6,6 @@ locals {
   ])
 }
 
-moved {
-  from = google_project_service.ci_apis["cloudkms.googleapis.com"]
-  to   = google_project_service.bootstrap_apis["cloudkms.googleapis.com"]
-}
-
-moved {
-  from = google_project_service.ci_apis["cloudresourcemanager.googleapis.com"]
-  to   = google_project_service.bootstrap_apis["cloudresourcemanager.googleapis.com"]
-}
-
-moved {
-  from = google_project_service.ci_apis["storage.googleapis.com"]
-  to   = google_project_service.bootstrap_apis["storage.googleapis.com"]
-}
-
 resource "google_project_service" "bootstrap_apis" {
   for_each = local.bootstrap_apis
 

@@ -73,9 +73,8 @@ describe('POST /v2/payments/{id}/resolution', () => {
   it.each<[Body, string]>([
     [{}, 'resolution'],
     [{ resolution: 'lost' }, 'resolution'],
-    [{ resolution: 'refunded' }, 'resolution'],
     [{ resolution: true }, 'resolution'],
-    [{ resolution: 'marked_paid', refund_tx_hash: `0x${'cd'.repeat(32)}` }, 'refund_tx_hash'],
+    [{ resolution: 'marked_paid', reason: 'paid in cash' }, 'reason'],
   ])('refuses %j and changes nothing', async (decision, param) => {
     expect(await refusalOf(send(decision), 400)).toMatchObject({ code: 'invalid_request', param });
     expect(await readBack()).toMatchObject({ resolution: null });

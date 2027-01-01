@@ -35,10 +35,6 @@ export class CoreV2Schema1766200001000 implements MigrationInterface {
       )
     `);
     await queryRunner.query(`
-      CREATE INDEX merchant_actions_merchant_idx
-        ON merchant_actions (merchant_id, created_at DESC)
-    `);
-    await queryRunner.query(`
       CREATE INDEX merchant_actions_destination_changes_idx
         ON merchant_actions (merchant_id, ((change->>'livemode')::boolean), created_at DESC, id DESC)
         WHERE change IS NOT NULL

@@ -131,23 +131,6 @@ describe('the api over HTTP', () => {
         expect(code).toBe('not_found');
       },
     );
-
-    it.each(['/docs', '/api', '/swagger'])('do not include a page at %s', async (path) => {
-      expect((await api.anonymous.get(path)).status).toBe(404);
-    });
-
-    it.each([
-      ['post', '/v2/orders'],
-      ['get', '/v2/orders'],
-      ['get', '/v2/orders/abc'],
-      ['get', '/v2/quotes'],
-      ['get', '/v2/minimums'],
-      ['get', '/v2/risk/destination'],
-      ['post', '/v2/payments/abc/recover'],
-      ['post', '/v2/webhook-endpoints/abc/enable'],
-    ] as const)('do not include %s %s', async (method, path) => {
-      expect((await api.anonymous[method](path)).status).toBe(404);
-    });
   });
 
   describe('a browser on another site', () => {

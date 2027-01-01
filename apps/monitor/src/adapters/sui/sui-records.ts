@@ -87,7 +87,6 @@ export class SuiRecordReader {
       from: `${this.network}:${normalizeSuiAddress(tx.sender)}`,
       asset: encodeSuiCoinCaip19(this.network, coinType),
       amount,
-      method: 'bal',
     };
   }
 
