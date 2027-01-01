@@ -30,6 +30,21 @@ describe('the assets of a family', () => {
   });
 });
 
+describe('the refusal of an EVM wallet', () => {
+  const refusalFor = (code: string) => FAMILY_SPECS.get('eip155')?.formatDestinationRefusal?.(code);
+
+  it.each([
+    ['destination_rejects_native', 'refused a test payment'],
+    ['destination_is_token', 'is a token contract'],
+  ])('says for %s that the address %s', (code, reason) => {
+    expect(refusalFor(code)).toEqual({ code, message: expect.stringContaining(reason) as string });
+  });
+
+  it('has no words of its own for a code that it does not know', () => {
+    expect(refusalFor('destination_on_fire')).toBeUndefined();
+  });
+});
+
 describe('the transaction hash of a network', () => {
   it.each([
     ['eip155:777777', '0xAbCd', '0xabcd'],

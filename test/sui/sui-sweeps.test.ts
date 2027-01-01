@@ -343,7 +343,7 @@ describe('SuiSweepExecutor', () => {
         expect(await listStatuses()).toEqual(['reverted']);
         expect(await readBalance(payment)).toMatchObject({
           attempts: 0,
-          lastError: 'A coin changed before the sweep ran',
+          lastError: 'The money changed before the sweep ran',
         });
 
         proxy.recover();
@@ -526,7 +526,7 @@ describe('SuiSweepExecutor', () => {
         expect(await readReceived(payment)).toBe(995_000_000n);
         expect(await readBalance(payment)).toMatchObject({
           attempts: 0,
-          lastError: 'A coin changed before the sweep ran',
+          lastError: 'The money changed before the sweep ran',
         });
       });
 

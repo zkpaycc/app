@@ -35,7 +35,7 @@ export interface BackendFamilySpec {
       readonly tokenProgram?: string;
     },
   ): boolean;
-  formatDestinationRefusal?(code: string): DestinationValidationIssue;
+  formatDestinationRefusal?(code: string): DestinationValidationIssue | undefined;
   checkDestinationWarnings?(params: {
     readonly address: string;
     readonly network: string;

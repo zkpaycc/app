@@ -45,7 +45,9 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
 };
 
 const EPOCH_CACHE_TTL_MS = 1_000;
-export const COIN_CONFLICT_REASON = 'A coin changed before the sweep ran';
+/** In smallest units. `sweep_balance` does nothing for an address balance that is not larger. */
+const LEFT_BY_THE_CONTRACT = 1n;
+export const CONFLICT_REASON = 'The money changed before the sweep ran';
 export const CONGESTION_REASON = 'The Registry was too busy to run the sweep';
 
 export interface SuiContext extends AccountState {
@@ -59,25 +61,39 @@ export interface SuiPreparedBalance extends PreparedItem {
   readonly feeCap: bigint;
 }
 
+interface Money {
+  readonly coins: readonly Coin[];
+  readonly addressBalance: bigint;
+}
+
+interface SweepAttempt extends Money {
+  readonly trial: Execution;
+}
+
 /**
- * A sweep fails when one of its coins is gone, and a stranger can send a coin and take it away again.
- * Without the smallest ones, up to 1% of the money, that costs more than it is worth.
+ * A sweep fails when a part of the money is gone, and a stranger can send some and take it away again.
+ * Without the smallest parts, up to 1% of the money, that costs more than it is worth.
  */
 function leaveOutSmallest(
   { threshold }: TransferItem,
-  coinsLargestFirst: readonly Coin[],
-  fromBalance: bigint,
-): readonly Coin[] {
-  const total = coinsLargestFirst.reduce((sum, { balance }) => sum + balance, fromBalance);
+  { coins, addressBalance }: Money,
+): Money {
+  const largestFirst = [
+    ...coins.map((coin) => ({ amount: coin.balance, coin })),
+    { amount: addressBalance, coin: undefined },
+  ].sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
+  const total = largestFirst.reduce((sum, { amount }) => sum + amount, 0n);
   const most = total - total / 100n;
-  let missing = (most > threshold ? most : threshold) - fromBalance;
-  const kept: Coin[] = [];
-  for (const coin of coinsLargestFirst) {
-    if (missing <= 0n) break;
-    kept.push(coin);
-    missing -= coin.balance;
-  }
-  return kept;
+  let missing = most > threshold ? most : threshold;
+  const kept = largestFirst.filter(({ amount }) => {
+    const isNeeded = missing > 0n;
+    missing -= amount;
+    return isNeeded;
+  });
+  return {
+    coins: kept.flatMap(({ coin }) => coin ?? []),
+    addressBalance: kept.some(({ coin }) => coin === undefined) ? addressBalance : 0n,
+  };
 }
 
 function trialBudgetAt(gasPrice: bigint): bigint {
@@ -279,35 +295,13 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     balance: TransferItem,
     { terms }: SuiContext,
   ): Promise<SimulationOutcome<SuiPreparedBalance>> {
-    const { asset, depositAddress } = balance;
-    const coinType = coinTypeOf(asset);
-    const trialBudget = trialBudgetAt(terms.gasPrice);
-    const listCoins = () => this.chain.listCoins(depositAddress, coinType, MOST_COINS);
-    const [allCoins, addressBalance] = await Promise.all([
-      listCoins(),
-      this.chain.readAddressBalance(depositAddress, coinType),
-    ]);
-    const includeBalance = addressBalance > 1n;
-    const fromBalance = includeBalance ? addressBalance : 0n;
-    let coins =
-      balance.lastError === COIN_CONFLICT_REASON
-        ? leaveOutSmallest(balance, allCoins, fromBalance)
-        : allCoins;
-    if (coins.length === 0 && !includeBalance) {
-      return { kind: 'skip', reason: 'empty_deposit_on_chain' };
-    }
-    let trial = await this.chain.simulate(
-      await buildSweep(balance, coins, trialBudget, terms, includeBalance),
-    );
-    if (trial.isReceiveAbort) {
-      coins = leaveOutSmallest(balance, await listCoins(), fromBalance);
-      trial = await this.chain.simulate(
-        await buildSweep(balance, coins, trialBudget, terms, includeBalance),
-      );
-      if (trial.isReceiveAbort) {
-        return { kind: 'skip', reason: COIN_CONFLICT_REASON };
-      }
-    }
+    const first = await this.trySweep(balance, terms, balance.lastError === CONFLICT_REASON);
+    const attempt =
+      first?.trial.isConflict === true ? await this.trySweep(balance, terms, true) : first;
+    if (attempt === undefined) return { kind: 'skip', reason: 'empty_deposit_on_chain' };
+    const { coins, addressBalance, trial } = attempt;
+    const includeBalance = addressBalance > 0n;
+    if (trial.isConflict) return { kind: 'skip', reason: CONFLICT_REASON };
     const { error, gasUsed, rebate, events } = trial;
     if (error !== null) {
       return { kind: 'failed', reason: `The sweep would fail: ${error}` };
@@ -335,6 +329,31 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
         batchWeight,
       },
     };
+  }
+
+  private async trySweep(
+    balance: TransferItem,
+    terms: SweepTerms,
+    withoutSmallest: boolean,
+  ): Promise<SweepAttempt | undefined> {
+    const all = await this.readMoney(balance);
+    const money = withoutSmallest ? leaveOutSmallest(balance, all) : all;
+    const { coins, addressBalance } = money;
+    if (coins.length === 0 && addressBalance === 0n) return undefined;
+    const budget = trialBudgetAt(terms.gasPrice);
+    const trial = await this.chain.simulate(
+      await buildSweep(balance, coins, budget, terms, addressBalance > 0n),
+    );
+    return { ...money, trial };
+  }
+
+  private async readMoney({ asset, depositAddress }: TransferItem): Promise<Money> {
+    const coinType = coinTypeOf(asset);
+    const [coins, addressBalance] = await Promise.all([
+      this.chain.listCoins(depositAddress, coinType, MOST_COINS),
+      this.chain.readAddressBalance(depositAddress, coinType),
+    ]);
+    return { coins, addressBalance: addressBalance > LEFT_BY_THE_CONTRACT ? addressBalance : 0n };
   }
 
   async prepareTx(
@@ -502,11 +521,11 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
 }
 
 function toMinedOutcome(txHash: string, execution: Execution): MinedOutcome {
-  const { error, isReceiveAbort, isCancelledForCongestion } = execution;
+  const { error, isConflict, isCancelledForCongestion } = execution;
   if (error === null) return { txHash, succeeded: true };
   const failed = { txHash, succeeded: false };
-  if (isReceiveAbort) {
-    return { ...failed, revertReason: COIN_CONFLICT_REASON, revertCategory: 'item_changed' };
+  if (isConflict) {
+    return { ...failed, revertReason: CONFLICT_REASON, revertCategory: 'item_changed' };
   }
   if (isCancelledForCongestion) {
     return { ...failed, revertReason: CONGESTION_REASON, revertCategory: 'chain_busy' };

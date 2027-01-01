@@ -7,6 +7,7 @@ import {
   REFUSING_WALLET,
   SEPOLIA,
   SOLANA_DEVNET,
+  TOKEN_CONTRACT,
   UNREADABLE_WALLET,
   WALLET,
   bodyOf,
@@ -452,6 +453,7 @@ describe('destinations', () => {
 
     it.each([
       ['cannot take the native coin', REFUSING_WALLET, 422, 'destination_rejects_native'],
+      ['is a token contract', TOKEN_CONTRACT, 422, 'destination_is_token'],
       ['cannot be read right now', UNREADABLE_WALLET, 503, 'service_unavailable'],
       ['is not an address', '0x1234', 422, 'destination_invalid'],
       ['is on another network', `eip155:1:${NEW_WALLET}`, 422, 'destination_invalid'],
