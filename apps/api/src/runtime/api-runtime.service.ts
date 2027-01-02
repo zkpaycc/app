@@ -12,7 +12,7 @@ import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@
 import { SsrfSafeClient } from '@app/http';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import type { SuiReader } from '@zkpay/core';
-import type { RegistryClient, SchemeDeployment } from '@zkpay/registry';
+import { activeAnchors, type RegistryClient, type SchemeDeployment } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { unavailable } from '../common/refusals.js';
@@ -102,6 +102,20 @@ export class ApiRuntimeService implements OnApplicationShutdown {
       this.readers.get(caip2) as SuiReader | undefined,
       this.config.suiExcludedRegistries,
     );
+  }
+
+  async listValidAnchors(
+    caip2: string,
+    deployment: SchemeDeployment,
+  ): Promise<readonly string[]> {
+    const listed = activeAnchors(deployment);
+    if (deployment.rootId === undefined) return listed;
+    const discovered = await this.suiRegistries.list(
+      caip2,
+      deployment,
+      this.readers.get(caip2) as SuiReader | undefined,
+    );
+    return [...new Set([...listed, ...discovered.map((entry) => entry.id)])];
   }
 
   async enforceRateLimit({ key, limit, windowSeconds, failClosed = false }: RateLimit): Promise<void> {

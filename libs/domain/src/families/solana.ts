@@ -53,7 +53,7 @@ export const solanaFamilySpec: BackendFamilySpec = {
       const minimum = computeFreshDestinationMinimum(await readRentMinimum(solana));
       return [
         {
-          code: 'solana_unfunded_destination',
+          code: 'unfunded_destination',
           message: `This wallet holds no SOL yet, so the first payment in SOL has to be at least ${String(minimum)} lamports. Solana refuses a smaller amount to a new wallet.`,
         },
       ];

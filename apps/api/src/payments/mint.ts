@@ -39,21 +39,30 @@ export async function mintPaymentId(
   const { network, asset, destination } = await resolveMintTerms(terms, scope, runtime);
   try {
     const snapshot = runtime.registry.client.getSnapshot();
-    const scheme = `${network.family}/1`;
-    const deployment = runtime.registry.client.getSchemeDeployment(network.caip2, scheme);
+    const openDeployment = snapshot.schemeDeployments
+      .filter((d) => d.caip2 === network.caip2 && d.scheme.startsWith(`${network.family}/`) && isOpen(d))
+      .toSorted(
+        (a, b) =>
+          Number(b.scheme.slice(b.scheme.indexOf('/') + 1)) -
+          Number(a.scheme.slice(a.scheme.indexOf('/') + 1)),
+      )[0];
+    const schemeNumber =
+      openDeployment === undefined
+        ? 1
+        : Number(openDeployment.scheme.slice(openDeployment.scheme.indexOf('/') + 1));
     const anchor =
-      deployment !== undefined && isOpen(deployment) && deployment.rootId !== undefined
+      openDeployment !== undefined && openDeployment.rootId !== undefined
         ? await (async () => {
-            const chosen = await runtime.pickSuiRegistry(network.caip2, deployment);
+            const chosen = await runtime.pickSuiRegistry(network.caip2, openDeployment);
             const snapshotWithChosen = {
               ...snapshot,
               schemeDeployments: snapshot.schemeDeployments.map((d) =>
-                d.caip2 === network.caip2 && d.scheme === scheme
+                d.caip2 === network.caip2 && d.scheme === openDeployment.scheme
                   ? { ...d, anchor: chosen, registries: [chosen] as [string] }
                   : d,
               ),
             };
-            return anchorFromRegistry(snapshotWithChosen, network.family, 1, network.caip2);
+            return anchorFromRegistry(snapshotWithChosen, network.family, schemeNumber, network.caip2);
           })()
         : undefined;
     const { id } = await mintId(

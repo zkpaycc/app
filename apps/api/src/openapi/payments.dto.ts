@@ -77,7 +77,7 @@ export class PayerTransferDto implements PayerTransferProjection {
   })
   from!: string | null;
 
-  @ApiProperty({
+  @ApiOpenEnum(['detected', 'confirmed', 'dropped'], {
     example: TRANSFER.status,
     description:
       '`detected`: on the network but not confirmed. `confirmed`: counted. `dropped`: the network undid it before it was confirmed.',
@@ -94,7 +94,7 @@ export class PayerTransferDto implements PayerTransferProjection {
   @ApiProperty({ example: TRANSFER.block_time, description: 'The time of that block, in UTC.' })
   block_time!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(['expected', 'wrong_asset', 'wrong_network'], {
     example: TRANSFER.match,
     description:
       '`expected` if it is what the payment asked for, `wrong_asset` or `wrong_network` if not. Only `expected` transfers count towards the amount.',
@@ -134,7 +134,7 @@ export class PayerSettlementDto implements PayerSettlementProjection {
   })
   fee_amount!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(['swept', 'deferred'], {
     example: FORWARD.kind,
     description:
       '`swept`: the money was forwarded to your destination. `deferred`: the destination refused it, and it stays at the payment address.',
@@ -146,7 +146,7 @@ export class PayerSettlementDto implements PayerSettlementProjection {
     nullable: true,
     example: FORWARD.swept_by,
     description:
-      'The address that sent the transaction, which can be anyone. `null` if it is not known.',
+      'The account that sent the transaction, as a CAIP-10 account id, which can be anyone. `null` if it is not known.',
   })
   swept_by!: string | null;
 
@@ -394,8 +394,7 @@ export class PaymentResponseDto extends PayerPaymentDto {
   })
   cancel_url!: string | null;
 
-  @ApiProperty({
-    enum: ['detected', 'confirmed'],
+  @ApiOpenEnum(['detected', 'confirmed'], {
     example: CHECKOUT.return_on,
     description:
       'When the checkout page lets the payer return to `redirect_url`: once the full amount is `detected` or once it is `confirmed`.',

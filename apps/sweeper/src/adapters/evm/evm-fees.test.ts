@@ -103,4 +103,13 @@ describe('cancelOfferFor', () => {
       }),
     ).toBeNull();
   });
+
+  it('honors a per-network maxFeePerGas cap', () => {
+    const cap = 50n * GWEI;
+    expect(offerFor({ gasPrice: 40n * GWEI, tip: GWEI }, cap).maxFeePerGas).toBe(cap);
+    expect(() => offerFor({ gasPrice: cap + 1n, tip: GWEI }, cap)).toThrow('more than we pay');
+    expect(
+      raiseOffer({ maxFeePerGas: 45n * GWEI, maxPriorityFeePerGas: GWEI }, { gasPrice: 46n * GWEI, tip: GWEI }, {}, cap),
+    ).toBeNull();
+  });
 });

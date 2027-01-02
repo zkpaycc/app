@@ -54,7 +54,7 @@ describe('a merchant account', () => {
       expect(created).toMatchObject({
         display_name: 'Acme Ltd',
         role: 'owner',
-        account: `eip155:8453:${address.toLowerCase()}`,
+        account: `eip155:8453:${address}`,
         owner_wallet: `eip155:${address}`,
       });
       expect(await readProfile(session)).toEqual(created);
@@ -98,7 +98,7 @@ describe('a merchant account', () => {
     });
 
     const readSettings = ({ owner } = merchant) =>
-      bodyOf<Body>(owner.get('/v2/merchant/settings'), 200);
+      bodyOf<Body>(owner.get('/v2/merchants/me/settings'), 200);
 
     it('by giving it another name, which the next text to sign shows', async () => {
       const renamed = await bodyOf<Profile>(
@@ -111,7 +111,7 @@ describe('a merchant account', () => {
       const { text } = await bodyOf<{ text: string }>(
         merchant.owner.post('/v2/auth/actions', {
           action: 'api_key.create',
-          params: { name: 'Key', scopes: ['payments:read'], test_mode: true },
+          params: { name: 'Key', scopes: ['payments:read'], livemode: false },
         }),
         200,
       );
@@ -131,7 +131,7 @@ describe('a merchant account', () => {
       expect(await readSettings()).toEqual(DEFAULT_SETTINGS);
 
       const answer = await bodyOf<Body>(
-        merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 }),
+        merchant.owner.patch('/v2/merchants/me/settings', { tolerance_bps: 150 }),
         200,
       );
 
@@ -141,7 +141,7 @@ describe('a merchant account', () => {
 
     it('by updating checkout speed and default return links', async () => {
       const updated = await bodyOf<Body>(
-        merchant.owner.patch('/v2/merchant/settings', {
+        merchant.owner.patch('/v2/merchants/me/settings', {
           fast_return_mode: 'always',
           fast_return_max_usd_cents: 25000,
           auto_redirect_seconds: 10,
@@ -159,7 +159,7 @@ describe('a merchant account', () => {
         default_cancel_url: 'https://shop.example/cart',
       });
       const cleared = await bodyOf<Body>(
-        merchant.owner.patch('/v2/merchant/settings', {
+        merchant.owner.patch('/v2/merchants/me/settings', {
           default_redirect_url: null,
           default_cancel_url: null,
         }),
@@ -182,7 +182,7 @@ describe('a merchant account', () => {
       ['a localhost default redirect url', { default_redirect_url: 'http://localhost:3000/thanks' }, 'default_redirect_url'],
       ['a bad fast_return_mode', { fast_return_mode: 'instant' }, 'fast_return_mode'],
     ])('not to %s', async (_case, body, param) => {
-      const refusal = await refusalOf(merchant.owner.patch('/v2/merchant/settings', body), 400);
+      const refusal = await refusalOf(merchant.owner.patch('/v2/merchants/me/settings', body), 400);
       expect(refusal).toMatchObject({
         code: 'invalid_request',
         ...(param === undefined ? {} : { param }),
@@ -196,7 +196,7 @@ describe('a merchant account', () => {
         (manager) => manager.query('SELECT 1 FROM merchants WHERE id = $1 FOR UPDATE', [merchant.id]),
         [
           () => merchant.owner.patch('/v2/merchants/me', { display_name: 'Beta Ltd' }),
-          () => merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 }),
+          () => merchant.owner.patch('/v2/merchants/me/settings', { tolerance_bps: 150 }),
         ],
       );
 
@@ -208,7 +208,7 @@ describe('a merchant account', () => {
       const other = await api.openMerchant();
 
       await merchant.owner.patch('/v2/merchants/me', { display_name: 'Beta Ltd' });
-      await merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 });
+      await merchant.owner.patch('/v2/merchants/me/settings', { tolerance_bps: 150 });
 
       expect(await readProfile(other.owner)).toMatchObject({ display_name: 'Acme Ltd' });
       expect(await readSettings(other)).toEqual(DEFAULT_SETTINGS);
@@ -268,8 +268,8 @@ describe('a merchant account', () => {
           },
         ],
         api_keys: [
-          { name: 'Starter test key', test_mode: true },
-          { name: 'Starter live key', test_mode: false },
+          { name: 'Starter test key', livemode: false },
+          { name: 'Starter live key', livemode: true },
         ],
       });
       const { data: changes } = await bodyOf<{ data: Body[] }>(

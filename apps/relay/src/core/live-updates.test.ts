@@ -40,6 +40,7 @@ describe('LiveUpdates', () => {
     new LiveUpdates({
       dataSource,
       baseUrl: new URL(realtime.url).origin,
+      payOrigin: 'https://pay.zkpay.cc',
       getToken,
       logger: { warn } as unknown as StructuredLogger,
     });
@@ -63,9 +64,15 @@ describe('LiveUpdates', () => {
     expect(realtime.received[0]?.headers.authorization).toBeUndefined();
     expect(listFrames()).toEqual([
       {
+        version: 2,
         id: newest.id,
-        type: 'payment.state_changed',
-        payment: expect.objectContaining({ id, sequence: 7, transfers: [] }) as unknown,
+        type: 'payment.updated',
+        payment: expect.objectContaining({
+          id,
+          checkout_url: `https://pay.zkpay.cc/p/${id}`,
+          sequence: 7,
+          transfers: [],
+        }) as unknown,
       },
     ]);
   });

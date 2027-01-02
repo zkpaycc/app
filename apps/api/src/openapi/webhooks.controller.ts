@@ -1,5 +1,6 @@
 import { Body, Controller, Post } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags, ApiWebhook } from '@nestjs/swagger';
+import { ApiBody, ApiHeader, ApiOperation, ApiResponse, ApiTags, ApiWebhook } from '@nestjs/swagger';
+import { EVENT, PING } from './examples.dto.js';
 import {
   DestinationChangedWebhookEnvelopeDto,
   PaymentWebhookEnvelopeDto,
@@ -11,6 +12,30 @@ const TAKEN =
 
 /** Only for the document. The api never imports this, because Nest would serve the methods as routes. */
 @ApiTags('Webhooks')
+@ApiHeader({
+  name: 'webhook-id',
+  required: true,
+  description: 'The id of the event, matching `id` in the body.',
+  schema: { type: 'string', example: EVENT.id },
+})
+@ApiHeader({
+  name: 'webhook-timestamp',
+  required: true,
+  description: 'Unix timestamp in seconds when this delivery attempt was signed.',
+  schema: { type: 'string', example: '1798644298' },
+})
+@ApiHeader({
+  name: 'webhook-signature',
+  required: true,
+  description: 'EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.',
+  schema: { type: 'string', example: `v1=${EVENT.signer_address}:0x...` },
+})
+@ApiHeader({
+  name: 'user-agent',
+  required: true,
+  description: 'Identifies zkpay as the webhook sender.',
+  schema: { type: 'string', example: `zkpay-webhooks/2 (+${PING.id})` },
+})
 @Controller('__webhooks_docs_only__')
 export class WebhooksDocsController {
   @ApiWebhook('payment.seen')

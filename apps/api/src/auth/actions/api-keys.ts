@@ -6,7 +6,7 @@ export const createApiKey = ownerAction(apiKeyCreate, (key) => ({
   lines: [
     `Key name: ${key.name}`,
     `Scopes: ${key.scopes.join(', ')}`,
-    `Mode: ${key.test_mode ? 'test' : 'live'}`,
+    `Mode: ${key.livemode ? 'live' : 'test'}`,
   ],
   params: key,
 }));

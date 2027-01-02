@@ -91,7 +91,10 @@ export class SuiRegistryDirectory {
     const available = entries.filter(
       (entry) =>
         !excludedSet.has(entry.id) &&
-        (entry.index === undefined || !excludedSet.has(String(entry.index))),
+        !excludedSet.has(`${caip2}:${entry.id}`) &&
+        (entry.index === undefined ||
+          (!excludedSet.has(String(entry.index)) &&
+            !excludedSet.has(`${caip2}:${String(entry.index)}`))),
     );
     if (available.length === 0) {
       throw new UnsupportedAnchorError(

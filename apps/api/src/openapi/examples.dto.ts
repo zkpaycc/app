@@ -14,7 +14,7 @@ export const SITE = 'https://app.zkpay.cc';
 export const OWNER_WALLET = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 export const STAFF_WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
 export const DESTINATION_WALLET = '0x1111111111111111111111111111111111111111';
-export const SIGNED_IN_ACCOUNT = `${NETWORK}:${OWNER_WALLET.toLowerCase()}`;
+export const SIGNED_IN_ACCOUNT = `${NETWORK}:${OWNER_WALLET}`;
 
 export const ACCOUNT = {
   id: '7f3c2a9e-1b4d-4c8a-9e2f-5d6b7a8c9d0e',
@@ -146,7 +146,7 @@ export const INVITE = {
   ].join('\n'),
   signature:
     '0x874772d43ef1f8050ddf48dd51a31ebabd2c7701f20ac4acbf9f182b0042e26c5b3f044d46d69e64ec119c76edd6f065ab079b9bdf05d903f369da0fef27e5491b',
-  expires_at: '2026-12-28T09:55:00.000Z',
+  expires_at: '2026-12-28T09:55:00Z',
 } as const;
 
 export const TEAM_WALLET = {
@@ -174,7 +174,7 @@ export const FORWARD = {
   merchant_amount: '9950000',
   fee_amount: '50000',
   kind: 'swept',
-  swept_by: ZKPAY_WALLET,
+  swept_by: `${NETWORK}:${ZKPAY_WALLET}`,
   block_time: '2026-12-30T15:23:30Z',
 } as const satisfies PayerSettlementProjection;
 

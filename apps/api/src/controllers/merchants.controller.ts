@@ -7,7 +7,7 @@ import {
   type MerchantEntity,
   type OwnerScope,
 } from '@app/db';
-import { formatAccountDisplay, formatUtcSeconds } from '@app/domain';
+import { formatAccountCaip10Display, formatAccountDisplay, formatUtcSeconds } from '@app/domain';
 import { Body, Controller, Get, HttpCode, Inject, Patch, Post, Req } from '@nestjs/common';
 import type { z } from 'zod';
 import { ApiOperation, ApiResponse, ApiTags } from '#openapi-decorators';
@@ -104,7 +104,7 @@ export class MerchantsController {
   }
 
   @Owner('owner', 'staff')
-  @Get('merchant/settings')
+  @Get('merchants/me/settings')
   @ApiOperation({
     summary: 'Get payment settings',
     description:
@@ -116,7 +116,7 @@ export class MerchantsController {
   }
 
   @Owner('owner')
-  @Patch('merchant/settings')
+  @Patch('merchants/me/settings')
   @ApiOperation({
     summary: 'Update payment settings',
     description:
@@ -192,7 +192,7 @@ function toMerchantDto(
     id,
     display_name: displayName,
     role: role ?? 'staff',
-    account,
+    account: formatAccountCaip10Display(account),
     owner_wallet: `${owner.family}:${formatAccountDisplay(owner.family, owner.address)}`,
     created_at: formatUtcSeconds(createdAt),
   };

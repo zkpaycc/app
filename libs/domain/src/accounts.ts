@@ -27,6 +27,28 @@ export function formatAccountDisplay(family: string, stored: string): string {
   return stored;
 }
 
+export interface ParsedCaip10 {
+  readonly family: string;
+  readonly chain: string;
+  readonly address: string;
+}
+
+export function splitCaip10(value: string): ParsedCaip10 | null {
+  const match = /^([^:]+):([^:]+):(.+)$/.exec(value);
+  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) return null;
+  return {
+    family: match[1],
+    chain: `${match[1]}:${match[2]}`,
+    address: match[3],
+  };
+}
+
+export function formatAccountCaip10Display(caip10: string): string {
+  const parsed = splitCaip10(caip10);
+  if (parsed === null) return caip10;
+  return `${parsed.chain}:${formatAccountDisplay(parsed.family, parsed.address)}`;
+}
+
 export function formatFamilyRawBytes(family: string, raw: Uint8Array): string {
   const spec = FAMILY_SPECS.get(family);
   if (spec !== undefined) {

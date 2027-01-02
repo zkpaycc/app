@@ -90,6 +90,18 @@ describe('the configuration of a process', () => {
     expect(sweeper).toMatchObject({
       dailyGasFeeCaps: { 'eip155:84532': 50_000_000_000_000_000n },
       signerEvacuateTo: '0x1111111111111111111111111111111111111111',
+      signerEvacuateToByFamily: {},
+    });
+
+    const mapped = parseSweeperConfig({
+      ...STORES,
+      NODE_ENV: 'test',
+      SIGNER_EVACUATE_TO: '{"eip155":"0x1111111111111111111111111111111111111111","solana":"11111111111111111111111111111112"}',
+    });
+    expect(mapped.signerEvacuateTo).toBeUndefined();
+    expect(mapped.signerEvacuateToByFamily).toEqual({
+      eip155: '0x1111111111111111111111111111111111111111',
+      solana: '11111111111111111111111111111112',
     });
   });
 
@@ -137,10 +149,16 @@ describe('the configuration of a process', () => {
     const fullAddr = `0x${'0abc'.padStart(64, '0')}`;
     const env = {
       ...API_ENV,
-      SUI_EXCLUDED_REGISTRIES: `0, 2, ${shortAddr}, ${fullAddr.toUpperCase()}, 2`,
+      SUI_EXCLUDED_REGISTRIES: `0, 2, sui:testnet:1, sui:mainnet:${shortAddr}, ${shortAddr}, ${fullAddr.toUpperCase()}, 2`,
     };
 
-    expect(parseApiConfig(env).suiExcludedRegistries).toEqual(['0', '2', fullAddr]);
+    expect(parseApiConfig(env).suiExcludedRegistries).toEqual([
+      '0',
+      '2',
+      'sui:testnet:1',
+      `sui:mainnet:${fullAddr}`,
+      fullAddr,
+    ]);
     expect(() =>
       parseApiConfig({ ...API_ENV, SUI_EXCLUDED_REGISTRIES: '-1' }),
     ).toThrow('Config error: SUI_EXCLUDED_REGISTRIES');

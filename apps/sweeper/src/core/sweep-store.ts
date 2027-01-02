@@ -782,9 +782,14 @@ async function releaseRecorded(
      SET operator_tx_id = NULL
      WHERE b.operator_tx_id = ANY($1::uuid[]) AND EXISTS (
        SELECT FROM operator_txs o
-       JOIN transfers t USING (network, tx_hash)
-       WHERE o.id = ANY($1::uuid[]) AND t.digest = b.digest AND t.asset = b.asset
-         AND t.match = 'swept' AND t.status = 'confirmed'
+       JOIN transfers t
+         ON t.network = o.network
+        AND t.digest = b.digest
+        AND t.asset = b.asset
+        AND t.match = 'swept'
+        AND t.status = 'confirmed'
+        AND (t.tx_hash = o.tx_hash OR t.block_time >= o.created_at)
+       WHERE o.id = ANY($1::uuid[])
      )`,
     [idsOf(versions)],
   );

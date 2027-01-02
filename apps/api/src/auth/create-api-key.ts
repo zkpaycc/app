@@ -27,7 +27,7 @@ export async function createStoredApiKey(
         key: fullKey,
         prefix,
         scopes: key.scopes,
-        test_mode: key.testMode,
+        livemode: !key.testMode,
         created_at: formatUtcSeconds(stored.createdAt),
       };
     }

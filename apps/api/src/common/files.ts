@@ -15,8 +15,8 @@ interface FileRange {
 }
 
 interface AskedRange {
-  readonly from?: Date | undefined;
-  readonly to?: Date | undefined;
+  readonly created_from?: Date | undefined;
+  readonly created_to?: Date | undefined;
 }
 
 const MAX_DAYS = 366;
@@ -36,12 +36,15 @@ export function limitFiles({ merchantId }: OwnerScope, runtime: ApiRuntimeServic
   });
 }
 
-export function rangeOfFile({ from, to = new Date() }: AskedRange): FileRange {
+export function rangeOfFile({
+  created_from: from,
+  created_to: to = new Date(),
+}: AskedRange): FileRange {
   const earliest = new Date(to.getTime() - MAX_DAYS * DAY_MS);
   if (from !== undefined && from < earliest) {
     throw invalidRequest(
-      `from must be at most ${String(MAX_DAYS)} days before to. Ask for a longer time in several files.`,
-      'from',
+      `created_from must be at most ${String(MAX_DAYS)} days before created_to. Ask for a longer time in several files.`,
+      'created_from',
     );
   }
   return { from: from ?? earliest, to };

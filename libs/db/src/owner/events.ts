@@ -13,6 +13,7 @@ import type { OwnerScope } from './scope.js';
 const HIGHEST_SEQ = '9223372036854775807';
 
 export interface OwnerDelivery extends DeliveryKey {
+  readonly envelopeVersion: number;
   readonly status: WebhookDeliveryEntity['status'];
   readonly attempts: number;
   readonly attemptLog: readonly DeliveryAttempt[];
@@ -178,7 +179,8 @@ async function addDeliveries(
 ): Promise<OwnerEvent[]> {
   if (events.length === 0) return [];
   const deliveries = await manager.query<OwnerDelivery[]>(
-    `SELECT d.event_seq AS "eventSeq", d.endpoint_id AS "endpointId", d.status, d.attempts,
+    `SELECT d.event_seq AS "eventSeq", d.endpoint_id AS "endpointId",
+            e.envelope_version AS "envelopeVersion", d.status, d.attempts,
             ${log} AS "attemptLog"
      FROM webhook_deliveries d
      JOIN events ev ON ev.seq = d.event_seq

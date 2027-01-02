@@ -18,9 +18,9 @@ export const apiKeyCreate = z.strictObject({
     example: API_KEY.name,
   }),
   scopes,
-  test_mode: z.boolean().meta({
-    description: '`true` for a key that works with testnets, `false` for one that works with mainnets.',
-    example: true,
+  livemode: z.boolean().meta({
+    description: '`true` for a key that works with mainnets, `false` for one that works with testnets.',
+    example: false,
   }),
 });
 

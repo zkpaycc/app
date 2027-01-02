@@ -39,8 +39,8 @@ const FOR_THE_TEAM = [
   'GET /v2/api-keys',
   'GET /v2/destinations',
   'GET /v2/destinations/changes',
-  'GET /v2/merchant/settings',
   'GET /v2/merchants/me',
+  'GET /v2/merchants/me/settings',
   'GET /v2/merchants/me/wallets',
   'GET /v2/webhook-endpoints',
   'POST /v2/webhook-endpoints/:id/ping',
@@ -49,8 +49,8 @@ const FOR_THE_OWNER = [
   'DELETE /v2/api-keys/:id',
   'DELETE /v2/merchants/me/wallets/:id',
   'DELETE /v2/webhook-endpoints/:id',
-  'PATCH /v2/merchant/settings',
   'PATCH /v2/merchants/me',
+  'PATCH /v2/merchants/me/settings',
   'PATCH /v2/webhook-endpoints/:id',
   'POST /v2/api-keys',
   'POST /v2/auth/actions',
@@ -116,7 +116,7 @@ describe('who may call which route', () => {
   };
 
   const openKey = async (scope: string): Promise<Caller> => {
-    const key = { name: scope, scopes: [scope], test_mode: true };
+    const key = { name: scope, scopes: [scope], livemode: false };
     const signature = await merchant.owner.sign('api_key.create', key);
     const created = merchant.owner.post('/v2/api-keys', { ...key, ...signature });
     const { key: token } = await bodyOf<{ key: string }>(created, 201);

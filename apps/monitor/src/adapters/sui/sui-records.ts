@@ -128,7 +128,7 @@ export class SuiRecordReader {
       txHash: tx.digest,
       address: deposit,
       asset: encodeSuiCoinCaip19(this.network, coinType),
-      executor: normalizeSuiAddress(tx.sender),
+      executor: `${this.network}:${normalizeSuiAddress(tx.sender)}`,
     };
   }
 }

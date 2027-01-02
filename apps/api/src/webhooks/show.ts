@@ -50,7 +50,7 @@ function showDelivery(event: EventEntity, delivery: OwnerDelivery) {
   return {
     id: deliveryId(event, delivery.endpointId),
     endpoint_id: delivery.endpointId,
-    envelope_version: WEBHOOK_ENVELOPE_VERSION,
+    envelope_version: delivery.envelopeVersion,
     status: delivery.status,
     attempt_count: delivery.attempts,
     last_status_code: lastAttempt?.statusCode ?? null,

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { MerchantEntity } from '@app/db';
-import { formatAccountDisplay } from '@app/domain';
+import { formatAccountDisplay, formatUtcSeconds } from '@app/domain';
 import type { SessionAuth } from '../common/http.types.js';
 import { generateChallengeNonce, keepOnce } from '../common/one-time.js';
 import { failClosed, notFound } from '../common/refusals.js';
@@ -33,7 +33,7 @@ export function createInvite(
     merchant,
     addedActionId,
     origin: owner.origin,
-    expiresAt: new Date(issuedAt.getTime() + INVITE_TTL_SECONDS * 1_000).toISOString(),
+    expiresAt: formatUtcSeconds(new Date(issuedAt.getTime() + INVITE_TTL_SECONDS * 1_000)),
     text: buildSigningText({
       title: 'join merchant',
       merchant,

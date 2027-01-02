@@ -144,6 +144,7 @@ export async function storeOrReuseChannel(
   manager: EntityManager,
   channel: NewChannel,
   webhookUrl?: string,
+  validAnchors?: readonly Buffer[],
 ): Promise<
   | { readonly payment: PaymentEntity; readonly outcome: 'created' }
   | {
@@ -153,7 +154,7 @@ export async function storeOrReuseChannel(
     }
 > {
   await lockMerchantChannelKey(manager, channel.merchantId, channel.referenceId);
-  const existing = await findReusableChannel(manager, channel);
+  const existing = await findReusableChannel(manager, channel, validAnchors);
   if (existing !== null) {
     const existingWebhookUrl =
       webhookUrl === undefined ? undefined : await readWebhookUrl(manager, existing.digest);
@@ -185,6 +186,7 @@ async function findReusableChannel(
   {
     merchantId,
     network,
+    scheme,
     anchor,
     asset,
     amount,
@@ -192,20 +194,23 @@ async function findReusableChannel(
     referenceId,
     destination,
   }: NewChannel,
+  validAnchors?: readonly Buffer[],
 ): Promise<PaymentEntity | null> {
+  const anchors = validAnchors !== undefined && validAnchors.length > 0 ? validAnchors : [anchor];
   return manager
     .createQueryBuilder(PaymentEntity, 'p')
     .where(
       `p.merchant_id = :merchantId
        AND p.kind = 'per_customer'
        AND p.network = :network
-       AND p.anchor = :anchor
+       AND p.scheme = :scheme
+       AND p.anchor = ANY(:anchors)
        AND p.asset = :asset
        AND p.reference_id = :referenceId
        AND p.destination = :destination
        AND p.amount IS NOT DISTINCT FROM :amount
        AND p.quote_expiry IS NOT DISTINCT FROM :quoteExpiry`,
-      { merchantId, network, anchor, asset, amount, quoteExpiry, referenceId, destination },
+      { merchantId, network, scheme, anchors, asset, amount, quoteExpiry, referenceId, destination },
     )
     .orderBy('p.created_at', 'DESC')
     .addOrderBy('p.digest', 'DESC')

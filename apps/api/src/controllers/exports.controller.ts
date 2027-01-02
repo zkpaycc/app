@@ -22,7 +22,7 @@ export class ExportsController {
   @ApiOperation({
     summary: 'Export payments',
     description:
-      'Returns a CSV or JSON file with every payment of yours that was created between `from` and `to`, which can be at most 366 days apart.',
+      'Returns a CSV or JSON file with every payment of yours that was created between `created_from` and `created_to`, which can be at most 366 days apart.',
   })
   @ApiFileResponse({
     json: ExportedPaymentListDto,

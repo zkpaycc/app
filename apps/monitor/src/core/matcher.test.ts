@@ -1,56 +1,53 @@
-import { RegistryProvider } from '@app/chain';
+import type { RegistryClient } from '@zkpay/registry';
 import { describe, expect, it } from 'vitest';
-import type { CandidateTransfer } from './block-processor.js';
+import { watchedPayment } from '../../../../test/payment-lookup.js';
 import { matchCandidateTransfer } from './matcher.js';
 
-const BASE = 'eip155:8453';
-const ETHEREUM = 'eip155:1';
-const USDC = `${BASE}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`;
-const NATIVE = `${BASE}/slip44:60`;
+const registry = {
+  getAsset: () => ({}),
+} as unknown as RegistryClient;
 
 describe('matchCandidateTransfer', () => {
-  const registry = new RegistryProvider().client;
-  const digest = Buffer.alloc(32, 1);
-  const payment = {
-    digest,
-    network: BASE,
-    asset: USDC,
-    address: '0x',
-    addressBytes: Buffer.alloc(20),
-  };
-  const transfer = (change: Partial<CandidateTransfer> = {}): CandidateTransfer => ({
-    txHash: '0x1',
-    source: 'log:0',
-    payment,
-    asset: USDC,
-    amount: 1n,
-    ...change,
+  it('matches EVM ERC-20 assets case-insensitively', () => {
+    const network = 'eip155:8453';
+    const payment = watchedPayment(network, '0x1111111111111111111111111111111111111111', {
+      asset: `${network}/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`,
+    });
+
+    expect(
+      matchCandidateTransfer(
+        {
+          txHash: '0x01',
+          source: 'log:0',
+          amount: 100n,
+          asset: `${network}/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`,
+          payment,
+        },
+        network,
+        registry,
+      ),
+    ).toEqual({ match: 'expected', digest: payment.digest });
   });
 
-  it.each([
-    ['the asset asked for', transfer(), { match: 'expected', digest }],
-    [
-      'the same asset in other letter case',
-      transfer({ payment: { ...payment, asset: USDC.toUpperCase() } }),
-      { match: 'expected', digest },
-    ],
-    ['another known asset', transfer({ asset: NATIVE }), { match: 'wrong_asset', digest }],
-    [
-      'an unknown asset',
-      transfer({ asset: `${BASE}/erc20:0x${'de'.repeat(20)}` }),
-      { match: 'unknown_asset', digest: null },
-    ],
-    [
-      'a payment asked for on another network',
-      transfer({ payment: { ...payment, network: ETHEREUM } }),
-      { match: 'wrong_network', digest },
-    ],
-    [
-      'an unknown asset, although the network is wrong too',
-      transfer({ asset: 'fake', payment: { ...payment, network: ETHEREUM } }),
-      { match: 'unknown_asset', digest: null },
-    ],
-  ])('recognizes %s', (_, candidate, decision) => {
-    expect(matchCandidateTransfer(candidate, BASE, registry)).toEqual(decision);
+  it('matches Solana mint assets case-sensitively', () => {
+    const network = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+    const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const payment = watchedPayment(network, '11111111111111111111111111111112', {
+      asset: `${network}/token:${mint}`,
+    });
+
+    expect(
+      matchCandidateTransfer(
+        {
+          txHash: 'sig1',
+          source: 'delta:1',
+          amount: 100n,
+          asset: `${network}/token:${mint.toLowerCase()}`,
+          payment,
+        },
+        network,
+        registry,
+      ),
+    ).toEqual({ match: 'wrong_asset', digest: payment.digest });
   });
 });

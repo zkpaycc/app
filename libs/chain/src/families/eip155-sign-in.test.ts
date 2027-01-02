@@ -17,7 +17,7 @@ const CONTRACT_WALLET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const CONTRACT_SIGNATURE = `0x${'ab'.repeat(130)}`;
 const REFUSED = {
   status: 401,
-  code: 'siwe_invalid',
+  code: 'signin_invalid',
   message: 'Sign-in failed. Request a new sign-in message.',
 };
 const NOBODY_KNOWS = { status: 503, code: 'service_unavailable', retryAfterSeconds: 5 };
@@ -76,7 +76,7 @@ describe('signing in with an EVM wallet', () => {
     const address = OWNER.address.toLowerCase();
 
     expect(await signInWithKey(newMessage())).toEqual({
-      account: `${NETWORK}:${address}`,
+      account: `${NETWORK}:${OWNER.address}`,
       family: 'eip155',
       address,
       chain: NETWORK,
@@ -119,7 +119,7 @@ describe('signing in with an EVM wallet', () => {
   it('names the open networks when it refuses a chain', async () => {
     await expect(signInWithKey(newMessage({ chainId: 1 }))).rejects.toMatchObject({
       status: 401,
-      code: 'siwe_chain_unsupported',
+      code: 'signin_chain_unsupported',
       message: 'Chain 1 is not open for sign-in. Open networks: Base.',
     });
   });

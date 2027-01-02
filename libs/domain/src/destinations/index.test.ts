@@ -45,7 +45,7 @@ describe('validateDestination', () => {
         status: 'accepted',
         warnings: [
           {
-            code: 'solana_unfunded_destination',
+            code: 'unfunded_destination',
             message: expect.stringContaining(`at least ${minimum} lamports`) as string,
           },
         ],

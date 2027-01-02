@@ -1,7 +1,6 @@
 export const API_ERROR_CODES = Object.freeze({
   invalidRequest: 'invalid_request',
   invalidId: 'invalid_id',
-  invalidKey: 'invalid_key',
   requestTooLarge: 'request_too_large',
   unsupportedFamily: 'unsupported_family',
   unsupportedScheme: 'unsupported_scheme',
@@ -26,8 +25,8 @@ export const API_ERROR_CODES = Object.freeze({
   paymentAlreadyRegistered: 'payment_already_registered',
   idempotencyConflict: 'idempotency_conflict',
   unauthorized: 'unauthorized',
-  siweInvalid: 'siwe_invalid',
-  siweChainUnsupported: 'siwe_chain_unsupported',
+  signinInvalid: 'signin_invalid',
+  signinChainUnsupported: 'signin_chain_unsupported',
   forbidden: 'forbidden',
   noMerchant: 'no_merchant',
   actionSignatureRequired: 'action_signature_required',

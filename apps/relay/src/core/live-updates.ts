@@ -1,7 +1,8 @@
 import { PaymentEntity, viewPayments } from '@app/db';
 import {
   mapConcurrently,
-  type PayerPaymentProjection,
+  showCheckoutPayment,
+  type CheckoutPaymentProjection,
   type StructuredLogger,
 } from '@app/domain';
 import { In, type DataSource } from 'typeorm';
@@ -15,15 +16,12 @@ const PUSH_TIMEOUT_MS = 3_000;
 export interface LiveUpdatesOptions {
   readonly dataSource: DataSource;
   readonly baseUrl: string;
+  readonly payOrigin: string;
   readonly getToken?: (() => Promise<string>) | undefined;
   readonly logger: StructuredLogger;
 }
 
-type LivePaymentView = PayerPaymentProjection & {
-  readonly cancel_url: string | null;
-  readonly return_on: 'detected' | 'confirmed';
-  readonly auto_redirect_seconds: number;
-};
+type LivePaymentView = CheckoutPaymentProjection;
 
 type PaymentEvent = HandedOutEvent & { readonly digest: Buffer };
 
@@ -89,12 +87,7 @@ export class LiveUpdates {
     return new Map(
       viewed.map(({ payment, view }) => [
         keyOf(payment),
-        {
-          ...view,
-          cancel_url: payment.cancelUrl,
-          return_on: payment.returnOn,
-          auto_redirect_seconds: payment.autoRedirectSeconds,
-        },
+        showCheckoutPayment(view, payment, this.options.payOrigin),
       ]),
     );
   }
@@ -124,14 +117,14 @@ export class LiveUpdates {
   }
 
   private async push(
-    { id, type }: PaymentEvent,
+    { id }: PaymentEvent,
     view: LivePaymentView,
     headers: Headers,
   ): Promise<void> {
     const response = await fetch(`${this.options.baseUrl}/internal/publish/${view.id}`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ id, type, payment: view }),
+      body: JSON.stringify({ version: 2, id, type: 'payment.updated', payment: view }),
       signal: AbortSignal.any([this.stopping.signal, AbortSignal.timeout(PUSH_TIMEOUT_MS)]),
     });
     await response.body?.cancel();

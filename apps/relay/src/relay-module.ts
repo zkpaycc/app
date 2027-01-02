@@ -71,6 +71,7 @@ export class RelayModule implements ProcessModule {
     return new LiveUpdates({
       dataSource,
       baseUrl,
+      payOrigin: this.config.PAY_ORIGIN,
       getToken:
         REALTIME_PUSH_AUTH_MODE === 'gcp_oidc'
           ? createIdentityTokenSource(baseUrl)

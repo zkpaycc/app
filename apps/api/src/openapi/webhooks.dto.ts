@@ -34,8 +34,7 @@ export class DestinationChangeItemDto {
   })
   id!: string;
 
-  @ApiProperty({
-    enum: ['add', 'change', 'retire'],
+  @ApiOpenEnum(['add', 'change', 'retire'], {
     example: 'add',
     description:
       '`add`: the first active wallet on this network. `change`: a wallet that takes the place of another on this network. `retire`: a wallet that takes no more new payments on this network.',
@@ -127,7 +126,10 @@ export class PaymentWebhookEnvelopeDto {
   })
   id!: string;
 
-  @ApiOpenEnum(KNOWN_EVENT_TYPES, { example: EVENT.type, description: 'What happened.' })
+  @ApiOpenEnum(
+    KNOWN_EVENT_TYPES.filter((type) => type.startsWith('payment.')),
+    { example: EVENT.type, description: 'What happened.' },
+  )
   type!: string;
 
   @ApiProperty({ example: 2, description: 'The version of the event body.' })

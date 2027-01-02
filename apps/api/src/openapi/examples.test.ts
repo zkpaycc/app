@@ -81,7 +81,7 @@ describe('the examples of the API reference', () => {
 
   it('show the texts that the wallets of an account sign', async () => {
     const change = await askToSign('destination.set', NEW_DESTINATION);
-    const invited = await bodyOf<{ invite: { id: string } }>(
+    const invited = await bodyOf<{ id: string }>(
       owner.post('/v2/merchants/me/wallets', {
         ...NEW_STAFF,
         ...(await owner.sign('wallet.link', NEW_STAFF)),
@@ -90,7 +90,7 @@ describe('the examples of the API reference', () => {
     );
     const staff = await api.signIn(mnemonicToAccount(PUBLIC_TEST_WORDS, { addressIndex: 2 }));
     const invite = await bodyOf<{ text: string }>(
-      staff.get(`/v2/wallet-invites/${invited.invite.id}`),
+      staff.get(`/v2/wallet-invites/${invited.id}`),
       200,
     );
 
@@ -145,7 +145,7 @@ describe('the examples of the API reference', () => {
     );
     const destination = data[0];
     await bodyOf(
-      owner.patch('/v2/merchant/settings', { tolerance_bps: PAYMENT.tolerance_bps }),
+      owner.patch('/v2/merchants/me/settings', { tolerance_bps: PAYMENT.tolerance_bps }),
       200,
     );
     await bodyOf(

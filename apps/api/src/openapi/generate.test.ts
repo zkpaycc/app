@@ -230,6 +230,19 @@ describe('buildOpenApiDocument', () => {
     for (const { route, responses } of listOperations()) {
       expect(JSON.stringify(responses['default']), route).toContain('ApiErrorEnvelopeDto');
     }
+    for (const { route, responses, parameters = [] } of listEvents()) {
+      expect(responses, route).not.toHaveProperty('default');
+      const headerNames = parameters
+        .filter((param) => (param as { readonly in?: string }).in === 'header')
+        .map((param) => param.name)
+        .sort();
+      expect(headerNames, route).toEqual([
+        'user-agent',
+        'webhook-id',
+        'webhook-signature',
+        'webhook-timestamp',
+      ]);
+    }
   });
 
   it('says for each route what a caller needs', () => {
@@ -266,8 +279,8 @@ describe('buildOpenApiDocument', () => {
       'GET /v2/api-keys',
       'GET /v2/destinations',
       'GET /v2/destinations/changes',
-      'GET /v2/merchant/settings',
       'GET /v2/merchants/me',
+      'GET /v2/merchants/me/settings',
       'GET /v2/merchants/me/wallets',
       'GET /v2/wallet-invites/{id}',
       'GET /v2/webhook-endpoints',
@@ -279,8 +292,8 @@ describe('buildOpenApiDocument', () => {
       'DELETE /v2/api-keys/{id}',
       'DELETE /v2/merchants/me/wallets/{id}',
       'DELETE /v2/webhook-endpoints/{id}',
-      'PATCH /v2/merchant/settings',
       'PATCH /v2/merchants/me',
+      'PATCH /v2/merchants/me/settings',
       'PATCH /v2/webhook-endpoints/{id}',
       'POST /v2/api-keys',
       'POST /v2/auth/actions',

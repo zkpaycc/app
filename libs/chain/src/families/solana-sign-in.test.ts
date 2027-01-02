@@ -8,7 +8,7 @@ import { solanaChainFamily } from './solana.js';
 const MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const NONCE = 'abcdefgh12345678';
-const REFUSED = { status: 401, code: 'siwe_invalid' };
+const REFUSED = { status: 401, code: 'signin_invalid' };
 
 const { auth } = solanaChainFamily;
 const registry = new RegistryProvider().client;

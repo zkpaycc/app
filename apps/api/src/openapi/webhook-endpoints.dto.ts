@@ -1,5 +1,6 @@
 import { ApiProperty } from '#openapi-decorators';
 import { PING, WEBHOOK_ENDPOINT } from './examples.dto.js';
+import { ApiOpenEnum } from './open-enum.js';
 
 export class WebhookEndpointDto {
   @ApiProperty({ example: WEBHOOK_ENDPOINT.id, description: 'The id of the endpoint.' })
@@ -23,7 +24,7 @@ export class WebhookEndpointDto {
   @ApiProperty({ example: 2, description: 'The version of the event body that the endpoint gets.' })
   envelope_version!: number;
 
-  @ApiProperty({
+  @ApiOpenEnum(['verifying', 'active', 'failing'], {
     example: 'active',
     description:
       '`verifying`: the URL has not answered its first ping and gets no events yet. `active`: it gets your events. `failing`: deliveries failed for 1 hour, or zkpay gave one up after its last attempt. A `failing` endpoint gets each event only once, until a 2xx answer makes it `active` again.',

@@ -23,14 +23,14 @@ export interface RaiseOfferOptions {
   readonly bumpStep?: number;
 }
 
-export function offerFor({ gasPrice, tip }: GasMarket): GasOffer {
-  if (gasPrice > HIGHEST_FEE_PER_GAS) {
+export function offerFor({ gasPrice, tip }: GasMarket, maxFeePerGasCap = HIGHEST_FEE_PER_GAS): GasOffer {
+  if (gasPrice > maxFeePerGasCap) {
     throw new Error(`Gas costs ${gasPrice.toString(10)} wei, which is more than we pay`);
   }
   const maxPriorityFeePerGas = highest(LOWEST_TIP, lowest(tip, HIGHEST_TIP));
   return {
     maxPriorityFeePerGas,
-    maxFeePerGas: lowest(2n * gasPrice + maxPriorityFeePerGas, HIGHEST_FEE_PER_GAS),
+    maxFeePerGas: lowest(2n * gasPrice + maxPriorityFeePerGas, maxFeePerGasCap),
   };
 }
 
@@ -38,16 +38,17 @@ export function raiseOffer(
   offer: GasOffer,
   market: GasMarket,
   { force = false, bumpStep = 0 }: RaiseOfferOptions = {},
+  maxFeePerGasCap = HIGHEST_FEE_PER_GAS,
 ): GasOffer | null {
   const isEnough =
     offer.maxFeePerGas >= market.gasPrice &&
     offer.maxPriorityFeePerGas >= lowest(market.tip, HIGHEST_TIP);
-  if ((!force && isEnough) || market.gasPrice > HIGHEST_FEE_PER_GAS) return null;
+  if ((!force && isEnough) || market.gasPrice > maxFeePerGasCap) return null;
 
-  const wanted = offerFor(market);
+  const wanted = offerFor(market, maxFeePerGasCap);
   const multiplier = multiplierFor(bumpStep);
   const maxFeePerGas = highest(wanted.maxFeePerGas, scaled(offer.maxFeePerGas, multiplier));
-  if (maxFeePerGas > HIGHEST_FEE_PER_GAS) return null;
+  if (maxFeePerGas > maxFeePerGasCap) return null;
 
   const maxPriorityFeePerGas = lowest(
     highest(wanted.maxPriorityFeePerGas, scaled(offer.maxPriorityFeePerGas, multiplier)),
@@ -60,16 +61,17 @@ export function cancelOfferFor(
   offer: GasOffer,
   market: GasMarket,
   bumpStep = 0,
+  maxFeePerGasCap = HIGHEST_FEE_PER_GAS,
 ): GasOffer | null {
   const multiplier = multiplierFor(bumpStep);
   const minFee = scaled(offer.maxFeePerGas, multiplier);
   const minTip = scaled(offer.maxPriorityFeePerGas, multiplier);
-  if (minFee > HIGHEST_FEE_PER_GAS || minTip > HIGHEST_FEE_PER_GAS) return null;
+  if (minFee > maxFeePerGasCap || minTip > maxFeePerGasCap) return null;
 
-  const marketFee = market.gasPrice <= HIGHEST_FEE_PER_GAS ? offerFor(market) : null;
+  const marketFee = market.gasPrice <= maxFeePerGasCap ? offerFor(market, maxFeePerGasCap) : null;
   const maxFeePerGas = lowest(
     highest(marketFee?.maxFeePerGas ?? 0n, minFee),
-    HIGHEST_FEE_PER_GAS,
+    maxFeePerGasCap,
   );
   const maxPriorityFeePerGas = lowest(
     highest(marketFee?.maxPriorityFeePerGas ?? LOWEST_TIP, minTip),

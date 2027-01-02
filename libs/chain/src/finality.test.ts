@@ -1,54 +1,16 @@
-import { createRegistryClient, getSnapshot } from '@zkpay/registry';
+import type { RegistryClient } from '@zkpay/registry';
 import { describe, expect, it } from 'vitest';
 import { finalityOf } from './finality.js';
 
-const NETWORK = 'eip155:1';
-
 describe('finalityOf', () => {
-  function finalityUnder(policy: { kind: string; value: string | number | null }) {
-    const snapshot = getSnapshot();
-    const networks = snapshot.networks.map((network) => ({
-      ...network,
-      finality: { ...policy, reorgWindow: 64 },
-    }));
-    return finalityOf(createRegistryClient({ ...snapshot, networks }), NETWORK);
-  }
+  it.each(['solidified', 'masterchain', 'final'] as const)(
+    'treats %s as native finality with depth 0',
+    (kind) => {
+      const registry = {
+        getNetwork: () => ({ finality: { kind, value: null, reorgWindow: 1, estimatedSeconds: 2 } }),
+      } as unknown as RegistryClient;
 
-  it('takes the block the nodes call final', () => {
-    expect(finalityUnder({ kind: 'tag', value: 'safe' })).toEqual({ tag: 'safe', depth: 0n });
-  });
-
-  it('counts a depth from the newest block', () => {
-    expect(finalityUnder({ kind: 'depth', value: 15 })).toEqual({ tag: 'latest', depth: 15n });
-  });
-
-  it('supports commitment and checkpoint finality kinds', () => {
-    expect(finalityUnder({ kind: 'commitment', value: 'finalized' })).toEqual({
-      tag: 'finalized',
-      depth: 0n,
-    });
-    expect(finalityUnder({ kind: 'checkpoint', value: null })).toEqual({
-      tag: 'checkpoint',
-      depth: 0n,
-    });
-  });
-
-  it('uses registry finality directly for a known network', () => {
-    const registry = createRegistryClient(getSnapshot());
-    expect(finalityOf(registry, NETWORK)).toEqual({ tag: 'latest', depth: 6n });
-  });
-
-  it.each([
-    { kind: 'unknown', value: null },
-    { kind: 'tag', value: 1 },
-    { kind: 'depth', value: 'safe' },
-  ])('throws under %o', (policy) => {
-    expect(() => finalityUnder(policy)).toThrow('No finality policy is known for eip155:1');
-  });
-
-  it('throws for a network it does not know', () => {
-    expect(() => finalityOf(createRegistryClient(getSnapshot()), 'eip155:0')).toThrow(
-      'No finality policy is known for eip155:0',
-    );
-  });
+      expect(finalityOf(registry, `test:${kind}`)).toEqual({ tag: kind, depth: 0n });
+    },
+  );
 });

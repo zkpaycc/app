@@ -52,7 +52,7 @@ export class FoundTransferDto {
   })
   amount!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(['detected', 'confirmed', 'dropped'], {
     example: TRANSFER.status,
     description:
       '`detected`: on the network but not confirmed. `confirmed`: counted. `dropped`: the network undid it before it was confirmed.',

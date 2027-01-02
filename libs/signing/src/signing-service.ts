@@ -20,6 +20,7 @@ export interface SigningServiceOptions {
   readonly familyKeyIds?: Readonly<Record<string, string>>;
   readonly dailyGasCap?: DailyGasCap;
   readonly evacuateTo?: string | undefined;
+  readonly evacuateToByFamily?: Readonly<Record<string, string>> | undefined;
 }
 
 export class SigningService {
@@ -86,7 +87,8 @@ export class SigningService {
         `Family "${driver.family}" does not support evacuation transfers`,
       );
     }
-    return driver.signEvacuate(this.contextOf(driver.family), request, this.options.evacuateTo);
+    const target = this.options.evacuateToByFamily?.[driver.family] ?? this.options.evacuateTo;
+    return driver.signEvacuate(this.contextOf(driver.family), request, target);
   }
 
   private contextOf(family: string): FamilySigningContext {

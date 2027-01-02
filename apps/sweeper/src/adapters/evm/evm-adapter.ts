@@ -3,6 +3,7 @@ import {
   CANCEL_GAS,
   SigningPolicyError,
   eip155SigningDriver,
+  highestFeePerGasFor,
   type Eip155SweepRequest,
 } from '@app/signing';
 import { encodeId } from '@zkpay/core';
@@ -55,6 +56,7 @@ export interface EvmContext extends AccountState {
   readonly wallet: Address;
   readonly nonce: bigint;
   readonly gasPrice: bigint;
+  readonly opL1Fee: bigint;
   readonly offer: GasOffer;
 }
 
@@ -72,12 +74,31 @@ const EVM_CAPABILITIES: AdapterCapabilities = {
   synchronousFinality: false,
 };
 
+const OP_GAS_PRICE_ORACLE_ABI = [
+  {
+    type: 'function',
+    name: 'getL1Fee',
+    stateMutability: 'view',
+    inputs: [{ name: '_data', type: 'bytes' }],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+] as const;
+
+interface OpL1FeeConfig {
+  readonly oracle: Address;
+  readonly dataBytes: number;
+}
+
+const DEFAULT_OP_L1_DATA_BYTES = 224;
+
 export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext> {
   readonly network: string;
   readonly capabilities = EVM_CAPABILITIES;
 
   private readonly chain: EvmChain;
   private readonly factory: Address;
+  private readonly maxFeePerGasCap: bigint;
+  private readonly opL1Fee: OpL1FeeConfig | undefined;
 
   constructor(private readonly options: AdapterOptions) {
     const { network, registry, pool } = options;
@@ -85,6 +106,19 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
     const deployment = registry.getSchemeDeployment(network, 'eip155/1');
     if (deployment === undefined) throw new Error(`No factory contract is known for ${network}`);
     this.factory = getAddress(deployment.anchor);
+    this.maxFeePerGasCap = highestFeePerGasFor(registry, network);
+    const fees = registry.getNetwork(network)?.fees;
+    if (
+      fees?.['l1FeeMethod'] === 'opGasPriceOracle' &&
+      typeof fees['l1FeeOracle'] === 'string'
+    ) {
+      const configuredBytes = fees['l1DataBytes'];
+      const dataBytes =
+        typeof configuredBytes === 'number' && Number.isInteger(configuredBytes) && configuredBytes >= 0
+          ? configuredBytes
+          : DEFAULT_OP_L1_DATA_BYTES;
+      this.opL1Fee = { oracle: getAddress(fees['l1FeeOracle']), dataBytes };
+    }
     this.chain = new EvmChain(network, registry, pool);
   }
 
@@ -96,11 +130,13 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
     const signer = getAddress(wallet);
     const nonce = await this.chain.readNextNonce(signer);
     const { funds, ...market } = await this.chain.readMarket(signer);
-    const offer = offerFor(market);
+    const opL1Fee = await this.readOpL1Fee();
+    const offer = offerFor(market, this.maxFeePerGasCap);
     return {
       wallet: signer,
       nonce,
       gasPrice: market.gasPrice,
+      opL1Fee,
       offer,
       spendableNative: funds - inFlightFeeCaps,
       reorgFromNonce: nonce,
@@ -139,7 +175,7 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
     }
 
     const gasLimit = (needed * 5n) / 4n;
-    const estimatedCostNative = needed * context.gasPrice;
+    const estimatedCostNative = needed * context.gasPrice + context.opL1Fee;
 
     return {
       kind: 'ready',
@@ -265,12 +301,17 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
     const { funds, ...market } = await this.chain.readMarket(signer);
     if (options.canSign !== undefined && !options.canSign()) return { kind: 'keep_waiting' };
 
-    const raised = raiseOffer(offer, market, {
-      force: options.force,
-      bumpStep: options.bumpStep,
-    });
+    const raised = raiseOffer(
+      offer,
+      market,
+      {
+        force: options.force,
+        bumpStep: options.bumpStep,
+      },
+      this.maxFeePerGasCap,
+    );
     if (raised === null) {
-      const marketTooHigh = market.gasPrice > 500_000_000_000n;
+      const marketTooHigh = market.gasPrice > this.maxFeePerGasCap;
       if (options.force && !marketTooHigh) {
         return {
           kind: 'cannot_bump',
@@ -336,7 +377,7 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
       return { kind: 'cannot_cancel', reason: 'Sweeper is stopping' };
     }
 
-    const cancelOffer = cancelOfferFor(offer, market, options.bumpStep);
+    const cancelOffer = cancelOfferFor(offer, market, options.bumpStep, this.maxFeePerGasCap);
     if (cancelOffer === null) {
       return {
         kind: 'cannot_cancel',
@@ -382,6 +423,24 @@ export class EvmSweepAdapter implements TxAdapter<EvmPreparedBalance, EvmContext
         return { kind: 'cannot_cancel', reason: error.message };
       }
       throw error;
+    }
+  }
+
+  private async readOpL1Fee(): Promise<bigint> {
+    if (this.opL1Fee === undefined) return 0n;
+    try {
+      const dummyPayload = `0x${'00'.repeat(this.opL1Fee.dataBytes)}` as const;
+      const data = encodeFunctionData({
+        abi: OP_GAS_PRICE_ORACLE_ABI,
+        functionName: 'getL1Fee',
+        args: [dummyPayload],
+      });
+      const { l1Fee } = await this.chain.ask('simulation', {
+        l1Fee: { method: 'eth_call', params: [{ to: this.opL1Fee.oracle, data }, 'latest'] },
+      });
+      return l1Fee.ok && l1Fee.result !== '0x' ? BigInt(l1Fee.result) : 0n;
+    } catch {
+      return 0n;
     }
   }
 

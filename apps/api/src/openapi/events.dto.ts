@@ -1,7 +1,8 @@
 import { LOGGED_ATTEMPTS } from '@app/db';
-import { WEBHOOK_ENVELOPE_VERSION } from '@app/domain';
+import { KNOWN_EVENT_TYPES, WEBHOOK_ENVELOPE_VERSION } from '@app/domain';
 import { ApiProperty } from '#openapi-decorators';
 import { EVENT, PAYMENT, WEBHOOK_ENDPOINT } from './examples.dto.js';
+import { ApiOpenEnum } from './open-enum.js';
 
 export class EventDeliveryDto {
   @ApiProperty({
@@ -19,7 +20,7 @@ export class EventDeliveryDto {
   @ApiProperty({ example: 2, description: 'The version of the event body that the endpoint gets.' })
   envelope_version!: number;
 
-  @ApiProperty({
+  @ApiOpenEnum(['pending', 'retrying', 'delivered', 'failed'], {
     example: 'delivered',
     description:
       '`pending`: no attempt has ended yet. `retrying`: an attempt failed and another one follows. `delivered`: your server answered 2xx. `failed`: zkpay stopped trying.',
@@ -60,7 +61,7 @@ export class EventDto {
   })
   id!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(KNOWN_EVENT_TYPES, {
     example: EVENT.type,
     description: 'What happened, such as `payment.confirmed`.',
   })

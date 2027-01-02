@@ -1,4 +1,4 @@
-import { formatUtcSeconds, generateEventId } from '@app/domain';
+import { formatAccountCaip10Display, formatUtcSeconds, generateEventId } from '@app/domain';
 import type { EntityManager } from 'typeorm';
 import {
   DestinationEntity,
@@ -10,6 +10,14 @@ import {
 import { unwrapReturningRows } from '../query-utils.js';
 import { wakeRelay } from '../webhook-deliveries.js';
 import { insertMerchantAction, type SignedAction } from './actions.js';
+import {
+  PLACE_TIME,
+  toPage,
+  toPlaceTime,
+  type Page,
+  type PageRequest,
+  type Place,
+} from './pages.js';
 import type { OwnerScope } from './scope.js';
 
 export interface ListedDestination {
@@ -96,19 +104,31 @@ export async function findActiveWallet(
   return active?.destination ?? null;
 }
 
+const CHANGE_IS_AFTER = `(a.created_at, a.id) < (${PLACE_TIME}, :placeKey::uuid)`;
+
 export async function listOwnerDestinationChanges(
   manager: EntityManager,
   { merchantId }: OwnerScope,
   livemode?: boolean,
-): Promise<(MerchantActionEntity & { readonly change: DestinationChange })[]> {
+  page?: PageRequest,
+): Promise<Page<MerchantActionEntity & { readonly change: DestinationChange }>> {
   const qb = manager
     .createQueryBuilder(MerchantActionEntity, 'a')
+    .addSelect(toPlaceTime('a.created_at'), 'time')
+    .addSelect('a.id::text', 'key')
     .where('a.merchant_id = :merchantId AND a.change IS NOT NULL', { merchantId });
   if (livemode !== undefined) {
     qb.andWhere("(a.change->>'livemode')::boolean = :livemode", { livemode });
   }
-  const actions = await qb.orderBy('a.created_at', 'DESC').addOrderBy('a.id', 'DESC').getMany();
-  return actions as (MerchantActionEntity & { change: DestinationChange })[];
+  if (page?.after !== undefined) {
+    qb.andWhere(CHANGE_IS_AFTER, { placeTime: page.after.time, placeKey: page.after.key });
+  }
+  qb.orderBy('a.created_at', 'DESC').addOrderBy('a.id', 'DESC');
+  if (page !== undefined) qb.limit(page.limit + 1);
+  const { entities, raw } = await qb.getRawAndEntities<Place>();
+  const rows = entities as (MerchantActionEntity & { readonly change: DestinationChange })[];
+  if (page === undefined) return { rows, next: null };
+  return toPage(rows, raw.map(({ time, key }) => ({ time, key })), page.limit);
 }
 
 export async function activateOwnerDestination(
@@ -179,7 +199,7 @@ export async function recordDestinationChange(
       change: {
         id: action.id,
         ...change,
-        signed_by: signed.account,
+        signed_by: formatAccountCaip10Display(signed.account),
         applied_at: formatUtcSeconds(action.createdAt),
       },
     },

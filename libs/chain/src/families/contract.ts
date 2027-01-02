@@ -50,6 +50,8 @@ export interface VerifyTextSignatureContext {
   readonly address: string;
   readonly text: string;
   readonly signature: string;
+  readonly publicKey?: string;
+  readonly proof?: unknown;
   /** Without it a contract wallet cannot be checked, and only the signature of a key counts. */
   readonly pool?: RpcProviderPool | undefined;
 }

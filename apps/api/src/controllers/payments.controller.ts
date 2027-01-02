@@ -104,7 +104,7 @@ export class PaymentsController {
     @Body({ schema: createPaymentBody }) request: PaymentRequest,
   ): Promise<PaymentResponseDto> {
     const registrant = registrantOf(req);
-    const key = idempotencyKeyOf(req, this.runtime.redis);
+    const key = idempotencyKeyOf(req, request, this.runtime.redis);
     const { payment, outcome, warnings } = await createPayment(
       request,
       registrant,
