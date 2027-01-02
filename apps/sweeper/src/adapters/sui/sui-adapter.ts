@@ -1,6 +1,12 @@
 import { suiSigningDriver } from '@app/signing';
-import { encodeId } from '@zkpay/core';
-import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
+import { decodePayload, encodeId } from '@zkpay/core';
+import { activeAnchors } from '@zkpay/registry';
+import {
+  SUI_NATIVE_COIN_TYPE,
+  deriveSuiRegistryIdRaw,
+  formatSuiAddress,
+  parseSuiAddress,
+} from '@zkpay/sdk/sui';
 import type {
   AccountState,
   AdapterCapabilities,
@@ -18,9 +24,9 @@ import type {
   TxStatus,
 } from '../../core/adapter.js';
 import { cannotPay } from '../../core/error-policy.js';
-import { SuiChain, type Execution } from './sui-chain.js';
+import { SuiChain, type Execution, type ResolvedRegistry } from './sui-chain.js';
 import { SuiPreconditionError } from './sui-nodes.js';
-import { coinTypeOf, sumSwept, type Coin } from './sui-package.js';
+import { coinTypeOf, sumSwept, type Coin, type SharedObject } from './sui-package.js';
 import { buildSweep, buildSweepBatch, encodeSigned, type SweepTerms } from './sui-transaction.js';
 
 /** The chain takes no more for one transaction. */
@@ -45,17 +51,24 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
 };
 
 const EPOCH_CACHE_TTL_MS = 1_000;
+const ROOT_REFRESH_COOLDOWN_MS = 60_000;
 /** In smallest units. `sweep_balance` does nothing for an address balance that is not larger. */
 const LEFT_BY_THE_CONTRACT = 1n;
 export const CONFLICT_REASON = 'The money changed before the sweep ran';
 export const CONGESTION_REASON = 'The Registry was too busy to run the sweep';
 
+export interface BaseSweepTerms extends Omit<SweepTerms, 'contract'> {
+  readonly accumulatorRoot: SharedObject;
+}
+
 export interface SuiContext extends AccountState {
-  readonly terms: SweepTerms;
+  readonly baseTerms: BaseSweepTerms;
   readonly holdsConsolidation?: boolean;
 }
 
 export interface SuiPreparedBalance extends PreparedItem {
+  readonly registryId: string;
+  readonly registry: ResolvedRegistry;
   readonly depositCoins: readonly Coin[];
   readonly includeBalance: boolean;
   readonly feeCap: bigint;
@@ -106,6 +119,11 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
 
   private readonly chain: SuiChain;
   private readonly packageId: string;
+  private readonly rootId: string;
+  private readonly baseAnchors: readonly Buffer[];
+  private knownAnchors: readonly Buffer[];
+  private lastAnchorsRefreshAtMs = 0;
+  private anchorsInFlight: Promise<readonly Buffer[]> | null = null;
   /** As `objectId:version`. A node that lags still lists coins that we have spent. */
   private readonly spentGasCoins = new Set<string>();
   private readonly pendingConsolidations = new Map<string, { readonly wallet: string; readonly spentKeys: readonly string[] }>();
@@ -120,12 +138,54 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
   constructor(private readonly options: AdapterOptions) {
     const { network, registry, pool } = options;
     this.network = network;
-    const { packageId, anchor } = registry.getSchemeDeployment(network, 'sui/1') ?? {};
-    if (packageId === undefined || anchor === undefined) {
-      throw new Error(`No package is known for ${network}`);
+    const deployment = registry.getSchemeDeployment(network, 'sui/1');
+    const { packageId, rootId } = deployment ?? {};
+    if (deployment === undefined || packageId === undefined || rootId === undefined) {
+      throw new Error(`No sui/1 package with rootId is known for ${network}`);
     }
     this.packageId = packageId;
-    this.chain = new SuiChain(pool, { packageId, registryId: anchor });
+    this.rootId = rootId;
+    this.baseAnchors = activeAnchors(deployment).map((anchor) => Buffer.from(parseSuiAddress(anchor)));
+    this.knownAnchors = this.baseAnchors;
+    this.chain = new SuiChain(pool, { packageId, rootId });
+  }
+
+  async resolveAnchors(options: { readonly refresh?: boolean } = {}): Promise<readonly Buffer[]> {
+    if (!options.refresh) return this.knownAnchors;
+    if (
+      this.lastAnchorsRefreshAtMs > 0 &&
+      Date.now() - this.lastAnchorsRefreshAtMs < ROOT_REFRESH_COOLDOWN_MS
+    ) {
+      return this.knownAnchors;
+    }
+    if (this.anchorsInFlight !== null) return this.anchorsInFlight;
+    const pending = this.refreshAnchors().finally(() => {
+      if (this.anchorsInFlight === pending) this.anchorsInFlight = null;
+    });
+    this.anchorsInFlight = pending;
+    return pending;
+  }
+
+  private async refreshAnchors(): Promise<readonly Buffer[]> {
+    try {
+      const count = await this.chain.readRootCount();
+      const rootBytes = parseSuiAddress(this.rootId);
+      const merged = new Map<string, Buffer>();
+      for (const anchor of this.baseAnchors) merged.set(anchor.toString('hex'), anchor);
+      for (let index = 0; index < count; index += 1) {
+        const derived = Buffer.from(deriveSuiRegistryIdRaw(rootBytes, BigInt(index)));
+        merged.set(derived.toString('hex'), derived);
+      }
+      this.knownAnchors = [...merged.values()];
+      this.lastAnchorsRefreshAtMs = Date.now();
+    } catch (error) {
+      this.options.logger.warn('sui_root_read_failed', {
+        network: this.network,
+        root_id: this.rootId,
+        error,
+      });
+    }
+    return this.knownAnchors;
   }
 
   getSignerAddress(): Promise<string> {
@@ -154,7 +214,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       return this.getAccountState(wallet, inFlightFeeCaps, inFlightCount);
     }
     const [deployment, epochInfo] = await Promise.all([
-      this.chain.readDeployment(),
+      this.chain.readBaseDeployment(),
       this.readEpochCached(),
     ]);
 
@@ -202,7 +262,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     }
 
     return {
-      terms: {
+      baseTerms: {
         ...deployment,
         ...epochInfo,
         wallet,
@@ -291,10 +351,17 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     return [asset];
   }
 
+  batchPartitionKey({ idBytes }: TransferItem): string {
+    return formatSuiAddress(decodePayload(idBytes).fields.anchor);
+  }
+
   async simulate(
     balance: TransferItem,
-    { terms }: SuiContext,
+    { baseTerms }: SuiContext,
   ): Promise<SimulationOutcome<SuiPreparedBalance>> {
+    const registryId = this.batchPartitionKey(balance);
+    const registry = await this.chain.readRegistry(registryId);
+    const terms = this.termsFor(baseTerms, registry);
     const first = await this.trySweep(balance, terms, balance.lastError === CONFLICT_REASON);
     const attempt =
       first?.trial.isConflict === true ? await this.trySweep(balance, terms, true) : first;
@@ -321,12 +388,26 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       kind: 'ready',
       prepared: {
         item: balance,
+        registryId,
+        registry,
         depositCoins: coins,
         includeBalance,
         feeCap,
         onChainAmount: sumSwept(events, this.packageId),
         estimatedCostNative: cost,
         batchWeight,
+      },
+    };
+  }
+
+  private termsFor(baseTerms: BaseSweepTerms, registry: ResolvedRegistry): SweepTerms {
+    const { accumulatorRoot, ...rest } = baseTerms;
+    return {
+      ...rest,
+      contract: {
+        packageId: this.packageId,
+        registry: registry.shared,
+        accumulatorRoot,
       },
     };
   }
@@ -360,8 +441,12 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     items: readonly SuiPreparedBalance[],
     context: SuiContext,
   ): Promise<PreparedTx> {
-    if (items.length === 0) throw new Error('Sui sweep requires at least one prepared item');
-    const { terms } = context;
+    const first = items[0];
+    if (first === undefined) throw new Error('Sui sweep requires at least one prepared item');
+    if (items.some((item) => item.registryId !== first.registryId)) {
+      throw new Error('Cannot mix multiple Sui registries in one sweep transaction');
+    }
+    const terms = this.termsFor(context.baseTerms, first.registry);
     const entries = items.map(({ item: balance, depositCoins: coins, includeBalance }) => ({
       balance,
       coins,
@@ -369,11 +454,12 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     }));
 
     if (items.length === 1) {
-      const only = items[0];
-      if (only === undefined) throw new Error('Sui sweep requires at least one prepared item');
-      const feeCap = only.feeCap;
+      const feeCap = first.feeCap;
       const transaction = await buildSweepBatch(entries, feeCap, terms);
-      return { feeCap, sign: () => this.signTransaction(transaction, items, feeCap, terms) };
+      return {
+        feeCap,
+        sign: () => this.signTransaction(transaction, items, feeCap, terms, first.registry.index),
+      };
     }
 
     const sumCaps = items.reduce((sum, item) => sum + item.feeCap, 0n);
@@ -391,7 +477,10 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     }
     const feeCap = (trial.gasUsed * 6n) / 5n;
     const transaction = await buildSweepBatch(entries, feeCap, terms);
-    return { feeCap, sign: () => this.signTransaction(transaction, items, feeCap, terms) };
+    return {
+      feeCap,
+      sign: () => this.signTransaction(transaction, items, feeCap, terms, first.registry.index),
+    };
   }
 
   private async signTransaction(
@@ -399,10 +488,12 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
     items: readonly SuiPreparedBalance[],
     feeCap: bigint,
     terms: SweepTerms,
+    registryIndex: number,
   ): Promise<SignedTx> {
     const signature = await this.options.signing.signSweep(suiSigningDriver, {
       network: this.network,
       paymentIds: items.map(({ item: { idBytes } }) => encodeId(idBytes)),
+      registryIndex,
       transaction,
     });
     const encoded = encodeSigned(transaction, signature);

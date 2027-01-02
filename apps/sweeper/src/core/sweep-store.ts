@@ -181,6 +181,27 @@ export class SweepStore {
     return rows[0]?.exists === true;
   }
 
+  async hasDueOutside(
+    thresholds: ReadonlyMap<string, bigint>,
+    anchors: readonly Buffer[],
+  ): Promise<boolean> {
+    if (thresholds.size === 0) return false;
+    const rows = await this.dataSource.query<{ readonly exists: boolean }[]>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM unnest($1::text[], $2::numeric[]) AS worth (asset, threshold)
+         JOIN unswept_balances b ON b.asset = worth.asset AND b.amount >= worth.threshold
+         JOIN payments p USING (digest)
+         WHERE p.network = $4
+           AND b.operator_tx_id IS NULL
+           AND b.next_attempt_at <= now()
+           AND NOT (p.anchor = ANY($3::bytea[]))
+       ) AS exists`,
+      [[...thresholds.keys()], [...thresholds.values()].map(String), anchors, this.network],
+    );
+    return rows[0]?.exists === true;
+  }
+
   listInFlight(): Promise<OperatorTxEntity[]> {
     return this.dataSource.getRepository(OperatorTxEntity).find({
       where: { network: this.network, status: In(['signed', 'broadcast']) },

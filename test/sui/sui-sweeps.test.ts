@@ -174,9 +174,10 @@ describe('SuiSweepExecutor', () => {
 
   async function sweepAsStranger({ idBytes }: PaymentEntity): Promise<void> {
     const { id: caip19, decimals } = sui.nativeCoin;
+    const decoded = decodeId(encodeId(idBytes));
     const { payload } = await buildSweep(
-      decodeId(encodeId(idBytes)),
-      anchorFromRegistry(sui.snapshot, 'sui', 1, NETWORK),
+      decoded,
+      anchorFromRegistry(sui.snapshot, 'sui', 1, NETWORK, undefined, decoded.fields.anchor),
       [{ caip19, decimals, raw: null }],
       {
         sender: sui.bank.toSuiAddress(),
@@ -193,7 +194,7 @@ describe('SuiSweepExecutor', () => {
       SUI_NATIVE_COIN_TYPE,
     );
     const dust = coins.find(({ balance }) => balance === 1n);
-    const { anchor, packageId } = sui.deployment;
+    const { packageId } = sui.deployment;
     if (dust === undefined || packageId === undefined) throw new Error('There is no dust to move');
     const { coinObjectId: objectId, version, digest } = dust;
     const tx = new Transaction();
@@ -201,7 +202,7 @@ describe('SuiSweepExecutor', () => {
       target: `${packageId}::deposit::sweep_coins`,
       typeArguments: [SUI_NATIVE_COIN_TYPE],
       arguments: [
-        tx.object(anchor),
+        tx.object(formatSuiAddress(payment.anchor)),
         tx.makeMoveVec({
           type: `0x2::transfer::Receiving<0x2::coin::Coin<${SUI_NATIVE_COIN_TYPE}>>`,
           elements: [tx.receivingRef({ objectId, version, digest })],
@@ -945,6 +946,48 @@ describe('SuiSweepExecutor', () => {
 
         expect(await listTransactions()).toHaveLength(4);
       }, 90_000);
+
+      it('discovers and sweeps a newly created Registry #1 in a separate tx without restarting', async () => {
+        const [firstReg0] = await pay({ coins: [ONE_SUI] });
+        await runPass();
+        expect(await readReceived(firstReg0)).toBe(995_000_000n);
+        expect(await listTransactions()).toHaveLength(1);
+
+        // Create Registry #1 on-chain WITHOUT updating sui.snapshot or recreating engine/signing.
+        const registry1Id = await sui.createRegistry();
+        expect(registry1Id).not.toBe(sui.deployment.anchor);
+
+        const reg0Snapshot = sui.snapshot;
+        const reg1Snapshot = {
+          ...sui.snapshot,
+          schemeDeployments: sui.snapshot.schemeDeployments.map((d) =>
+            d.caip2 === NETWORK
+              ? { ...d, anchor: registry1Id, registries: [registry1Id] as [string] }
+              : d,
+          ),
+        };
+        const minted0 = await mintPayment(sui.nativeCoin, randomAddress(), reg0Snapshot);
+        const minted1 = await mintPayment(sui.nativeCoin, randomAddress(), reg1Snapshot);
+        const p0 = await insertPayment(dataSource, minted0);
+        const p1 = await insertPayment(dataSource, minted1);
+        await sui.pay(
+          { to: p0.depositAddress, coins: [ONE_SUI] },
+          { to: p1.depositAddress, coins: [ONE_SUI] },
+        );
+        await recordTransfers(dataSource, p0, arrivalAt(p0, { amount: String(ONE_SUI) }));
+        await recordTransfers(dataSource, p1, arrivalAt(p1, { amount: String(ONE_SUI) }));
+
+        await runPass();
+
+        expect(await readReceived(p0)).toBe(995_000_000n);
+        expect(await readReceived(p1)).toBe(995_000_000n);
+        const txs = await listTransactions();
+        expect(txs).toHaveLength(3);
+        expect(txs.every(({ status }) => status === 'included')).toBe(true);
+        const laterDigests = txs.slice(1).map(({ digests }) => digests);
+        expect(laterDigests).toHaveLength(2);
+        expect(laterDigests.every((group) => group.length === 1)).toBe(true);
+      });
     });
   });
 

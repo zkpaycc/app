@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { parseSuiAddress } from '@zkpay/sdk/sui';
 import type { JsonRpcTestServer } from './json-rpc-server.js';
 
 const VECTORS = new URL('../spec-vectors/deposit/', import.meta.url);
+const SUI_TESTNET_ROOT_ID = '0x368129d792a527d36f5169eaed36fca6fa682cb619324773212635a7474001e4';
+const SUI_TESTNET_PACKAGE_ID = '0xa9ece30c23be04afd72972f0defae5d5774083f3c31ca8e4f8ef14b57fb5518a';
 
 interface SolanaReads {
   readonly getGenesisHash: string;
@@ -11,8 +14,15 @@ interface SolanaReads {
 }
 
 interface SuiReads {
-  readonly getObject: Readonly<Record<string, { readonly type: string; readonly ownerType: string }>>;
+  readonly getObject: Readonly<
+    Record<string, { readonly type: string; readonly ownerType: string; readonly bcs?: string }>
+  >;
   readonly getPublishTransaction: Readonly<Record<string, string>>;
+}
+
+interface VectorCase {
+  readonly anchorCheck?: { readonly status: string };
+  readonly chainRead: unknown;
 }
 
 export function devnetAnswers(
@@ -37,23 +47,45 @@ export function devnetAnswers(
 }
 
 export function suiTestnetObjects(): ReadonlyMap<unknown, object> {
-  const { getObject, getPublishTransaction } = readRecorded('sui-1/sui_testnet.json') as SuiReads;
-  const objects = Object.entries(getObject).map(([address, { type, ownerType }]) => {
-    const contents = { type: { repr: type } };
-    return [address, { address, owner: { __typename: ownerType }, asMoveObject: { contents } }] as const;
-  });
-  const packages = Object.entries(getPublishTransaction).map(
-    ([address, transactionBcs]) =>
-      [address, { address, previousTransaction: { transactionBcs } }] as const,
+  const cases = readAllCases('sui-1/sui_testnet.json').filter(
+    (entry) => entry.anchorCheck?.status === 'verified',
   );
-  return new Map<unknown, object>([...objects, ...packages]);
+  const entries = new Map<unknown, object>();
+  for (const entry of cases) {
+    const { getObject, getPublishTransaction } = entry.chainRead as SuiReads;
+    for (const [address, { type, ownerType, bcs }] of Object.entries(getObject)) {
+      const contents = { type: { repr: type }, ...(bcs === undefined ? {} : { bcs }) };
+      entries.set(address, { address, owner: { __typename: ownerType }, asMoveObject: { contents } });
+    }
+    for (const [address, transactionBcs] of Object.entries(getPublishTransaction)) {
+      entries.set(address, { address, previousTransaction: { transactionBcs } });
+    }
+  }
+  const rootBcs = new Uint8Array(40);
+  rootBcs.set(parseSuiAddress(SUI_TESTNET_ROOT_ID), 0);
+  new DataView(rootBcs.buffer).setBigUint64(32, 2n, true);
+  entries.set(SUI_TESTNET_ROOT_ID, {
+    address: SUI_TESTNET_ROOT_ID,
+    owner: { __typename: 'Shared' },
+    asMoveObject: {
+      contents: {
+        type: { repr: `${SUI_TESTNET_PACKAGE_ID}::deposit::Root` },
+        bcs: Buffer.from(rootBcs).toString('base64'),
+      },
+    },
+  });
+  return entries;
+}
+
+function readAllCases(file: string): readonly VectorCase[] {
+  const { cases } = JSON.parse(readFileSync(new URL(file, VECTORS), 'utf8')) as {
+    readonly cases: readonly VectorCase[];
+  };
+  return cases;
 }
 
 function readRecorded(file: string): unknown {
-  const { cases } = JSON.parse(readFileSync(new URL(file, VECTORS), 'utf8')) as {
-    readonly cases: readonly { readonly chainRead: unknown }[];
-  };
-  const [first] = cases;
+  const [first] = readAllCases(file);
   if (first === undefined) throw new Error(`${file} has no cases`);
   return first.chainRead;
 }

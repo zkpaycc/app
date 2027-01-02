@@ -1,9 +1,9 @@
 import { findActiveWallet, type OwnerScope } from '@app/db';
 import { API_ERROR_CODES } from '@app/domain';
 import { UnsupportedAnchorError } from '@zkpay/core';
-import type { Asset, Network } from '@zkpay/registry';
+import { isOpen, type Asset, type Network } from '@zkpay/registry';
 import { AmountError } from '@zkpay/sdk';
-import { mintId } from '@zkpay/sdk/mint';
+import { anchorFromRegistry, mintId } from '@zkpay/sdk/mint';
 import { invalidRequest } from '../common/input.js';
 import { unprocessable } from '../common/refusals.js';
 import { findNetwork } from '../common/registry-names.js';
@@ -38,6 +38,24 @@ export async function mintPaymentId(
 ): Promise<string> {
   const { network, asset, destination } = await resolveMintTerms(terms, scope, runtime);
   try {
+    const snapshot = runtime.registry.client.getSnapshot();
+    const scheme = `${network.family}/1`;
+    const deployment = runtime.registry.client.getSchemeDeployment(network.caip2, scheme);
+    const anchor =
+      deployment !== undefined && isOpen(deployment) && deployment.rootId !== undefined
+        ? await (async () => {
+            const chosen = await runtime.pickSuiRegistry(network.caip2, deployment);
+            const snapshotWithChosen = {
+              ...snapshot,
+              schemeDeployments: snapshot.schemeDeployments.map((d) =>
+                d.caip2 === network.caip2 && d.scheme === scheme
+                  ? { ...d, anchor: chosen, registries: [chosen] as [string] }
+                  : d,
+              ),
+            };
+            return anchorFromRegistry(snapshotWithChosen, network.family, 1, network.caip2);
+          })()
+        : undefined;
     const { id } = await mintId(
       {
         network: network.caip2,
@@ -45,7 +63,7 @@ export async function mintPaymentId(
         ...(terms.amount === undefined ? {} : { amount: terms.amount }),
         ...(terms.quoteExpiry === undefined ? {} : { quoteExpiry: terms.quoteExpiry }),
       },
-      { destination, snapshot: runtime.registry.client.getSnapshot() },
+      { destination, snapshot, ...(anchor === undefined ? {} : { anchor }) },
     );
     return id;
   } catch (error) {

@@ -4,7 +4,14 @@ import { Transaction } from '@mysten/sui/transactions';
 import { decodeId, digest as digestOf, encodeId } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
-import { SUI_NATIVE_COIN_TYPE, formatSuiAddress, schemeConstants } from '@zkpay/sdk/sui';
+import {
+  SUI_NATIVE_COIN_TYPE,
+  deriveSuiRegistryIdRaw,
+  findSuiRegistryIndex,
+  formatSuiAddress,
+  parseSuiAddress,
+  schemeConstants,
+} from '@zkpay/sdk/sui';
 import { bytesToHex } from 'viem';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -22,8 +29,8 @@ const OBJECT_DIGEST = '11111111111111111111111111111111';
 
 const registry = createRegistryClient(getSnapshot());
 const deployment = registry.getSchemeDeployment(NETWORK, 'sui/1');
-if (deployment === undefined) throw new Error(`No package is deployed on ${NETWORK}`);
-const { anchor: registryId, packageId = '' } = deployment;
+if (deployment?.rootId === undefined) throw new Error(`No package is deployed on ${NETWORK}`);
+const { anchor: registryId, packageId = '', rootId } = deployment;
 const { accumulatorRootObjectId } = schemeConstants();
 
 const randomAddress = (): string => formatSuiAddress(randomBytes(32));
@@ -32,6 +39,8 @@ interface Sweep {
   readonly id: string;
   readonly destination: string;
   readonly digest: Uint8Array;
+  readonly registryId: string;
+  readonly registryIndex: number;
 }
 
 type Program = (transaction: Transaction) => void;
@@ -60,10 +69,31 @@ describe('signing a Sui sweep', () => {
     sweep = await mintSweep();
   });
 
-  async function mintSweep(): Promise<Sweep> {
+  async function mintSweep(index?: number): Promise<Sweep> {
     const destination = randomAddress();
     const { id } = await mintId({ network: 'sui-testnet', asset: 'USDC' }, { destination });
-    return { id, destination, digest: digestOf(decodeId(id).payload) };
+    const decoded = decodeId(id);
+    if (index === undefined) {
+      const found = findSuiRegistryIndex(parseSuiAddress(rootId), decoded.fields.anchor);
+      if (found === undefined) throw new Error('Minted Sui payment has unlisted registry index');
+      return {
+        id,
+        destination,
+        digest: digestOf(decoded.payload),
+        registryId: formatSuiAddress(decoded.fields.anchor),
+        registryIndex: found,
+      };
+    }
+    const anchor = deriveSuiRegistryIdRaw(parseSuiAddress(rootId), BigInt(index));
+    const reId = encodeId({ ...decoded.fields, anchor });
+    const reDecoded = decodeId(reId);
+    return {
+      id: reId,
+      destination,
+      digest: digestOf(reDecoded.payload),
+      registryId: formatSuiAddress(anchor),
+      registryIndex: index,
+    };
   }
 
   const shared = (transaction: Transaction, objectId: string, mutable = false) =>
@@ -77,8 +107,8 @@ describe('signing a Sui sweep', () => {
 
   const sweeping =
     (
-      { destination, digest }: Pick<Sweep, 'destination' | 'digest'> = sweep,
-      through = registryId,
+      { destination, digest, registryId: sweepRegistryId }: Pick<Sweep, 'destination' | 'digest' | 'registryId'> = sweep,
+      through = sweepRegistryId,
     ): Program =>
     (transaction) => {
       const contract = shared(transaction, through, true);
@@ -130,6 +160,7 @@ describe('signing a Sui sweep', () => {
   const request = async (change: Partial<SuiSweepRequest> = {}): Promise<SuiSweepRequest> => ({
     network: NETWORK,
     paymentIds: [sweep.id],
+    registryIndex: sweep.registryIndex,
     transaction: await encode([sweeping()]),
     ...change,
   });
@@ -239,5 +270,26 @@ describe('signing a Sui sweep', () => {
     const other = encodeId({ ...fields, anchor: randomBytes(32) });
 
     expect(await outcomeOf({ paymentIds: [other] })).toBe('payment_id_anchor_mismatch');
+  });
+
+  it('signs a sweep for an unlisted future shard derived from rootId without updating the snapshot', async () => {
+    const futureSweep = await mintSweep(7);
+    const transaction = await encode([sweeping(futureSweep)]);
+
+    expect(
+      await outcomeOf({
+        paymentIds: [futureSweep.id],
+        registryIndex: 7,
+        transaction,
+      }),
+    ).toBe('signed');
+  });
+
+  it('refuses a mismatched, negative, or non-integer registryIndex', async () => {
+    expect(await outcomeOf({ registryIndex: sweep.registryIndex + 1 })).toBe(
+      'payment_id_anchor_mismatch',
+    );
+    expect(await outcomeOf({ registryIndex: -1 })).toBe('invalid_registry_index');
+    expect(await outcomeOf({ registryIndex: 1.5 })).toBe('invalid_registry_index');
   });
 });

@@ -1,6 +1,7 @@
 import {
   CHAIN_FAMILIES,
   ContractChecks,
+  SuiRegistryDirectory,
   createProviderPool,
   listServedNetworks,
   resolveProviders,
@@ -10,7 +11,8 @@ import {
 import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@app/domain';
 import { SsrfSafeClient } from '@app/http';
 import type { OnApplicationShutdown } from '@nestjs/common';
-import type { RegistryClient } from '@zkpay/registry';
+import type { SuiReader } from '@zkpay/core';
+import type { RegistryClient, SchemeDeployment } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { unavailable } from '../common/refusals.js';
@@ -53,6 +55,7 @@ export class ApiRuntimeService implements OnApplicationShutdown {
   private readonly pools = new Map<string, RpcProviderPool>();
   private readonly readers = new Map<string, unknown>();
   readonly contracts = new ContractChecks(this.readers);
+  readonly suiRegistries: SuiRegistryDirectory;
 
   constructor(options: ApiRuntimeOptions) {
     this.config = options.config;
@@ -66,6 +69,7 @@ export class ApiRuntimeService implements OnApplicationShutdown {
 
     assertListed(this.config.issuanceClosedNetworks, this.registry.client);
     const logger = createLogger('api');
+    this.suiRegistries = new SuiRegistryDirectory(logger);
     const served = listServedNetworks(this.registry.client);
     for (const { network, providers } of resolveProviders(this.config, served)) {
       const pool = createProviderPool({
@@ -89,6 +93,15 @@ export class ApiRuntimeService implements OnApplicationShutdown {
 
   getPool(caip2: string): RpcProviderPool | undefined {
     return this.pools.get(caip2);
+  }
+
+  pickSuiRegistry(caip2: string, deployment: SchemeDeployment): Promise<string> {
+    return this.suiRegistries.pick(
+      caip2,
+      deployment,
+      this.readers.get(caip2) as SuiReader | undefined,
+      this.config.suiExcludedRegistries,
+    );
   }
 
   async enforceRateLimit({ key, limit, windowSeconds, failClosed = false }: RateLimit): Promise<void> {

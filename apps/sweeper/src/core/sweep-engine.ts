@@ -63,13 +63,17 @@ export class SweepEngine {
   }
 
   async planRun(canSign: CanSign): Promise<ItemKey[][]> {
-    const { adapter, store, economics, anchors } = this.options;
+    const { adapter, store, economics } = this.options;
     const wallet = await adapter.getSignerAddress();
     const stillInFlight = await this.reconciler.reconcileWalletInFlight(wallet, canSign);
     if (adapter.capabilities.accountModel === 'nonce' && stillInFlight) return [];
     if (!canSign()) return [];
 
     const thresholds = await economics.readThresholds();
+    let anchors = (await adapter.resolveAnchors?.()) ?? this.options.anchors;
+    if (adapter.resolveAnchors !== undefined && (await store.hasDueOutside(thresholds, anchors))) {
+      anchors = await adapter.resolveAnchors({ refresh: true });
+    }
     const due = await store.listDue({ thresholds, anchors, limit: RUN_LIMIT });
     if (due.length === 0) return [];
 
@@ -77,6 +81,7 @@ export class SweepEngine {
     return partitionForBatching(due, (item) => item, {
       maxBatchSize: effectiveBatchSize,
       groupKey: adapter.batchGroupKey?.bind(adapter),
+      partitionKey: adapter.batchPartitionKey?.bind(adapter),
     }).flatMap((tier) => sliceDueIntoBatches(tier, effectiveBatchSize));
   }
 
@@ -97,8 +102,13 @@ export class SweepEngine {
   }
 
   async hasMoreDue(): Promise<boolean> {
-    const { store, economics, anchors } = this.options;
-    return store.hasMoreDue(await economics.readThresholds(), anchors);
+    const { adapter, store, economics } = this.options;
+    const thresholds = await economics.readThresholds();
+    let anchors = (await adapter.resolveAnchors?.()) ?? this.options.anchors;
+    if (adapter.resolveAnchors !== undefined && (await store.hasDueOutside(thresholds, anchors))) {
+      anchors = await adapter.resolveAnchors({ refresh: true });
+    }
+    return store.hasMoreDue(thresholds, anchors);
   }
 
   async handleBatchExhausted(keys: readonly ItemKey[], error: unknown): Promise<void> {

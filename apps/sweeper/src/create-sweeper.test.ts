@@ -1,9 +1,11 @@
 import { createRegistryClient, getSnapshot, type SchemeDeployment } from '@zkpay/registry';
 import { parseSolanaAddress } from '@zkpay/sdk/solana';
+import { parseSuiAddress } from '@zkpay/sdk/sui';
 import { describe, expect, it } from 'vitest';
 import { deployedAnchors } from './create-sweeper.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+const SUI_TESTNET = 'sui:testnet';
 
 describe('deployedAnchors', () => {
   const snapshot = getSnapshot();
@@ -21,6 +23,23 @@ describe('deployedAnchors', () => {
 
   it('names the contracts of the network as payment ids do', () => {
     expect(anchorsWith({})).toEqual([Buffer.from(parseSolanaAddress(program))]);
+  });
+
+  it('returns every active registry for a multi-registry sui/1 deployment', () => {
+    const r0 = `0x${'11'.repeat(32)}`;
+    const r1 = `0x${'22'.repeat(32)}`;
+    const registry = createRegistryClient({
+      ...snapshot,
+      schemeDeployments: snapshot.schemeDeployments.map((deployment) =>
+        deployment.caip2 === SUI_TESTNET
+          ? { ...deployment, anchor: r0, registries: [r0, r1] }
+          : deployment,
+      ),
+    });
+    expect(deployedAnchors(registry, SUI_TESTNET)).toEqual([
+      Buffer.from(parseSuiAddress(r0)),
+      Buffer.from(parseSuiAddress(r1)),
+    ]);
   });
 
   it('keeps a contract that no new payment uses, as old ones may still be paid', () => {

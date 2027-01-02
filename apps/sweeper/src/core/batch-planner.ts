@@ -3,11 +3,13 @@ import type { PreparedItem, TransferItem } from './adapter.js';
 export interface BatchOrderOptions {
   readonly maxBatchSize: number;
   readonly groupKey?: ((item: TransferItem) => readonly string[]) | undefined;
+  readonly partitionKey?: ((item: TransferItem) => string) | undefined;
 }
 
 export interface BatchPlanOptions {
   readonly maxBatchSize: number;
   readonly maxBatchWeight?: bigint | undefined;
+  readonly partitionKey?: ((item: TransferItem) => string) | undefined;
 }
 
 /**
@@ -19,7 +21,7 @@ export interface BatchPlanOptions {
 export function partitionForBatching<T>(
   items: readonly T[],
   itemOf: (entry: T) => TransferItem,
-  { maxBatchSize, groupKey }: BatchOrderOptions,
+  { maxBatchSize, groupKey, partitionKey }: BatchOrderOptions,
 ): T[][] {
   if (items.length === 0) return [];
   if (maxBatchSize <= 1 || items.length === 1) return [[...items]];
@@ -40,7 +42,28 @@ export function partitionForBatching<T>(
   const group = (tier: readonly T[]): T[] =>
     groupKey === undefined ? [...tier] : groupFirstSeen(tier, (e) => groupKey(itemOf(e)), 0);
 
-  return [group(fresh), group(retry), bisecting, solo].filter((tier) => tier.length > 0);
+  const partition = (tier: readonly T[], applyGroup: boolean): T[][] => {
+    if (tier.length === 0) return [];
+    if (partitionKey === undefined) return [applyGroup ? group(tier) : [...tier]];
+    const buckets = new Map<string, T[]>();
+    for (const entry of tier) {
+      const key = partitionKey(itemOf(entry));
+      let bucket = buckets.get(key);
+      if (bucket === undefined) {
+        bucket = [];
+        buckets.set(key, bucket);
+      }
+      bucket.push(entry);
+    }
+    return [...buckets.values()].map((bucket) => (applyGroup ? group(bucket) : bucket));
+  };
+
+  return [
+    ...partition(fresh, true),
+    ...partition(retry, true),
+    ...partition(bisecting, false),
+    ...(solo.length > 0 ? [solo] : []),
+  ];
 }
 
 function groupFirstSeen<T>(
@@ -78,7 +101,7 @@ function groupFirstSeen<T>(
 
 export function planBatches<P extends PreparedItem>(
   items: readonly P[],
-  { maxBatchSize, maxBatchWeight }: BatchPlanOptions,
+  { maxBatchSize, maxBatchWeight, partitionKey }: BatchPlanOptions,
 ): P[][] {
   if (items.length === 0) return [];
   const cap = Math.max(1, maxBatchSize);
@@ -91,21 +114,24 @@ export function planBatches<P extends PreparedItem>(
     const batch: P[] = [];
     let batchWeight = 0n;
     let batchLimit = cap;
+    let batchPartition: string | undefined;
     const deferred: P[] = [];
 
     for (const item of remaining) {
       const itemCap = item.item.maxBatchSize ?? cap;
       const itemWeight = item.batchWeight ?? 0n;
+      const itemPartition = partitionKey?.(item.item);
       const nextLimit = Math.min(batchLimit, itemCap);
 
       if (batch.length === 0) {
         batch.push(item);
         batchWeight = itemWeight;
         batchLimit = nextLimit;
+        batchPartition = itemPartition;
         continue;
       }
 
-      if (itemCap === 1) {
+      if (itemCap === 1 || (partitionKey !== undefined && itemPartition !== batchPartition)) {
         deferred.push(item);
         continue;
       }

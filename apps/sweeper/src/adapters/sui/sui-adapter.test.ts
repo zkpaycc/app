@@ -4,8 +4,15 @@ import { createLogger } from '@app/domain';
 import type { SigningService } from '@app/signing';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import type { SuiGrpcClient } from '@mysten/sui/grpc';
+import { FAMILY_CODES, encodePayload } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
-import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
+import {
+  SUI_NATIVE_COIN_TYPE,
+  deriveSuiRegistryId,
+  deriveSuiRegistryIdRaw,
+  formatSuiAddress,
+  parseSuiAddress,
+} from '@zkpay/sdk/sui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { providerAt } from '../../../../../test/provider-at.js';
 import { CANCELLED_TRANSACTION } from '../../../../../test/sui/cancelled-transaction.js';
@@ -20,10 +27,36 @@ const WALLET = formatSuiAddress(randomBytes(32));
 const DEPOSIT = formatSuiAddress(randomBytes(32));
 const DEST = randomBytes(32);
 const DIGEST = randomBytes(32);
-const ID_BYTES = randomBytes(32);
-const REGISTRY_ID = formatSuiAddress(randomBytes(32));
+const ROOT_ID = formatSuiAddress(randomBytes(32));
+const REGISTRY_ID = deriveSuiRegistryId(ROOT_ID, 0n);
+const REGISTRY_1_ID = deriveSuiRegistryId(ROOT_ID, 1n);
 const PACKAGE_ID = formatSuiAddress(randomBytes(32));
+const ID_BYTES = Buffer.from(
+  encodePayload({
+    family: FAMILY_CODES.sui,
+    scheme: 1,
+    networkRef: Uint8Array.from(Buffer.from('6957a23e', 'hex')),
+    anchor: parseSuiAddress(REGISTRY_ID),
+    destination: DEST,
+    nonce: randomBytes(16),
+  }),
+);
 const VALID_DIGEST = '11111111111111111111111111111111';
+
+function rootBcs(rootId: string, count: bigint): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(40);
+  bytes.set(parseSuiAddress(rootId), 0);
+  new DataView(bytes.buffer).setBigUint64(32, count, true);
+  return bytes;
+}
+
+function registryBcs(registryId: string, rootId: string, index: bigint): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(72);
+  bytes.set(parseSuiAddress(registryId), 0);
+  bytes.set(parseSuiAddress(rootId), 32);
+  new DataView(bytes.buffer).setBigUint64(64, index, true);
+  return bytes;
+}
 
 function makeBalance(change: Partial<TransferItem> = {}): TransferItem {
   return {
@@ -61,7 +94,15 @@ function makeAdapter(): SuiSweepAdapter {
   const snapshot = {
     ...base,
     schemeDeployments: base.schemeDeployments.map((d) =>
-      d.caip2 === 'sui:testnet' ? { ...d, anchor: REGISTRY_ID, packageId: PACKAGE_ID } : d,
+      d.caip2 === 'sui:testnet'
+        ? {
+            ...d,
+            anchor: REGISTRY_ID,
+            rootId: ROOT_ID,
+            registries: [REGISTRY_ID] as [string],
+            packageId: PACKAGE_ID,
+          }
+        : d,
     ),
   };
   return new SuiSweepAdapter({
@@ -70,7 +111,7 @@ function makeAdapter(): SuiSweepAdapter {
     registry: createRegistryClient(snapshot),
     signing: {
       getAddress: vi.fn().mockResolvedValue(WALLET),
-      signSweep: vi.fn(),
+      signSweep: vi.fn().mockResolvedValue('sig'),
     } as unknown as SigningService,
     logger: createLogger('test', { sink: () => undefined }),
   });
@@ -79,7 +120,7 @@ function makeAdapter(): SuiSweepAdapter {
 function makeChain(core: object): SuiChain {
   const chain = new SuiChain({} as RpcProviderPool, {
     packageId: PACKAGE_ID,
-    registryId: REGISTRY_ID,
+    rootId: ROOT_ID,
   });
   const { nodes } = chain as unknown as { nodes: SuiNodes };
   vi.spyOn(nodes, 'read').mockImplementation((_label, question) =>
@@ -184,7 +225,7 @@ describe('SuiChain', () => {
       network: 'sui:testnet',
       providers: [providerAt('https://node.example.test')],
     });
-    const chain = new SuiChain(pool, { packageId: PACKAGE_ID, registryId: REGISTRY_ID });
+    const chain = new SuiChain(pool, { packageId: PACKAGE_ID, rootId: ROOT_ID });
 
     await expect(chain.findTransaction('digest-1')).resolves.toMatchObject({
       error: expect.stringContaining('ExecutionCancelledDueToSharedObjectCongestion') as string,
@@ -195,6 +236,52 @@ describe('SuiChain', () => {
       events: [],
     });
   });
+  it('validates Root and Registry BCS contents and rejects forged root or index', async () => {
+    const getObjects = vi.fn().mockImplementation(({ objectIds }: { readonly objectIds: string[] }) => {
+      const id = objectIds[0] ?? '';
+      if (id === ROOT_ID) {
+        return Promise.resolve({
+          objects: [
+            {
+              objectId: ROOT_ID,
+              type: `${PACKAGE_ID}::deposit::Root`,
+              owner: { $kind: 'Shared', Shared: { initialSharedVersion: '1' } },
+              content: rootBcs(ROOT_ID, 2n),
+            },
+          ],
+        });
+      }
+      return Promise.resolve({
+        objects: [
+          {
+            objectId: REGISTRY_1_ID,
+            type: `${PACKAGE_ID}::deposit::Registry`,
+            owner: { $kind: 'Shared', Shared: { initialSharedVersion: '7' } },
+            content: registryBcs(REGISTRY_1_ID, ROOT_ID, 1n),
+          },
+        ],
+      });
+    });
+    const chain = makeChain({ getObjects });
+
+    await expect(chain.readRootCount()).resolves.toBe(2);
+    await expect(chain.readRegistry(REGISTRY_1_ID)).resolves.toEqual({
+      shared: { objectId: REGISTRY_1_ID, initialSharedVersion: '7' },
+      index: 1,
+    });
+
+    getObjects.mockResolvedValueOnce({
+      objects: [
+        {
+          objectId: REGISTRY_ID,
+          type: `${PACKAGE_ID}::deposit::Registry`,
+          owner: { $kind: 'Shared', Shared: { initialSharedVersion: '1' } },
+          content: registryBcs(REGISTRY_ID, formatSuiAddress(randomBytes(32)), 0n),
+        },
+      ],
+    });
+    await expect(chain.readRegistry(REGISTRY_ID)).rejects.toThrow('failed BCS root verification');
+  });
 });
 
 describe('SuiSweepAdapter', () => {
@@ -202,14 +289,17 @@ describe('SuiSweepAdapter', () => {
 
   function stubChain(adapter: SuiSweepAdapter) {
     const chain = (adapter as unknown as { chain: SuiChain }).chain;
-    vi.spyOn(chain, 'readDeployment').mockResolvedValue({
+    vi.spyOn(chain, 'readBaseDeployment').mockResolvedValue({
       chain: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',
-      contract: {
-        packageId: PACKAGE_ID,
-        registry: shared(),
-        accumulatorRoot: shared(),
-      },
+      accumulatorRoot: shared(),
     });
+    vi.spyOn(chain, 'readRootCount').mockResolvedValue(2);
+    vi.spyOn(chain, 'readRegistry').mockImplementation((id) =>
+      Promise.resolve({
+        shared: { objectId: id, initialSharedVersion: '1' },
+        index: id === REGISTRY_1_ID ? 1 : 0,
+      }),
+    );
     vi.spyOn(chain, 'readEpoch').mockResolvedValue({ epoch: 1n, gasPrice: 1_000n });
     return chain;
   }
@@ -227,7 +317,7 @@ describe('SuiSweepAdapter', () => {
 
     expect(listCoins).toHaveBeenCalledWith(WALLET, SUI_NATIVE_COIN_TYPE, 256);
     expect(state.holdsConsolidation).toBeUndefined();
-    expect(state.terms.gasCoins).toEqual([]);
+    expect(state.baseTerms.gasCoins).toEqual([]);
     expect(state.spendableNative).toBe(5_000_000_000n);
   });
 
@@ -354,8 +444,10 @@ describe('SuiSweepAdapter', () => {
     const chain = stubChain(adapter);
     vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
     const context = await adapter.getAccountState(WALLET, 0n, 0);
-    const makePrepared = () => ({
+    const makePrepared = (registryId = REGISTRY_ID, index = 0) => ({
       item: makeBalance(),
+      registryId,
+      registry: { shared: { objectId: registryId, initialSharedVersion: '1' }, index },
       depositCoins: [makeCoin(formatSuiAddress(randomBytes(32)), 100n)],
       includeBalance: false,
       feeCap: 4_000_000n,
@@ -372,9 +464,62 @@ describe('SuiSweepAdapter', () => {
     expect(simulate).toHaveBeenCalledTimes(1);
     expect(preparedTx.feeCap).toBe(1_200_000n);
 
+    await expect(
+      adapter.prepareTx([makePrepared(REGISTRY_ID, 0), makePrepared(REGISTRY_1_ID, 1)], context),
+    ).rejects.toThrow('Cannot mix multiple Sui registries');
+
     simulate.mockResolvedValueOnce(makeExecution({ error: 'MoveAbort(1)' }));
     await expect(adapter.prepareTx([makePrepared(), makePrepared()], context)).rejects.toThrow(
       'The batched sweep would fail: MoveAbort(1)',
+    );
+  });
+
+  it('discovers shards from Root.count, partitions by registry, and passes registryIndex to signer', async () => {
+    const adapter = makeAdapter();
+    const chain = stubChain(adapter);
+    const signing = (adapter as unknown as { options: { signing: { signSweep: ReturnType<typeof vi.fn> } } }).options.signing;
+    vi.spyOn(chain, 'readFunds').mockResolvedValue({ coins: 0n, balance: 5_000_000_000n });
+    const anchors = await adapter.resolveAnchors({ refresh: true });
+    expect(anchors).toEqual([
+      Buffer.from(deriveSuiRegistryIdRaw(parseSuiAddress(ROOT_ID), 0n)),
+      Buffer.from(deriveSuiRegistryIdRaw(parseSuiAddress(ROOT_ID), 1n)),
+    ]);
+
+    const idBytes1 = Buffer.from(
+      encodePayload({
+        family: FAMILY_CODES.sui,
+        scheme: 1,
+        networkRef: Uint8Array.from(Buffer.from('6957a23e', 'hex')),
+        anchor: parseSuiAddress(REGISTRY_1_ID),
+        destination: DEST,
+        nonce: randomBytes(16),
+      }),
+    );
+    const balance1 = makeBalance({ idBytes: idBytes1 });
+    expect(adapter.batchPartitionKey(makeBalance())).toBe(REGISTRY_ID);
+    expect(adapter.batchPartitionKey(balance1)).toBe(REGISTRY_1_ID);
+
+    const context = await adapter.getAccountState(WALLET, 0n, 0);
+    const preparedTx = await adapter.prepareTx(
+      [
+        {
+          item: balance1,
+          registryId: REGISTRY_1_ID,
+          registry: { shared: { objectId: REGISTRY_1_ID, initialSharedVersion: '2' }, index: 1 },
+          depositCoins: [makeCoin(formatSuiAddress(randomBytes(32)), 100n)],
+          includeBalance: false,
+          feeCap: 4_000_000n,
+          onChainAmount: 100n,
+          estimatedCostNative: 1_000_000n,
+          batchWeight: 22n,
+        },
+      ],
+      context,
+    );
+    await preparedTx.sign();
+    expect(signing.signSweep).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ registryIndex: 1 }),
     );
   });
 

@@ -1,9 +1,17 @@
 import { RegistryProvider, RpcProviderPool } from '@app/chain';
-import { PaymentEntity } from '@app/db';
+import { PaymentEntity, paymentColumnsOf } from '@app/db';
 import { createLogger } from '@app/domain';
 import { bcs } from '@mysten/sui/bcs';
+import { decodeId, encodeId } from '@zkpay/core';
 import { createRegistryClient } from '@zkpay/registry';
-import { deriveSuiDepositRaw, formatSuiAddress, parseSuiAddress } from '@zkpay/sdk/sui';
+import { anchorFromRegistry } from '@zkpay/sdk/mint';
+import {
+  deriveSuiDepositRaw,
+  deriveSuiRegistryIdRaw,
+  formatSuiAddress,
+  parseSuiAddress,
+  suiAdapter,
+} from '@zkpay/sdk/sui';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -36,6 +44,8 @@ describe('the monitor on Sui', () => {
     throw new Error(`No Sui deployment for ${NETWORK}`);
   }
   const REGISTRY = parseSuiAddress(deployment.anchor);
+  const ROOT_ID = deployment.rootId;
+  if (ROOT_ID === undefined) throw new Error(`No Sui rootId for ${NETWORK}`);
   const PACKAGE = deployment.packageId;
   const snapshot = {
     ...baseSnapshot,
@@ -120,20 +130,45 @@ describe('the monitor on Sui', () => {
   async function registerDeposit(
     asset: string,
     amount: bigint,
-  ): Promise<{ readonly deposit: string; readonly digest: Buffer }> {
+    registryBytes?: Uint8Array,
+  ): Promise<{ readonly deposit: string; readonly digest: Buffer; readonly registry: Uint8Array }> {
     const minted = await mintPayment(
       { id: asset, network: NETWORK },
       formatSuiAddress(MERCHANT),
       snapshot,
     );
+    const chosenRegistry = registryBytes ?? minted.anchor;
+    if (chosenRegistry === undefined) throw new Error('Minted Sui payment has no anchor');
+    if (registryBytes === undefined) {
+      const saved = await insertPayment(dataSource, {
+        ...minted,
+        kind: 'single',
+        amount: amount.toString(10),
+      });
+      const expectedDeposit = formatSuiAddress(
+        deriveSuiDepositRaw(chosenRegistry, MERCHANT, saved.digest),
+      );
+      expect(saved.depositAddress).toBe(expectedDeposit);
+      return { deposit: saved.depositAddress, digest: saved.digest, registry: chosenRegistry };
+    }
+    const baseDecoded = decodeId(encodeId(minted.idBytes as Uint8Array));
+    const reId = decodeId(encodeId({ ...baseDecoded.fields, anchor: registryBytes }));
+    const network = registry.getNetwork(NETWORK);
+    const listedAsset = registry.getAsset(asset);
+    if (!network || !listedAsset) throw new Error('missing network or asset');
+    const verified = anchorFromRegistry(snapshot, 'sui', 1, NETWORK, undefined, registryBytes);
+    const deposit = await suiAdapter.deriveDeposit(reId, verified);
     const saved = await insertPayment(dataSource, {
-      ...minted,
+      ...paymentColumnsOf({ id: reId, network, asset: listedAsset, adapter: suiAdapter, deposit }),
+      sweepThreshold: listedAsset.sweepThreshold,
       kind: 'single',
       amount: amount.toString(10),
     });
-    const expectedDeposit = formatSuiAddress(deriveSuiDepositRaw(REGISTRY, MERCHANT, saved.digest));
+    const expectedDeposit = formatSuiAddress(
+      deriveSuiDepositRaw(chosenRegistry, MERCHANT, saved.digest),
+    );
     expect(saved.depositAddress).toBe(expectedDeposit);
-    return { deposit: saved.depositAddress, digest: saved.digest };
+    return { deposit: saved.depositAddress, digest: saved.digest, registry: chosenRegistry };
   }
 
   function readPayment(digest: Buffer): Promise<PaymentEntity> {
@@ -141,7 +176,7 @@ describe('the monitor on Sui', () => {
   }
 
   it('follows a payment from seen to paid and forwarded', async () => {
-    const { deposit, digest } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
+    const { deposit, digest, registry: reg } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
     node.addCheckpoint(10n, {
       transactions: [
         {
@@ -164,7 +199,7 @@ describe('the monitor on Sui', () => {
     });
 
     const sweptBytes = SweptEvent.serialize({
-      registry: formatSuiAddress(REGISTRY),
+      registry: formatSuiAddress(reg),
       deposit,
       destination: formatSuiAddress(MERCHANT),
       digest,
@@ -196,9 +231,9 @@ describe('the monitor on Sui', () => {
   });
 
   it('counts a payment made through the contract as paid and forwarded at once, with nothing left to sweep', async () => {
-    const { deposit, digest } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
+    const { deposit, digest, registry: reg } = await registerDeposit(SUI_ASSET, 2_500_000_000n);
     const sweptBytes = SweptEvent.serialize({
-      registry: formatSuiAddress(REGISTRY),
+      registry: formatSuiAddress(reg),
       deposit,
       destination: formatSuiAddress(MERCHANT),
       digest,
@@ -262,9 +297,9 @@ describe('the monitor on Sui', () => {
   });
 
   it('persists a refused coin payout as deferred', async () => {
-    const { deposit, digest } = await registerDeposit(USDC_ASSET, 2_000_000n);
+    const { deposit, digest, registry: reg } = await registerDeposit(USDC_ASSET, 2_000_000n);
     const inputs = [
-      { objectId: formatSuiAddress(REGISTRY) },
+      { objectId: formatSuiAddress(reg) },
       {},
       { pure: MERCHANT },
       { pure: bcs.byteVector().serialize(digest).toBytes() },
@@ -362,6 +397,55 @@ describe('the monitor on Sui', () => {
     expect(await readPayment(digest)).toMatchObject({
       status: 'paid',
       receivedConfirmed: '500000000',
+    });
+  });
+
+  it('tracks and settles a payment on an unlisted future Registry shard without restarting', async () => {
+    const futureRegistry = deriveSuiRegistryIdRaw(parseSuiAddress(ROOT_ID), 9n);
+    const { deposit, digest } = await registerDeposit(SUI_ASSET, 1_000_000_000n, futureRegistry);
+    expect(formatSuiAddress(REGISTRY)).not.toBe(formatSuiAddress(futureRegistry));
+
+    node.addCheckpoint(10n, {
+      transactions: [
+        {
+          digest: 'future-pay-10',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: SUI_TYPE, amount: '1000000000' }],
+          events: { events: [] },
+        },
+      ],
+    });
+    const sweptBytes = SweptEvent.serialize({
+      registry: formatSuiAddress(futureRegistry),
+      deposit,
+      destination: formatSuiAddress(MERCHANT),
+      digest,
+      coinType: SUI_TYPE.slice(2),
+      merchantAmount: 995_000_000,
+      feeAmount: 5_000_000,
+    }).toBytes();
+    node.addCheckpoint(11n, {
+      transactions: [
+        {
+          digest: 'future-sweep-11',
+          transaction: { sender: SENDER, kind: { data: { oneofKind: undefined } } },
+          effects: { status: { success: true } },
+          balanceChanges: [{ address: deposit, coinType: SUI_TYPE, amount: '-1000000000' }],
+          events: {
+            events: [
+              { eventType: `${PACKAGE}::deposit::Swept`, contents: { value: sweptBytes } },
+            ],
+          },
+        },
+      ],
+    });
+
+    const mon = startMonitor({ firstBlock: 10n });
+    await mon.runOnce();
+    expect(await readPayment(digest)).toMatchObject({
+      status: 'paid',
+      settlementStatus: 'forwarded',
     });
   });
 });

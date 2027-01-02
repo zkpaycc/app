@@ -3,6 +3,7 @@ export * from './create-provider-pool.js';
 export * from './families/index.js';
 export type * from './families/sui-checkpoint.js';
 export { SuiCheckpointClient } from './families/sui-grpc.js';
+export { SuiRegistryDirectory } from './families/sui-registries.js';
 export * from './families/yellowstone/account-filter.js';
 export * from './families/yellowstone/client.js';
 export type * from './families/yellowstone/transaction.js';

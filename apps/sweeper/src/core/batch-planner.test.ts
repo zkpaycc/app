@@ -27,10 +27,15 @@ function transferOf(
   label: string,
   asset: string,
   destinationHex: string,
-  options: { readonly attempts?: number; readonly maxBatchSize?: number | null } = {},
-): TransferItem & { readonly label: string } {
+  options: {
+    readonly attempts?: number;
+    readonly maxBatchSize?: number | null;
+    readonly partition?: string;
+  } = {},
+): TransferItem & { readonly label: string; readonly partition?: string } {
   return {
     label,
+    ...(options.partition === undefined ? {} : { partition: options.partition }),
     digest: randomBytes(32),
     asset,
     threshold: 1n,
@@ -115,6 +120,23 @@ describe('partitionForBatching', () => {
     ]);
   });
 
+  it('separates items with different partitionKey even in the same tier and asset', () => {
+    const items = [
+      transferOf('r0-a', 'SUI', '01', { partition: 'reg0' }),
+      transferOf('r1-a', 'SUI', '01', { partition: 'reg1' }),
+      transferOf('r0-b', 'SUI', '02', { partition: 'reg0' }),
+      transferOf('r1-b', 'SUI', '02', { partition: 'reg1', attempts: 1 }),
+    ];
+
+    const tiers = partitionForBatching(items, (i) => i, {
+      maxBatchSize: 20,
+      groupKey: (i) => [i.asset],
+      partitionKey: (i) => (i as { readonly partition?: string }).partition ?? '',
+    });
+
+    expect(labels(tiers)).toEqual([['r0-a', 'r0-b'], ['r1-a'], ['r1-b']]);
+  });
+
   it('leaves a single item or maxBatchSize=1 untouched', () => {
     const single = [transferOf('only', 'TOK_A', '01')];
     expect(
@@ -189,5 +211,18 @@ describe('planBatches', () => {
     const batches = planBatches(items, { maxBatchSize: 20, maxBatchWeight: 10_000_000n });
 
     expect(batches.map((b) => b.length)).toEqual([5, 5, 2]);
+  });
+
+  it('never mixes items with different partitionKey in the same planned batch', () => {
+    const a = { ...itemOf(10n), item: { ...itemOf(10n).item, depositAddress: 'reg0' } };
+    const b = { ...itemOf(10n), item: { ...itemOf(10n).item, depositAddress: 'reg1' } };
+    const c = { ...itemOf(10n), item: { ...itemOf(10n).item, depositAddress: 'reg0' } };
+
+    const batches = planBatches([a, b, c], {
+      maxBatchSize: 20,
+      partitionKey: (item) => item.depositAddress,
+    });
+
+    expect(batches).toEqual([[a, c], [b]]);
   });
 });

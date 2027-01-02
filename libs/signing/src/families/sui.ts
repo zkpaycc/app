@@ -7,6 +7,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { digest as digestOf, type DecodedId } from '@zkpay/core';
 import type { RegistryClient } from '@zkpay/registry';
 import {
+  deriveSuiRegistryIdRaw,
   formatSuiAddress,
   normalizeSuiAddress,
   parseSuiAddress,
@@ -19,6 +20,7 @@ import type { SigningFamilyDriver } from './contract.js';
 export interface SuiSweepRequest {
   readonly network: string;
   readonly paymentIds: readonly string[];
+  readonly registryIndex: number;
   /** The BCS bytes of its `TransactionData`. */
   readonly transaction: Uint8Array;
 }
@@ -85,14 +87,21 @@ function decode(bytes: Uint8Array) {
 
 function assertSweepsOnly(
   program: Program,
-  { network, paymentIds }: SuiSweepRequest,
+  { network, paymentIds, registryIndex }: SuiSweepRequest,
   registry: RegistryClient,
 ): void {
-  const { anchor, packageId } = registry.getSchemeDeployment(network, 'sui/1') ?? {};
-  if (anchor === undefined || packageId === undefined) {
+  const { packageId, rootId } = registry.getSchemeDeployment(network, 'sui/1') ?? {};
+  if (packageId === undefined || rootId === undefined) {
     throw new SigningPolicyError('unknown_deployment', `No sui/1 package is known on ${network}`);
   }
-  const contract = { family: 'sui', network, anchor: parseSuiAddress(anchor) };
+  if (!Number.isSafeInteger(registryIndex) || registryIndex < 0) {
+    throw new SigningPolicyError(
+      'invalid_registry_index',
+      `Invalid Sui registry index ${String(registryIndex)}`,
+    );
+  }
+  const expectedAnchor = deriveSuiRegistryIdRaw(parseSuiAddress(rootId), BigInt(registryIndex));
+  const contract = { family: 'sui', network, anchor: expectedAnchor };
   const allowed = new Set(readPaymentIds(paymentIds, contract, registry).map(sweepOf));
 
   const calls = program.commands.filter(
