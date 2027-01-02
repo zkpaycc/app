@@ -51,6 +51,7 @@ const ApiEnvSchema = BaseEnvSchema.extend({
   PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default(DEFAULT_ENDPOINTS.pay),
   CORS_ORIGINS: z.string().default(`${DEFAULT_ENDPOINTS.pay},${DEFAULT_ENDPOINTS.dashboard}`),
   ISSUANCE_CLOSED_NETWORKS: z.string().default(''),
+  SUI_EXCLUDED_REGISTRIES: z.string().default(''),
   ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
 });
 
@@ -99,6 +100,7 @@ export type DatabaseConfig = z.infer<typeof DatabaseEnvSchema>;
 export type ReadinessConfig = z.infer<typeof ReadinessEnvSchema>;
 export type ApiConfig = z.infer<typeof ApiEnvSchema> & ProviderKeys & {
   readonly issuanceClosedNetworks: readonly string[];
+  readonly suiExcludedRegistries: readonly string[];
   readonly corsOrigins: readonly string[];
 };
 export type WorkerConfig = z.infer<typeof WorkerEnvSchema> & ProviderKeys;
@@ -115,6 +117,20 @@ export type RelayConfig = z.infer<typeof RelayEnvSchema> & {
 function parseUniqueCsv(value: string): string[] {
   const values = value.split(',').map((entry) => entry.trim());
   return [...new Set(values)].filter((entry) => entry !== '');
+}
+
+const NON_NEGATIVE_INT = /^(?:0|[1-9][0-9]*)$/;
+const SUI_HEX_ADDRESS = /^0x[0-9a-f]{1,64}$/i;
+
+function parseSuiExcludedRegistries(value: string): string[] {
+  const normalized = parseUniqueCsv(value).map((entry) => {
+    if (NON_NEGATIVE_INT.test(entry)) return entry;
+    if (SUI_HEX_ADDRESS.test(entry)) return `0x${entry.slice(2).toLowerCase().padStart(64, '0')}`;
+    throw new Error(
+      `Config error: SUI_EXCLUDED_REGISTRIES entry "${entry}" must be a non-negative integer index or a Sui address`,
+    );
+  });
+  return [...new Set(normalized)];
 }
 
 export function parseDailyGasFeeCapsJson(
@@ -208,6 +224,7 @@ export function parseApiConfig(env: Environment): ApiConfig {
     ...parsed,
     providerAuth: parseProviderAuth(env),
     issuanceClosedNetworks: parseUniqueCsv(parsed.ISSUANCE_CLOSED_NETWORKS),
+    suiExcludedRegistries: parseSuiExcludedRegistries(parsed.SUI_EXCLUDED_REGISTRIES),
     corsOrigins: parseUniqueCsv(parsed.CORS_ORIGINS),
   };
 }

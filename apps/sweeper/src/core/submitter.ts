@@ -59,7 +59,8 @@ export class BatchSubmitter {
     canSign: CanSign,
     signal?: AbortSignal,
   ): Promise<SubmitOutcome> {
-    const { adapter, store, economics, anchors, logger, network } = this.options;
+    const { adapter, store, economics, logger, network } = this.options;
+    const anchors = (await adapter.resolveAnchors?.()) ?? this.options.anchors;
     const thresholds = await economics.readThresholds();
     const balances = await store.listByKeys(keys, thresholds, anchors);
     if (balances.length === 0) {
@@ -104,6 +105,7 @@ export class BatchSubmitter {
       const [first, ...overflow] = planBatches(inspection.ready, {
         maxBatchSize: effectiveBatchSize,
         maxBatchWeight: adapter.capabilities.maxBatchWeight,
+        partitionKey: adapter.batchPartitionKey?.bind(adapter),
       });
       if (overflow.length > 0) {
         await store.moveToBack(overflow.flat().map(({ item }) => item));

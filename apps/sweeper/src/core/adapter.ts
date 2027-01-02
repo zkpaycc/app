@@ -153,6 +153,10 @@ export interface TxAdapter<
 
   batchGroupKey?(item: TransferItem): readonly string[];
 
+  batchPartitionKey?(item: TransferItem): string;
+
+  resolveAnchors?(options?: { readonly refresh?: boolean }): Promise<readonly Buffer[]>;
+
   broadcast(rawTx: Buffer, txHash: string): Promise<BroadcastOutcome>;
 
   /** `versions` are one transaction and its replacements, the oldest first. */

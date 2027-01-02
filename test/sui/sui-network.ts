@@ -13,7 +13,7 @@ import {
   type Snapshot,
 } from '@zkpay/registry';
 import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
-import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
+import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
 import { findProgram, runInBackground } from '../child-process.js';
 import { findFreePort } from '../free-port.js';
 import { openTemporaryFolder } from '../temporary-folder.js';
@@ -37,6 +37,7 @@ export interface SuiConnectionInfo {
   readonly url: string;
   readonly bankSecretKey: string;
   readonly packageId: string;
+  readonly rootId: string;
   readonly registryId: string;
 }
 
@@ -59,7 +60,7 @@ export class SuiNetwork {
     if (options?.epochMs === undefined && shared !== undefined) {
       const info = JSON.parse(shared) as SuiConnectionInfo;
       const network = new SuiNetwork(info.url, Ed25519Keypair.fromSecretKey(info.bankSecretKey));
-      network.setDeployment(info.registryId, info.packageId);
+      network.setDeployment(info.registryId, info.packageId, info.rootId);
       return network;
     }
     return SuiNetwork.start(resources, options);
@@ -87,11 +88,12 @@ export class SuiNetwork {
   }
 
   connectionInfo(): SuiConnectionInfo {
-    const { anchor, packageId } = this.deployment;
+    const { anchor, packageId, rootId } = this.deployment;
     return {
       url: this.url,
       bankSecretKey: this.bank.getSecretKey(),
       packageId: packageId ?? '',
+      rootId: rootId ?? '',
       registryId: anchor,
     };
   }
@@ -236,12 +238,14 @@ export class SuiNetwork {
     });
   }
 
-  private setDeployment(anchor: string, packageId: string): void {
+  private setDeployment(anchor: string, packageId: string, rootId: string): void {
     const { schemeDeployments } = this.snapshot;
     this.snapshot = {
       ...this.snapshot,
       schemeDeployments: schemeDeployments.map((deployment) =>
-        deployment.caip2 === NETWORK ? { ...deployment, anchor, packageId } : deployment,
+        deployment.caip2 === NETWORK
+          ? { ...deployment, anchor, packageId, rootId, registries: [anchor] }
+          : deployment,
       ),
     };
   }
@@ -249,8 +253,24 @@ export class SuiNetwork {
   private async deployContract(): Promise<void> {
     const publish = buildImmutablePublishTx(this.bank.toSuiAddress());
     const { packageId, listChanged } = await this.run(publish);
+    const [rootId = ''] = listChanged(/::deposit::Root$/);
     const [anchor = ''] = listChanged(/::deposit::Registry$/);
-    this.setDeployment(anchor, packageId);
+    this.setDeployment(anchor, packageId, rootId);
+  }
+
+  async createRegistry(): Promise<string> {
+    const { packageId = '', rootId = '' } = this.deployment;
+    const owner = this.bank.toSuiAddress();
+    const { objects } = await this.client.core.listOwnedObjects({
+      owner,
+      type: `${packageId}::deposit::FeeCollectorCap`,
+    });
+    const [feeCollectorCapId = ''] = objects.map(({ objectId }) => objectId);
+    const tx = buildCreateRegistryTx({ packageId, rootId, feeCollectorCapId, sender: owner });
+    const { listChanged } = await this.run(tx);
+    const [registryId = ''] = listChanged(/::deposit::Registry$/);
+    if (registryId === '') throw new Error('create_registry created no Registry object');
+    return registryId;
   }
 }
 

@@ -132,6 +132,23 @@ describe('the configuration of a process', () => {
     expect(parseApiConfig(env).issuanceClosedNetworks).toEqual(['eip155:1', 'eip155:8453']);
   });
 
+  it('parses and normalizes SUI_EXCLUDED_REGISTRIES indices and addresses', () => {
+    const shortAddr = '0x0abc';
+    const fullAddr = `0x${'0abc'.padStart(64, '0')}`;
+    const env = {
+      ...API_ENV,
+      SUI_EXCLUDED_REGISTRIES: `0, 2, ${shortAddr}, ${fullAddr.toUpperCase()}, 2`,
+    };
+
+    expect(parseApiConfig(env).suiExcludedRegistries).toEqual(['0', '2', fullAddr]);
+    expect(() =>
+      parseApiConfig({ ...API_ENV, SUI_EXCLUDED_REGISTRIES: '-1' }),
+    ).toThrow('Config error: SUI_EXCLUDED_REGISTRIES');
+    expect(() =>
+      parseApiConfig({ ...API_ENV, SUI_EXCLUDED_REGISTRIES: 'not-a-registry' }),
+    ).toThrow('Config error: SUI_EXCLUDED_REGISTRIES');
+  });
+
   it('gives modules that share a process the same settings for it', () => {
     const env = {
       ...STORES,

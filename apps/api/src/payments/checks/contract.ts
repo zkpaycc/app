@@ -73,14 +73,17 @@ export async function verifyAnchor(
   blame: Blame,
   runtime: ApiRuntimeService,
 ): Promise<VerifiedAnchor> {
-  const { caip2: network, scheme, anchor: expected } = deployment;
-  if (!Buffer.from(adapter.parseAddress(expected)).equals(decoded.fields.anchor)) {
-    throw unprocessable(
+  const { caip2: network, scheme, anchor: expected, rootId, packageId } = deployment;
+  const mismatch = () =>
+    unprocessable(
       API_ERROR_CODES.unsupportedAnchor,
       `Payment ID anchor does not match the active contract for "${scheme}" on "${network}". ${SDK_ADVICE}`,
       blame('network'),
       { scheme, network, expected_anchor: expected, ...SDK_UPDATE },
     );
+
+  if (rootId === undefined && !Buffer.from(adapter.parseAddress(expected)).equals(decoded.fields.anchor)) {
+    throw mismatch();
   }
 
   const check = await runtime.contracts.check(decoded, adapter, network);
@@ -94,6 +97,13 @@ export async function verifyAnchor(
       blame('network'),
       { reason: check.reason },
     );
+  }
+  if (
+    rootId !== undefined &&
+    (check.anchor.constants['rootId'] !== rootId ||
+      (packageId !== undefined && check.anchor.constants['packageId'] !== packageId))
+  ) {
+    throw mismatch();
   }
   return check.anchor;
 }

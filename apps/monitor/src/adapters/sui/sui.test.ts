@@ -288,6 +288,44 @@ describe('Sui adapter', () => {
       expect(candidates).toEqual([]);
       expect(sweepFacts).toEqual([]);
     });
+
+    it('reads Swept and refused payouts from an unlisted second Registry of the same package', async () => {
+      const SECOND_REGISTRY = bytesOf(0xcc);
+      const SECOND_DEPOSIT = formatSuiAddress(deriveSuiDepositRaw(SECOND_REGISTRY, MERCHANT, DIGEST));
+      const secondPayment = watchedPayment(NETWORK, SECOND_DEPOSIT);
+      const multiProcessor = new BlockProcessor({
+        payments: lookupOf(payment, secondPayment),
+        logger: createLogger('test', { sink: () => undefined }),
+      });
+
+      const swept = SweptEvent.serialize({
+        registry: formatSuiAddress(SECOND_REGISTRY),
+        deposit: SECOND_DEPOSIT,
+        destination: formatSuiAddress(MERCHANT),
+        digest: DIGEST,
+        coinType: USDC.slice(2),
+        merchantAmount: 995,
+        feeAmount: 5,
+      }).toBytes();
+      const sweptBlock = await readBlock({}, {
+        gains: [gain(SECOND_DEPOSIT, USDC, -1_000)],
+        events: [{ eventType: `${PACKAGE}::deposit::Swept`, contents: { value: swept } }],
+      });
+      expect((await multiProcessor.match(sweptBlock)).sweepFacts).toMatchObject([
+        { payment: secondPayment, kind: 'swept', merchantAmount: 995n, feeAmount: 5n },
+      ]);
+
+      const refusedBlock = await readBlock({
+        ...calling({
+          name: 'sweep_coins',
+          inputs: [{ objectId: formatSuiAddress(SECOND_REGISTRY) }, {}, ...PAYMENT],
+        }),
+        ...failedWith(denied(formatSuiAddress(SECOND_REGISTRY))),
+      });
+      expect((await multiProcessor.match(refusedBlock)).sweepFacts).toMatchObject([
+        { payment: secondPayment, kind: 'deferred' },
+      ]);
+    });
   });
 
   describe('refused payouts', () => {

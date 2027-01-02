@@ -1,16 +1,24 @@
 import type { RpcProviderPool } from '@app/chain';
 import { cleanForeignText } from '@app/domain';
 import type { SuiClientTypes } from '@mysten/sui/client';
-import { schemeConstants } from '@zkpay/sdk/sui';
+import {
+  deriveSuiRegistryId,
+  formatSuiAddress,
+  normalizeSuiAddress,
+  parseSuiRegistryBcs,
+  parseSuiRootBcs,
+  schemeConstants,
+} from '@zkpay/sdk/sui';
 import { isSuiSweepConflict } from '@zkpay/sdk/sui/sweep';
 import type { BroadcastResult } from '../broadcast.js';
 import { SuiNodes, SuiNotFoundError } from './sui-nodes.js';
-import type { Coin, SharedObject, SuiContract } from './sui-package.js';
+import type { Coin, SharedObject } from './sui-package.js';
 import { decodeSigned } from './sui-transaction.js';
 
 const EXECUTION = { effects: true, events: true } as const;
 const COIN_PAGE_SIZE = 1_000;
 const MAX_COIN_PAGES = 20;
+const MAX_ROOT_COUNT = 1_024;
 
 export interface Execution {
   readonly error: string | null;
@@ -27,36 +35,111 @@ type ExecutionResult =
   | SuiClientTypes.TransactionResult<typeof EXECUTION>
   | SuiClientTypes.SimulateTransactionResult<typeof EXECUTION>;
 
-interface Deployment {
+export interface BaseDeployment {
   readonly chain: string;
-  readonly contract: SuiContract;
+  readonly accumulatorRoot: SharedObject;
+}
+
+export interface ResolvedRegistry {
+  readonly shared: SharedObject;
+  readonly index: number;
 }
 
 export class SuiChain {
   private readonly nodes: SuiNodes;
-  private deployment: Deployment | undefined;
+  private baseDeployment: BaseDeployment | undefined;
+  private readonly registries = new Map<string, Promise<ResolvedRegistry>>();
 
   constructor(
     pool: RpcProviderPool,
-    private readonly ids: { readonly packageId: string; readonly registryId: string },
+    private readonly ids: { readonly packageId: string; readonly rootId: string },
   ) {
     this.nodes = new SuiNodes(pool);
   }
 
-  async readDeployment(): Promise<Deployment> {
-    const { packageId, registryId } = this.ids;
+  async readBaseDeployment(): Promise<BaseDeployment> {
     const { accumulatorRootObjectId } = schemeConstants();
-    this.deployment ??= await this.nodes.read('getObjects', async ({ core }, signal) => {
+    this.baseDeployment ??= await this.nodes.read('getObjects', async ({ core }, signal) => {
       const { chainIdentifier } = await core.getChainIdentifier({ signal });
       const { objects } = await core.getObjects({
-        objectIds: [registryId, accumulatorRootObjectId],
+        objectIds: [accumulatorRootObjectId],
         signal,
       });
-      const [registry, accumulatorRoot] = objects.map(sharedObjectOf);
-      if (!registry || !accumulatorRoot) throw new Error('Objects are missing');
-      return { chain: chainIdentifier, contract: { packageId, registry, accumulatorRoot } };
+      const [accumulatorRoot] = objects.map(sharedObjectOf);
+      if (!accumulatorRoot) throw new Error('AccumulatorRoot object is missing');
+      return { chain: chainIdentifier, accumulatorRoot };
     });
-    return this.deployment;
+    return this.baseDeployment;
+  }
+
+  readRootCount(): Promise<number> {
+    const normalizedPkg = normalizeSuiAddress(this.ids.packageId);
+    const normalizedRoot = normalizeSuiAddress(this.ids.rootId);
+    return this.nodes.read('getObjects', async ({ core }, signal) => {
+      const { objects } = await core.getObjects({
+        objectIds: [normalizedRoot],
+        include: { content: true },
+        signal,
+      });
+      const object = objects[0];
+      if (object === undefined) throw new Error(`Root object ${normalizedRoot} is missing`);
+      if (object instanceof Error) throw object;
+      const shared = sharedObjectOf(object);
+      if (normalizeMoveType(object.type) !== `${normalizedPkg}::deposit::Root`) {
+        throw new Error(`Root object ${shared.objectId} has unexpected type ${object.type}`);
+      }
+      const parsed = parseSuiRootBcs(object.content);
+      if (
+        parsed === null ||
+        formatSuiAddress(parsed.id) !== normalizedRoot ||
+        parsed.count < 1n ||
+        parsed.count > BigInt(MAX_ROOT_COUNT)
+      ) {
+        throw new Error(`Root object ${shared.objectId} has invalid BCS contents`);
+      }
+      return Number(parsed.count);
+    });
+  }
+
+  readRegistry(registryId: string): Promise<ResolvedRegistry> {
+    const key = normalizeSuiAddress(registryId);
+    const cached = this.registries.get(key);
+    if (cached !== undefined) return cached;
+
+    const normalizedPkg = normalizeSuiAddress(this.ids.packageId);
+    const normalizedRoot = normalizeSuiAddress(this.ids.rootId);
+    const pending = this.nodes
+      .read('getObjects', async ({ core }, signal) => {
+        const { objects } = await core.getObjects({
+          objectIds: [key],
+          include: { content: true },
+          signal,
+        });
+        const object = objects[0];
+        if (object === undefined) throw new Error(`Registry object ${key} is missing`);
+        if (object instanceof Error) throw object;
+        const shared = sharedObjectOf(object);
+        if (normalizeMoveType(object.type) !== `${normalizedPkg}::deposit::Registry`) {
+          throw new Error(`Registry object ${key} has unexpected type ${object.type}`);
+        }
+        const parsed = parseSuiRegistryBcs(object.content);
+        if (
+          parsed === null ||
+          parsed.index > BigInt(Number.MAX_SAFE_INTEGER) ||
+          formatSuiAddress(parsed.id) !== key ||
+          formatSuiAddress(parsed.root) !== normalizedRoot ||
+          deriveSuiRegistryId(normalizedRoot, parsed.index) !== key
+        ) {
+          throw new Error(`Registry object ${key} failed BCS root verification`);
+        }
+        return { shared, index: Number(parsed.index) };
+      })
+      .catch((error: unknown) => {
+        this.registries.delete(key);
+        throw error;
+      });
+    this.registries.set(key, pending);
+    return pending;
   }
 
   readEpoch(): Promise<{ readonly epoch: bigint; readonly gasPrice: bigint }> {
@@ -155,6 +238,12 @@ export class SuiChain {
       events,
     };
   }
+}
+
+function normalizeMoveType(type: string): string {
+  const separator = type.indexOf('::');
+  if (separator === -1) return type;
+  return `${normalizeSuiAddress(type.slice(0, separator))}${type.slice(separator)}`;
 }
 
 function sharedObjectOf(object: SuiClientTypes.Object | Error): SharedObject {
