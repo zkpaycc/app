@@ -94,7 +94,7 @@ export class EvmRecordReader {
       kind: kind === 'swept' ? 'settled' : 'deferred',
       payoutAmount: merchantAmount,
       feeAmount,
-      executor: getAddress(receipt.from),
+      executor: `${this.network.id}:${getAddress(receipt.from)}`,
     };
   }
 }

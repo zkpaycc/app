@@ -6,9 +6,9 @@ import {
   type IdFields,
 } from '@zkpay/core';
 import { NETWORKS } from '@zkpay/registry';
-import { eip155Adapter } from '@zkpay/sdk/evm';
+import { eip155Adapter } from '@zkpay/chains/evm';
 import { mintId } from '@zkpay/sdk/mint';
-import { solanaAdapter } from '@zkpay/sdk/solana';
+import { solanaAdapter } from '@zkpay/chains/solana';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { providerAt } from '../../../test/provider-at.js';

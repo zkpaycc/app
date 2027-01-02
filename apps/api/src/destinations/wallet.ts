@@ -2,6 +2,7 @@ import {
   API_ERROR_CODES,
   ApiDomainError,
   networkRefOf,
+  splitCaip10,
   validateDestination,
   type DestinationValidation,
 } from '@app/domain';
@@ -127,9 +128,9 @@ function splitChain(
   input: string,
   family: string,
 ): { readonly chain: string | null; readonly address: string } {
-  const parts = input.split(':');
-  return parts.length === 3 && parts[0] === family
-    ? { chain: `${family}:${parts[1] ?? ''}`, address: parts[2] ?? '' }
+  const parsed = splitCaip10(input);
+  return parsed !== null && parsed.family === family
+    ? { chain: parsed.chain, address: parsed.address }
     : { chain: null, address: input };
 }
 

@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { bcs } from '@mysten/sui/bcs';
 import { Transaction, TransactionDataBuilder } from '@mysten/sui/transactions';
-import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
+import { SUI_NATIVE_COIN_TYPE } from '@zkpay/chains/sui';
 import type { TransferItem as DueBalance } from '../../core/adapter.js';
 import { addSweep, type Coin, type SuiContract } from './sui-package.js';
 

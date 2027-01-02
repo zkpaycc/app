@@ -6,7 +6,7 @@ import {
   toCaip10,
   toCaip19,
   toCaip2,
-  type SuiNetworkRefMap,
+  type NetworkRefMap,
 } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import {
@@ -37,8 +37,8 @@ export async function seedFormatVectors(
   assertLocalDatabase(databaseUrl);
 
   const vectors = JSON.parse(readFileSync(VECTORS_FILE, 'utf8')) as FormatVector[];
-  const suiRefMap = createRegistryClient(getSnapshot()).getSuiNetworkRefMap();
-  const payments = vectors.map((vector) => toPayment(vector, suiRefMap));
+  const refMap = createRegistryClient(getSnapshot()).getNetworkRefMap();
+  const payments = vectors.map((vector) => toPayment(vector, refMap));
 
   const dataSource = createAppDataSource(databaseUrl, DATABASE_LIMITS.migrate);
   await dataSource.initialize();
@@ -59,7 +59,7 @@ export async function seedFormatVectors(
 
 function toPayment(
   { name, id, digest, paymentRef }: FormatVector,
-  suiRefMap: SuiNetworkRefMap,
+  refMap: NetworkRefMap,
 ): Partial<PaymentEntity> {
   const decoded = decodeId(id);
   const columns = idColumnsOf(decoded);
@@ -75,10 +75,10 @@ function toPayment(
   if (family === undefined) {
     throw new Error(`Unknown family code ${String(fields.family)} in ${name}`);
   }
-  const network = toCaip2(family, fields.networkRef, suiRefMap);
-  const asset = toCaip19(family, fields.networkRef, terms.asset, suiRefMap);
+  const network = toCaip2(family, fields.networkRef, refMap);
+  const asset = toCaip19(family, fields.networkRef, terms.asset, refMap);
   const destination = formatFamilyRawBytes(family, fields.destination);
-  const destinationCaip10 = toCaip10(family, fields.networkRef, destination, suiRefMap);
+  const destinationCaip10 = toCaip10(family, fields.networkRef, destination, refMap);
   if (network === undefined || asset === undefined || destinationCaip10 === undefined) {
     throw new Error(`Failed to compute CAIP identifiers for seed vector ${name}`);
   }

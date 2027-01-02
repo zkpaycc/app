@@ -12,8 +12,6 @@ export const REFUSING_WALLET = `0x${'be'.repeat(20)}`;
 export const UNREADABLE_WALLET = `0x${'dd'.repeat(20)}`;
 export const TOKEN_CONTRACT = `0x${'70'.repeat(20)}`;
 
-const SOLANA_RENT = 'SysvarRent111111111111111111111111111111111';
-
 const TAKES_THE_COIN = '0x01';
 const PROBE_ANSWERS: Readonly<Record<string, string>> = {
   [REFUSING_WALLET]: '0x00',
@@ -40,7 +38,10 @@ export async function startApiNodes(): Promise<ApiNodes> {
       return [network, node] as const;
     }),
   ]);
-  solana.answers = devnetAnswers({ [SOLANA_RENT]: RENT_ACCOUNT });
+  solana.answers = {
+    ...devnetAnswers({}),
+    getMinimumBalanceForRentExemption: { result: 329_600 },
+  };
   return {
     rpcConfig: rpcConfigOf({
       ...Object.fromEntries(evm.map(([network, { url }]) => [network, [providerAt(url)]])),
@@ -69,11 +70,3 @@ export function evmAnswers(network: string): JsonRpcTestServer['answers'] {
     },
   };
 }
-
-const RENT_ACCOUNT = {
-  lamports: 1,
-  owner: 'Sysvar1111111111111111111111111111111111111',
-  executable: false,
-  rentEpoch: 0,
-  data: [Buffer.from('0f0a000000000000000000000000f03f32', 'hex').toString('base64'), 'base64'],
-};

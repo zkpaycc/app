@@ -1,6 +1,6 @@
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { digest as digestOf, type DecodedId } from '@zkpay/core';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import {
   bytesToHex,
@@ -20,6 +20,17 @@ import type { FamilyKeyContext, FamilySigningContext, SigningFamilyDriver } from
 const GWEI = 1_000_000_000n;
 export const HIGHEST_FEE_PER_GAS = 500n * GWEI;
 export const CANCEL_GAS = 21_000n;
+
+export function highestFeePerGasFor(registry: RegistryClient, network: string): bigint {
+  const configured = registry.getNetwork(network)?.fees?.['maxFeePerGas'];
+  if (typeof configured === 'string' && /^[1-9][0-9]*$/.test(configured)) {
+    return BigInt(configured);
+  }
+  if (typeof configured === 'number' && Number.isInteger(configured) && configured > 0) {
+    return BigInt(configured);
+  }
+  return HIGHEST_FEE_PER_GAS;
+}
 
 export interface Eip155ReplacementContext {
   readonly network: string;
@@ -84,8 +95,9 @@ export const eip155SigningDriver: SigningFamilyDriver<
   async signSweep(ctx, request): Promise<SignedEip155Tx> {
     const { network, maxFeePerGas, replaces } = request;
     const signerAddress = addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
+    const feeCapLimit = highestFeePerGasFor(ctx.registry, network);
     assertSweepsOnly(request, ctx.registry);
-    assertFee(maxFeePerGas);
+    assertFee(maxFeePerGas, feeCapLimit);
     if (replaces !== undefined) assertReplaces(replaces, request, signerAddress);
     await ctx.takeFromDailyCap(network, signerAddress, addedCostOf(request));
     return signTransaction(ctx, request, signerAddress);
@@ -166,8 +178,8 @@ function keyOf({ destination, digest }: SweepTarget): string {
   return `${destination}:${digest}`.toLowerCase();
 }
 
-function assertFee(maxFeePerGas: bigint): void {
-  if (maxFeePerGas > HIGHEST_FEE_PER_GAS) {
+function assertFee(maxFeePerGas: bigint, cap = HIGHEST_FEE_PER_GAS): void {
+  if (maxFeePerGas > cap) {
     throw new SigningPolicyError(
       'fee_cap_exceeded',
       `${maxFeePerGas.toString(10)} wei for a unit of gas is more than we pay`,
@@ -220,7 +232,7 @@ async function signEip155Cancel(
   request: Eip155CancelRequest,
 ): Promise<SignedEip155Tx> {
   const signerAddress = addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
-  assertFee(request.maxFeePerGas);
+  assertFee(request.maxFeePerGas, highestFeePerGasFor(ctx.registry, request.network));
   assertReplaces(request.replaces, request, signerAddress, ['broadcast', 'signed']);
   const cost = CANCEL_GAS * request.maxFeePerGas;
   const counted = request.replaces.gas * request.replaces.maxFeePerGas;
@@ -249,7 +261,7 @@ async function signEip155Evacuation(
   evacuateTo: string | undefined,
 ): Promise<SignedEip155Tx> {
   assertEvacuates(request, evacuateTo);
-  assertFee(request.maxFeePerGas);
+  assertFee(request.maxFeePerGas, HIGHEST_FEE_PER_GAS);
   const signerAddress = addressOf(await ctx.kms.getSecp256k1PublicKey(ctx.keyId));
   return signTransaction(ctx, { ...request, data: '0x' }, signerAddress);
 }

@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { formatSolanaAddress } from '@zkpay/sdk/solana';
+import { formatSolanaAddress } from '@zkpay/chains/solana';
 import { describe, expect, it } from 'vitest';
 import { RegistryProvider } from '../registry.js';
 import { buildSolanaSignInText, type SolanaSignInInput } from './solana-sign-in.js';
@@ -8,7 +8,7 @@ import { solanaChainFamily } from './solana.js';
 const MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 const NONCE = 'abcdefgh12345678';
-const REFUSED = { status: 401, code: 'siwe_invalid' };
+const REFUSED = { status: 401, code: 'signin_invalid' };
 
 const { auth } = solanaChainFamily;
 const registry = new RegistryProvider().client;

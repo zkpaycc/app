@@ -120,6 +120,19 @@ export async function buildOpenApiDocument(): Promise<OpenAPIObject> {
       autoTagControllers: false,
     });
 
+    const webhooks = (doc as OpenAPIObject & {
+      webhooks?: Record<string, Record<string, { responses?: Record<string, unknown> }>>;
+    }).webhooks;
+    if (webhooks !== undefined) {
+      for (const pathItem of Object.values(webhooks)) {
+        for (const operation of Object.values(pathItem)) {
+          if (operation.responses !== undefined) {
+            delete operation.responses['default'];
+          }
+        }
+      }
+    }
+
     const sorted = sortObjectKeysDeep(doc) as OpenAPIObject;
     return { ...sorted, paths: orderPathsByTag(doc.paths, sorted.paths) };
   } finally {

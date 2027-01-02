@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { pageCursor, placeTime } from '../common/page-cursor.js';
 import { DESTINATION, DESTINATION_WALLET } from '../openapi/examples.dto.js';
 import { signedBy } from './actions.js';
+import { cursorMeta, pageLimit } from './lists.js';
 import { oneLine, uuid } from './text.js';
 
 const MAX_ADDRESS_LENGTH = 200;
@@ -62,6 +64,19 @@ export const listDestinationsQuery = z.strictObject({
   }),
 });
 
+export const destinationChangeCursor = pageCursor(
+  'destination_changes',
+  z.strictObject({ time: placeTime, key: uuid }),
+);
+
 export const listDestinationChangesQuery = z.strictObject({
   livemode: destinationLivemode,
+  limit: pageLimit,
+  cursor: destinationChangeCursor.optional().meta({
+    ...cursorMeta,
+    example: z.encode(destinationChangeCursor, {
+      time: `${String(Date.parse(DESTINATION.created_at))}000`,
+      key: DESTINATION.change_id,
+    }),
+  }),
 });

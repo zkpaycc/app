@@ -4,7 +4,7 @@ import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
 import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest as digestOf, encodeId } from '@zkpay/core';
 import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
-import { decodeSolanaPubkeyRaw, formatSolanaAddress } from '@zkpay/sdk/solana';
+import { decodeSolanaPubkeyRaw, formatSolanaAddress } from '@zkpay/chains/solana';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -60,6 +60,7 @@ describe('the monitor on Solana', () => {
           id: tokenAsset(usdc),
           network: NETWORK,
           symbol: 'TESTUSDC',
+          name: 'Test USD Coin',
           decimals: 6,
           standard: 'spl',
           contract: usdc.address,

@@ -1,5 +1,6 @@
 import { ApiProperty } from '#openapi-decorators';
 import { CHANNEL, DESTINATION, SIGNED_CHANGE, SIGNED_IN_ACCOUNT } from './examples.dto.js';
+import { ApiOpenEnum } from './open-enum.js';
 import { DestinationChangeItemDto } from './webhooks.dto.js';
 
 export class DestinationDto {
@@ -30,7 +31,7 @@ export class DestinationDto {
   })
   destination!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(['active', 'replaced', 'retired'], {
     example: 'active',
     description:
       '`active`: new payments on this network can go to it. `replaced`: another wallet took its place on this network. `retired`: you retired it on this network. Payments that already pay the wallet keep paying it in every case.',
@@ -90,7 +91,7 @@ export class DestinationChangeListDto {
     type: String,
     nullable: true,
     example: null,
-    description: 'Always `null`, because this list has one page.',
+    description: 'Send it as `cursor` to get the next page. `null` on the last page.',
   })
   next_cursor!: string | null;
 }

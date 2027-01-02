@@ -1,4 +1,4 @@
-import type { AnyFamilyAdapter } from '@zkpay/core';
+import type { AnyFamilyAdapter, DestinationCheck } from '@zkpay/core';
 
 export const BACKEND_FAMILIES = ['eip155', 'solana', 'sui'] as const;
 
@@ -40,5 +40,6 @@ export interface BackendFamilySpec {
     readonly address: string;
     readonly network: string;
     readonly reader: unknown;
+    readonly check: DestinationCheck;
   }): Promise<readonly DestinationValidationIssue[]>;
 }

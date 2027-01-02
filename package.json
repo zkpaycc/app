@@ -60,6 +60,7 @@
     "@types/pg": "catalog:",
     "@types/supertest": "catalog:",
     "@typescript/native": "catalog:",
+    "@zkpay/chains": "catalog:",
     "@zkpay/core": "catalog:",
     "@zkpay/registry": "catalog:",
     "@zkpay/sdk": "catalog:",

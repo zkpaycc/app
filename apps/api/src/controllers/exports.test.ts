@@ -189,13 +189,13 @@ describe('GET /v2/exports', () => {
       return encodeId(idBytes);
     };
 
-    it('starts with `from` and ends before `to`', async () => {
+    it('starts with `created_from` and ends before `created_to`', async () => {
       await createdAt('2025-02-28T23:59:59Z');
       const first = await createdAt('2025-03-01T00:00:00Z');
       const last = await createdAt('2025-03-31T23:59:59Z');
       await createdAt('2025-04-01T00:00:00Z');
 
-      const file = await download('from=2025-03-01T00:00:00Z&to=2025-04-01T00:00:00Z');
+      const file = await download('created_from=2025-03-01T00:00:00Z&created_to=2025-04-01T00:00:00Z');
 
       expect(rowsOf(file).map(({ id }) => id)).toEqual([last, first]);
       expect(file.headers['content-disposition']).toContain('_2025-03-01_2025-04-01.csv');
@@ -211,17 +211,17 @@ describe('GET /v2/exports', () => {
     });
 
     it('is refused for more than 366 days', async () => {
-      const query = 'from=2025-01-01T00:00:00Z&to=2026-01-03T00:00:00Z';
+      const query = 'created_from=2025-01-01T00:00:00Z&created_to=2026-01-03T00:00:00Z';
       expect(await refusalOf(merchant.owner.get(`/v2/exports?${query}`), 400)).toMatchObject({
         code: 'invalid_request',
-        param: 'from',
+        param: 'created_from',
       });
     });
   });
 
   it.each([
-    ['from=yesterday', 'from'],
-    ['to=2026-13-01', 'to'],
+    ['created_from=yesterday', 'created_from'],
+    ['created_to=2026-13-01', 'created_to'],
     ['format=pdf', 'format'],
     ['livemode=yes', 'livemode'],
     ['limit=10', 'limit'],

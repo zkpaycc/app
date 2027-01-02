@@ -1,20 +1,15 @@
-import { bcs } from '@mysten/sui/bcs';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import type { Transaction } from '@mysten/sui/transactions';
-import { SUI_NATIVE_COIN_TYPE, formatSuiAddress, schemeConstants } from '@zkpay/sdk/sui';
+import {
+  SUI_NATIVE_COIN_TYPE,
+  formatSuiAddress,
+  normalizeSuiCoinType,
+  parseSuiSweptEvent,
+  schemeConstants,
+} from '@zkpay/chains/sui';
 import type { TransferItem as DueBalance } from '../../core/adapter.js';
 
 const COIN_ASSET = '/coin:';
-
-const SweptEvent = bcs.struct('Swept', {
-  registry: bcs.Address,
-  deposit: bcs.Address,
-  destination: bcs.Address,
-  digest: bcs.byteVector(),
-  coinType: bcs.string(),
-  merchantAmount: bcs.u64(),
-  feeAmount: bcs.u64(),
-});
 
 export interface Coin {
   readonly objectId: string;
@@ -77,14 +72,11 @@ export function addSweep(
 }
 
 export function sumSwept(events: readonly SuiClientTypes.Event[], packageId: string): bigint {
-  const sweptType = `${moduleOf(packageId)}::Swept`;
+  const sweptType = normalizeSuiCoinType(`${moduleOf(packageId)}::Swept`);
   return events
-    .filter(({ eventType }) => eventType === sweptType)
-    .map((event) => SweptEvent.parse(event.bcs))
-    .reduce(
-      (sum, { merchantAmount, feeAmount }) => sum + BigInt(merchantAmount) + BigInt(feeAmount),
-      0n,
-    );
+    .filter(({ eventType }) => normalizeSuiCoinType(eventType) === sweptType)
+    .map((event) => parseSuiSweptEvent(event.bcs))
+    .reduce((sum, { merchantAmount, feeAmount }) => sum + merchantAmount + feeAmount, 0n);
 }
 
 function moduleOf(packageId: string): string {

@@ -1,3 +1,4 @@
+import { canonicalizeAssetFilter } from '@app/domain';
 import type { RegistryClient } from '@zkpay/registry';
 import type { CandidateTransfer } from './block-processor.js';
 
@@ -18,6 +19,6 @@ export function matchCandidateTransfer(
   const { digest } = payment;
   if (!isListed(asset, registry)) return { match: 'unknown_asset', digest: null };
   if (network !== payment.network) return { match: 'wrong_network', digest };
-  const isExpected = asset.toLowerCase() === payment.asset.toLowerCase();
+  const isExpected = canonicalizeAssetFilter(asset) === canonicalizeAssetFilter(payment.asset);
   return { match: isExpected ? 'expected' : 'wrong_asset', digest };
 }

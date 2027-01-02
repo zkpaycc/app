@@ -5,7 +5,7 @@ import type { VerifySignInContext } from './contract.js';
 export function signInFailed(): ApiDomainError {
   return new ApiDomainError(
     401,
-    API_ERROR_CODES.siweInvalid,
+    API_ERROR_CODES.signinInvalid,
     'Sign-in failed. Request a new sign-in message.',
   );
 }
@@ -34,7 +34,7 @@ export function signInNetwork(
   if (network === undefined) {
     throw new ApiDomainError(
       401,
-      API_ERROR_CODES.siweChainUnsupported,
+      API_ERROR_CODES.signinChainUnsupported,
       `The registry has no ${family} network for sign-in.`,
     );
   }

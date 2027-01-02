@@ -1,7 +1,7 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
 import { TransactionDataBuilder } from '@mysten/sui/transactions';
 import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
-import { buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
+import { buildImmutablePublishTx } from '@zkpay/chains/sui/sweep';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { providerAt } from '../../../../test/provider-at.js';
 import { grpcWebAnswer } from '../../../../test/sui/grpc-web-answer.js';

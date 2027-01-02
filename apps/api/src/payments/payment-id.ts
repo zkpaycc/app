@@ -4,12 +4,13 @@ import { IdError, decodeId, digest as digestOf, type DecodedId } from '@zkpay/co
 export function digestOfPaymentId(id: string, param = 'id'): Buffer {
   try {
     return Buffer.from(digestOf(decodeId(id).payload));
-  } catch {
+  } catch (error) {
+    const reason = error instanceof IdError ? error.code : 'ID_FORMAT';
     throw new ApiDomainError(
       400,
-      API_ERROR_CODES.invalidKey,
+      API_ERROR_CODES.invalidId,
       `${param} must be the whole id of a payment, which starts with "zkpay1".`,
-      { param },
+      { param, details: { reason } },
     );
   }
 }

@@ -94,34 +94,77 @@ async function getOrCreateChannel(
   const adapter = findAdapter(decoded, runtime);
   const checked = await checkNewPayment({ decoded, adapter }, request, registrant, runtime);
 
-  await claimForChannel(key, id);
-  const stored = await runtime.dataSource.transaction((manager) =>
-    storeOrReuseChannel(
-      manager,
-      { ...checked.payment, merchantId: scope.merchantId, referenceId },
-      request.webhookUrl,
-    ),
+  const deployment = runtime.registry.client.getSchemeDeployment(
+    checked.payment.network,
+    `${adapter.family}/${String(decoded.fields.scheme)}`,
   );
-  const { payment, outcome } = stored;
+  const validAnchors =
+    deployment === undefined
+      ? [checked.payment.anchor]
+      : [
+          ...new Set(
+            (await runtime.listValidAnchors(checked.payment.network, deployment)).map((addr) =>
+              Buffer.from(adapter.parseAddress(addr)),
+            ),
+          ),
+        ];
+  if (!validAnchors.some((anchor) => anchor.equals(checked.payment.anchor))) {
+    validAnchors.push(checked.payment.anchor);
+  }
+  const isNewClaim = await claimForChannel(key, id, checked.warnings);
+  let stored: Awaited<ReturnType<typeof storeOrReuseChannel>>;
+  try {
+    stored = await runtime.dataSource.transaction((manager) =>
+      storeOrReuseChannel(
+        manager,
+        { ...checked.payment, merchantId: scope.merchantId, referenceId },
+        request.webhookUrl,
+        validAnchors,
+      ),
+    );
+  } catch (error) {
+    if (isNewClaim) await key.release(id);
+    throw error;
+  }
+  const { payment } = stored;
+  const isReplay = stored.outcome === 'found' && !isNewClaim;
   return {
     payment,
-    outcome,
-    warnings: [
+    outcome: stored.outcome === 'created' ? 'created' : isReplay ? 'replayed' : 'found',
+    warnings: dedupeWarnings([
       ...warningsAbout(payment, request, scope),
       ...(stored.outcome === 'found'
-        ? warnOfIgnoredFields(payment, request, {
-            scope,
-            isReplay: false,
-            storedWebhookUrl: stored.existingWebhookUrl,
-          })
+        ? [
+            ...(isReplay ? checked.warnings : []),
+            ...warnOfIgnoredFields(payment, request, {
+              scope,
+              isReplay,
+              storedWebhookUrl: stored.existingWebhookUrl,
+            }),
+          ]
         : checked.warnings),
-    ],
+    ]),
   };
 }
 
-/** Refuses a key that another request used. The id behind it doesn't matter, because the customer names the channel. */
-async function claimForChannel(key: IdempotencyKey, id: string): Promise<void> {
-  if (!(await key.claim(id))) await key.read();
+/** Refuses a key that another request used. Returns `true` if this request claimed the key. */
+async function claimForChannel(
+  key: IdempotencyKey,
+  id: string,
+  warnings: readonly PaymentWarning[],
+): Promise<boolean> {
+  if (await key.claim(id, warnings)) return true;
+  await key.read();
+  return false;
+}
+
+function dedupeWarnings(warnings: readonly PaymentWarning[]): PaymentWarning[] {
+  const seen = new Set<string>();
+  return warnings.filter((warning) => {
+    if (seen.has(warning.code)) return false;
+    seen.add(warning.code);
+    return true;
+  });
 }
 
 async function findOrCreate(
@@ -132,7 +175,7 @@ async function findOrCreate(
 ): Promise<CreatedPayment | null> {
   const { scope } = registrant;
   const remembered = await key.read();
-  const id = remembered ?? (await idFor(request, scope, runtime));
+  const id = remembered?.id ?? (await idFor(request, scope, runtime));
   const decoded = decodeNewId(id);
   const adapter = findAdapter(decoded, runtime);
   const digest = Buffer.from(digestOf(decoded.payload));
@@ -145,21 +188,28 @@ async function findOrCreate(
     return {
       payment: existing,
       outcome: isReplay ? 'replayed' : 'found',
-      warnings: [
+      warnings: dedupeWarnings([
+        ...(isReplay ? remembered.warnings : []),
         ...warningsAbout(existing, request, scope),
         ...warnOfIgnoredFields(existing, request, { scope, isReplay }),
-      ],
+      ]),
     };
   }
 
   const checked = await checkNewPayment({ decoded, adapter }, request, registrant, runtime);
-  if (!(await key.claim(id))) return null;
-  const payment = await storeNewPayment(runtime.dataSource, checked.payment, request.webhookUrl);
+  if (!(await key.claim(id, checked.warnings))) return null;
+  let payment: PaymentEntity | null;
+  try {
+    payment = await storeNewPayment(runtime.dataSource, checked.payment, request.webhookUrl);
+  } catch (error) {
+    await key.release(id);
+    throw error;
+  }
   if (payment === null) return null;
   return {
     payment,
     outcome: 'created',
-    warnings: [...checked.warnings, ...warningsAbout(payment, request, scope)],
+    warnings: dedupeWarnings([...checked.warnings, ...warningsAbout(payment, request, scope)]),
   };
 }
 

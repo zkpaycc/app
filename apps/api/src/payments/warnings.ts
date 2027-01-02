@@ -6,7 +6,7 @@ export const PAYMENT_WARNING_CODES = [
   'below_sweep_threshold',
   'fields_ignored',
   'reference_id_not_stored',
-  'solana_unfunded_destination',
+  'unfunded_destination',
 ] as const;
 
 export interface PaymentWarning {

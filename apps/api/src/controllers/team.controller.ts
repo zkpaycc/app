@@ -22,10 +22,10 @@ import { OwnerActionsService } from '../auth/owner-actions.service.js';
 import type { SessionAuth, ZkpayRequest } from '../common/http.types.js';
 import { notFound } from '../common/refusals.js';
 import {
-  CreatedWalletInviteDto,
   ReceivedWalletInviteDto,
   TeamWalletDto,
   TeamWalletListDto,
+  WalletInviteDto,
 } from '../openapi/account.dto.js';
 import { INVITE, TEAM_WALLET } from '../openapi/examples.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
@@ -63,13 +63,13 @@ export class TeamController {
     description:
       `Creates an invite for one staff wallet, with a link for the person who owns it. It works once, within 24 hours. Staff can work with payments but cannot change the account. ${OWNER_SIGNS}`,
   })
-  @ApiResponse({ status: 201, type: CreatedWalletInviteDto })
+  @ApiResponse({ status: 201, type: WalletInviteDto })
   async inviteWallet(
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
     @CurrentSession() owner: SessionAuth,
     @Body({ schema: inviteWalletBody }) request: z.output<typeof inviteWalletBody>,
-  ): Promise<CreatedWalletInviteDto> {
+  ): Promise<WalletInviteDto> {
     const { manager } = this.runtime.dataSource;
     const invited = await planWalletLink(request, this.runtime);
     const signed = await this.ownerActions.verifyAndConsumeAction(req, 'wallet.link', {
@@ -80,14 +80,12 @@ export class TeamController {
     const invite = createInvite(invited, merchant, owner, addedActionId);
     await keepInvite(invite, this.runtime);
     return {
-      invite: {
-        id: invite.id,
-        family: invite.family,
-        address: formatAccountDisplay(invite.family, invite.address),
-        role: invite.role,
-        accept_url: `${invite.origin}/settings/team/accept?invite=${invite.id}`,
-        expires_at: invite.expiresAt,
-      },
+      id: invite.id,
+      family: invite.family,
+      address: formatAccountDisplay(invite.family, invite.address),
+      role: invite.role,
+      accept_url: `${invite.origin}/settings/team/accept?invite=${invite.id}`,
+      expires_at: invite.expiresAt,
     };
   }
 

@@ -26,7 +26,7 @@ describe('what an account can read', () => {
     merchant = await api.openMerchant([WALLET]);
     staff = await api.addStaff(merchant);
     other = await api.openMerchant();
-    await merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: TOLERANCE_BPS });
+    await merchant.owner.patch('/v2/merchants/me/settings', { tolerance_bps: TOLERANCE_BPS });
     payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
     await recordTransfers(api.dataSource, payment, sweepOf(payment));
     await api.dataSource.transaction((manager) => applyTransitions(manager, [payment.digest]));
@@ -62,7 +62,7 @@ describe('what an account can read', () => {
     '/v2/exports',
     '/v2/exports?format=json',
     '/v2/merchants/me',
-    '/v2/merchant/settings',
+    '/v2/merchants/me/settings',
     '/v2/destinations',
     '/v2/destinations/changes',
     '/v2/api-keys',

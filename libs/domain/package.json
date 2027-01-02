@@ -18,9 +18,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@zkpay/chains": "catalog:",
     "@zkpay/core": "catalog:",
     "@zkpay/registry": "catalog:",
-    "@zkpay/sdk": "catalog:",
     "ulid": "catalog:",
     "zod": "catalog:"
   }

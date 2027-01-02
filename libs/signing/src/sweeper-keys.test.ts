@@ -1,8 +1,8 @@
 import { parseSweeperConfig } from '@app/domain';
 import { decodeId, digest as digestOf } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/evm';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { schemeConstants } from '@zkpay/chains/evm';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import { mintId } from '@zkpay/sdk/mint';
 import { encodeFunctionData, getAddress, toHex, zeroAddress } from 'viem';
 import { describe, expect, it } from 'vitest';

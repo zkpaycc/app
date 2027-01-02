@@ -19,5 +19,12 @@ export function finalityOf(registry: RegistryClient, network: string): Finality 
   if (finality?.kind === 'checkpoint') {
     return { tag: 'checkpoint', depth: 0n };
   }
+  if (
+    finality?.kind === 'solidified' ||
+    finality?.kind === 'masterchain' ||
+    finality?.kind === 'final'
+  ) {
+    return { tag: finality.kind, depth: 0n };
+  }
   throw new Error(`No finality policy is known for ${network}`);
 }

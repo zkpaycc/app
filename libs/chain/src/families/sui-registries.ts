@@ -1,19 +1,21 @@
 import { randomInt } from 'node:crypto';
-import { UnsupportedAnchorError, type SuiReader } from '@zkpay/core';
+import { UnsupportedAnchorError } from '@zkpay/core';
 import type { StructuredLogger } from '@app/domain';
 import { activeAnchors, type SchemeDeployment } from '@zkpay/registry';
 import {
+  MAX_SUI_REGISTRY_INDEX,
   deriveSuiRegistryId,
   findSuiRegistryIndex,
   formatSuiAddress,
   normalizeSuiAddress,
+  normalizeSuiCoinType,
   parseSuiAddress,
   parseSuiRootBcs,
   type SuiObjectMetadata,
-} from '@zkpay/sdk/sui';
+  type SuiReader,
+} from '@zkpay/chains/sui';
 
 const DEFAULT_TTL_MS = 60_000;
-const MAX_ROOT_COUNT = 1_024;
 
 export interface SuiRegistryEntry {
   readonly id: string;
@@ -29,12 +31,6 @@ function readBcsBytes(bcs: SuiObjectMetadata['bcs']): Uint8Array | null {
   if (bcs instanceof Uint8Array) return bcs;
   if (typeof bcs === 'string') return Buffer.from(bcs, 'base64');
   return null;
-}
-
-function normalizeMoveType(type: string): string {
-  const separator = type.indexOf('::');
-  if (separator === -1) return type;
-  return `${normalizeSuiAddress(type.slice(0, separator))}${type.slice(separator)}`;
 }
 
 function fallbackEntries(deployment: SchemeDeployment): SuiRegistryEntry[] {
@@ -60,7 +56,7 @@ export class SuiRegistryDirectory {
   async list(
     caip2: string,
     deployment: SchemeDeployment,
-    reader: SuiReader | undefined,
+    reader: unknown,
   ): Promise<readonly SuiRegistryEntry[]> {
     const fallback = fallbackEntries(deployment);
     const rootId = deployment.rootId;
@@ -72,7 +68,13 @@ export class SuiRegistryDirectory {
     const existing = this.inFlight.get(caip2);
     if (existing !== undefined) return existing;
 
-    const pending = this.refresh(caip2, rootId, deployment.packageId, reader, cached?.entries ?? fallback)
+    const pending = this.refresh(
+      caip2,
+      rootId,
+      deployment.packageId,
+      reader as SuiReader,
+      cached?.entries ?? fallback,
+    )
       .finally(() => {
         if (this.inFlight.get(caip2) === pending) this.inFlight.delete(caip2);
       });
@@ -83,7 +85,7 @@ export class SuiRegistryDirectory {
   async pick(
     caip2: string,
     deployment: SchemeDeployment,
-    reader: SuiReader | undefined,
+    reader: unknown,
     excluded: readonly string[],
   ): Promise<string> {
     const entries = await this.list(caip2, deployment, reader);
@@ -91,7 +93,10 @@ export class SuiRegistryDirectory {
     const available = entries.filter(
       (entry) =>
         !excludedSet.has(entry.id) &&
-        (entry.index === undefined || !excludedSet.has(String(entry.index))),
+        !excludedSet.has(`${caip2}:${entry.id}`) &&
+        (entry.index === undefined ||
+          (!excludedSet.has(String(entry.index)) &&
+            !excludedSet.has(`${caip2}:${String(entry.index)}`))),
     );
     if (available.length === 0) {
       throw new UnsupportedAnchorError(
@@ -126,7 +131,7 @@ export class SuiRegistryDirectory {
       }
       if (
         packageId !== undefined &&
-        normalizeMoveType(object.type ?? '') !== `${normalizeSuiAddress(packageId)}::deposit::Root`
+        normalizeSuiCoinType(object.type ?? '') !== `${normalizeSuiAddress(packageId)}::deposit::Root`
       ) {
         throw new Error(`Root object ${normalizedRoot} has unexpected type ${String(object.type)}`);
       }
@@ -136,7 +141,7 @@ export class SuiRegistryDirectory {
         parsed === null ||
         formatSuiAddress(parsed.id) !== normalizedRoot ||
         parsed.count < 1n ||
-        parsed.count > BigInt(MAX_ROOT_COUNT)
+        parsed.count > BigInt(MAX_SUI_REGISTRY_INDEX)
       ) {
         throw new Error(`Root object ${normalizedRoot} has invalid BCS contents`);
       }

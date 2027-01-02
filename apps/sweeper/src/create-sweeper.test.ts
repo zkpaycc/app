@@ -1,6 +1,6 @@
 import { createRegistryClient, getSnapshot, type SchemeDeployment } from '@zkpay/registry';
-import { parseSolanaAddress } from '@zkpay/sdk/solana';
-import { parseSuiAddress } from '@zkpay/sdk/sui';
+import { parseSolanaAddress } from '@zkpay/chains/solana';
+import { parseSuiAddress } from '@zkpay/chains/sui';
 import { describe, expect, it } from 'vitest';
 import { deployedAnchors } from './create-sweeper.js';
 

@@ -1,4 +1,4 @@
-import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
+import { buildDeployFactoryTx } from '@zkpay/chains/evm/sweep';
 import {
   encodeFunctionData,
   erc20Abi,

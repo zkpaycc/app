@@ -44,7 +44,7 @@
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
-            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_is_token`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_key`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `siwe_chain_unsupported`, `siwe_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`.",
+            "description": "What went wrong, for your software to act on. Known values: `action_signature_invalid`, `action_signature_required`, `asset_not_supported`, `delivery_in_progress`, `deposit_mismatch`, `destination_already_active`, `destination_already_retired`, `destination_invalid`, `destination_is_token`, `destination_managed_by_account`, `destination_not_pinned`, `destination_rejects_native`, `endpoint_inactive`, `endpoint_unreachable`, `forbidden`, `idempotency_conflict`, `internal_error`, `invalid_id`, `invalid_request`, `kind_not_supported`, `network_not_active`, `no_merchant`, `not_found`, `owner_not_removable`, `payment_already_registered`, `quote_expired`, `rate_limited`, `request_too_large`, `role_not_allowed`, `scheme_issuance_closed`, `service_unavailable`, `signin_chain_unsupported`, `signin_invalid`, `too_many_endpoints`, `unauthorized`, `unknown_term`, `unsupported_anchor`, `unsupported_family`, `unsupported_scheme`, `wallet_already_linked`, `webhook_url_not_allowed`.",
             "example": "invalid_id",
             "type": "string",
             "x-known-values": [
@@ -66,7 +66,6 @@
               "idempotency_conflict",
               "internal_error",
               "invalid_id",
-              "invalid_key",
               "invalid_request",
               "kind_not_supported",
               "network_not_active",
@@ -80,8 +79,8 @@
               "role_not_allowed",
               "scheme_issuance_closed",
               "service_unavailable",
-              "siwe_chain_unsupported",
-              "siwe_invalid",
+              "signin_chain_unsupported",
+              "signin_invalid",
               "too_many_endpoints",
               "unauthorized",
               "unknown_term",
@@ -154,6 +153,11 @@
               "null"
             ]
           },
+          "livemode": {
+            "description": "`true` if the key works with mainnets, `false` if it works with testnets.",
+            "example": false,
+            "type": "boolean"
+          },
           "name": {
             "description": "The name you gave the key.",
             "example": "Shop server",
@@ -182,11 +186,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "test_mode": {
-            "description": "`true` if the key works with testnets, `false` if it works with mainnets.",
-            "example": true,
-            "type": "boolean"
           }
         },
         "required": [
@@ -194,7 +193,7 @@
           "name",
           "prefix",
           "scopes",
-          "test_mode",
+          "livemode",
           "created_at",
           "last_used_at",
           "revoked_at"
@@ -387,6 +386,11 @@
             "example": "0x93771c34bda03d756cfd52e231311136c24f3795e50ba595214164330ccab56654b4999a545be2c670190a2207055e2028caff5743a6a7bfa5e3349fb9a0379b1b",
             "type": "string"
           },
+          "livemode": {
+            "description": "`true` for a key that works with mainnets, `false` for one that works with testnets.",
+            "example": false,
+            "type": "boolean"
+          },
           "name": {
             "description": "Your own name for the key, at most 64 characters.",
             "example": "Shop server",
@@ -409,17 +413,12 @@
             },
             "minItems": 1,
             "type": "array"
-          },
-          "test_mode": {
-            "description": "`true` for a key that works with testnets, `false` for one that works with mainnets.",
-            "example": true,
-            "type": "boolean"
           }
         },
         "required": [
           "name",
           "scopes",
-          "test_mode"
+          "livemode"
         ],
         "type": "object"
       },
@@ -546,6 +545,11 @@
             "example": "zk_test_Ab3dE6gH_...",
             "type": "string"
           },
+          "livemode": {
+            "description": "`true` if the key works with mainnets, `false` if it works with testnets.",
+            "example": false,
+            "type": "boolean"
+          },
           "name": {
             "description": "The name you gave the key.",
             "example": "Shop server",
@@ -566,11 +570,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "test_mode": {
-            "description": "`true` if the key works with testnets, `false` if it works with mainnets.",
-            "example": true,
-            "type": "boolean"
           }
         },
         "required": [
@@ -579,19 +578,8 @@
           "key",
           "prefix",
           "scopes",
-          "test_mode",
+          "livemode",
           "created_at"
-        ],
-        "type": "object"
-      },
-      "CreatedWalletInviteDto": {
-        "properties": {
-          "invite": {
-            "$ref": "#/components/schemas/WalletInviteDto"
-          }
-        },
-        "required": [
-          "invite"
         ],
         "type": "object"
       },
@@ -668,13 +656,13 @@
         "properties": {
           "action": {
             "description": "`add`: the first active wallet on this network. `change`: a wallet that takes the place of another on this network. `retire`: a wallet that takes no more new payments on this network.",
-            "enum": [
+            "example": "add",
+            "type": "string",
+            "x-known-values": [
               "add",
               "change",
               "retire"
-            ],
-            "example": "add",
-            "type": "string"
+            ]
           },
           "applied_at": {
             "description": "When the change took effect, in UTC.",
@@ -719,7 +707,7 @@
           },
           "signed_by": {
             "description": "The owner wallet that signed the change, as a CAIP-10 account id.",
-            "example": "eip155:84532:0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "example": "eip155:84532:0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
             "type": "string"
           }
         },
@@ -746,7 +734,7 @@
             "type": "array"
           },
           "next_cursor": {
-            "description": "Always `null`, because this list has one page.",
+            "description": "Send it as `cursor` to get the next page. `null` on the last page.",
             "example": null,
             "type": [
               "string",
@@ -840,7 +828,7 @@
           },
           "signed_by": {
             "description": "The wallet that signed the text, as a CAIP-10 account id.",
-            "example": "eip155:84532:0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "example": "eip155:84532:0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
             "type": "string"
           },
           "signed_text": {
@@ -851,7 +839,12 @@
           "status": {
             "description": "`active`: new payments on this network can go to it. `replaced`: another wallet took its place on this network. `retired`: you retired it on this network. Payments that already pay the wallet keep paying it in every case.",
             "example": "active",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "active",
+              "replaced",
+              "retired"
+            ]
           },
           "updated_at": {
             "description": "When the destination last changed, in UTC.",
@@ -946,7 +939,13 @@
           "status": {
             "description": "`pending`: no attempt has ended yet. `retrying`: an attempt failed and another one follows. `delivered`: your server answered 2xx. `failed`: zkpay stopped trying.",
             "example": "delivered",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "pending",
+              "retrying",
+              "delivered",
+              "failed"
+            ]
           }
         },
         "required": [
@@ -1002,7 +1001,13 @@
           "status": {
             "description": "`pending`: no attempt has ended yet. `retrying`: an attempt failed and another one follows. `delivered`: your server answered 2xx. `failed`: zkpay stopped trying.",
             "example": "delivered",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "pending",
+              "retrying",
+              "delivered",
+              "failed"
+            ]
           }
         },
         "required": [
@@ -1024,7 +1029,7 @@
             },
             "description": "The exact body that zkpay signs and sends, by envelope version.",
             "example": {
-              "2": "{\"object\":\"event\",\"id\":\"evt_01MB3RVWJDD65SPFN87PB3KPRC\",\"type\":\"payment.forwarded\",\"version\":2,\"created_at\":\"2026-12-30T15:24:58Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszqcpfg6pfnsqyu0sgwy7dgsty28mws8wn4w8730tq9q3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyd3627ehlpggldhwt28aa04udl8qy2qxm9a2wzzc4pxvd88j225rmprrreaealqyqucj6qqfgn0wj\",\"digest\":\"b8d6c3bb180f42e1772477b47138a70d129d118b8bd04759ffce22bf494dd85e\",\"ref\":\"Q3BC7-ERR1X\",\"scheme\":\"eip155/1\",\"network\":\"eip155:84532\",\"anchor\":\"eip155:84532:0xcE00271F04389E6A20b228Fb740EE9d5c7f45EB0\",\"destination\":\"eip155:84532:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3D48e63483705D78F8D5bbe44bEb35757bc19aBB\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"amount\":\"10000000\",\"quote_expiry\":null,\"kind\":\"single\",\"livemode\":false,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"forwarded\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"10000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:84532\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"amount\":\"10000000\",\"from\":\"eip155:84532:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"block_number\":\"78611127\",\"block_time\":\"2026-12-30T15:21:34Z\",\"match\":\"expected\"}],\"settlements\":[{\"network\":\"eip155:84532\",\"tx_hash\":\"0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"merchant_amount\":\"9950000\",\"fee_amount\":\"50000\",\"kind\":\"swept\",\"swept_by\":\"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\",\"block_time\":\"2026-12-30T15:23:30Z\"}],\"exceptions\":[],\"metadata\":{\"order\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks\",\"created_at\":\"2026-12-30T15:20:00Z\",\"sequence\":4},\"settlement\":{\"network\":\"eip155:84532\",\"tx_hash\":\"0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"merchant_amount\":\"9950000\",\"fee_amount\":\"50000\",\"kind\":\"swept\",\"swept_by\":\"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\",\"block_time\":\"2026-12-30T15:23:30Z\"}}}"
+              "2": "{\"object\":\"event\",\"id\":\"evt_01MB3RVWJDD65SPFN87PB3KPRC\",\"type\":\"payment.forwarded\",\"version\":2,\"created_at\":\"2026-12-30T15:24:58Z\",\"data\":{\"payment\":{\"id\":\"zkpay1qgqszqcpfg6pfnsqyu0sgwy7dgsty28mws8wn4w8730tq9q3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyd3627ehlpggldhwt28aa04udl8qy2qxm9a2wzzc4pxvd88j225rmprrreaealqyqucj6qqfgn0wj\",\"digest\":\"b8d6c3bb180f42e1772477b47138a70d129d118b8bd04759ffce22bf494dd85e\",\"ref\":\"Q3BC7-ERR1X\",\"scheme\":\"eip155/1\",\"network\":\"eip155:84532\",\"anchor\":\"eip155:84532:0xcE00271F04389E6A20b228Fb740EE9d5c7f45EB0\",\"destination\":\"eip155:84532:0x1111111111111111111111111111111111111111\",\"deposit_address\":\"0x3D48e63483705D78F8D5bbe44bEb35757bc19aBB\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"amount\":\"10000000\",\"quote_expiry\":null,\"kind\":\"single\",\"livemode\":false,\"status\":\"paid\",\"amount_status\":\"paid\",\"settlement_status\":\"forwarded\",\"destination_retired_at\":null,\"tolerance_bps\":100,\"received\":{\"confirmed\":\"10000000\",\"pending\":\"0\"},\"transfers\":[{\"network\":\"eip155:84532\",\"tx_hash\":\"0x5e1d3a76fbf824220eafc8c79ad578ad2b67d01b0c2425e2ac88d8e1ab5e6e2c\",\"source\":\"log:12\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"amount\":\"10000000\",\"from\":\"eip155:84532:0x2222222222222222222222222222222222222222\",\"status\":\"confirmed\",\"block_number\":\"78611127\",\"block_time\":\"2026-12-30T15:21:34Z\",\"match\":\"expected\"}],\"settlements\":[{\"network\":\"eip155:84532\",\"tx_hash\":\"0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"merchant_amount\":\"9950000\",\"fee_amount\":\"50000\",\"kind\":\"swept\",\"swept_by\":\"eip155:84532:0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\",\"block_time\":\"2026-12-30T15:23:30Z\"}],\"exceptions\":[],\"metadata\":{\"order\":\"4411\"},\"redirect_url\":\"https://shop.example/thanks\",\"created_at\":\"2026-12-30T15:20:00Z\",\"sequence\":4},\"settlement\":{\"network\":\"eip155:84532\",\"tx_hash\":\"0x91c7d2f04b8e6a35c1d9e07f2a4b6c8d0e1f3a5b7c9d1e2f4a6b8c0d2e4f6a81\",\"asset\":\"eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"merchant_amount\":\"9950000\",\"fee_amount\":\"50000\",\"kind\":\"swept\",\"swept_by\":\"eip155:84532:0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\",\"block_time\":\"2026-12-30T15:23:30Z\"}}}"
             },
             "type": "object"
           },
@@ -1054,9 +1059,22 @@
             ]
           },
           "type": {
-            "description": "What happened, such as `payment.confirmed`.",
+            "description": "What happened, such as `payment.confirmed`. Known values: `payment.seen`, `payment.dropped`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`, `destination.changed`, `webhook.ping`.",
             "example": "payment.forwarded",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "payment.seen",
+              "payment.dropped",
+              "payment.partial",
+              "payment.confirmed",
+              "payment.overpaid",
+              "payment.wrong_asset",
+              "payment.wrong_network",
+              "payment.forwarded",
+              "payment.deferred",
+              "destination.changed",
+              "webhook.ping"
+            ]
           }
         },
         "required": [
@@ -1097,9 +1115,22 @@
             ]
           },
           "type": {
-            "description": "What happened, such as `payment.confirmed`.",
+            "description": "What happened, such as `payment.confirmed`. Known values: `payment.seen`, `payment.dropped`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`, `destination.changed`, `webhook.ping`.",
             "example": "payment.forwarded",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "payment.seen",
+              "payment.dropped",
+              "payment.partial",
+              "payment.confirmed",
+              "payment.overpaid",
+              "payment.wrong_asset",
+              "payment.wrong_network",
+              "payment.forwarded",
+              "payment.deferred",
+              "destination.changed",
+              "webhook.ping"
+            ]
           }
         },
         "required": [
@@ -1341,12 +1372,12 @@
           },
           "return_on": {
             "description": "When the checkout page lets the payer return to `redirect_url`: once the full amount is `detected` or once it is `confirmed`.",
-            "enum": [
+            "example": "detected",
+            "type": "string",
+            "x-known-values": [
               "detected",
               "confirmed"
-            ],
-            "example": "detected",
-            "type": "string"
+            ]
           },
           "scheme": {
             "description": "The contract version that the payment uses.",
@@ -1507,7 +1538,12 @@
           "status": {
             "description": "`detected`: on the network but not confirmed. `confirmed`: counted. `dropped`: the network undid it before it was confirmed.",
             "example": "confirmed",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "detected",
+              "confirmed",
+              "dropped"
+            ]
           },
           "tx_hash": {
             "description": "The hash of the transaction.",
@@ -1631,7 +1667,7 @@
         "properties": {
           "account": {
             "description": "The wallet you signed in with, as a CAIP-10 account id.",
-            "example": "eip155:84532:0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "example": "eip155:84532:0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
             "type": "string"
           },
           "created_at": {
@@ -1657,7 +1693,11 @@
           "role": {
             "description": "What the wallet you signed in with may do: `owner` or `staff`.",
             "example": "owner",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "owner",
+              "staff"
+            ]
           }
         },
         "required": [
@@ -1700,13 +1740,13 @@
           },
           "fast_return_mode": {
             "description": "Which new one-time payments let the payer return to your website before the transfer is confirmed. `off`: none. `stablecoins_up_to`: those in USDC or USDT up to `fast_return_max_usd_cents`. `always`: all of them. `return_on` on a payment takes precedence.",
-            "enum": [
+            "example": "stablecoins_up_to",
+            "type": "string",
+            "x-known-values": [
               "off",
               "stablecoins_up_to",
               "always"
-            ],
-            "example": "stablecoins_up_to",
-            "type": "string"
+            ]
           },
           "tolerance_bps": {
             "description": "How much less than the asked amount still counts as paid, in basis points: 100 is 1%.",
@@ -2157,7 +2197,11 @@
           "kind": {
             "description": "`swept`: the money was forwarded to your destination. `deferred`: the destination refused it, and it stays at the payment address.",
             "example": "swept",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "swept",
+              "deferred"
+            ]
           },
           "merchant_amount": {
             "description": "How much reached your destination, in the smallest unit of `asset`. For `deferred` it is what the destination refused.",
@@ -2170,8 +2214,8 @@
             "type": "string"
           },
           "swept_by": {
-            "description": "The address that sent the transaction, which can be anyone. `null` if it is not known.",
-            "example": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+            "description": "The account that sent the transaction, as a CAIP-10 account id, which can be anyone. `null` if it is not known.",
+            "example": "eip155:84532:0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
             "type": [
               "string",
               "null"
@@ -2228,7 +2272,12 @@
           "match": {
             "description": "`expected` if it is what the payment asked for, `wrong_asset` or `wrong_network` if not. Only `expected` transfers count towards the amount.",
             "example": "expected",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "expected",
+              "wrong_asset",
+              "wrong_network"
+            ]
           },
           "network": {
             "description": "The network that the money arrived on, as a CAIP-2 id.",
@@ -2243,7 +2292,12 @@
           "status": {
             "description": "`detected`: on the network but not confirmed. `confirmed`: counted. `dropped`: the network undid it before it was confirmed.",
             "example": "confirmed",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "detected",
+              "confirmed",
+              "dropped"
+            ]
           },
           "tx_hash": {
             "description": "The hash of the transaction. On Solana it is the signature, on Sui the digest.",
@@ -2511,12 +2565,12 @@
           },
           "return_on": {
             "description": "When the checkout page lets the payer return to `redirect_url`: once the full amount is `detected` or once it is `confirmed`.",
-            "enum": [
+            "example": "detected",
+            "type": "string",
+            "x-known-values": [
               "detected",
               "confirmed"
-            ],
-            "example": "detected",
-            "type": "string"
+            ]
           },
           "scheme": {
             "description": "The contract version that the payment uses.",
@@ -2623,14 +2677,14 @@
       "PaymentWarningDto": {
         "properties": {
           "code": {
-            "description": "What the warning is about, for your software to act on. Known values: `below_sweep_threshold`, `fields_ignored`, `reference_id_not_stored`, `solana_unfunded_destination`.",
+            "description": "What the warning is about, for your software to act on. Known values: `below_sweep_threshold`, `fields_ignored`, `reference_id_not_stored`, `unfunded_destination`.",
             "example": "below_sweep_threshold",
             "type": "string",
             "x-known-values": [
               "below_sweep_threshold",
               "fields_ignored",
               "reference_id_not_stored",
-              "solana_unfunded_destination"
+              "unfunded_destination"
             ]
           },
           "message": {
@@ -2666,7 +2720,7 @@
             "type": "string"
           },
           "type": {
-            "description": "What happened. Known values: `payment.seen`, `payment.dropped`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`, `destination.changed`, `webhook.ping`.",
+            "description": "What happened. Known values: `payment.seen`, `payment.dropped`, `payment.partial`, `payment.confirmed`, `payment.overpaid`, `payment.wrong_asset`, `payment.wrong_network`, `payment.forwarded`, `payment.deferred`.",
             "example": "payment.forwarded",
             "type": "string",
             "x-known-values": [
@@ -2678,9 +2732,7 @@
               "payment.wrong_asset",
               "payment.wrong_network",
               "payment.forwarded",
-              "payment.deferred",
-              "destination.changed",
-              "webhook.ping"
+              "payment.deferred"
             ]
           },
           "version": {
@@ -2880,7 +2932,7 @@
         "properties": {
           "expires_at": {
             "description": "When the invite stops working, in UTC.",
-            "example": "2026-12-28T09:55:00.000Z",
+            "example": "2026-12-28T09:55:00Z",
             "type": "string"
           },
           "id": {
@@ -2892,9 +2944,13 @@
             "$ref": "#/components/schemas/InvitingMerchantDto"
           },
           "role": {
-            "description": "What the wallet may do once it has joined. Always `staff`.",
+            "description": "What the wallet may do once it has joined. Always `staff`. Known values: `owner`, `staff`.",
             "example": "staff",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "owner",
+              "staff"
+            ]
           },
           "text": {
             "description": "The exact text that the invited wallet signs to accept.",
@@ -3178,7 +3234,7 @@
         "properties": {
           "account": {
             "description": "The wallet that signed in, as a CAIP-10 account id.",
-            "example": "eip155:84532:0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "example": "eip155:84532:0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
             "type": "string"
           },
           "expires_at": {
@@ -3410,7 +3466,11 @@
           "role": {
             "description": "What the wallet may do: `owner` or `staff`.",
             "example": "staff",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "owner",
+              "staff"
+            ]
           },
           "verified_chain": {
             "description": "The one network that a contract wallet can sign in on, as a CAIP-2 id. `null` for any other wallet.",
@@ -3494,7 +3554,7 @@
           },
           "expires_at": {
             "description": "When the invite stops working, in UTC. That is 24 hours after you created it.",
-            "example": "2026-12-28T09:55:00.000Z",
+            "example": "2026-12-28T09:55:00Z",
             "type": "string"
           },
           "family": {
@@ -3508,9 +3568,13 @@
             "type": "string"
           },
           "role": {
-            "description": "What the wallet may do once it has joined. Always `staff`.",
+            "description": "What the wallet may do once it has joined. Always `staff`. Known values: `owner`, `staff`.",
             "example": "staff",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "owner",
+              "staff"
+            ]
           }
         },
         "required": [
@@ -3559,7 +3623,12 @@
           "status": {
             "description": "`verifying`: the URL has not answered its first ping and gets no events yet. `active`: it gets your events. `failing`: deliveries failed for 1 hour, or zkpay gave one up after its last attempt. A `failing` endpoint gets each event only once, until a 2xx answer makes it `active` again.",
             "example": "active",
-            "type": "string"
+            "type": "string",
+            "x-known-values": [
+              "verifying",
+              "active",
+              "failing"
+            ]
           },
           "types": {
             "description": "The event types that the endpoint gets, or `null` for all of them.",
@@ -5028,16 +5097,16 @@
     },
     "/v2/exports": {
       "get": {
-        "description": "Returns a CSV or JSON file with every payment of yours that was created between `from` and `to`, which can be at most 366 days apart.",
+        "description": "Returns a CSV or JSON file with every payment of yours that was created between `created_from` and `created_to`, which can be at most 366 days apart.",
         "operationId": "ExportsController_exportPayments",
         "parameters": [
           {
-            "description": "Only payments created at this time or later. It can be at most 366 days before `to`, which is also the default.",
+            "description": "Only payments created at this time or later. It can be at most 366 days before `created_to`, which is also the default.",
             "in": "query",
-            "name": "from",
+            "name": "created_from",
             "required": false,
             "schema": {
-              "description": "Only payments created at this time or later. It can be at most 366 days before `to`, which is also the default.",
+              "description": "Only payments created at this time or later. It can be at most 366 days before `created_to`, which is also the default.",
               "example": "2026-12-01T00:00:00Z",
               "format": "date-time",
               "type": "string"
@@ -5046,7 +5115,7 @@
           {
             "description": "Only payments created before this time. The default is now.",
             "in": "query",
-            "name": "to",
+            "name": "created_to",
             "required": false,
             "schema": {
               "description": "Only payments created before this time. The default is now.",
@@ -5327,7 +5396,7 @@
         ]
       }
     },
-    "/v2/merchant/settings": {
+    "/v2/merchants/me/settings": {
       "get": {
         "description": "Returns what new payments start with: the tolerance, the return links and when the checkout page lets a payer return.",
         "operationId": "MerchantsController_getSettings",
@@ -5699,6 +5768,31 @@
               "description": "`true` for mainnet destinations only, `false` for testnet destinations only.",
               "example": true,
               "type": "boolean"
+            }
+          },
+          {
+            "description": "How many entries to return at most, from 1 to 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "description": "How many entries to return at most, from 1 to 100.",
+              "example": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one you want.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "The `next_cursor` of the page before the one you want.",
+              "example": "eyJsaXN0IjoiZGVzdGluYXRpb25fY2hhbmdlcyIsImFmdGVyIjp7InRpbWUiOiIxNzk4MzYyMzAwMDAwMDAwIiwia2V5IjoiZDQxYTZmODMtMmI3Yy00ZTk1LWI4ZDAtM2M5ZTVmMWE3YjYyIn19",
+              "type": "string"
             }
           }
         ],
@@ -6098,7 +6192,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreatedWalletInviteDto"
+                  "$ref": "#/components/schemas/WalletInviteDto"
                 }
               }
             },
@@ -6734,7 +6828,48 @@
       "post": {
         "description": "The owner wallet signed the change, and it took effect immediately. If you did not expect it, check your destinations at once.",
         "operationId": "WebhooksDocsController_destinationChanged",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6748,25 +6883,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "A destination was added, replaced or retired",
@@ -6779,7 +6895,48 @@
       "post": {
         "description": "A one-time payment sends this once, also if it was paid after `quote_expiry`: its `status` is `paid_late` then. A payment channel sends it for each confirmed transfer, and `data.transfer` is the one to credit. What confirmed means depends on the network. Ethereum waits for 6 blocks and Base waits for 100 blocks before confirming, and those transfers become final after L1 finality (about 13 to 19 minutes later); BNB Smart Chain, Solana and Sui wait for native finality. See https://docs.zkpay.cc/glossary.",
         "operationId": "WebhooksDocsController_paymentConfirmed",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6793,25 +6950,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "The payment is paid and confirmed",
@@ -6824,7 +6962,48 @@
       "post": {
         "description": "The money could not be forwarded and is still at the payment address. `data.settlement` has the transaction.",
         "operationId": "WebhooksDocsController_paymentDeferred",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6838,25 +7017,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "Your destination refused the money",
@@ -6869,7 +7029,48 @@
       "post": {
         "description": "The network undid a transfer before it was confirmed, so it no longer counts. `data.transfer` is the transfer.",
         "operationId": "WebhooksDocsController_paymentDropped",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6883,25 +7084,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "A detected transfer was undone before it was confirmed",
@@ -6914,7 +7096,48 @@
       "post": {
         "description": "The contract forwarded money from the payment address to your wallet. `data.settlement` has the transaction, what you got and the fee. A payment can be forwarded more than once.",
         "operationId": "WebhooksDocsController_paymentForwarded",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6928,25 +7151,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "Money reached your destination",
@@ -6959,7 +7163,48 @@
       "post": {
         "description": "A one-time payment sends this once, when the confirmed total passes `amount`. `data.payment.received` has the total.",
         "operationId": "WebhooksDocsController_paymentOverpaid",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6973,25 +7218,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "More than the asked amount was confirmed",
@@ -7004,7 +7230,48 @@
       "post": {
         "description": "More money has to arrive before the payment is paid. This event is not sent while the total is below the least that is forwarded automatically, and `amount_status` is `below_minimum` then.",
         "operationId": "WebhooksDocsController_paymentPartial",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7018,25 +7285,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "A confirmed transfer left the payment short",
@@ -7049,7 +7297,48 @@
       "post": {
         "description": "Money is on the network but not confirmed, so do not deliver anything yet. A one-time payment sends this once, a payment channel for each transfer. `data.transfer` is the transfer.",
         "operationId": "WebhooksDocsController_paymentSeen",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7063,25 +7352,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "A transfer was detected but is not confirmed yet",
@@ -7094,7 +7364,48 @@
       "post": {
         "description": "The money does not count towards the amount. `data.transfer` is the transfer. A token that zkpay does not list sends no event.",
         "operationId": "WebhooksDocsController_paymentWrongAsset",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7108,25 +7419,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "Money arrived in another asset",
@@ -7139,7 +7431,48 @@
       "post": {
         "description": "The money is at the same address on another network of the same family, and does not count towards the amount. `data.transfer` is the transfer.",
         "operationId": "WebhooksDocsController_paymentWrongNetwork",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7153,25 +7486,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds tells zkpay that you have the event. Otherwise it tries up to 20 times over about 7.6 hours."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "Money arrived on another network",
@@ -7184,7 +7498,48 @@
       "post": {
         "description": "zkpay sends this when you add an endpoint, change its URL or ask for a test ping. Any 2xx answer passes. It is sent only once.",
         "operationId": "WebhooksDocsController_webhookPing",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Identifies zkpay as the webhook sender.",
+            "in": "header",
+            "name": "user-agent",
+            "required": true,
+            "schema": {
+              "example": "zkpay-webhooks/2 (+evt_01MAVCJ4DXDBH6JSH15EQVGR3A)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "EIP-712 operator signature covering `webhook-id`, `webhook-timestamp`, and the raw body.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "example": "v1=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266:0x...",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix timestamp in seconds when this delivery attempt was signed.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "example": "1798644298",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the event, matching `id` in the body.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "example": "evt_01MB3RVWJDD65SPFN87PB3KPRC",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7198,25 +7553,6 @@
         "responses": {
           "204": {
             "description": "Any 2xx answer within 5 seconds passes the test."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorEnvelopeDto"
-                }
-              }
-            },
-            "description": "Every error has this body. On 429 and 503, `Retry-After` says when to try again.",
-            "headers": {
-              "Retry-After": {
-                "description": "How many seconds to wait before you try again. Only on 429 and 503.",
-                "schema": {
-                  "example": 30,
-                  "type": "integer"
-                }
-              }
-            }
           }
         },
         "summary": "zkpay tests your endpoint",

@@ -1,5 +1,5 @@
 import { cleanForeignText } from '@app/domain';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import {
   decodeErrorResult,
   decodeFunctionData,

@@ -10,6 +10,7 @@ import {
   STAFF_WALLET,
   TEAM_WALLET,
 } from './examples.dto.js';
+import { ApiOpenEnum } from './open-enum.js';
 
 class OnePageDto {
   @ApiProperty({
@@ -36,7 +37,7 @@ export class MerchantDto {
   })
   display_name!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(['owner', 'staff'], {
     example: 'owner',
     description: 'What the wallet you signed in with may do: `owner` or `staff`.',
   })
@@ -70,8 +71,7 @@ export class MerchantSettingsDto {
   })
   tolerance_bps!: number;
 
-  @ApiProperty({
-    enum: ['off', 'stablecoins_up_to', 'always'],
+  @ApiOpenEnum(['off', 'stablecoins_up_to', 'always'], {
     example: 'stablecoins_up_to',
     description:
       'Which new one-time payments let the payer return to your website before the transfer is confirmed. `off`: none. `stablecoins_up_to`: those in USDC or USDT up to `fast_return_max_usd_cents`. `always`: all of them. `return_on` on a payment takes precedence.',
@@ -141,10 +141,10 @@ export class CreatedApiKeyDto {
   scopes!: string[];
 
   @ApiProperty({
-    example: true,
-    description: '`true` if the key works with testnets, `false` if it works with mainnets.',
+    example: false,
+    description: '`true` if the key works with mainnets, `false` if it works with testnets.',
   })
-  test_mode!: boolean;
+  livemode!: boolean;
 
   @ApiProperty({ example: API_KEY.created_at, description: 'When the key was created, in UTC.' })
   created_at!: string;
@@ -175,10 +175,10 @@ export class ApiKeyDto {
   scopes!: string[];
 
   @ApiProperty({
-    example: true,
-    description: '`true` if the key works with testnets, `false` if it works with mainnets.',
+    example: false,
+    description: '`true` if the key works with mainnets, `false` if it works with testnets.',
   })
-  test_mode!: boolean;
+  livemode!: boolean;
 
   @ApiProperty({ example: API_KEY.created_at, description: 'When the key was created, in UTC.' })
   created_at!: string;
@@ -282,7 +282,10 @@ export class TeamWalletDto {
   })
   verified_chain!: string | null;
 
-  @ApiProperty({ example: 'staff', description: 'What the wallet may do: `owner` or `staff`.' })
+  @ApiOpenEnum(['owner', 'staff'], {
+    example: 'staff',
+    description: 'What the wallet may do: `owner` or `staff`.',
+  })
   role!: string;
 
   @ApiProperty({
@@ -313,7 +316,7 @@ export class WalletInviteDto {
   @ApiProperty({ example: STAFF_WALLET, description: 'The address of the wallet you invited.' })
   address!: string;
 
-  @ApiProperty({
+  @ApiOpenEnum(['owner', 'staff'], {
     example: 'staff',
     description: 'What the wallet may do once it has joined. Always `staff`.',
   })
@@ -331,11 +334,6 @@ export class WalletInviteDto {
     description: 'When the invite stops working, in UTC. That is 24 hours after you created it.',
   })
   expires_at!: string;
-}
-
-export class CreatedWalletInviteDto {
-  @ApiProperty({ type: WalletInviteDto })
-  invite!: WalletInviteDto;
 }
 
 export class InvitingMerchantDto {
@@ -360,7 +358,7 @@ export class ReceivedWalletInviteDto {
   @ApiProperty({ type: InvitingMerchantDto })
   merchant!: InvitingMerchantDto;
 
-  @ApiProperty({
+  @ApiOpenEnum(['owner', 'staff'], {
     example: 'staff',
     description: 'What the wallet may do once it has joined. Always `staff`.',
   })

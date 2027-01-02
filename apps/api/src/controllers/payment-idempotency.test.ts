@@ -276,7 +276,7 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
       const onSolana = { ...CHANNEL, network: 'solana-devnet', asset: 'SOL' };
 
       expect(await create(merchant.testKey, onSolana)).toMatchObject({
-        warnings: [{ code: 'solana_unfunded_destination' }],
+        warnings: [{ code: 'unfunded_destination' }],
       });
     });
 
@@ -349,7 +349,7 @@ describe('an Idempotency-Key on POST /v2/payments', () => {
   });
 
   it('leaves no secret behind on the routes that answer with one', async () => {
-    const key = { name: 'Shop', scopes: ['payments:read'], test_mode: true };
+    const key = { name: 'Shop', scopes: ['payments:read'], livemode: false };
     const signature = await merchant.owner.sign('api_key.create', key);
 
     const created = await bodyOf<{ key: string }>(

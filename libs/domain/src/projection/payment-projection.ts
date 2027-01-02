@@ -112,6 +112,33 @@ export interface PayerPaymentProjection {
   readonly sequence: number;
 }
 
+export interface CheckoutPaymentProjection extends PayerPaymentProjection {
+  readonly checkout_url: string;
+  readonly cancel_url: string | null;
+  readonly return_on: 'detected' | 'confirmed';
+  readonly auto_redirect_seconds: number;
+}
+
+export interface CheckoutPaymentFields {
+  readonly cancelUrl: string | null;
+  readonly returnOn: 'detected' | 'confirmed';
+  readonly autoRedirectSeconds: number;
+}
+
+export function showCheckoutPayment(
+  view: PayerPaymentProjection,
+  payment: CheckoutPaymentFields,
+  payOrigin: string,
+): CheckoutPaymentProjection {
+  return {
+    ...view,
+    checkout_url: `${payOrigin}/p/${view.id}`,
+    cancel_url: payment.cancelUrl,
+    return_on: payment.returnOn,
+    auto_redirect_seconds: payment.autoRedirectSeconds,
+  };
+}
+
 /** Everybody with the payment id sees this, so it never holds what only the merchant may know. */
 export function projectPayment(
   payment: PaymentRow,
@@ -177,7 +204,7 @@ export function projectSettlement(sweep: TransferRow): PayerSettlementProjection
     merchant_amount: sweep.amount,
     fee_amount: sweep.feeAmount,
     kind: sweep.match,
-    swept_by: formatOptionalAddress(network, sweep.fromAddress),
+    swept_by: formatOptionalCaip10(network, sweep.fromAddress),
     block_time: formatUtcSeconds(sweep.blockTime),
   };
 }
@@ -195,6 +222,14 @@ function formatOptionalTime(time: Date | null): string | null {
   return time === null ? null : formatUtcSeconds(time);
 }
 
-function formatOptionalAddress(network: string, address: string | null): string | null {
-  return address === null ? null : formatDisplayIdentifierForNetwork(network, address);
+function formatOptionalAddress(network: string, address: string | null | undefined): string | null {
+  return address === null || address === undefined
+    ? null
+    : formatDisplayIdentifierForNetwork(network, address);
+}
+
+function formatOptionalCaip10(network: string, address: string | null | undefined): string | null {
+  if (address === null || address === undefined) return null;
+  const caip10 = address.startsWith(`${network}:`) ? address : `${network}:${address}`;
+  return formatDisplayIdentifierForNetwork(network, caip10);
 }

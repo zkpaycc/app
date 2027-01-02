@@ -50,7 +50,7 @@ export class SolanaRecordReader {
   private toSettlements({ txHash, accountKeys, sweeps }: ReadTransaction): BlockSettlement[] {
     const settlements: BlockSettlement[] = [];
     const seen = new Map<string, number>();
-    const executor = feePayerOf(accountKeys);
+    const executor = `${this.network}:${feePayerOf(accountKeys)}`;
 
     for (const sweep of sweeps) {
       if (!isCanonicalSolanaAccount(sweep)) continue;

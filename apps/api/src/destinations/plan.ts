@@ -5,7 +5,7 @@ import {
   type DestinationEntity,
   type OwnerScope,
 } from '@app/db';
-import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
+import { API_ERROR_CODES, ApiDomainError, splitCaip10 } from '@app/domain';
 import type { z } from 'zod';
 import { invalidRequest } from '../common/input.js';
 import { notFound } from '../common/refusals.js';
@@ -175,7 +175,7 @@ export function activeChanged(param: string): ApiDomainError {
 }
 
 function addressOfCaip10(caip10: string): string {
-  return caip10.slice(caip10.lastIndexOf(':') + 1);
+  return splitCaip10(caip10)?.address ?? caip10;
 }
 
 async function assertNotActive(

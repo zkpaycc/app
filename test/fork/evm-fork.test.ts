@@ -1,6 +1,6 @@
 import { EventEntity, PaymentEntity, type OperatorTxEntity } from '@app/db';
 import type { ChainMonitor } from '@app/monitor';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import {
   concatHex,
   createWalletClient,

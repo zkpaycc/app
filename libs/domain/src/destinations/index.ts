@@ -44,6 +44,7 @@ export async function validateDestination({
     address,
     network: network.caip2,
     reader,
+    check,
   });
   return { status: 'accepted', warnings: warnings ?? [] };
 }

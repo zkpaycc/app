@@ -118,6 +118,6 @@ describe('POST /v2/payments/{id}/resolution', () => {
       merchant.owner.post(`/v2/payments/${digest}/resolution`, { resolution: 'ignored' }),
       400,
     );
-    expect(refusal).toMatchObject({ code: 'invalid_key', param: 'id' });
+    expect(refusal).toMatchObject({ code: 'invalid_id', param: 'id', details: { reason: expect.any(String) as string } });
   });
 });

@@ -18,12 +18,12 @@ import {
   type Transaction,
   type TransactionWithBlockhashLifetime,
 } from '@solana/kit';
-import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/sdk/solana';
+import { deriveSolanaAta, formatSolanaAddress, parseSolanaAddress } from '@zkpay/chains/solana';
 import {
   getCreateAssociatedTokenIdempotentInstruction,
   getSweepNativeInstruction,
   getSweepTokenInstruction,
-} from '@zkpay/sdk/solana/sweep';
+} from '@zkpay/chains/solana/sweep';
 import type { TransferItem as DueBalance } from '../../core/adapter.js';
 import type { ComputeBudget } from './solana-fees.js';
 

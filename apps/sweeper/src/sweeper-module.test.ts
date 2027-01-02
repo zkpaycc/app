@@ -4,7 +4,7 @@ import { createLogger } from '@app/domain';
 import type { ModuleContext } from '@app/process-host';
 import { address, createKeyPairSignerFromPrivateKeyBytes, type Address } from '@solana/kit';
 import { createRegistryClient, getSnapshot, type Snapshot } from '@zkpay/registry';
-import { formatSolanaAddress } from '@zkpay/sdk/solana';
+import { formatSolanaAddress } from '@zkpay/chains/solana';
 import { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eventually } from '../../../test/eventually.js';

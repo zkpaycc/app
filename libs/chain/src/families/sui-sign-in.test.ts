@@ -4,7 +4,7 @@ import { RegistryProvider } from '../registry.js';
 import { suiChainFamily } from './sui.js';
 
 const NONCE = 'abcdefgh12345678';
-const REFUSED = { status: 401, code: 'siwe_invalid' };
+const REFUSED = { status: 401, code: 'signin_invalid' };
 
 const { auth } = suiChainFamily;
 const registry = new RegistryProvider().client;

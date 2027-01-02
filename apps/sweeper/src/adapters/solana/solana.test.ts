@@ -16,7 +16,7 @@ import {
   type Address,
 } from '@solana/kit';
 import { createRegistryClient, getSnapshot, type Asset } from '@zkpay/registry';
-import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/sdk/solana';
+import { TOKEN_2022_PROGRAM_ID, formatSolanaAddress } from '@zkpay/chains/solana';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';

@@ -92,7 +92,7 @@ describe.skipIf(!shouldRunDefaultForkSuite())('a contract wallet', () => {
   it('joins only with a signature that its contract accepts', async () => {
     const wallet = await deployWallet();
     const invited = { family: 'eip155', address: wallet.address, role: 'staff' };
-    const { invite } = await bodyOf<{ invite: { id: string } }>(
+    const invite = await bodyOf<{ id: string }>(
       merchant.owner.post('/v2/merchants/me/wallets', {
         ...invited,
         ...(await merchant.owner.sign('wallet.link', invited)),

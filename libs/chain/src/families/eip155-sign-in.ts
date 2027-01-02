@@ -1,5 +1,10 @@
-import { API_ERROR_CODES, ApiDomainError, canonicalAccountAddress } from '@app/domain';
-import type { Eip155Reader } from '@zkpay/core';
+import {
+  API_ERROR_CODES,
+  ApiDomainError,
+  canonicalAccountAddress,
+  formatAccountDisplay,
+} from '@app/domain';
+import type { Eip155Reader } from '@zkpay/chains/evm';
 import { isAddressEqual, recoverMessageAddress, type Address, type Hex } from 'viem';
 import { parseSiweMessage, validateSiweMessage } from 'viem/siwe';
 import type { RpcProviderPool } from '../provider-pool.js';
@@ -42,7 +47,7 @@ export const eip155Auth: FamilyAuthDriver = {
     const wallet = await findSigner({ address, message, signature }, pool);
     if (wallet === undefined) throw signInFailed();
     return {
-      account: `${chain}:${address}`,
+      account: `${chain}:${formatAccountDisplay(FAMILY, address)}`,
       family: FAMILY,
       address,
       chain,
@@ -75,7 +80,7 @@ function chainNotOpen(
     .map(({ name }) => name);
   return new ApiDomainError(
     401,
-    API_ERROR_CODES.siweChainUnsupported,
+    API_ERROR_CODES.signinChainUnsupported,
     `Chain ${String(chainId)} is not open for sign-in. Open networks: ${open.join(', ') || 'none'}.`,
   );
 }

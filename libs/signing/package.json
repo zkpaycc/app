@@ -24,6 +24,7 @@
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@solana/kit": "catalog:",
+    "@zkpay/chains": "catalog:",
     "@zkpay/core": "catalog:",
     "@zkpay/registry": "catalog:",
     "@zkpay/sdk": "catalog:",

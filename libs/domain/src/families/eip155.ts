@@ -1,14 +1,13 @@
 import { DESTINATION_REFUSAL_CODES } from '@zkpay/core';
 import {
+  EVM_ZERO_ADDRESS,
   eip155Adapter,
   formatEip55Address,
   parseEip55Address,
-} from '@zkpay/sdk/evm';
+} from '@zkpay/chains/evm';
 import type { BackendFamilySpec } from './contract.js';
 
-const ZERO_EVM_ADDRESS = '0x0000000000000000000000000000000000000000';
-
-const { rejectsNative, isToken } = DESTINATION_REFUSAL_CODES.eip155;
+const { rejectsNative, isToken } = DESTINATION_REFUSAL_CODES;
 const REFUSAL_MESSAGES: Readonly<Partial<Record<string, string>>> = {
   [rejectsNative]:
     'This address refused a test payment of 1 wei, so the contract could never forward native coin to it. Use an address that accepts the native coin.',
@@ -17,8 +16,8 @@ const REFUSAL_MESSAGES: Readonly<Partial<Record<string, string>>> = {
 };
 
 function normalizeEvmAddressPreservingZero(addr: string): string {
-  if (addr.toLowerCase() === ZERO_EVM_ADDRESS) {
-    return ZERO_EVM_ADDRESS;
+  if (addr.toLowerCase() === EVM_ZERO_ADDRESS) {
+    return EVM_ZERO_ADDRESS;
   }
   return formatEip55Address(parseEip55Address(addr));
 }

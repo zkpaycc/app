@@ -118,6 +118,7 @@ export const INVENTED_RECORDS: NetworkRecords = {
     id: INVENTED_COIN,
     network: INVENTED_NETWORK,
     symbol: 'INV',
+    name: 'Invented Coin',
     decimals: 8,
     standard: 'native',
     contract: null,
@@ -228,7 +229,7 @@ const chainDriver: ChainFamilyDriver = {
     async verifySignIn({ stored: { address = '', challenge }, body: { signature } }) {
       const text = typeof challenge?.['text'] === 'string' ? challenge['text'] : '';
       if (!(await isSignedBy(address, text, String(signature)))) {
-        throw new ApiDomainError(401, API_ERROR_CODES.siweInvalid, 'Sign-in failed.');
+        throw new ApiDomainError(401, API_ERROR_CODES.signinInvalid, 'Sign-in failed.');
       }
       return {
         account: `${INVENTED_NETWORK}:${address}`,

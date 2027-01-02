@@ -14,7 +14,7 @@ import {
 import { insertEndpoint } from '../../../../test/webhooks.js';
 
 const NEW_WALLET = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
-const KEY = { name: 'Shop server', scopes: ['payments:write', 'payments:read'], test_mode: true };
+const KEY = { name: 'Shop server', scopes: ['payments:write', 'payments:read'], livemode: false };
 
 describe('owner actions', () => {
   let api: TestApi;
@@ -192,7 +192,7 @@ describe('owner actions', () => {
     });
 
     it.each([
-      ['another field', { ...KEY, test_mode: false }],
+      ['another field', { ...KEY, livemode: true }],
       ['fewer scopes', { ...KEY, scopes: ['payments:read'] }],
     ])('does not work for a request with %s', async (_case, key) => {
       const signed = await merchant.owner.sign('api_key.create', KEY);
@@ -267,8 +267,8 @@ describe('owner actions', () => {
 
       expect(kept).toMatchObject({
         action: 'api_key.create',
-        account: `eip155:8453:${merchant.owner.account.address.toLowerCase()}`,
-        params: { name: 'Shop server', scopes: ['payments:read', 'payments:write'], test_mode: true },
+        account: `eip155:8453:${merchant.owner.account.address}`,
+        params: { name: 'Shop server', scopes: ['payments:read', 'payments:write'], livemode: false },
         signature: signed.action_signature,
       });
       expect(kept?.signedText).toContain(`Nonce: ${signed.action_nonce}`);

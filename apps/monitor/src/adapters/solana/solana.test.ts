@@ -2,7 +2,7 @@ import { AccountFilter, RegistryProvider, type CompanyAnswer } from '@app/chain'
 import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
 import { createRegistryClient } from '@zkpay/registry';
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/chains/solana';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SubscribeRequestMessage } from '../../../../../libs/chain/src/families/yellowstone/messages.js';
 import { collect } from '../../../../../test/collect.js';
@@ -173,7 +173,7 @@ describe('Solana adapter', () => {
           asset: tokenAsset(usdc),
           merchantAmount: 995_000n,
           feeAmount: 5_000n,
-          sweptBy: vm.payerAddress,
+          sweptBy: `${NETWORK}:${vm.payerAddress}`,
         },
       ]);
     });

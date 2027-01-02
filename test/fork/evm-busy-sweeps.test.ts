@@ -1,6 +1,6 @@
 import { createLogger } from '@app/domain';
 import type { NetworkSweeper } from '@app/sweeper';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import { Redis } from 'ioredis';
 import {
   getAddress,

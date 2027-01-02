@@ -61,7 +61,7 @@ export class SignInService {
     if (stored?.family !== family) {
       throw new ApiDomainError(
         401,
-        API_ERROR_CODES.siweInvalid,
+        API_ERROR_CODES.signinInvalid,
         'Sign-in failed. Request a new sign-in message.',
       );
     }

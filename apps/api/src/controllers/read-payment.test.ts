@@ -70,7 +70,7 @@ describe('GET /v2/payments/{id}', () => {
     ['a part of the id', () => id.slice(0, -1)],
   ])('needs the whole id, so not %s', async (_name, text) => {
     expect(await refusalOf(read(api.anonymous, text()), 400)).toMatchObject({
-      code: 'invalid_key',
+      code: 'invalid_id',
       param: 'id',
     });
   });

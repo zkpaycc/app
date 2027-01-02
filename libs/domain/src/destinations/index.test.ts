@@ -1,10 +1,9 @@
-import type { AnyFamilyAdapter, SolanaAccountInfo } from '@zkpay/core';
+import type { AnyFamilyAdapter } from '@zkpay/core';
 import { getSnapshot } from '@zkpay/registry';
-import { parseSolanaAddress, solanaAdapter } from '@zkpay/sdk/solana';
-import { describe, expect, it } from 'vitest';
+import { parseSolanaAddress, solanaAdapter, type SolanaAccountInfo } from '@zkpay/chains/solana';
+import { describe, expect, it, vi } from 'vitest';
 import { validateDestination } from './index.js';
 
-const RENT_ACCOUNT = 'SysvarRent111111111111111111111111111111111';
 const SYSTEM_PROGRAM = '11111111111111111111111111111111';
 const WALLET = parseSolanaAddress('GthHv5Dkk15SvJVU1uPhChJDwSEQKpqkqzkgNouJQC2m');
 const DEVNET = getSnapshot().networks.find(({ name }) => name === 'Solana Devnet');
@@ -14,38 +13,37 @@ function accountOf(change: Partial<SolanaAccountInfo> = {}): SolanaAccountInfo {
   return { lamports: 1n, owner: SYSTEM_PROGRAM, executable: false, data: Buffer.alloc(0), ...change };
 }
 
-function rentOf(lamportsPerByte: bigint, threshold: number): SolanaAccountInfo {
-  const data = Buffer.alloc(17);
-  data.writeBigUInt64LE(lamportsPerByte, 0);
-  data.writeDoubleLE(threshold, 8);
-  return accountOf({ data });
-}
-
 describe('validateDestination', () => {
   const validate = (
-    accounts: { readonly wallet?: SolanaAccountInfo; readonly rent?: SolanaAccountInfo },
+    accounts: { readonly wallet?: SolanaAccountInfo; readonly rentLamports?: number },
     adapter: AnyFamilyAdapter = solanaAdapter,
   ) => {
-    const reader = {
-      getAccountInfo: (address: string) =>
-        Promise.resolve((address === RENT_ACCOUNT ? accounts.rent : accounts.wallet) ?? null),
-    };
-    return validateDestination({ destination: WALLET, network: DEVNET, adapter, reader });
+    const getAccountInfo = vi.fn(() => Promise.resolve(accounts.wallet ?? null));
+    const request = vi.fn(({ method }: { readonly method: string }) =>
+      method === 'getMinimumBalanceForRentExemption' && accounts.rentLamports !== undefined
+        ? Promise.resolve(accounts.rentLamports)
+        : Promise.reject(new Error('rent unavailable')),
+    );
+    const reader = { getAccountInfo, request };
+    return validateDestination({ destination: WALLET, network: DEVNET, adapter, reader }).then(
+      (result) => ({ result, getAccountInfo }),
+    );
   };
 
   it.each([
-    [2_575n, 1, '331257'],
-    [3_480n, 2, '895357'],
+    [329_600, '331257'],
+    [890_880, '895357'],
   ])(
-    'names the first payment a new Solana wallet needs, at %d lamports a byte times %d',
-    async (lamportsPerByte, threshold, minimum) => {
-      const result = await validate({ rent: rentOf(lamportsPerByte, threshold) });
+    'names the first payment a new Solana wallet needs, at %d rent-exempt lamports',
+    async (rentLamports, minimum) => {
+      const { result, getAccountInfo } = await validate({ rentLamports });
 
+      expect(getAccountInfo).toHaveBeenCalledTimes(1);
       expect(result).toEqual({
         status: 'accepted',
         warnings: [
           {
-            code: 'solana_unfunded_destination',
+            code: 'unfunded_destination',
             message: expect.stringContaining(`at least ${minimum} lamports`) as string,
           },
         ],
@@ -54,17 +52,22 @@ describe('validateDestination', () => {
   );
 
   it('has nothing to say about a wallet that holds SOL', async () => {
-    const result = await validate({ wallet: accountOf(), rent: rentOf(2_575n, 1) });
+    const { result, getAccountInfo } = await validate({
+      wallet: accountOf(),
+      rentLamports: 329_600,
+    });
 
+    expect(getAccountInfo).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ status: 'accepted', warnings: [] });
   });
 
   it('accepts a new wallet without the warning when the rent cannot be read', async () => {
-    expect(await validate({})).toEqual({ status: 'accepted', warnings: [] });
+    const { result } = await validate({});
+    expect(result).toEqual({ status: 'accepted', warnings: [] });
   });
 
   it('says why a wallet is refused', async () => {
-    const result = await validate({ wallet: accountOf({ executable: true }) });
+    const { result } = await validate({ wallet: accountOf({ executable: true }) });
 
     expect(result).toEqual({
       status: 'refused',
@@ -91,7 +94,8 @@ describe('validateDestination', () => {
       { status: 'accepted', warnings: [] },
     ],
   ])('tells apart a network %s', async (_name, check, expected) => {
-    expect(await validate({ wallet: accountOf() }, { ...solanaAdapter, ...check })).toEqual(expected);
+    const { result } = await validate({ wallet: accountOf() }, { ...solanaAdapter, ...check });
+    expect(result).toEqual(expected);
   });
 
   it('takes a network that cannot be asked for one that did not answer', async () => {

@@ -30,7 +30,7 @@ describe('checkout settings, Fast Return and reused channels', () => {
   });
 
   async function patchSettings(body: Body): Promise<void> {
-    await bodyOf(merchant.owner.patch('/v2/merchant/settings', body), 200);
+    await bodyOf(merchant.owner.patch('/v2/merchants/me/settings', body), 200);
   }
 
   async function pinEvmDestination(address: string): Promise<void> {

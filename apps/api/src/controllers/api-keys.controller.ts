@@ -40,19 +40,19 @@ export class ApiKeysController {
     @Req() req: ZkpayRequest,
     @CurrentScope() scope: OwnerScope,
     @Body({ schema: createApiKeyBody })
-    { name, scopes, test_mode }: z.output<typeof createApiKeyBody>,
+    { name, scopes, livemode }: z.output<typeof createApiKeyBody>,
   ): Promise<CreatedApiKeyDto> {
     const signed = await this.ownerActions.verifyAndConsumeAction(req, 'api_key.create', {
       name,
       scopes,
-      test_mode,
+      livemode,
     });
     return this.runtime.dataSource.transaction(async (manager) => {
       const { id: createdActionId } = await insertMerchantAction(manager, signed);
       return createStoredApiKey(manager, scope, {
         name,
         scopes,
-        testMode: test_mode,
+        testMode: !livemode,
         createdActionId,
       });
     });
@@ -74,7 +74,7 @@ export class ApiKeysController {
         name: key.name,
         prefix: key.prefix,
         scopes: key.scopes,
-        test_mode: key.testMode,
+        livemode: !key.testMode,
         created_at: formatUtcSeconds(key.createdAt),
         last_used_at: key.lastUsedAt === null ? null : formatUtcSeconds(key.lastUsedAt),
         revoked_at: key.revokedAt === null ? null : formatUtcSeconds(key.revokedAt),

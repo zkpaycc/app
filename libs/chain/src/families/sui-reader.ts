@@ -1,7 +1,6 @@
-import type { SuiReader } from '@zkpay/core';
-import { getPublicRpcs } from '@zkpay/registry/public-rpcs';
-import { createSuiGraphqlReader } from '@zkpay/sdk/sui';
-import { createSuiGrpcReader } from '@zkpay/sdk/sui/grpc';
+import { createSuiGraphqlReader, type SuiReader } from '@zkpay/chains/sui';
+import { createSuiGrpcReader } from '@zkpay/chains/sui/grpc';
+import { getPublicRpcs, isSuiGraphqlUrl } from '@zkpay/registry/public-rpcs';
 import type { RpcProviderPool } from '../provider-pool.js';
 import type { ProviderEntry } from '../rpc-config.js';
 
@@ -24,12 +23,8 @@ export function createPoolSuiReader(pool: RpcProviderPool): SuiReader {
   };
 }
 
-export function isGraphqlUrl(url: string): boolean {
-  return /\/graphql(?:[/?#]|$)/i.test(url);
-}
-
 export function isGraphqlProvider({ transport, url }: ProviderEntry): boolean {
-  return transport === undefined ? isGraphqlUrl(url) : transport === 'graphql';
+  return transport === undefined ? isSuiGraphqlUrl(url) : transport === 'graphql';
 }
 
 function createReader(pool: RpcProviderPool, provider: ProviderEntry): SuiReader {
@@ -51,5 +46,5 @@ function findHistoryUrl(pool: RpcProviderPool): string | undefined {
     (provider) => isGraphqlProvider(provider) && needsNoKey(provider),
   );
   if (configured !== undefined) return configured.url;
-  return isTestnet(pool) ? getPublicRpcs(pool.network).find(isGraphqlUrl) : undefined;
+  return isTestnet(pool) ? getPublicRpcs(pool.network, { transport: 'graphql' })[0] : undefined;
 }

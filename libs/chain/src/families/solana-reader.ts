@@ -1,8 +1,9 @@
-import type { SolanaReader } from '@zkpay/core';
-import { createSolanaRpcReader } from '@zkpay/sdk/solana';
+import { createSolanaRpcReader, type SolanaReader } from '@zkpay/chains/solana';
 import type { RpcProviderPool } from '../provider-pool.js';
 
-export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
+export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader & {
+  readonly request: (call: { readonly method: string; readonly params?: unknown }) => Promise<unknown>;
+} {
   const ask = <T>(
     method: keyof SolanaReader,
     call: (reader: SolanaReader) => Promise<T>,
@@ -28,5 +29,7 @@ export function createPoolSolanaReader(pool: RpcProviderPool): SolanaReader {
       ask('getTokenAccountBalance', (reader) => reader.getTokenAccountBalance(tokenAccount)),
     getSignaturesForAddress: (address, options) =>
       ask('getSignaturesForAddress', (reader) => reader.getSignaturesForAddress(address, options)),
+    request: ({ method, params }) =>
+      pool.jsonRpc(method, Array.isArray(params) ? params : [], { methodClass: 'block' }),
   };
 }

@@ -1,6 +1,6 @@
 import { DestinationEntity, MerchantActionEntity, PaymentEntity } from '@app/db';
 import { decodeId } from '@zkpay/core';
-import { parseSolanaAddress } from '@zkpay/sdk/solana';
+import { parseSolanaAddress } from '@zkpay/chains/solana';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   REFUSING_WALLET,
@@ -363,7 +363,7 @@ describe('creating a payment from its terms', () => {
       ).warnings;
 
       expect(warning).toMatchObject({
-        code: 'solana_unfunded_destination',
+        code: 'unfunded_destination',
         message: expect.stringContaining('at least 331257 lamports') as string,
       });
     });
@@ -439,7 +439,7 @@ describe('creating a payment from its terms', () => {
   });
 
   it('gives a merchant the tolerance that the account has now', async () => {
-    await bodyOf(merchant.owner.patch('/v2/merchant/settings', { tolerance_bps: 150 }), 200);
+    await bodyOf(merchant.owner.patch('/v2/merchants/me/settings', { tolerance_bps: 150 }), 200);
 
     expect(await create(PRICE, merchant.testKey)).toMatchObject({ tolerance_bps: 150 });
     expect(await create(TERMS)).toMatchObject({ tolerance_bps: 0 });

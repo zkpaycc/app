@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { buildSolanaSignInText, type SolanaSignInInput } from '@app/chain';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { formatSolanaAddress } from '@zkpay/sdk/solana';
+import { formatSolanaAddress } from '@zkpay/chains/solana';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,7 +71,7 @@ describe('signing in', () => {
     const account = privateKeyToAccount(generatePrivateKey());
 
     expect(await signInWith(await signEvmMessage({ account }))).toBe(
-      `eip155:8453:${account.address.toLowerCase()}`,
+      `eip155:8453:${account.address}`,
     );
   });
 
@@ -111,7 +111,7 @@ describe('signing in', () => {
 
     const refusal = await refusalOf(browser.post('/v2/auth/session', signed), 401);
 
-    expect(refusal.code).toBe('siwe_chain_unsupported');
+    expect(refusal.code).toBe('signin_chain_unsupported');
   });
 
   it('works once for each nonce, also when it is sent twice at the same time', async () => {
@@ -130,7 +130,7 @@ describe('signing in', () => {
 
     const refusal = await refusalOf(browser.post('/v2/auth/session', signed), 401);
 
-    expect(refusal.code).toBe('siwe_invalid');
+    expect(refusal.code).toBe('signin_invalid');
   });
 
   it.each([

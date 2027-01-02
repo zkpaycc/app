@@ -1,7 +1,7 @@
 import { decodeId, digest as digestOf, encodeId } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/evm';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { schemeConstants } from '@zkpay/chains/evm';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import {
   encodeFunctionData,
   getAddress,

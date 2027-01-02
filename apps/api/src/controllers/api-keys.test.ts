@@ -39,7 +39,7 @@ describe('API keys', () => {
   });
 
   const createKey = async (change: Body = {}): Promise<CreatedKey> => {
-    const key = { name: 'Shop server', scopes: ['payments:read'], test_mode: true, ...change };
+    const key = { name: 'Shop server', scopes: ['payments:read'], livemode: false, ...change };
     return bodyOf<CreatedKey>(
       merchant.owner.post('/v2/api-keys', {
         ...key,
@@ -111,10 +111,10 @@ describe('API keys', () => {
     ['no scope', { scopes: [] }, 'scopes'],
     ['an unknown scope', { scopes: ['payments:delete'] }, 'scopes[0]'],
     ['a name that is too long', { name: 'x'.repeat(65) }, 'name'],
-    ['no mode', { test_mode: undefined }, 'test_mode'],
+    ['no mode', { livemode: undefined }, 'livemode'],
     ['an unknown field', { expires_at: '2027-01-01' }, 'expires_at'],
   ])('are not created with %s', async (_case, change, param) => {
-    const key = { name: 'Shop server', scopes: ['payments:read'], test_mode: true, ...change };
+    const key = { name: 'Shop server', scopes: ['payments:read'], livemode: false, ...change };
 
     expect(await refusalOf(merchant.owner.post('/v2/api-keys', key), 400)).toMatchObject({
       code: 'invalid_request',

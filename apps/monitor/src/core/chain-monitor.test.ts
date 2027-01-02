@@ -4,7 +4,7 @@ import { RegistryProvider } from '@app/chain';
 import { createAppDataSource } from '@app/db';
 import { createLogger } from '@app/domain';
 import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest, encodeId } from '@zkpay/core';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import {

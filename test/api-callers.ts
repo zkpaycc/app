@@ -127,7 +127,7 @@ export class ApiCallers {
     };
     const { destinations, api_keys: keys } = await bodyOf<{
       destinations: { id: string; network: string }[];
-      api_keys: { key: string; test_mode: boolean }[];
+      api_keys: { key: string; livemode: boolean }[];
     }>(
       owner.post('/v2/merchants/me/onboarding', {
         ...setup,
@@ -135,8 +135,8 @@ export class ApiCallers {
       }),
       201,
     );
-    const testApiKey = keys.find((key) => key.test_mode)?.key ?? '';
-    const liveApiKey = keys.find((key) => !key.test_mode)?.key ?? '';
+    const testApiKey = keys.find((key) => !key.livemode)?.key ?? '';
+    const liveApiKey = keys.find((key) => key.livemode)?.key ?? '';
     const keyOf = (apiKey: string): Caller =>
       this.withHeaders({ Authorization: `Bearer ${apiKey}` });
     return {
@@ -156,7 +156,7 @@ export class ApiCallers {
   async addStaff({ owner }: TestMerchant, account?: TestWallet): Promise<TestSession> {
     const staff = await this.signIn(account);
     const params = { family: 'eip155', address: staff.account.address, role: 'staff' };
-    const { invite } = await bodyOf<{ invite: { id: string } }>(
+    const invite = await bodyOf<{ id: string }>(
       owner.post('/v2/merchants/me/wallets', {
         ...params,
         ...(await owner.sign('wallet.link', params)),

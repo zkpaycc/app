@@ -2,7 +2,7 @@ import {
   formatSuiAddress,
   parseSuiAddress,
   suiAdapter,
-} from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import type { BackendFamilySpec } from './contract.js';
 
 export const suiFamilySpec: BackendFamilySpec = {

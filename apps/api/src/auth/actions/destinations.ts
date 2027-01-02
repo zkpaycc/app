@@ -1,3 +1,4 @@
+import { splitCaip10 } from '@app/domain';
 import {
   fieldsOfFirst,
   findRetirable,
@@ -84,5 +85,5 @@ export const setUpOnboarding = ownerAction(onboardingSetup, async (setup, scope,
 });
 
 function addressOf({ caip10 }: { readonly caip10: string }): string {
-  return caip10.slice(caip10.lastIndexOf(':') + 1);
+  return splitCaip10(caip10)?.address ?? caip10;
 }

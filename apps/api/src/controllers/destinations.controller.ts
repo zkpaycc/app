@@ -4,10 +4,15 @@ import {
   listOwnerDestinations,
   type OwnerScope,
 } from '@app/db';
-import { familyFromNetwork, formatPaymentRefWithHyphen, formatUtcSeconds } from '@app/domain';
+import {
+  familyFromNetwork,
+  formatAccountCaip10Display,
+  formatPaymentRefWithHyphen,
+  formatUtcSeconds,
+} from '@app/domain';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import { encodeId } from '@zkpay/core';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '#openapi-decorators';
 import { CurrentScope, Owner, OWNER_SIGNS } from '../auth/decorators.js';
 import { OwnerActionsService } from '../auth/owner-actions.service.js';
@@ -24,6 +29,7 @@ import {
 import { DESTINATION } from '../openapi/examples.dto.js';
 import { API_RUNTIME_TOKEN, type ApiRuntimeService } from '../runtime/api-runtime.service.js';
 import {
+  destinationChangeCursor,
   listDestinationChangesQuery,
   listDestinationsQuery,
   retireDestinationBody,
@@ -71,7 +77,7 @@ export class DestinationsController {
         status: destination.status,
         owner_signature: destination.ownerSignature,
         signed_text: destination.signedText,
-        signed_by: destination.signedBy,
+        signed_by: formatAccountCaip10Display(destination.signedBy),
         created_at: formatUtcSeconds(destination.createdAt),
         updated_at: formatUtcSeconds(destination.updatedAt),
       })),
@@ -90,12 +96,13 @@ export class DestinationsController {
   async listDestinationChanges(
     @CurrentScope() scope: OwnerScope,
     @Query({ schema: listDestinationChangesQuery })
-    { livemode }: z.output<typeof listDestinationChangesQuery>,
+    { livemode, limit, cursor }: z.output<typeof listDestinationChangesQuery>,
   ): Promise<DestinationChangeListDto> {
-    const actions = await listOwnerDestinationChanges(
+    const { rows: actions, next } = await listOwnerDestinationChanges(
       this.runtime.dataSource.manager,
       scope,
       livemode,
+      { limit, after: cursor },
     );
     return {
       data: actions.map(({ id, change, account, createdAt }) => ({
@@ -106,10 +113,10 @@ export class DestinationsController {
         livemode: change.livemode,
         old: change.old,
         new: change.new,
-        signed_by: account,
+        signed_by: formatAccountCaip10Display(account),
         applied_at: formatUtcSeconds(createdAt),
       })),
-      next_cursor: null,
+      next_cursor: next === null ? null : z.encode(destinationChangeCursor, next),
     };
   }
 

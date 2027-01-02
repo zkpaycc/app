@@ -3,7 +3,7 @@ import { RegistryProvider } from '@app/chain';
 import { parseApiConfig } from '@app/domain';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { getSnapshot, type Snapshot } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { ApiCallers, DASHBOARD_ORIGIN } from './api-callers.js';

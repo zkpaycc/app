@@ -1,11 +1,8 @@
 import { API_ERROR_CODES, ApiDomainError } from '@app/domain';
-import type { Eip155Reader } from '@zkpay/core';
+import { isEip7702Delegation, type Eip155Reader } from '@zkpay/chains/evm';
 import { createPublicClient, custom, type Address, type Hex } from 'viem';
 import type { RpcProviderPool } from '../provider-pool.js';
 import { ContractCallError } from '../rpc-errors.js';
-
-/** EIP-7702: the code of an account that delegates to a contract starts with this. */
-const DELEGATION_PREFIX = [0xef, 0x01, 0x00];
 
 export interface SignedText {
   readonly address: Address;
@@ -42,7 +39,7 @@ export async function isSignedByContract(
 export async function actsThroughContract(reader: Eip155Reader, address: string): Promise<boolean> {
   try {
     const code = await reader.getCode(address);
-    return DELEGATION_PREFIX.every((byte, index) => code[index] === byte);
+    return isEip7702Delegation(code);
   } catch {
     throw walletUnknown();
   }

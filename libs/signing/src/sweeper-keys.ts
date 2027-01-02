@@ -16,18 +16,20 @@ export function createSweeperSigningService(options: {
   readonly config: Pick<
     SweeperConfig,
     'NODE_ENV' | 'SIGNER_BACKEND' | 'dailyGasFeeCaps' | 'signerEvacuateTo'
-  >;
+  > & { readonly signerEvacuateToByFamily?: Readonly<Record<string, string>> | undefined };
   readonly env: Env;
   readonly registry: RegistryClient;
   readonly readSpentToday: DailyGasCapOptions['readSpent'];
 }): SigningService {
   const { config, env, registry, readSpentToday } = options;
-  const { SIGNER_BACKEND, NODE_ENV, dailyGasFeeCaps, signerEvacuateTo } = config;
+  const { SIGNER_BACKEND, NODE_ENV, dailyGasFeeCaps, signerEvacuateTo, signerEvacuateToByFamily } =
+    config;
   return new SigningService({
     ...(SIGNER_BACKEND === 'kms' ? nameKmsKeys(env) : readLocalKeys(env, NODE_ENV)),
     registry,
     dailyGasCap: new DailyGasCap({ caps: dailyGasFeeCaps, readSpent: readSpentToday }),
     evacuateTo: signerEvacuateTo,
+    evacuateToByFamily: signerEvacuateToByFamily,
   });
 }
 

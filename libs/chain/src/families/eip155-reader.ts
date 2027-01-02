@@ -1,4 +1,4 @@
-import type { Eip155Reader } from '@zkpay/core';
+import type { Eip155Reader } from '@zkpay/chains/evm';
 import { bytesToHex, hexToBytes, isHex, numberToHex, type Hex } from 'viem';
 import type { RpcProviderPool } from '../provider-pool.js';
 

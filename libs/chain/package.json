@@ -22,6 +22,7 @@
     "@mysten/sui": "catalog:",
     "@protobuf-ts/runtime": "catalog:",
     "@scure/base": "catalog:",
+    "@zkpay/chains": "catalog:",
     "@zkpay/core": "catalog:",
     "@zkpay/registry": "catalog:",
     "@zkpay/sdk": "catalog:",

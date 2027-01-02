@@ -1,15 +1,17 @@
-import type { SolanaReader } from '@zkpay/core';
 import {
   TOKEN_2022_PROGRAM_ID,
   computeFreshDestinationMinimum,
   formatSolanaAddress,
   parseSolanaAddress,
+  readSolanaRentExemption,
   solanaAdapter,
-} from '@zkpay/sdk/solana';
+  type SolanaReader,
+} from '@zkpay/chains/solana';
 import type { BackendFamilySpec } from './contract.js';
 
-const RENT_ACCOUNT = 'SysvarRent111111111111111111111111111111111';
-const EMPTY_ACCOUNT_BYTES = 128;
+interface SolanaRentReader extends SolanaReader {
+  readonly request?: (call: { readonly method: string; readonly params?: unknown }) => Promise<unknown>;
+}
 
 export const solanaFamilySpec: BackendFamilySpec = {
   family: 'solana',
@@ -45,15 +47,22 @@ export const solanaFamilySpec: BackendFamilySpec = {
     return isToken2022Reg ? termByte === 0x01 : termByte === 0x00;
   },
 
-  async checkDestinationWarnings({ address, reader }) {
-    const solana = reader as SolanaReader;
+  async checkDestinationWarnings({ address, reader, check }) {
+    const solana = reader as SolanaRentReader;
     try {
-      const wallet = await solana.getAccountInfo(address);
-      if (wallet !== null && wallet.lamports > 0n) return [];
-      const minimum = computeFreshDestinationMinimum(await readRentMinimum(solana));
+      if (check.status === 'accepted' && check.funded === true) return [];
+      if (check.status !== 'accepted' || check.funded === undefined) {
+        const wallet = await solana.getAccountInfo(address);
+        if (wallet !== null && wallet.lamports > 0n) return [];
+      }
+      const { request } = solana;
+      if (typeof request !== 'function') return [];
+      const minimum = computeFreshDestinationMinimum(
+        await readSolanaRentExemption({ request }),
+      );
       return [
         {
-          code: 'solana_unfunded_destination',
+          code: 'unfunded_destination',
           message: `This wallet holds no SOL yet, so the first payment in SOL has to be at least ${String(minimum)} lamports. Solana refuses a smaller amount to a new wallet.`,
         },
       ];
@@ -62,12 +71,3 @@ export const solanaFamilySpec: BackendFamilySpec = {
     }
   },
 };
-
-async function readRentMinimum(reader: SolanaReader): Promise<bigint> {
-  const account = await reader.getAccountInfo(RENT_ACCOUNT);
-  if (account === null) throw new Error(`Solana has no account ${RENT_ACCOUNT}`);
-  const data = Buffer.from(account.data);
-  const lamportsPerByte = Number(data.readBigUInt64LE(0));
-  const exemptionThreshold = data.readDoubleLE(8);
-  return BigInt(Math.floor(EMPTY_ACCOUNT_BYTES * lamportsPerByte * exemptionThreshold));
-}

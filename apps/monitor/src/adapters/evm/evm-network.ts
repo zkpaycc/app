@@ -1,6 +1,6 @@
 import { findNativeCoin } from '@app/chain';
 import type { RegistryClient } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 
 export class EvmNetwork {
   readonly nativeAsset: string;

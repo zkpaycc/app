@@ -1,13 +1,9 @@
 import { viewPayments, type PaymentEntity, type ViewedPayment } from '@app/db';
-import type { PayerPaymentProjection } from '@app/domain';
+import { showCheckoutPayment, type CheckoutPaymentProjection } from '@app/domain';
 import type { PaymentOwnerBlockDto } from '../openapi/payments.dto.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
-export type ShownPayment = PayerPaymentProjection & {
-  readonly checkout_url: string;
-  readonly cancel_url: string | null;
-  readonly return_on: 'detected' | 'confirmed';
-  readonly auto_redirect_seconds: number;
+export type ShownPayment = CheckoutPaymentProjection & {
   readonly owner?: PaymentOwnerBlockDto;
 };
 
@@ -30,11 +26,7 @@ export function showView(
   { config }: ApiRuntimeService,
 ): ShownPayment {
   return {
-    ...view,
-    checkout_url: `${config.PAY_ORIGIN}/p/${view.id}`,
-    cancel_url: payment.cancelUrl,
-    return_on: payment.returnOn,
-    auto_redirect_seconds: payment.autoRedirectSeconds,
+    ...showCheckoutPayment(view, payment, config.PAY_ORIGIN),
     ...(isOwner ? { owner: ownerBlockOf(payment, view.id) } : {}),
   };
 }

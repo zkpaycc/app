@@ -88,6 +88,7 @@ const RelayEnvSchema = WorkerEnvSchema.extend({
   RELAY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(20),
   RELAY_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1000).max(10000).default(5000),
   ALLOW_LOCAL_WEBHOOKS: LocalWebhooksSchema,
+  PAY_ORIGIN: z.url('PAY_ORIGIN must be a valid URL').default(DEFAULT_ENDPOINTS.pay),
   REALTIME_PUSH_URL: z.url().optional(),
   REALTIME_PUSH_AUTH_MODE: z.enum(['gcp_oidc', 'none']).default('none'),
 });
@@ -108,6 +109,7 @@ export type MonitorConfig = z.infer<typeof MonitorEnvSchema> & ProviderKeys;
 export type SweeperConfig = z.infer<typeof SweeperEnvSchema> & ProviderKeys & {
   readonly dailyGasFeeCaps: Readonly<Record<string, bigint>>;
   readonly signerEvacuateTo: string | undefined;
+  readonly signerEvacuateToByFamily: Readonly<Record<string, string>>;
 };
 export type RelayConfig = z.infer<typeof RelayEnvSchema> & {
   readonly kmsWebhookKeyNames: readonly string[];
@@ -121,16 +123,49 @@ function parseUniqueCsv(value: string): string[] {
 
 const NON_NEGATIVE_INT = /^(?:0|[1-9][0-9]*)$/;
 const SUI_HEX_ADDRESS = /^0x[0-9a-f]{1,64}$/i;
+const SUI_SCOPED_ENTRY = /^(sui:[a-z0-9-]+):(.+)$/;
+
+function normalizeSuiExcludedEntry(entry: string): string {
+  const scoped = SUI_SCOPED_ENTRY.exec(entry);
+  const scopePrefix = scoped?.[1];
+  const target = scoped?.[2] ?? entry;
+  let normalizedTarget: string;
+  if (NON_NEGATIVE_INT.test(target)) {
+    normalizedTarget = target;
+  } else if (SUI_HEX_ADDRESS.test(target)) {
+    normalizedTarget = `0x${target.slice(2).toLowerCase().padStart(64, '0')}`;
+  } else {
+    throw new Error(
+      `Config error: SUI_EXCLUDED_REGISTRIES entry "${entry}" must be a non-negative integer index or a Sui address (optionally prefixed with sui:<network>:)`,
+    );
+  }
+  return scopePrefix === undefined ? normalizedTarget : `${scopePrefix}:${normalizedTarget}`;
+}
 
 function parseSuiExcludedRegistries(value: string): string[] {
-  const normalized = parseUniqueCsv(value).map((entry) => {
-    if (NON_NEGATIVE_INT.test(entry)) return entry;
-    if (SUI_HEX_ADDRESS.test(entry)) return `0x${entry.slice(2).toLowerCase().padStart(64, '0')}`;
-    throw new Error(
-      `Config error: SUI_EXCLUDED_REGISTRIES entry "${entry}" must be a non-negative integer index or a Sui address`,
-    );
-  });
-  return [...new Set(normalized)];
+  return [...new Set(parseUniqueCsv(value).map(normalizeSuiExcludedEntry))];
+}
+
+function parseSignerEvacuateTo(raw: string | undefined): {
+  readonly single: string | undefined;
+  readonly byFamily: Readonly<Record<string, string>>;
+} {
+  if (raw === undefined) return { single: undefined, byFamily: {} };
+  if (raw.startsWith('{')) {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('Config error: SIGNER_EVACUATE_TO JSON must be an object mapping family to address');
+    }
+    const out: Record<string, string> = {};
+    for (const [family, addr] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof addr !== 'string' || addr.trim() === '') {
+        throw new Error(`Config error: SIGNER_EVACUATE_TO["${family}"] must be a non-empty address string`);
+      }
+      out[family] = addr.trim();
+    }
+    return { single: undefined, byFamily: out };
+  }
+  return { single: raw, byFamily: {} };
 }
 
 export function parseDailyGasFeeCapsJson(
@@ -247,11 +282,13 @@ export function parseSweeperConfig(env: Environment): SweeperConfig {
   assertListOfNodesInProduction(parsed);
   assertKmsSignerInProduction(parsed);
   assertFixedProbePortInProduction(parsed);
+  const evacuate = parseSignerEvacuateTo(parsed.SIGNER_EVACUATE_TO);
   return {
     ...parsed,
     providerAuth: parseProviderAuth(env),
     dailyGasFeeCaps: parseDailyGasFeeCapsJson(parsed.SWEEPER_DAILY_GAS_FEE_CAPS_JSON),
-    signerEvacuateTo: parsed.SIGNER_EVACUATE_TO,
+    signerEvacuateTo: evacuate.single,
+    signerEvacuateToByFamily: evacuate.byFamily,
   };
 }
 
