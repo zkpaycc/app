@@ -4,7 +4,7 @@ The tests load these two programs into a local Solana VM (`test/solana/solana-vm
 
 | File | What it is | Where it comes from |
 | --- | --- | --- |
-| `zkpay.so` | The program that forwards payments | `artifacts/solana-1/` in the `contracts` repo. `apps/monitor/src/adapters/solana/solana-sweeps.test.ts` checks that it is the one `@zkpay/sdk/solana` verifies |
+| `zkpay.so` | The program that forwards payments | `artifacts/solana-1/` in the `contracts` repo. `apps/monitor/src/adapters/solana/solana-sweeps.test.ts` checks that it is the one `@zkpay/chains/solana` verifies |
 | `cpi_proxy.so` | Calls another program with the accounts and data that it was given | `cpi-proxy/` in this folder |
 
 Rebuild the proxy from this folder with:

@@ -35,7 +35,7 @@ Without an RPC config the processes use the public nodes in `@zkpay/registry`, a
 
 ## Adding a family
 
-1. Publish the family's adapter as an entry of `@zkpay/sdk`, such as `@zkpay/sdk/solana`, and install that version.
+1. Publish the family's adapter as an entry of `@zkpay/chains`, such as `@zkpay/chains/solana`, and install that version.
 2. Add its name to `BACKEND_FAMILIES` in `libs/domain/src/families/contract.ts`. `pnpm typecheck` now fails at each of the five lists below until it has an entry for the family.
 3. Write the five adapters, in `src/families/` of the libraries and `src/adapters/` of the apps.
 4. Give it a wallet for gas. Its signing driver names the two variables that can hold the key (`keyEnv`). For production, add the key to `terraform/modules/gcp/kms-operator` and its variable to `terraform/modules/gcp/compute`.

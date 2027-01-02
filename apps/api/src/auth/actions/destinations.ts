@@ -1,4 +1,4 @@
-import { splitCaip10 } from '@app/domain';
+import { parseCaip10 } from '@zkpay/core';
 import {
   fieldsOfFirst,
   findRetirable,
@@ -85,5 +85,5 @@ export const setUpOnboarding = ownerAction(onboardingSetup, async (setup, scope,
 });
 
 function addressOf({ caip10 }: { readonly caip10: string }): string {
-  return splitCaip10(caip10)?.address ?? caip10;
+  return parseCaip10(caip10)?.address ?? caip10;
 }

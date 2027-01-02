@@ -1,4 +1,4 @@
-import { DESTINATION_REFUSAL_CODES } from '@zkpay/core';
+import { DESTINATION_REFUSAL_CODES, parseCaip10, parseCaip19 } from '@zkpay/core';
 import {
   EVM_ZERO_ADDRESS,
   eip155Adapter,
@@ -22,16 +22,30 @@ function normalizeEvmAddressPreservingZero(addr: string): string {
   return formatEip55Address(parseEip55Address(addr));
 }
 
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const CHAIN_ID_RE = /^[0-9]+$/;
+
 function normalizeEvmDisplayString(value: string): string {
-  const caip10 = /^(eip155:[0-9]+:)(0x[0-9a-fA-F]{40})$/.exec(value);
-  if (caip10?.[1] !== undefined && caip10[2] !== undefined) {
-    return `${caip10[1]}${normalizeEvmAddressPreservingZero(caip10[2])}`;
+  const caip19 = parseCaip19(value);
+  if (
+    caip19 !== null &&
+    caip19.family === 'eip155' &&
+    CHAIN_ID_RE.test(caip19.reference) &&
+    caip19.namespace === 'erc20' &&
+    EVM_ADDRESS_RE.test(caip19.assetRef)
+  ) {
+    return `${caip19.chain}/erc20:${normalizeEvmAddressPreservingZero(caip19.assetRef)}`;
   }
-  const caip19 = /^(eip155:[0-9]+\/erc20:)(0x[0-9a-fA-F]{40})$/.exec(value);
-  if (caip19?.[1] !== undefined && caip19[2] !== undefined) {
-    return `${caip19[1]}${normalizeEvmAddressPreservingZero(caip19[2])}`;
+  const caip10 = parseCaip10(value);
+  if (
+    caip10 !== null &&
+    caip10.family === 'eip155' &&
+    CHAIN_ID_RE.test(caip10.reference) &&
+    EVM_ADDRESS_RE.test(caip10.address)
+  ) {
+    return `${caip10.chain}:${normalizeEvmAddressPreservingZero(caip10.address)}`;
   }
-  if (/^0x[0-9a-fA-F]{40}$/.test(value)) {
+  if (EVM_ADDRESS_RE.test(value)) {
     return normalizeEvmAddressPreservingZero(value);
   }
   return value;
@@ -68,9 +82,15 @@ export const eip155FamilySpec: BackendFamilySpec = {
   },
 
   canonicalizeAssetFilter(asset: string): string {
-    const m = /^(eip155:[0-9]+\/erc20:)(0x[0-9a-fA-F]{40})$/.exec(asset);
-    if (m?.[1] !== undefined && m[2] !== undefined) {
-      return `${m[1]}${m[2].toLowerCase()}`;
+    const caip19 = parseCaip19(asset);
+    if (
+      caip19 !== null &&
+      caip19.family === 'eip155' &&
+      CHAIN_ID_RE.test(caip19.reference) &&
+      caip19.namespace === 'erc20' &&
+      EVM_ADDRESS_RE.test(caip19.assetRef)
+    ) {
+      return `${caip19.chain}/erc20:${caip19.assetRef.toLowerCase()}`;
     }
     return asset;
   },

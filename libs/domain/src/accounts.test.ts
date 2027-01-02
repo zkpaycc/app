@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatAccountCaip10Display, splitCaip10 } from './accounts.js';
+import { formatAccountCaip10Display } from './accounts.js';
 
 describe('CAIP-10 helpers', () => {
-  it('splits TON raw addresses containing colons', () => {
+  it('preserves TON raw addresses containing colons', () => {
     const hash = 'ab'.repeat(32);
     const caip10 = `tvm:-239:0:${hash}`;
 
-    expect(splitCaip10(caip10)).toEqual({
-      family: 'tvm',
-      chain: 'tvm:-239',
-      address: `0:${hash}`,
-    });
     expect(formatAccountCaip10Display(caip10)).toBe(caip10);
   });
 

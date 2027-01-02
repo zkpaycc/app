@@ -30,7 +30,8 @@ The rules are in `eslint.config.mjs`, and `src/lint-rules.test.ts` checks that e
 
 | Rule | Refuses |
 | --- | --- |
-| `family-sdk-in-its-adapter` | The SDK of one family, such as `@zkpay/sdk/evm`, outside `families/` and `adapters/` |
+| `family-sdk-in-its-adapter` | The SDK of one family, such as `@zkpay/chains/evm`, outside `families/` and `adapters/` |
+| `no-hand-rolled-chain-primitives` | Hand-rolled chain ABIs, event decoders, EIP-7702 byte checks, or system program constants instead of importing from `@zkpay/chains` |
 | `family-names-in-adapters` | A comparison with a family name, or with a prefix such as `eip155:` or `/erc20:`, outside those folders |
 | `networks-from-the-registry` | A network id in production code. The examples of the API reference may have one |
 | `api-no-chain-sdks`, `relay-no-chain-sdks` | `viem`, `@solana/kit` and `@mysten/sui` in the API and the relay |

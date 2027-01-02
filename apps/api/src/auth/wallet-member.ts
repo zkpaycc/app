@@ -1,6 +1,6 @@
 import { CHAIN_FAMILIES } from '@app/chain';
 import { findWalletMember, type WalletMember } from '@app/db';
-import { splitCaip10 } from '@app/domain';
+import { parseCaip10 } from '@zkpay/core';
 import type { SessionAuth } from '../common/http.types.js';
 import type { ApiRuntimeService } from '../runtime/api-runtime.service.js';
 
@@ -34,5 +34,5 @@ export function verifiedChainOf({ account, wallet }: Pick<SessionAuth, 'account'
 }
 
 export function chainOfAccount(account: string): string {
-  return splitCaip10(account)?.chain ?? account;
+  return parseCaip10(account)?.chain ?? account;
 }
