@@ -1,6 +1,6 @@
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { digest as digestOf, type DecodedId } from '@zkpay/core';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import type { RegistryClient } from '@zkpay/registry';
 import {
   bytesToHex,

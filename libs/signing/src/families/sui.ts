@@ -12,7 +12,7 @@ import {
   normalizeSuiAddress,
   parseSuiAddress,
   schemeConstants,
-} from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
 import type { SigningFamilyDriver } from './contract.js';

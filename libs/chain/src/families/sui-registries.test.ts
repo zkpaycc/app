@@ -1,8 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import type { SuiReader } from '@zkpay/core';
 import { createLogger } from '@app/domain';
 import type { SchemeDeployment } from '@zkpay/registry';
-import { deriveSuiRegistryId, formatSuiAddress, parseSuiAddress } from '@zkpay/sdk/sui';
+import {
+  deriveSuiRegistryId,
+  formatSuiAddress,
+  parseSuiAddress,
+  type SuiReader,
+} from '@zkpay/chains/sui';
 import { describe, expect, it, vi } from 'vitest';
 import { SuiRegistryDirectory } from './sui-registries.js';
 

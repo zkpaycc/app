@@ -2,8 +2,8 @@ import { PaymentEntity } from '@app/db';
 import { createLogger } from '@app/domain';
 import { DailyGasCap } from '@app/signing';
 import { DualSourcePriceReader, type SweepEngine } from '@app/sweeper';
-import { schemeConstants } from '@zkpay/sdk/evm';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { schemeConstants } from '@zkpay/chains/evm';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import {
   decodeFunctionData,
   encodeFunctionData,

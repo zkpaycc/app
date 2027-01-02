@@ -29,12 +29,12 @@ import {
   SYSTEM_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   formatSolanaAddress,
-} from '@zkpay/sdk/solana';
+} from '@zkpay/chains/solana';
 import {
   getCreateAssociatedTokenIdempotentInstruction,
   getSweepNativeInstruction,
   getSweepTokenInstruction,
-} from '@zkpay/sdk/solana/sweep';
+} from '@zkpay/chains/solana/sweep';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   DailyGasCap,

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { findApiKeyByPrefix, recordApiKeyUse, type UsableApiKey } from '@app/db';
-import { canonicalAccountAddress, familyFromNetwork } from '@app/domain';
+import { canonicalAccountAddress, familyFromNetwork, formatAccountDisplay } from '@app/domain';
 import { Inject, Injectable } from '@nestjs/common';
 import { bestEffort } from '../common/best-effort.js';
 import type { ApiKeyAuth, ApiKeyScope, RequestAuth, Role, SessionAuth } from '../common/http.types.js';
@@ -98,17 +98,15 @@ function parseAccount(account: string): {
 } {
   const chain = chainOfAccount(account);
   const family = familyFromNetwork(chain);
-  const address = account.slice(chain.length + 1);
-  if (!isCanonicalAddress(family, address)) {
+  const displayAddress = account.slice(chain.length + 1);
+  let canonical: string;
+  try {
+    canonical = canonicalAccountAddress(family, displayAddress);
+  } catch {
     throw unauthorized('This session is not valid or has expired. Sign in again.');
   }
-  return { family, chain, address };
-}
-
-function isCanonicalAddress(family: string, address: string): boolean {
-  try {
-    return canonicalAccountAddress(family, address) === address;
-  } catch {
-    return false;
+  if (formatAccountDisplay(family, canonical) !== displayAddress) {
+    throw unauthorized('This session is not valid or has expired. Sign in again.');
   }
+  return { family, chain, address: canonical };
 }

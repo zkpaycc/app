@@ -5,7 +5,7 @@ import {
   TOKEN_PROGRAM_ID,
   computeSolanaProgramHash,
   schemeConstants,
-} from '@zkpay/sdk/solana';
+} from '@zkpay/chains/solana';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   SolanaVm,

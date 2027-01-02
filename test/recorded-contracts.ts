@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { parseSuiAddress } from '@zkpay/sdk/sui';
+import { parseSuiAddress } from '@zkpay/chains/sui';
 import type { JsonRpcTestServer } from './json-rpc-server.js';
 
 const VECTORS = new URL('../spec-vectors/deposit/', import.meta.url);

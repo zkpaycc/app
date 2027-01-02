@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { buildSolanaSignInText, type SolanaSignInInput } from '@app/chain';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { formatSolanaAddress } from '@zkpay/sdk/solana';
+import { formatSolanaAddress } from '@zkpay/chains/solana';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

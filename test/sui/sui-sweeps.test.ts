@@ -21,9 +21,9 @@ import {
 import { decodeId, encodeId } from '@zkpay/core';
 import { createRegistryClient } from '@zkpay/registry';
 import { anchorFromRegistry } from '@zkpay/sdk/mint';
-import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/sdk/sui';
-import { createSuiGrpcReader } from '@zkpay/sdk/sui/grpc';
-import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/sdk/sui/sweep';
+import { SUI_NATIVE_COIN_TYPE, formatSuiAddress } from '@zkpay/chains/sui';
+import { createSuiGrpcReader } from '@zkpay/chains/sui/grpc';
+import { buildSweep, type SuiUnsignedSweepPayload } from '@zkpay/chains/sui/sweep';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { toHex } from 'viem';

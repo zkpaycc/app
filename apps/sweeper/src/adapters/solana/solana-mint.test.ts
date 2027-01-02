@@ -1,4 +1,4 @@
-import { SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
+import { SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/chains/solana';
 import { describe, expect, it } from 'vitest';
 import {
   HOOK_WITHOUT_PROGRAM,

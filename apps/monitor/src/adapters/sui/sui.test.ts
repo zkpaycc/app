@@ -3,7 +3,7 @@ import { createLogger } from '@app/domain';
 import { bcs } from '@mysten/sui/bcs';
 import type { GrpcTypes } from '@mysten/sui/grpc';
 import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
-import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/sdk/sui';
+import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/chains/sui';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { collect } from '../../../../../test/collect.js';
 import { lookupOf, watchedPayment } from '../../../../../test/payment-lookup.js';
@@ -14,7 +14,22 @@ import type { BlockAdapter, BlockData, TransactionView } from '../../core/adapte
 import { BlockProcessor, type MatchedMoves } from '../../core/block-processor.js';
 import { createSuiAdapter } from './sui-adapter.js';
 import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
-import { FeesCollectedEvent, SweptEvent } from './sui-sweeps.js';
+
+const SweptEvent = bcs.struct('Swept', {
+  registry: bcs.Address,
+  deposit: bcs.Address,
+  destination: bcs.Address,
+  digest: bcs.byteVector(),
+  coinType: bcs.string(),
+  merchantAmount: bcs.u64(),
+  feeAmount: bcs.u64(),
+});
+
+const FeesCollectedEvent = bcs.struct('FeesCollected', {
+  registry: bcs.Address,
+  coinType: bcs.string(),
+  amount: bcs.u64(),
+});
 
 type Transaction = Omit<Partial<GrpcTypes.ExecutedTransaction>, 'events' | 'balanceChanges'>;
 type Input = Partial<GrpcTypes.Input>;

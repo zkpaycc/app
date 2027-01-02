@@ -1,16 +1,17 @@
 import { digest as digestOf, type DecodedId } from '@zkpay/core';
 import type { RegistryClient } from '@zkpay/registry';
 import {
+  COMPUTE_BUDGET_PROGRAM_ID,
   deriveSolanaDepositPda,
   formatSolanaAddress,
   parseSolanaAddress,
-} from '@zkpay/sdk/solana';
+} from '@zkpay/chains/solana';
 import {
   ZkpayInstruction,
   getCreateAssociatedTokenIdempotentInstruction,
   parseZkpayInstruction,
   type ParsedZkpayInstruction,
-} from '@zkpay/sdk/solana/sweep';
+} from '@zkpay/chains/solana/sweep';
 import {
   decompileTransactionMessage,
   getCompiledTransactionMessageDecoder,
@@ -26,7 +27,6 @@ import { readPaymentIds } from '../payment-ids.js';
 import { SigningPolicyError } from '../policy-error.js';
 import type { SigningFamilyDriver } from './contract.js';
 
-const COMPUTE_BUDGET_PROGRAM = 'ComputeBudget111111111111111111111111111111';
 const SET_COMPUTE_UNIT_LIMIT = 2;
 const SET_COMPUTE_UNIT_PRICE = 3;
 const BUDGET_DATA_LENGTHS: Readonly<Record<number, number>> = {
@@ -140,7 +140,7 @@ function assertSweepsOnly(
 }
 
 function isBudgetCall({ programAddress }: Instruction): boolean {
-  return programAddress === COMPUTE_BUDGET_PROGRAM;
+  return programAddress === COMPUTE_BUDGET_PROGRAM_ID;
 }
 
 /** The chain also takes a price with more bytes behind it, and Kit then reads no price at all. */

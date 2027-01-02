@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { decodeId, encodeId } from '@zkpay/core';
-import { deriveSuiRegistryId, formatSuiAddress, parseSuiAddress } from '@zkpay/sdk/sui';
+import { deriveSuiRegistryId, formatSuiAddress, parseSuiAddress } from '@zkpay/chains/sui';
 import { mintId } from '@zkpay/sdk/mint';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SUI_TESTNET, bodyOf, refusalOf, startApi, type TestApi } from '../../../../test/api.js';

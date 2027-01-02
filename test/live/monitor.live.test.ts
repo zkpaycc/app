@@ -3,7 +3,7 @@ import { RegistryProvider, RpcProviderPool, parseRpcConfigJson } from '@app/chai
 import { createAppDataSource } from '@app/db';
 import { ChainMonitor, MONITOR_FAMILIES } from '@app/monitor';
 import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest, encodeId } from '@zkpay/core';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';

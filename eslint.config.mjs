@@ -112,8 +112,18 @@ const OUR_RULES = {
   'family-sdk-in-its-adapter': {
     files: ['{apps,libs}/**/*.ts'],
     ignores: [TESTS, ...FAMILY_ADAPTERS],
-    refuses: [importOf(/^@zkpay\/sdk\/(?!mint$)/)],
-    message: 'Only the adapter of a family imports its SDK.',
+    refuses: [importOf(/^@zkpay\/chains(?:\/|$)/), importOf(/^@zkpay\/sdk\/(?!mint$)/)],
+    message: 'Only the adapter of a family imports @zkpay/chains or chain SDKs.',
+  },
+  'no-hand-rolled-chain-primitives': {
+    files: ['{apps,libs}/**/*.ts'],
+    ignores: [TESTS],
+    refuses: [
+      "CallExpression[callee.property.name='struct'] > Literal[value=/^(?:Swept|FeesCollected)$/]",
+      'Literal[value=/^(?:event (?:Received|Swept|PayoutDeferred|SweepFailed|DepositDeployed)\\(|SysvarRent111111111111111111111111111111111$|ComputeBudget111111111111111111111111111111$)/]',
+      'ArrayExpression[elements.length=3][elements.0.value=239][elements.1.value=1][elements.2.value=0]',
+    ],
+    message: 'Import chain ABIs, event decoders, EIP-7702 checks, and system program constants from @zkpay/chains.',
   },
   'family-names-in-adapters': {
     files: ['{apps,libs}/**/*.ts'],

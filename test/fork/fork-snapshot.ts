@@ -1,5 +1,5 @@
 import { getSnapshot, type Asset, type Snapshot } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import type { Address } from 'viem';
 import { withOpenNetworks } from '../registry.js';
 import type { AnvilChain } from './anvil-chain.js';

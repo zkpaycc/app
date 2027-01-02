@@ -1,6 +1,6 @@
 import { DestinationEntity, MerchantActionEntity, PaymentEntity } from '@app/db';
 import { decodeId } from '@zkpay/core';
-import { parseSolanaAddress } from '@zkpay/sdk/solana';
+import { parseSolanaAddress } from '@zkpay/chains/solana';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   REFUSING_WALLET,

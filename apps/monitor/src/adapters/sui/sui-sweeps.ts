@@ -6,25 +6,11 @@ import {
   deriveSuiDepositRaw,
   formatSuiAddress,
   normalizeSuiAddress,
+  normalizeSuiCoinType,
   parseSuiAddress,
-} from '@zkpay/sdk/sui';
-import { toFullCoinType } from './sui-coin-type.js';
-
-export const SweptEvent = bcs.struct('Swept', {
-  registry: bcs.Address,
-  deposit: bcs.Address,
-  destination: bcs.Address,
-  digest: bcs.byteVector(),
-  coinType: bcs.string(),
-  merchantAmount: bcs.u64(),
-  feeAmount: bcs.u64(),
-});
-
-export const FeesCollectedEvent = bcs.struct('FeesCollected', {
-  registry: bcs.Address,
-  coinType: bcs.string(),
-  amount: bcs.u64(),
-});
+  parseSuiFeesCollectedEvent,
+  parseSuiSweptEvent,
+} from '@zkpay/chains/sui';
 
 const SWEEP_FUNCTIONS = ['sweep_coins', 'sweep_balance'];
 /** Move gives a struct without fields one that is `false`. */
@@ -59,15 +45,15 @@ export class SuiSweepReader {
 
   listSweeps({ events }: SuiTransaction): SuiSweep[] {
     return events.flatMap(({ type, contents }, eventIndex) => {
-      if (type !== `${this.module}::Swept`) return [];
-      const { deposit, coinType, merchantAmount, feeAmount } = SweptEvent.parse(contents);
+      if (normalizeSuiCoinType(type) !== `${this.module}::Swept`) return [];
+      const { deposit, coinType, merchantAmount, feeAmount } = parseSuiSweptEvent(contents);
       return [
         {
           eventIndex,
           deposit,
-          coinType: toFullCoinType(coinType),
-          merchantAmount: BigInt(merchantAmount),
-          feeAmount: BigInt(feeAmount),
+          coinType: normalizeSuiCoinType(coinType),
+          merchantAmount,
+          feeAmount,
         },
       ];
     });
@@ -75,16 +61,16 @@ export class SuiSweepReader {
 
   listFeeCollections({ events }: SuiTransaction): SuiFeeCollection[] {
     return events.flatMap(({ type, contents }) => {
-      if (type !== `${this.module}::FeesCollected`) return [];
-      const { coinType, amount } = FeesCollectedEvent.parse(contents);
-      return [{ coinType: toFullCoinType(coinType), amount: BigInt(amount) }];
+      if (normalizeSuiCoinType(type) !== `${this.module}::FeesCollected`) return [];
+      const { coinType, amount } = parseSuiFeesCollectedEvent(contents);
+      return [{ coinType: normalizeSuiCoinType(coinType), amount }];
     });
   }
 
   /** Anybody can make a sweep fail in other ways, which says nothing about the money. */
   listRefusedDeposits({ coinType, deniedAddress, calls }: SuiDeniedTransaction): string[] {
     const deposits = calls.flatMap((call) => {
-      const payout = this.readPayout(call, toFullCoinType(coinType));
+      const payout = this.readPayout(call, normalizeSuiCoinType(coinType));
       if (payout === null) return [];
       const isRefused =
         deniedAddress === undefined || payout.parties.includes(normalizeSuiAddress(deniedAddress));
@@ -98,7 +84,7 @@ export class SuiSweepReader {
     wantedType: string,
   ): Payout | null {
     const isSweep = SWEEP_FUNCTIONS.some((name) => target === `${this.module}::${name}`);
-    if (!isSweep || toFullCoinType(coinType) !== wantedType) return null;
+    if (!isSweep || normalizeSuiCoinType(coinType) !== wantedType) return null;
     const registryId = inputs[0]?.objectId;
     const destination = inputs[2]?.pure;
     const digest = inputs[3]?.pure;

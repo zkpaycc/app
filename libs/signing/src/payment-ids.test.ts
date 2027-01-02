@@ -1,7 +1,7 @@
 import { decodeId, encodeId, type IdFields } from '@zkpay/core';
 import { createRegistryClient, getSnapshot } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
-import { schemeConstants } from '@zkpay/sdk/evm';
+import { schemeConstants } from '@zkpay/chains/evm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readPaymentIds } from './payment-ids.js';
 

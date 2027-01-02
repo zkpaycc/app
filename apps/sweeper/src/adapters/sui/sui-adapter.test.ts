@@ -12,7 +12,7 @@ import {
   deriveSuiRegistryIdRaw,
   formatSuiAddress,
   parseSuiAddress,
-} from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { providerAt } from '../../../../../test/provider-at.js';
 import { CANCELLED_TRANSACTION } from '../../../../../test/sui/cancelled-transaction.js';

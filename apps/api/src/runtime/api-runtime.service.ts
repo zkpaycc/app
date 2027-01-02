@@ -11,7 +11,6 @@ import {
 import { API_ERROR_CODES, ApiDomainError, createLogger, type ApiConfig } from '@app/domain';
 import { SsrfSafeClient } from '@app/http';
 import type { OnApplicationShutdown } from '@nestjs/common';
-import type { SuiReader } from '@zkpay/core';
 import { activeAnchors, type RegistryClient, type SchemeDeployment } from '@zkpay/registry';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
@@ -99,7 +98,7 @@ export class ApiRuntimeService implements OnApplicationShutdown {
     return this.suiRegistries.pick(
       caip2,
       deployment,
-      this.readers.get(caip2) as SuiReader | undefined,
+      this.readers.get(caip2),
       this.config.suiExcludedRegistries,
     );
   }
@@ -113,7 +112,7 @@ export class ApiRuntimeService implements OnApplicationShutdown {
     const discovered = await this.suiRegistries.list(
       caip2,
       deployment,
-      this.readers.get(caip2) as SuiReader | undefined,
+      this.readers.get(caip2),
     );
     return [...new Set([...listed, ...discovered.map((entry) => entry.id)])];
   }

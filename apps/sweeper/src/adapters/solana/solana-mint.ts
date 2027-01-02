@@ -1,4 +1,4 @@
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/chains/solana';
 
 const MINT_LENGTH = 82;
 const ACCOUNT_TYPE_OFFSET = 165;

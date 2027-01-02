@@ -1,38 +1,15 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
-import { normalizeSuiAddress } from '@zkpay/sdk/sui';
+import {
+  extractSuiCoinType,
+  normalizeSuiAddress,
+  normalizeSuiCoinType,
+  subtractSuiPartyCoinDeltas,
+} from '@zkpay/chains/sui';
 import type { SuiBalanceChange } from './sui-checkpoint.js';
-
-const SUI_COIN_TYPE = `${normalizeSuiAddress('0x2')}::coin::Coin`;
-const COIN_GENERIC = /^([^<]+)<(.+)>$/;
-
-/** Expands package addresses inside a Sui coin type (including nested generics) to 66-char form. */
-function toFullCoinType(coinType: string): string {
-  const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
-  return compact.replace(
-    /(^|[<,])(?:0x)?([0-9a-fA-F]{1,64})(?=::)/g,
-    (_match, separator: string, hex: string) => `${separator}${normalizeSuiAddress(`0x${hex}`)}`,
-  );
-}
-
-/** Extracts the normalized coin type `T` when `objectType` is `0x2::coin::Coin<T>`. */
-function extractCoinType(objectType: string | undefined): string | undefined {
-  if (objectType === undefined) return undefined;
-  const match = COIN_GENERIC.exec(objectType.trim());
-  if (match === null) return undefined;
-  const outer = match[1];
-  const inner = match[2];
-  if (outer === undefined || inner === undefined) return undefined;
-  if (toFullCoinType(outer) !== SUI_COIN_TYPE) return undefined;
-  return toFullCoinType(inner);
-}
-
-function deltaKey(address: string, coinType: string): string {
-  return `${normalizeSuiAddress(address)}|${toFullCoinType(coinType)}`;
-}
 
 function addDelta(map: Map<string, bigint>, address: string, coinType: string, delta: bigint): void {
   if (delta === 0n) return;
-  const key = deltaKey(address, coinType);
+  const key = `${normalizeSuiAddress(address)}|${normalizeSuiCoinType(coinType)}`;
   map.set(key, (map.get(key) ?? 0n) + delta);
 }
 
@@ -51,8 +28,8 @@ export function checkpointPartyCoinDeltas(
     const txDigest = obj.previousTransaction;
     const { balance } = obj;
     if (address === undefined || txDigest === undefined || balance === undefined) continue;
-    const coinType = extractCoinType(obj.objectType);
-    if (coinType === undefined) continue;
+    const coinType = obj.objectType === undefined ? null : extractSuiCoinType(obj.objectType);
+    if (coinType === null) continue;
     let deltas = byTx.get(txDigest);
     if (deltas === undefined) {
       deltas = new Map<string, bigint>();
@@ -84,8 +61,9 @@ export function transactionPartyCoinDeltas(tx: GrpcTypes.ExecutedTransaction): M
       change.outputVersion !== undefined
     ) {
       const outObj = byRef.get(`${id}@${String(change.outputVersion)}`);
-      const coinType = extractCoinType(outObj?.objectType ?? change.objectType);
-      if (coinType !== undefined && outObj?.balance !== undefined) {
+      const outType = outObj?.objectType ?? change.objectType;
+      const coinType = outType === undefined ? null : extractSuiCoinType(outType);
+      if (coinType !== null && outObj?.balance !== undefined) {
         addDelta(deltas, change.outputOwner.address, coinType, outObj.balance);
       }
     }
@@ -95,8 +73,9 @@ export function transactionPartyCoinDeltas(tx: GrpcTypes.ExecutedTransaction): M
       change.inputVersion !== undefined
     ) {
       const inObj = byRef.get(`${id}@${String(change.inputVersion)}`);
-      const coinType = extractCoinType(inObj?.objectType ?? change.objectType);
-      if (coinType !== undefined && inObj?.balance !== undefined) {
+      const inType = inObj?.objectType ?? change.objectType;
+      const coinType = inType === undefined ? null : extractSuiCoinType(inType);
+      if (coinType !== null && inObj?.balance !== undefined) {
         addDelta(deltas, change.inputOwner.address, coinType, -inObj.balance);
       }
     }
@@ -112,26 +91,5 @@ export function subtractPartyCoinDeltas(
   changes: readonly SuiBalanceChange[],
   partyDeltas: ReadonlyMap<string, bigint> | undefined,
 ): SuiBalanceChange[] {
-  if (partyDeltas === undefined || partyDeltas.size === 0) return [...changes];
-  const remaining = new Map(partyDeltas);
-  const adjusted: SuiBalanceChange[] = [];
-  for (const change of changes) {
-    const key = deltaKey(change.address, change.coinType);
-    const partyDelta = remaining.get(key) ?? 0n;
-    remaining.delete(key);
-    const amount = change.amount - partyDelta;
-    if (amount !== 0n) {
-      adjusted.push({ ...change, amount });
-    }
-  }
-  for (const [key, partyDelta] of remaining) {
-    if (partyDelta === 0n) continue;
-    const sep = key.indexOf('|');
-    adjusted.push({
-      address: key.slice(0, sep),
-      coinType: key.slice(sep + 1),
-      amount: -partyDelta,
-    });
-  }
-  return adjusted;
+  return subtractSuiPartyCoinDeltas(changes, partyDeltas);
 }

@@ -4,8 +4,8 @@ import { startWorkerProcess } from '@app/process-host';
 import { RelayModule } from '@app/relay';
 import { SweeperModule } from '@app/sweeper';
 import { getSnapshot } from '@zkpay/registry';
-import { schemeConstants } from '@zkpay/sdk/evm';
-import { buildDeployFactoryTx } from '@zkpay/sdk/evm/sweep';
+import { schemeConstants } from '@zkpay/chains/evm';
+import { buildDeployFactoryTx } from '@zkpay/chains/evm/sweep';
 import { parseEther, type Address } from 'viem';
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from 'viem/accounts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -55,6 +55,7 @@ const EVM_RECORDS: NetworkRecords = {
     id: `${EVM_NETWORK}/slip44:60`,
     network: EVM_NETWORK,
     symbol: 'ETH',
+    name: 'Ether',
     decimals: 18,
     standard: 'native',
     contract: null,

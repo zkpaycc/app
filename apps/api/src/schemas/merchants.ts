@@ -1,8 +1,8 @@
+import { validateReturnUrl } from '@zkpay/core';
 import { z } from 'zod';
 import { ACCOUNT, CHECKOUT, DESTINATION, DESTINATION_WALLET, PAYMENT } from '../openapi/examples.dto.js';
 import { signedBy } from './actions.js';
 import { networkInput } from './destinations.js';
-import { isLinkToWebsite } from './return-link.js';
 import { oneLine } from './text.js';
 
 const MAX_FIRST_WALLETS = 20;
@@ -19,7 +19,7 @@ const defaultUrl = z
   .trim()
   .max(MAX_URL_LENGTH)
   .refine(
-    (value) => isLinkToWebsite(value),
+    (value) => validateReturnUrl(value),
     'must be an https link to a website, without a login, an IP address or localhost',
   )
   .nullable();

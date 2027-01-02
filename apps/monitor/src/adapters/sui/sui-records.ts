@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SuiCheckpoint, SuiExecutions, SuiTransaction } from '@app/chain';
 import { isDeployed, type RegistryClient } from '@zkpay/registry';
-import { normalizeSuiAddress } from '@zkpay/sdk/sui';
+import { normalizeSuiAddress, normalizeSuiCoinType } from '@zkpay/chains/sui';
 import type {
   BlockData,
   BlockMoves,
@@ -9,7 +9,7 @@ import type {
   BlockTransfer,
   FeeCollection,
 } from '../../core/adapter.js';
-import { encodeSuiCoinCaip19, toFullCoinType } from './sui-coin-type.js';
+import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
 import { SuiSweepReader, type SuiSweep } from './sui-sweeps.js';
 
 interface DepositRecord {
@@ -60,7 +60,7 @@ export class SuiRecordReader {
       (this.sweepReader?.listRefusedDeposits(tx) ?? []).map((deposit) => ({
         tx,
         deposit,
-        coinType: toFullCoinType(tx.coinType),
+        coinType: normalizeSuiCoinType(tx.coinType),
       })),
     );
     return {
@@ -138,7 +138,7 @@ function listCredits(tx: SuiTransaction, sweeps: readonly Sweep[]): Credit[] {
   const changes = [
     ...tx.balanceChanges.map(({ address, coinType, amount }) => ({
       deposit: normalizeSuiAddress(address),
-      coinType: toFullCoinType(coinType),
+      coinType: normalizeSuiCoinType(coinType),
       amount,
     })),
     ...sweeps.map(({ deposit, coinType, merchantAmount, feeAmount }) => ({

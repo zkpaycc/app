@@ -46,6 +46,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@nestjs/swagger": "catalog:"
+    "@nestjs/swagger": "catalog:",
+    "@zkpay/chains": "catalog:"
   }
 }

@@ -1,6 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { canonicalAccountAddress } from '@app/domain';
-import { parseSolanaAddress } from '@zkpay/sdk/solana';
+import { parseSolanaAddress } from '@zkpay/chains/solana';
 import type { FamilyAuthDriver } from './contract.js';
 import { addressRequired, nonceOf, signInFailed, signInNetwork } from './sign-in.js';
 

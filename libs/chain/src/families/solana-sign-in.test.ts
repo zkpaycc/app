@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { formatSolanaAddress } from '@zkpay/sdk/solana';
+import { formatSolanaAddress } from '@zkpay/chains/solana';
 import { describe, expect, it } from 'vitest';
 import { RegistryProvider } from '../registry.js';
 import { buildSolanaSignInText, type SolanaSignInInput } from './solana-sign-in.js';

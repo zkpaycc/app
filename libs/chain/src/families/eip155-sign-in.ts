@@ -4,7 +4,7 @@ import {
   canonicalAccountAddress,
   formatAccountDisplay,
 } from '@app/domain';
-import type { Eip155Reader } from '@zkpay/core';
+import type { Eip155Reader } from '@zkpay/chains/evm';
 import { isAddressEqual, recoverMessageAddress, type Address, type Hex } from 'viem';
 import { parseSiweMessage, validateSiweMessage } from 'viem/siwe';
 import type { RpcProviderPool } from '../provider-pool.js';

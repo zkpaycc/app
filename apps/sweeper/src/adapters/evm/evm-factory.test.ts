@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/sdk/evm/sweep';
+import { ZKPAY_DEPOSIT_FACTORY_ABI } from '@zkpay/chains/evm/sweep';
 import {
   decodeFunctionData,
   encodeAbiParameters,

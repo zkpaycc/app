@@ -1,12 +1,12 @@
 import { suiSigningDriver } from '@app/signing';
-import { decodePayload, encodeId } from '@zkpay/core';
+import { MIN_SWEEPABLE_AMOUNT, decodePayload, encodeId } from '@zkpay/core';
 import { activeAnchors } from '@zkpay/registry';
 import {
   SUI_NATIVE_COIN_TYPE,
   deriveSuiRegistryIdRaw,
   formatSuiAddress,
   parseSuiAddress,
-} from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import type {
   AccountState,
   AdapterCapabilities,
@@ -52,8 +52,6 @@ const SUI_CAPABILITIES: AdapterCapabilities = {
 
 const EPOCH_CACHE_TTL_MS = 1_000;
 const ROOT_REFRESH_COOLDOWN_MS = 60_000;
-/** In smallest units. `sweep_balance` does nothing for an address balance that is not larger. */
-const LEFT_BY_THE_CONTRACT = 1n;
 export const CONFLICT_REASON = 'The money changed before the sweep ran';
 export const CONGESTION_REASON = 'The Registry was too busy to run the sweep';
 
@@ -434,7 +432,7 @@ export class SuiSweepAdapter implements TxAdapter<SuiPreparedBalance, SuiContext
       this.chain.listCoins(depositAddress, coinType, MOST_COINS),
       this.chain.readAddressBalance(depositAddress, coinType),
     ]);
-    return { coins, addressBalance: addressBalance > LEFT_BY_THE_CONTRACT ? addressBalance : 0n };
+    return { coins, addressBalance: addressBalance >= MIN_SWEEPABLE_AMOUNT ? addressBalance : 0n };
   }
 
   async prepareTx(

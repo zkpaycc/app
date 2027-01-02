@@ -118,6 +118,7 @@ export const INVENTED_RECORDS: NetworkRecords = {
     id: INVENTED_COIN,
     network: INVENTED_NETWORK,
     symbol: 'INV',
+    name: 'Invented Coin',
     decimals: 8,
     standard: 'native',
     contract: null,

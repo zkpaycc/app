@@ -1,3 +1,4 @@
+import { parseCaip10 } from '@zkpay/core';
 import { FAMILY_SPECS, getProtocolFallback } from './families/index.js';
 
 export function canonicalAccountAddress(family: string, input: string): string {
@@ -34,13 +35,9 @@ export interface ParsedCaip10 {
 }
 
 export function splitCaip10(value: string): ParsedCaip10 | null {
-  const match = /^([^:]+):([^:]+):(.+)$/.exec(value);
-  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) return null;
-  return {
-    family: match[1],
-    chain: `${match[1]}:${match[2]}`,
-    address: match[3],
-  };
+  const parsed = parseCaip10(value);
+  if (parsed === null) return null;
+  return { family: parsed.family, chain: parsed.chain, address: parsed.address };
 }
 
 export function formatAccountCaip10Display(caip10: string): string {

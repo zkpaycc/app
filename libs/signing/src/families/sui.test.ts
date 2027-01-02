@@ -11,7 +11,7 @@ import {
   formatSuiAddress,
   parseSuiAddress,
   schemeConstants,
-} from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import { bytesToHex } from 'viem';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {

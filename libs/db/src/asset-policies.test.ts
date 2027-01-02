@@ -15,6 +15,7 @@ const ETH: Asset = {
   contract: null,
   decimals: 18,
   symbol: 'ETH',
+  name: 'Ether',
   sweepThreshold: '500',
 };
 

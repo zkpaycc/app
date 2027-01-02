@@ -1,3 +1,4 @@
+import { toleranceFloor } from '@zkpay/core';
 import {
   PAYMENT_EXCEPTIONS,
   type AmountStatus,
@@ -55,7 +56,7 @@ export function computeState(terms: PaymentTerms, facts: PaymentFacts): PaymentS
 
 export function goalOf({ kind, amount, toleranceBps }: PaymentTerms): Goal | undefined {
   if (kind !== 'single' || amount === null) return undefined;
-  return { amount, lowest: amount - (amount * BigInt(toleranceBps)) / 10_000n };
+  return { amount, lowest: toleranceFloor(amount, toleranceBps) };
 }
 
 function amountStatusOf(terms: PaymentTerms, facts: PaymentFacts): AmountStatus {

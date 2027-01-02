@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  COMPUTE_BUDGET_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   decodeSolanaPubkeyRaw,
   deriveSolanaAta,
   deriveSolanaDepositPda,
   schemeConstants,
-} from '@zkpay/sdk/solana';
+} from '@zkpay/chains/solana';
 import {
   AccountRole,
   addSignersToInstruction,
@@ -36,7 +37,7 @@ const ATA_PROGRAM = address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
 const MEMO_PROGRAM = address('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 const LOOKUP_TABLE_PROGRAM = address('AddressLookupTab1e1111111111111111111111111');
 const CPI_PROXY = address('CpiProxy11111111111111111111111111111111111');
-const PROGRAM_THAT_TAKES_ANY_CALL = address('ComputeBudget111111111111111111111111111111');
+const PROGRAM_THAT_TAKES_ANY_CALL = address(COMPUTE_BUDGET_PROGRAM_ID);
 
 const LOOKUP_TABLE_HEADER_LENGTH = 56;
 const TOKEN_ACCOUNT_LENGTH = 165;

@@ -11,7 +11,7 @@ import {
   formatSuiAddress,
   parseSuiAddress,
   suiAdapter,
-} from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -22,8 +22,17 @@ import { REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { SuiNode } from '../../../test/sui/sui-node.js';
 import { createSuiAdapter } from './adapters/sui/sui-adapter.js';
 import { encodeSuiCoinCaip19 } from './adapters/sui/sui-coin-type.js';
-import { SweptEvent } from './adapters/sui/sui-sweeps.js';
 import { ChainMonitor } from './core/chain-monitor.js';
+
+const SweptEvent = bcs.struct('Swept', {
+  registry: bcs.Address,
+  deposit: bcs.Address,
+  destination: bcs.Address,
+  digest: bcs.byteVector(),
+  coinType: bcs.string(),
+  merchantAmount: bcs.u64(),
+  feeAmount: bcs.u64(),
+});
 
 const NETWORK = 'sui:testnet';
 const SUI_TYPE = `0x${'2'.padStart(64, '0')}::sui::SUI`;
@@ -55,6 +64,7 @@ describe('the monitor on Sui', () => {
         id: USDC_ASSET,
         network: NETWORK,
         symbol: 'TESTUSDC',
+        name: 'Test USD Coin',
         decimals: 6,
         standard: 'coin',
         contract: USDC_TYPE,

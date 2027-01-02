@@ -2,14 +2,16 @@ import type { RpcProviderPool } from '@app/chain';
 import { cleanForeignText } from '@app/domain';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import {
+  MAX_SUI_REGISTRY_INDEX,
   deriveSuiRegistryId,
   formatSuiAddress,
   normalizeSuiAddress,
+  normalizeSuiCoinType,
   parseSuiRegistryBcs,
   parseSuiRootBcs,
   schemeConstants,
-} from '@zkpay/sdk/sui';
-import { isSuiSweepConflict } from '@zkpay/sdk/sui/sweep';
+} from '@zkpay/chains/sui';
+import { isSuiSweepConflict } from '@zkpay/chains/sui/sweep';
 import type { BroadcastResult } from '../broadcast.js';
 import { SuiNodes, SuiNotFoundError } from './sui-nodes.js';
 import type { Coin, SharedObject } from './sui-package.js';
@@ -18,7 +20,6 @@ import { decodeSigned } from './sui-transaction.js';
 const EXECUTION = { effects: true, events: true } as const;
 const COIN_PAGE_SIZE = 1_000;
 const MAX_COIN_PAGES = 20;
-const MAX_ROOT_COUNT = 1_024;
 
 export interface Execution {
   readonly error: string | null;
@@ -85,7 +86,7 @@ export class SuiChain {
       if (object === undefined) throw new Error(`Root object ${normalizedRoot} is missing`);
       if (object instanceof Error) throw object;
       const shared = sharedObjectOf(object);
-      if (normalizeMoveType(object.type) !== `${normalizedPkg}::deposit::Root`) {
+      if (normalizeSuiCoinType(object.type) !== `${normalizedPkg}::deposit::Root`) {
         throw new Error(`Root object ${shared.objectId} has unexpected type ${object.type}`);
       }
       const parsed = parseSuiRootBcs(object.content);
@@ -93,7 +94,7 @@ export class SuiChain {
         parsed === null ||
         formatSuiAddress(parsed.id) !== normalizedRoot ||
         parsed.count < 1n ||
-        parsed.count > BigInt(MAX_ROOT_COUNT)
+        parsed.count > BigInt(MAX_SUI_REGISTRY_INDEX)
       ) {
         throw new Error(`Root object ${shared.objectId} has invalid BCS contents`);
       }
@@ -119,7 +120,7 @@ export class SuiChain {
         if (object === undefined) throw new Error(`Registry object ${key} is missing`);
         if (object instanceof Error) throw object;
         const shared = sharedObjectOf(object);
-        if (normalizeMoveType(object.type) !== `${normalizedPkg}::deposit::Registry`) {
+        if (normalizeSuiCoinType(object.type) !== `${normalizedPkg}::deposit::Registry`) {
           throw new Error(`Registry object ${key} has unexpected type ${object.type}`);
         }
         const parsed = parseSuiRegistryBcs(object.content);
@@ -238,12 +239,6 @@ export class SuiChain {
       events,
     };
   }
-}
-
-function normalizeMoveType(type: string): string {
-  const separator = type.indexOf('::');
-  if (separator === -1) return type;
-  return `${normalizeSuiAddress(type.slice(0, separator))}${type.slice(separator)}`;
 }
 
 function sharedObjectOf(object: SuiClientTypes.Object | Error): SharedObject {

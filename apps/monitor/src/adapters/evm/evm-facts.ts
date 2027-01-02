@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { RpcProviderPool } from '@app/chain';
-import { EIP7708_SYSTEM_ADDRESS, schemeConstants } from '@zkpay/sdk/evm';
+import { EIP7708_SYSTEM_ADDRESS, schemeConstants } from '@zkpay/chains/evm';
 import { isHex } from 'viem';
 import type { BlockAdapterOptions, ChainFact } from '../../core/adapter.js';
 import { ERC20_TRANSFER_TOPIC } from './evm-logs.js';

@@ -1,5 +1,5 @@
 import { PAYMENT_KINDS } from '@app/domain';
-import { MAX_ID_TEXT_LENGTH } from '@zkpay/core';
+import { MAX_ID_TEXT_LENGTH, validateReturnUrl } from '@zkpay/core';
 import { z } from 'zod';
 import {
   CHECKOUT,
@@ -8,7 +8,6 @@ import {
   PAYMENT_OWNER,
   WEBHOOK_ENDPOINT,
 } from '../openapi/examples.dto.js';
-import { isLinkToWebsite } from './return-link.js';
 import { storableText } from './text.js';
 
 export interface PaymentTerms {
@@ -54,7 +53,7 @@ const returnLink = z
   .string()
   .trim()
   .max(MAX_URL_LENGTH)
-  .refine((value) => isLinkToWebsite(value, { allowLocalhost: true }), LINK_RULE);
+  .refine((value) => validateReturnUrl(value, { allowLocalhost: true }), LINK_RULE);
 
 const notes = z
   .record(storableText, storableText)

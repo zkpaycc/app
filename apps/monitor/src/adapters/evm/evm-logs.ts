@@ -1,19 +1,14 @@
-import { EIP7708_SYSTEM_ADDRESS } from '@zkpay/sdk/evm';
-import { decodeEventLog, parseAbi, toEventSelector, zeroAddress, type Hex } from 'viem';
+import {
+  EIP7708_SYSTEM_ADDRESS,
+  EVM_EVENT_TOPICS,
+  EVM_ZERO_ADDRESS,
+  ZKPAY_DEPOSIT_FACTORY_ABI,
+} from '@zkpay/chains/evm';
+import { decodeEventLog, type Hex } from 'viem';
 
-export const ERC20_TRANSFER_TOPIC =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+export const ERC20_TRANSFER_TOPIC = EVM_EVENT_TOPICS.erc20Transfer;
 
-const RECEIVED_ABI = parseAbi([
-  'event Received(address indexed deposit, address indexed from, address indexed asset, uint256 amount)',
-]);
-const RECEIVED_TOPIC = toEventSelector(RECEIVED_ABI[0]).toLowerCase();
-
-const SWEEP_ABI = parseAbi([
-  'event Swept(address indexed deposit, address indexed asset, address indexed destination, bytes32 digest, uint256 amount, uint256 fee, bool feeToTreasury)',
-  'event PayoutDeferred(address indexed deposit, address indexed asset, uint256 amount)',
-]);
-const SWEEP_TOPICS = new Set(SWEEP_ABI.map((event) => toEventSelector(event).toLowerCase()));
+const SWEEP_TOPICS = new Set<string>([EVM_EVENT_TOPICS.swept, EVM_EVENT_TOPICS.payoutDeferred]);
 
 export interface RpcLog {
   readonly address: string;
@@ -47,15 +42,15 @@ export function readTransferLog(
   factory: string,
 ): TransferLog | null {
   const topic = topics[0]?.toLowerCase();
-  if (topic === RECEIVED_TOPIC) {
+  if (topic === EVM_EVENT_TOPICS.received) {
     if (address.toLowerCase() !== factory.toLowerCase()) return null;
     try {
-      const { args } = decodeEventLog({
-        abi: RECEIVED_ABI,
+      const { eventName, args } = decodeEventLog({
+        abi: ZKPAY_DEPOSIT_FACTORY_ABI,
         data: data as Hex,
         topics: topics as [Hex, ...Hex[]],
       });
-      if (args.amount === 0n) return null;
+      if (eventName !== 'Received' || args.amount === 0n) return null;
       const asset = args.asset.toLowerCase();
       return {
         emitter: address.toLowerCase(),
@@ -63,7 +58,7 @@ export function readTransferLog(
         to: args.deposit.toLowerCase(),
         amount: args.amount,
         isReceived: true,
-        asset: asset === zeroAddress ? null : asset,
+        asset: asset === EVM_ZERO_ADDRESS ? null : asset,
       };
     } catch {
       return null;
@@ -85,10 +80,11 @@ export function readSweepLog(
   if (address.toLowerCase() !== factory.toLowerCase()) return null;
   try {
     const { eventName, args } = decodeEventLog({
-      abi: SWEEP_ABI,
+      abi: ZKPAY_DEPOSIT_FACTORY_ABI,
       data: data as Hex,
       topics: topics as [Hex, ...Hex[]],
     });
+    if (eventName !== 'PayoutDeferred' && eventName !== 'Swept') return null;
     const deposit = args.deposit.toLowerCase();
     const token = args.asset.toLowerCase();
     if (eventName === 'PayoutDeferred') {

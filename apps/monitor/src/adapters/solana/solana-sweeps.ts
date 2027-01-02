@@ -6,7 +6,7 @@ import {
   deriveSolanaAta,
   deriveSolanaDepositPda,
   parseSolanaLogsByCall,
-} from '@zkpay/sdk/solana';
+} from '@zkpay/chains/solana';
 import {
   accountAt,
   lamportsByAccount,

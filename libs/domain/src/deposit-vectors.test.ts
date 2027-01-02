@@ -2,17 +2,21 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodeId, digest as computeDigest } from '@zkpay/core';
+import { eip155Adapter } from '@zkpay/chains/evm';
 import {
-  decodeId,
-  digest as computeDigest,
+  deriveSolanaAta,
+  parseSolanaAddress,
+  solanaAdapter,
   type SolanaAccountInfo,
   type SolanaReader,
+} from '@zkpay/chains/solana';
+import {
+  suiAdapter,
   type SuiObjectInfo,
+  type SuiObjectMetadata,
   type SuiReader,
-} from '@zkpay/core';
-import { eip155Adapter } from '@zkpay/sdk/evm';
-import { deriveSolanaAta, parseSolanaAddress, solanaAdapter } from '@zkpay/sdk/solana';
-import { suiAdapter, type SuiObjectMetadata } from '@zkpay/sdk/sui';
+} from '@zkpay/chains/sui';
 import { describe, expect, it } from 'vitest';
 import { FAMILY_SPECS, canonicalWatchAddressForFamily } from './families/index.js';
 

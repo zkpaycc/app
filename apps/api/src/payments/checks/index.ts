@@ -14,7 +14,7 @@ import { assertOwnMode } from '../../common/refusals.js';
 import { invalidRequest } from '../../common/input.js';
 import type { ApiRuntimeService } from '../../runtime/api-runtime.service.js';
 import type { PaymentRequest } from '../../schemas/create-payment.js';
-import { isLinkToWebsite } from '../../schemas/return-link.js';
+import { validateReturnUrl } from '@zkpay/core';
 import { assertWebhookUrlReachable } from '../../webhooks/webhook-url.js';
 import { blameFor } from '../blame.js';
 import type { Registrant } from '../registrant.js';
@@ -110,7 +110,7 @@ function assertReturnLinkAllowed(
   isTestnet: boolean,
 ): void {
   if (url === null) return;
-  if (isLinkToWebsite(url, { allowLocalhost: isTestnet })) return;
+  if (validateReturnUrl(url, { allowLocalhost: isTestnet })) return;
   throw invalidRequest(
     isTestnet
       ? 'must be an https link to a website (or http://localhost on testnets), without a login or IP address.'

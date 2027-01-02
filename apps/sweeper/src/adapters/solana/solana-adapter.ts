@@ -1,7 +1,7 @@
 import { solanaSigningDriver } from '@app/signing';
 import { address, type Address, type BlockhashLifetimeConstraint } from '@solana/kit';
 import { encodeId } from '@zkpay/core';
-import { parseSolanaLogLines } from '@zkpay/sdk/solana';
+import { parseSolanaLogLines } from '@zkpay/chains/solana';
 import type {
   AccountState,
   AdapterCapabilities,

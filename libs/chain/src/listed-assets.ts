@@ -8,7 +8,7 @@ export function findListedAsset(
   registry: RegistryClient,
 ): Asset | undefined {
   if (token === undefined) return findNativeCoin(caip2, registry);
-  const caip19 = toCaip19(family, fields.networkRef, token, registry.getSuiNetworkRefMap());
+  const caip19 = toCaip19(family, fields.networkRef, token, registry.getNetworkRefMap());
   const asset = caip19 === undefined ? undefined : registry.getAsset(caip19);
   if (asset === undefined) return undefined;
   const isSameToken = FAMILY_SPECS.get(family)?.matchesRegistryAsset?.(token, asset) !== false;

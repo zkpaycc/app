@@ -12,8 +12,8 @@ import {
   type SchemeDeployment,
   type Snapshot,
 } from '@zkpay/registry';
-import { SUI_NATIVE_COIN_TYPE } from '@zkpay/sdk/sui';
-import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/sdk/sui/sweep';
+import { SUI_NATIVE_COIN_TYPE } from '@zkpay/chains/sui';
+import { buildCreateRegistryTx, buildImmutablePublishTx } from '@zkpay/chains/sui/sweep';
 import { findProgram, runInBackground } from '../child-process.js';
 import { findFreePort } from '../free-port.js';
 import { openTemporaryFolder } from '../temporary-folder.js';

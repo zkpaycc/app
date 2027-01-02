@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { TransactionDataBuilder } from '@mysten/sui/transactions';
-import { formatSuiAddress } from '@zkpay/sdk/sui';
+import { formatSuiAddress } from '@zkpay/chains/sui';
 import { describe, expect, it } from 'vitest';
 import type { TransferItem } from '../../core/adapter.js';
 import { buildSweep, buildSweepBatch } from './sui-transaction.js';

@@ -1,5 +1,4 @@
-/** `9999-12-31T23:59:59Z` */
-export const MAX_RFC3339_EPOCH_SECONDS = 253_402_300_799n;
+export { MAX_RFC3339_EPOCH_SECONDS } from '@zkpay/core';
 
 const ISO_LENGTH_UP_TO_YEAR_9999 = 24;
 
