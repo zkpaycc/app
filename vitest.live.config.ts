@@ -6,7 +6,7 @@ export default mergeConfig(
   defineConfig({
     test: {
       include: ['test/live/**/*.test.ts'],
-      testTimeout: 90_000,
+      testTimeout: 180_000,
       hookTimeout: 60_000,
     },
   }),

@@ -6,7 +6,7 @@ import { CORE_TERM_TAGS, FAMILY_CODES, decodeId, digest, encodeId } from '@zkpay
 import { schemeConstants } from '@zkpay/sdk/evm';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../eventually.js';
 import { DATABASE_URL, REDIS_URL } from '../stores.js';
 import { findTransfer, type PublicTransfer } from './public-transfers.js';
@@ -18,6 +18,9 @@ const publicProviders = Object.entries(networks).map(
   ([network, providers]) =>
     [network, providers.filter((provider) => provider.auth === undefined)] as const,
 );
+
+/** A provider that refuses every lookup counts as down after a minute, and OnFinality does that. */
+const LONGEST_WAIT_MS = 150_000;
 
 describe('the monitor on live testnets', () => {
   const registry = new RegistryProvider().client;
@@ -79,9 +82,14 @@ describe('the monitor on live testnets', () => {
       const adapter = MONITOR_FAMILIES.get(family)?.createAdapter({ network, pool, registry });
       if (adapter === undefined) throw new Error(`No adapter for ${network}`);
       const url = providers.find(({ transport }) => transport !== 'grpc')?.url ?? '';
-      const { height } = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
+      const height = await adapter.scanner.finalHeight();
       const transfer = await findTransfer(family, url, height);
       await watch(network, family, transfer);
+
+      // The free nodes serve only about every seventh block of Solana, and then refuse this one too.
+      if (family === 'solana') {
+        vi.spyOn(adapter.scanner, 'tip').mockResolvedValue(transfer.height);
+      }
 
       const monitor = new ChainMonitor({
         adapter,
@@ -110,7 +118,7 @@ describe('the monitor on live testnets', () => {
               },
             ]);
           },
-          { timeout: 60_000, interval: 500 },
+          { timeout: LONGEST_WAIT_MS, interval: 500 },
         );
       } finally {
         await monitor.stop();

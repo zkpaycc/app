@@ -43,8 +43,8 @@ Without an RPC config the processes use the public nodes in `@zkpay/registry`, a
 | Package | Interface | List | What it covers |
 | --- | --- | --- | --- |
 | `libs/domain` | `BackendFamilySpec` | `FAMILY_SPECS` | The formats of addresses and hashes, and warnings about a destination |
-| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | Looking up a transaction, wallet sign-in, and whether a provider serves the right chain |
-| `apps/monitor` | `BlockAdapterFactory` | `MONITOR_FAMILIES` | Reading blocks, and proving that they are final |
+| `libs/chain` | `ChainFamilyDriver` | `CHAIN_FAMILIES` | Wallet sign-in, and whether a provider serves the right chain |
+| `apps/monitor` | `BlockAdapterFactory` | `MONITOR_FAMILIES` | Reading blocks and transactions, and telling what is final |
 | `libs/signing` | `SigningFamilyDriver` | `SIGNING_FAMILIES` | Signing sweeps, and refusing everything else |
 | `apps/sweeper` | `AdapterFactory` | `SWEEPER_FAMILIES` | Simulating, building, sending and following a sweep |
 
@@ -52,7 +52,7 @@ The relay needs none. `test/invented-family.ts` is the smallest complete example
 
 ### Asking the providers
 
-`RpcProviderPool` in `libs/chain/src/provider-pool.ts` holds the providers of one network. `read` asks one after the other until one answers, `jsonRpc` and `jsonRpcBatch` do the same for JSON-RPC, and `stream` keeps a live stream open.
+`RpcProviderPool` in `libs/chain/src/provider-pool.ts` holds the providers of one network. `read` asks one after the other until one answers, `jsonRpc` and `jsonRpcBatch` do the same for JSON-RPC, and `stream` keeps a live stream open. `readEach` and `jsonRpcBatchEach` ask one provider of every company instead, and tell one that failed from one that has been down for a minute.
 
 - The order is the one in the config. A provider that is slow comes later, one that fails too often is paused, and one that limits us is left alone for a while. One that serves another chain is never asked again, and `rpc_provider_on_other_network` is logged.
 - Throw in `parse` when an answer is wrong, such as a block without its receipts. The next provider is asked then.
@@ -67,8 +67,7 @@ The interfaces are in `apps/monitor/src/core/adapter.ts`.
 
 | Part | Needed | What it does |
 | --- | --- | --- |
-| `scanner` | Always | Reads the chain by height |
-| `finality` | Always | Tells which blocks can no longer be replaced |
+| `scanner` | Always | Reads blocks and single transactions, and tells what is final |
 | `streamer` | When a provider can push blocks | Delivers new blocks as they are made |
 | `isCanonicalReceivingAccount` | When an owner can have several accounts for one token, as on Solana | Tells whether a transfer went to the account that the contract sweeps |
 
@@ -79,14 +78,17 @@ flowchart LR
   scanner -- "readBlock" --> readers
   readers --> processor["processor: finds the deposits we watch"]
   streamer -- "blocks" --> processor
-  processor --> store["store: payments as detected"]
-  store --> confirm["confirm: compares with the final chain"]
-  finality -- "readFinalChain" --> confirm
+  processor --> check["check: does another provider show it too?"]
+  scanner -- "viewTransaction" --> check
+  check --> store["store: payments as detected"]
+  store --> confirm["confirm: do two providers show it as final?"]
+  scanner -- "finalHeight, viewTransaction" --> confirm
 ```
 
-- Throw when an answer is not complete and certain. The block is tried again six times over about four minutes and then skipped. A payment can be missed that way, but none is confirmed without proof.
-- `finality.readFinalChain` is that proof. It gives the newest final height and the hash of the final block at any height below, and a payment is confirmed when its block has that hash. On EVM chains this follows the parent hashes down from the final block. `known` has the headers that the monitor has read, which saves most of the calls.
+- Throw when an answer is not complete and certain. The block is tried again six times over about four minutes and then skipped. A payment can be missed that way, but none is confirmed too early.
 - `scanner.tip(atLeast)` gives the newest height, and has to ask another node when one is below `atLeast`. With a `hash`, `readBlock` may only return that block. `listHeights` is for chains that skip heights, as Solana does.
+- `scanner.finalHeight` is the highest that any node names, and only tells which payments to look up. Whether one is final is decided by the nodes that show it.
+- `scanner.viewTransaction` is how a payment is checked before it is stored and again before it is confirmed. Pass `besides` to `readEach` of the pool, which asks one node of each company in turn. Each has to answer for the transaction and for what it calls final itself, so read both from the same node. Take the transfers through the code that reads a block, so that the two can be compared. Call `assertKeepsUp`, because a node that stands still lacks every new transaction. The adapters we have pass it the time of the block that they read for the final height. A chain that needs more than about a minute to make a block final has to pass the time of its newest block instead, or no answer counts and nothing is confirmed.
 - A stream can leave blocks out, so its chain needs a scanner too. When the provider filters by address, take the addresses from `session.addresses`, and set `incomplete` on a block that it picked before it knew all of them. The scanner then reads that block in full.
 - `feeCollections` of a block is for a contract that keeps its fees, as the one on Sui does. The monitor logs each of them as `monitor_fees_collected`, which raises an alert.
 - `listFacts` is for what the registry states and the chain can change, such as the block from which an EVM chain logs transfers of its own coin. The monitor compares the two at the start and once a day, and logs `chain_watch_mismatch` when they differ.

@@ -2,8 +2,15 @@ import { TransferEntity, applyTransitions, toByteaText, unwrapReturningRows } fr
 import type { RegistryClient } from '@zkpay/registry';
 import { Any, type DataSource, type EntityManager } from 'typeorm';
 import type { BlockHeader, BlockId } from './adapter.js';
-import type { CandidateTransfer, MatchedBlock, SweepFact } from './block-processor.js';
+import type {
+  CandidateTransfer,
+  MatchedBlock,
+  MatchedMoves,
+  SweepFact,
+} from './block-processor.js';
 import { isListed, matchCandidateTransfer } from './matcher.js';
+import { toArrivalMove, toSweepMove, type Move } from './moves.js';
+import type { CheckedBlock } from './transaction-check.js';
 import { leaveOutExcessUnknownAssets } from './unknown-assets.js';
 
 const KEY_COLUMNS = ['network', 'tx_hash', 'direction', 'source'];
@@ -22,6 +29,11 @@ const BLOCK_COLUMNS = [
   'detected_at',
 ];
 
+const MOVE_COLUMNS = `
+  id, tx_hash AS "txHash", CASE direction WHEN 'in' THEN 'arrival' ELSE match END AS kind, source,
+  encode(deposit_bytes, 'hex') AS deposit, from_address AS "from", asset, amount::text,
+  fee_amount::text AS fee`;
+
 const PAGE_SIZE = 100;
 
 export interface BlockStoreOptions {
@@ -38,6 +50,16 @@ interface TransferValues {
   readonly [column: string]: string | null;
 }
 
+interface PendingBlockRow {
+  readonly number: string;
+  readonly hash: string;
+  readonly time: Date;
+}
+
+export interface StoredMove extends Move {
+  readonly id: string;
+}
+
 type Place = Readonly<Record<string, string>>;
 
 interface WrittenTransfer {
@@ -48,65 +70,92 @@ interface WrittenTransfer {
 export class BlockStore {
   constructor(private readonly options: BlockStoreOptions) {}
 
+  /** Before anybody is asked about them, as strangers can send a deposit anything. */
+  async leaveOutUnwanted({ candidates, sweepFacts }: MatchedMoves): Promise<MatchedMoves> {
+    const { dataSource, network, registry } = this.options;
+    const isUnknown = (candidate: CandidateTransfer): boolean =>
+      matchCandidateTransfer(candidate, network, registry).match === 'unknown_asset';
+    return {
+      candidates: await leaveOutExcessUnknownAssets({
+        dataSource,
+        network,
+        candidates,
+        isUnknown,
+      }),
+      sweepFacts: sweepFacts.filter(({ asset }) => isListed(asset, registry)),
+    };
+  }
+
   /** A transaction that is in blocks of two forks belongs to the one with the later `readAt`. */
   async save({ header, candidates, sweepFacts }: MatchedBlock, readAt: Date): Promise<void> {
-    const { dataSource, registry } = this.options;
     const place = this.placeOf(header, readAt);
-    const arrivals = candidates.map((candidate) => this.toArrival(place, candidate));
-    const sweeps = sweepFacts.filter(({ asset }) => isListed(asset, registry));
     const transfers = [
-      ...(await leaveOutExcessUnknownAssets(dataSource, arrivals)),
-      ...sweeps.map((sweep) => this.toSweep(place, sweep)),
+      ...candidates.map((candidate) => this.toArrival(place, candidate)),
+      ...sweepFacts.map((sweep) => this.toSweep(place, sweep)),
     ];
     if (transfers.length === 0) return;
     await this.change((manager) => upsert(manager, transfers));
   }
 
-  async oldestPendingHeight(): Promise<bigint | undefined> {
-    const [row] = await this.options.dataSource.query<{ height: string | null }[]>(
-      `SELECT min(block_number)::text AS height FROM transfers
-       WHERE network = $1 AND status = 'detected'`,
+  async hasPending(): Promise<boolean> {
+    const rows = await this.options.dataSource.query<object[]>(
+      `SELECT FROM transfers WHERE network = $1 AND status = 'detected' LIMIT 1`,
       [this.options.network],
     );
-    return row?.height == null ? undefined : BigInt(row.height);
+    return rows.length > 0;
   }
 
-  async *pendingBlocks(height: bigint): AsyncGenerator<readonly BlockId[]> {
+  async *pendingBlocks(height: bigint): AsyncGenerator<readonly CheckedBlock[]> {
     if (height < 0n) return;
     let below = height + 1n;
-    let blocks: readonly BlockId[];
+    let blocks: readonly CheckedBlock[];
     do {
-      const rows = await this.options.dataSource.query<{ number: string; hash: string }[]>(
-        `SELECT block_number::text AS number, block_hash AS hash FROM transfers
+      const rows = await this.options.dataSource.query<PendingBlockRow[]>(
+        `SELECT block_number::text AS number, block_hash AS hash, block_time AS time FROM transfers
          WHERE network = $1 AND status = 'detected' AND block_number < $2::numeric
-         GROUP BY block_number, block_hash ORDER BY transfers.block_number DESC LIMIT $3`,
+         GROUP BY block_number, block_hash, block_time
+         ORDER BY transfers.block_number DESC LIMIT $3`,
         [this.options.network, below.toString(10), PAGE_SIZE],
       );
-      blocks = rows.map(({ number, hash }) => ({ number: BigInt(number), hash }));
+      blocks = rows.map(({ number, ...block }) => ({ number: BigInt(number), ...block }));
       yield blocks;
       below = blocks.at(-1)?.number ?? 0n;
     } while (blocks.length === PAGE_SIZE);
   }
 
-  async confirm(block: BlockId): Promise<void> {
-    await this.settle(block, 'confirmed');
+  pendingMoves({ number, hash }: BlockId): Promise<readonly StoredMove[]> {
+    return this.options.dataSource.query(
+      `SELECT ${MOVE_COLUMNS} FROM transfers
+       WHERE network = $1 AND block_number = $2::numeric AND block_hash = $3
+         AND status = 'detected'`,
+      [this.options.network, number.toString(10), hash],
+    );
   }
 
-  async drop(block: BlockId): Promise<void> {
-    await this.settle(block, 'dropped');
+  storedMoves({ hash }: BlockId, txHashes: readonly string[]): Promise<readonly StoredMove[]> {
+    return this.options.dataSource.query(
+      `SELECT ${MOVE_COLUMNS} FROM transfers
+       WHERE network = $1 AND tx_hash = ANY($2) AND block_hash = $3 AND status <> 'dropped'`,
+      [this.options.network, txHashes, hash],
+    );
   }
 
-  private async settle(block: BlockId, status: 'confirmed' | 'dropped'): Promise<void> {
+  /** Leaves out a transfer that is in another block by now. */
+  async settle(
+    block: BlockId,
+    status: 'confirmed' | 'dropped',
+    moves: readonly StoredMove[],
+  ): Promise<void> {
+    if (moves.length === 0) return;
     await this.change(async (manager) =>
       unwrapReturningRows<WrittenTransfer>(
         await manager.query(
           `UPDATE transfers
-           SET status = $4,
-               confirmed_at = CASE WHEN $4 = 'confirmed' THEN now() END
-           WHERE network = $1 AND block_number = $2::numeric AND block_hash = $3
-             AND status = 'detected'
+           SET status = $3,
+               confirmed_at = CASE WHEN $3 = 'confirmed' THEN now() END
+           WHERE id = ANY($1) AND block_hash = $2 AND status = 'detected'
            RETURNING id`,
-          [this.options.network, block.number.toString(10), block.hash, status],
+          [moves.map(({ id }) => id), block.hash, status],
         ),
       ),
     );
@@ -139,14 +188,7 @@ export class BlockStore {
     const { match, digest } = matchCandidateTransfer(candidate, network, registry);
     return {
       ...place,
-      direction: 'in',
-      tx_hash: candidate.txHash,
-      source: candidate.source,
-      deposit_bytes: toByteaText(candidate.payment.addressBytes),
-      from_address: candidate.from ?? null,
-      asset: candidate.asset,
-      amount: candidate.amount.toString(10),
-      fee_amount: '0',
+      ...toMoveColumns(toArrivalMove(candidate)),
       match,
       digest: digest === null ? null : toByteaText(digest),
     };
@@ -155,14 +197,7 @@ export class BlockStore {
   private toSweep(place: Place, sweep: SweepFact): TransferValues {
     return {
       ...place,
-      direction: 'sweep',
-      tx_hash: sweep.txHash,
-      source: sweep.source,
-      deposit_bytes: toByteaText(sweep.payment.addressBytes),
-      from_address: sweep.sweptBy ?? null,
-      asset: sweep.asset,
-      amount: sweep.merchantAmount.toString(10),
-      fee_amount: sweep.feeAmount.toString(10),
+      ...toMoveColumns(toSweepMove(sweep)),
       match: sweep.kind,
       digest: toByteaText(sweep.payment.digest),
     };
@@ -178,6 +213,20 @@ export class BlockStore {
       status: 'detected',
     };
   }
+}
+
+/** What `MOVE_COLUMNS` reads back. */
+function toMoveColumns({ txHash, kind, source, deposit, from, asset, amount, fee }: Move) {
+  return {
+    direction: kind === 'arrival' ? 'in' : 'sweep',
+    tx_hash: txHash,
+    source,
+    deposit_bytes: `\\x${deposit}`,
+    from_address: from,
+    asset,
+    amount,
+    fee_amount: fee,
+  };
 }
 
 /** In one order, so that two blocks with the same transactions never wait for each other. */

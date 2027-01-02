@@ -12,6 +12,7 @@ import { BlockQueue } from './block-queue.js';
 import { BlockReader } from './block-reader.js';
 import { BlockStore } from './block-store.js';
 import { KnownHeaders } from './known-headers.js';
+import { TransactionCheck } from './transaction-check.js';
 
 const NETWORK = 'eip155:8453';
 
@@ -44,10 +45,12 @@ describe('BlockReader', () => {
     const chain = new ScriptedChain(NETWORK);
     const dataSource = createAppDataSource('postgresql://unused');
     const logger = createLogger('test', { sink: () => undefined });
+    const processor = new BlockProcessor({ payments: lookupOf(), logger });
     const reader = new BlockReader({
       scanner: chain,
       blocks,
-      processor: new BlockProcessor({ payments: lookupOf(), logger }),
+      processor,
+      check: new TransactionCheck({ scanner: chain, processor }),
       store: new BlockStore({ network: NETWORK, dataSource, registry }),
       known: new KnownHeaders(),
       logger,

@@ -6,7 +6,7 @@ const SUI_COIN_TYPE = `${normalizeSuiAddress('0x2')}::coin::Coin`;
 const COIN_GENERIC = /^([^<]+)<(.+)>$/;
 
 /** Expands package addresses inside a Sui coin type (including nested generics) to 66-char form. */
-export function toFullCoinType(coinType: string): string {
+function toFullCoinType(coinType: string): string {
   const compact = coinType.trim().replace(/\s*([<>,])\s*/g, '$1');
   return compact.replace(
     /(^|[<,])(?:0x)?([0-9a-fA-F]{1,64})(?=::)/g,
@@ -105,9 +105,8 @@ export function transactionPartyCoinDeltas(tx: GrpcTypes.ExecutedTransaction): M
 }
 
 /**
- * Removes party-object coin deltas from `balanceChanges`, keeping non-zero negative net amounts
- * (so `gasOwner` `netGas` adjustments stay exact) and emitting `-delta` for any remaining key
- * whose total balance change cancelled out (e.g. normal<->party conversion).
+ * Takes the party-object coins out of `balanceChanges`. A coin that only changed between normal and
+ * party is in none of them, so it is added with its amount.
  */
 export function subtractPartyCoinDeltas(
   changes: readonly SuiBalanceChange[],

@@ -5,12 +5,12 @@ Code that talks to a blockchain sits in `families/` and `adapters/` folders. Eve
 | Package | Chain code | Interface | Who uses it |
 | --- | --- | --- | --- |
 | `libs/domain` | `src/families/` | `BackendFamilySpec` | Everything that reads or shows an address or a hash |
-| `libs/chain` | `src/families/` | `ChainFamilyDriver` | `getTransaction()`, the wallet sign-in and the destination checks of the API |
+| `libs/chain` | `src/families/` | `ChainFamilyDriver` | The wallet sign-in and the destination checks of the API |
 | `apps/monitor` | `src/adapters/` | `BlockAdapter` in `src/core/adapter.ts` | `src/core/`, which matches transfers with payments and stores them |
 | `apps/sweeper` | `src/adapters/` | `TxAdapter` in `src/core/adapter.ts` | `src/core/`, which picks, batches and retries |
 | `libs/signing` | `src/families/` | `SigningFamilyDriver` | `SigningService` |
 
-The relay has no adapter. It looks a transaction up with `getTransaction()` of `@app/chain` and compares the answer with the event it is about to send.
+The relay has no adapter, because it reads no chain. It sends the events that the monitor wrote, which checked every transaction with a second provider first.
 
 How to add a chain or a family is in [extending-chains-and-families.md](extending-chains-and-families.md).
 

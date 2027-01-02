@@ -1,11 +1,13 @@
+import { highest, type CompanyAnswer } from '@app/chain';
 import type {
   BlockAdapter,
   BlockData,
   BlockHeader,
+  BlockMoves,
   BlockScanner,
   BlockStreamer,
-  FinalChain,
-  FinalityProver,
+  TransactionQuestion,
+  TransactionView,
 } from '@app/monitor';
 
 export interface ScriptedTransfer {
@@ -14,6 +16,9 @@ export interface ScriptedTransfer {
   readonly asset: string;
   readonly amount: bigint;
   readonly isSweep?: boolean;
+  readonly isDeferred?: boolean;
+  readonly from?: string;
+  readonly fee?: bigint;
 }
 
 interface ScriptedBlock {
@@ -21,18 +26,28 @@ interface ScriptedBlock {
   readonly transfers: readonly ScriptedTransfer[];
 }
 
-export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver {
+const FIRST_BLOCK_AT = Math.floor(Date.now() / 1_000) * 1_000 - 100_000;
+
+/** What the nodes of one company show. */
+export class ScriptedChain implements BlockAdapter, BlockScanner {
   readonly scanner = this;
-  readonly finality = this;
   readonly family = 'eip155';
   final = 0n;
   tipHeight = 0n;
   isDown = false;
   isClosed = false;
+  /** As on Solana and Sui, where a transaction names only its height. */
+  namesBlockHashes = true;
   readonly unreadable = new Set<bigint>();
-  readonly unprovable = new Set<bigint>();
   readonly incomplete = new Set<bigint>();
   readonly reads: bigint[] = [];
+  readonly questions: TransactionQuestion[] = [];
+  /** Transactions whose lookup fails, though the nodes are up. */
+  readonly silentAbout = new Set<string>();
+  /** Transactions that a lookup does not find, though their block has them. */
+  readonly overlooked = new Set<string>();
+  /** The other companies, which are only asked what they show of a transaction. */
+  others: readonly ScriptedChain[] = [];
   listHeights?: (from: bigint, to: bigint) => Promise<readonly bigint[]>;
   streamer?: BlockStreamer;
 
@@ -40,9 +55,16 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
   private readonly staleReads = new Map<bigint, ScriptedBlock>();
   private forks = 0;
 
-  constructor(readonly network: string) {}
+  constructor(
+    readonly network: string,
+    readonly providerName = 'sender',
+  ) {}
 
-  addBlock(number: bigint, transfers: readonly ScriptedTransfer[] = []): void {
+  addBlock(
+    number: bigint,
+    transfers: readonly ScriptedTransfer[] = [],
+    { secondsLate = 0 }: { readonly secondsLate?: number } = {},
+  ): void {
     const parent = [...this.blocks.values()].at(-1)?.header;
     this.blocks.set(number, {
       header: {
@@ -50,7 +72,7 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
         hash: `0x${number.toString(16)}f${String(this.forks)}`,
         parentHash: parent?.hash ?? '0xfirst',
         parentNumber: parent?.number ?? number - 1n,
-        time: new Date(1_766_200_000_000 + Number(number) * 1_000),
+        time: new Date(FIRST_BLOCK_AT + (Number(number) + secondsLate) * 1_000),
       },
       transfers,
     });
@@ -76,14 +98,11 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
     return this.answer(() => this.tipHeight);
   }
 
-  async readFinalChain(): Promise<FinalChain> {
-    const finalHeight = await this.answer(() => this.final);
-    const hashAt = (height: bigint): Promise<string | null> =>
-      this.answer(() => {
-        if (this.unprovable.has(height)) throw new Error('No node can tell');
-        return this.blocks.get(height)?.header.hash ?? null;
-      });
-    return { height: finalHeight, hashAt };
+  finalHeight(): Promise<bigint> {
+    const companies = [this, ...this.others].filter(({ isDown }) => !isDown);
+    return companies.length === 0
+      ? Promise.reject(new Error('HTTP 503'))
+      : Promise.resolve(highest(companies.map(({ final }) => final)));
   }
 
   close(): void {
@@ -93,7 +112,26 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
   async readBlock(number: bigint, hash?: string): Promise<BlockData> {
     this.reads.push(number);
     const { header, transfers } = await this.find(number, hash);
-    return toBlockData(header, transfers);
+    return { header, providerName: this.providerName, ...toMoves(transfers) };
+  }
+
+  async *viewTransaction(
+    question: TransactionQuestion,
+  ): AsyncGenerator<CompanyAnswer<TransactionView>> {
+    this.questions.push(question);
+    const silent: CompanyAnswer<never>[] = [];
+    for (const company of [this, ...this.others]) {
+      if (company.providerName === question.besides) continue;
+      let value: TransactionView;
+      try {
+        value = await company.show(question.txHash);
+      } catch (error) {
+        silent.push({ status: company.isDown ? 'down' : 'failed', reason: error as Error });
+        continue;
+      }
+      yield { status: 'answered', value };
+    }
+    yield* silent;
   }
 
   streamed(number: bigint): BlockData {
@@ -102,7 +140,25 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
     const { header, transfers } = block;
     const incomplete = this.incomplete.has(number);
     const sent = incomplete ? transfers.slice(0, -1) : transfers;
-    return { ...toBlockData(header, sent), incomplete };
+    return { header, providerName: this.providerName, ...toMoves(sent), incomplete };
+  }
+
+  private show(txHash: string): Promise<TransactionView> {
+    return this.answer(() => {
+      if (this.silentAbout.has(txHash)) throw new Error(`${this.providerName} does not answer`);
+      for (const { header, transfers } of [...this.blocks.values()].toReversed()) {
+        if (this.overlooked.has(txHash)) break;
+        const shown = transfers.filter((transfer) => transfer.txHash === txHash);
+        if (shown.length === 0) continue;
+        const { number: height, hash, time } = header;
+        const blockHash = this.namesBlockHashes ? { blockHash: hash } : {};
+        return {
+          finalHeight: this.final,
+          found: { height, time, ...blockHash, ...toMoves(shown) },
+        };
+      }
+      return { finalHeight: this.final, found: null };
+    });
   }
 
   private find(number: bigint, hash?: string): Promise<ScriptedBlock> {
@@ -125,28 +181,29 @@ export class ScriptedChain implements BlockAdapter, BlockScanner, FinalityProver
   }
 }
 
-function toBlockData(header: BlockHeader, transfers: readonly ScriptedTransfer[]): BlockData {
+function toMoves(transfers: readonly ScriptedTransfer[]): BlockMoves {
   return {
-    header,
     transfers: transfers
       .filter(({ isSweep }) => isSweep !== true)
-      .map(({ txHash, to, asset, amount }) => ({
+      .map(({ txHash, to, asset, amount, from }) => ({
         txHash,
         source: 'log:0',
         to,
         asset,
         amount,
+        ...(from === undefined ? {} : { from }),
       })),
     settlements: transfers
       .filter(({ isSweep }) => isSweep === true)
-      .map(({ txHash, to, asset, amount }) => ({
+      .map(({ txHash, to, asset, amount, from, fee = 0n, isDeferred = false }) => ({
         txHash,
         source: 'log:0',
         address: to,
         asset,
-        kind: 'settled',
+        kind: isDeferred ? 'deferred' : 'settled',
         payoutAmount: amount,
-        feeAmount: 0n,
+        feeAmount: fee,
+        ...(from === undefined ? {} : { executor: from }),
       })),
   };
 }

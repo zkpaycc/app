@@ -154,6 +154,11 @@ describe('ChainMonitor', () => {
       `SELECT tx_hash, block_number::int AS block, status, match FROM transfers ORDER BY tx_hash`,
     );
 
+  const listEvents = async (): Promise<readonly string[]> => {
+    const events = await dataSource.query<{ type: string }[]>('SELECT type FROM events ORDER BY seq');
+    return events.map(({ type }) => type);
+  };
+
   const roundsUntil = (check: () => Promise<void> | void): Promise<void> =>
     eventually(async () => {
       await monitor.runOnce().catch(() => undefined);
@@ -217,6 +222,7 @@ describe('ChainMonitor', () => {
       await monitor.runOnce();
 
       expect(chain.reads.filter((height) => height === 101n)).toHaveLength(2);
+      expect(chain.questions).toHaveLength(1);
       expect(await listTransfers()).toHaveLength(1);
       expect(await paymentOf()).toEqual(before);
     });
@@ -302,7 +308,7 @@ describe('ChainMonitor', () => {
       await monitor.runOnce();
       await monitor.stop();
       await rewindTo(100);
-      chain.unprovable.add(101n);
+      chain.silentAbout.add('0xa');
       monitor = newMonitor();
 
       await monitor.runOnce();
@@ -318,11 +324,7 @@ describe('ChainMonitor', () => {
 
     await monitor.runOnce();
 
-    expect(await dataSource.query('SELECT type FROM events ORDER BY seq')).toEqual([
-      { type: 'payment.seen' },
-      { type: 'payment.confirmed' },
-      { type: 'payment.forwarded' },
-    ]);
+    expect(await listEvents()).toEqual(['payment.seen', 'payment.confirmed', 'payment.forwarded']);
   });
 
   describe('a sweep', () => {
@@ -608,6 +610,455 @@ describe('ChainMonitor', () => {
     });
   });
 
+  describe('with a second company', () => {
+    let second: ScriptedChain;
+
+    beforeEach(async () => {
+      await addPayment(OTHER_DEPOSIT);
+      second = new ScriptedChain(BASE, 'second');
+      second.addBlock(100n);
+      chain.others = [second];
+    });
+
+    it('asks it, and not the sender of the block again', async () => {
+      chain.addBlock(101n, [pay()]);
+      second.addBlock(101n, [pay()]);
+
+      await monitor.runOnce();
+
+      expect(chain.questions).toEqual([{ txHash: '0xa', height: 101n, besides: 'sender' }]);
+      expect(await statusOf()).toBe('seen');
+    });
+
+    it('asks nothing about a block without money for us', async () => {
+      chain.addBlock(101n, [
+        pay('0xa', { to: `0x${'33'.repeat(20)}` }),
+        pay('0xb', { asset: UNLISTED, isSweep: true }),
+      ]);
+
+      await monitor.runOnce();
+
+      expect(chain.questions).toEqual([]);
+    });
+
+    it('asks nothing about the unknown tokens that a deposit has no room for', async () => {
+      const fakes = Array.from({ length: 130 }, (_, index) =>
+        pay(`0x${index.toString(16)}`, { asset: UNLISTED }),
+      );
+      chain.addBlock(101n, fakes);
+      second.addBlock(101n, fakes);
+
+      await monitor.runOnce();
+
+      expect(chain.questions).toHaveLength(100);
+    });
+
+    it('records the payment that it shows, and not the one beside it', async () => {
+      const real = pay('0xb', { to: OTHER_DEPOSIT });
+      chain.addBlock(101n, [pay(), real]);
+      second.addBlock(101n, [real]);
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toMatchObject([{ tx_hash: '0xb' }]);
+      expect([await statusOf(), await statusOf(OTHER_DEPOSIT)]).toEqual(['waiting', 'seen']);
+      expect(await listEvents()).toEqual(['payment.seen']);
+    });
+
+    it.each<[string, Partial<ScriptedTransfer>]>([
+      ['amount', { amount: PRICE - 1n }],
+      ['asset', { asset: UNLISTED }],
+      ['deposit', { to: OTHER_DEPOSIT }],
+      ['sender', { from: `${BASE}:0xother` }],
+    ])('does not record a payment with another %s', async (_, change) => {
+      const payment = pay('0xa', { from: `${BASE}:0xpayer` });
+      chain.addBlock(101n, [payment]);
+      second.addBlock(101n, [{ ...payment, ...change }]);
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toEqual([]);
+      expect(await listEvents()).toEqual([]);
+    });
+
+    it.each<[string, Partial<ScriptedTransfer>]>([
+      ['payout', { amount: PRICE - 1n }],
+      ['fee', { fee: 2n }],
+      ['outcome', { isDeferred: true }],
+      ['sender', { from: '0xother' }],
+    ])('does not record a sweep with another %s', async (_, change) => {
+      const sweep = pay('0xa', { isSweep: true, fee: 1n, from: '0xsweeper' });
+      chain.addBlock(101n, [sweep]);
+      second.addBlock(101n, [{ ...sweep, ...change }]);
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toEqual([]);
+    });
+
+    it('does not record a payment that it has in another block', async () => {
+      chain.addBlock(101n, [pay()]);
+      second.addBlock(101n);
+      second.addBlock(102n, [pay()]);
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toEqual([]);
+    });
+
+    it('does not record one that it has in the next block of the same second', async () => {
+      second.namesBlockHashes = false;
+      chain.addBlock(101n, [pay()]);
+      second.addBlock(102n, [pay()], { secondsLate: -1 });
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toEqual([]);
+    });
+
+    it('does not record a payment that it has at another time', async () => {
+      chain.addBlock(101n, [pay()]);
+      second.addBlock(101n, [pay()], { secondsLate: 1 });
+
+      await monitor.runOnce();
+
+      expect(await listTransfers()).toEqual([]);
+    });
+
+    it('records the payment as soon as it has it too', async () => {
+      chain.addBlock(101n, [pay()]);
+      await monitor.runOnce();
+      expect(await statusOf()).toBe('waiting');
+
+      second.addBlock(101n, [pay()]);
+
+      await roundsUntil(() => expectStatus('seen'));
+    });
+
+    it('gives the block up after a few attempts, and reports the payment', async () => {
+      chain.addBlock(101n, [pay()]);
+
+      await roundsUntil(() => {
+        expect(logs).toMatchObject([
+          {
+            message: 'monitor_block_skipped',
+            block: '101',
+            error: { message: 'No other provider shows 0xa in block 101' },
+          },
+          { message: 'monitor_payment_disputed', block: '101', tx_hash: '0xa' },
+        ]);
+      });
+
+      expect(await listEvents()).toEqual([]);
+    });
+
+    it('takes the word of the sender while it does not answer', async () => {
+      chain.addBlock(101n, [pay()]);
+      second.isDown = true;
+      await monitor.runOnce();
+      expect(await statusOf()).toBe('seen');
+
+      chain.final = 101n;
+      await monitor.runOnce();
+
+      expect(await statusOf()).toBe('paid');
+    });
+
+    it('waits for its answer when a lookup only fails for a moment', async () => {
+      chain.addBlock(101n, [pay()]);
+      second.addBlock(101n, [pay()]);
+      second.silentAbout.add('0xa');
+      await monitor.runOnce();
+      expect(await statusOf()).toBe('waiting');
+
+      second.silentAbout.clear();
+
+      await roundsUntil(() => expectStatus('seen'));
+      expect(logs).toEqual([]);
+    });
+
+    it('gives the block up without a dispute when every lookup fails', async () => {
+      chain.addBlock(101n, [pay()]);
+      second.silentAbout.add('0xa');
+
+      await roundsUntil(() => {
+        expect(messages()).toContain('monitor_block_skipped');
+      });
+
+      expect(messages()).toEqual(['monitor_block_skipped']);
+    });
+
+    it('reports a payment that is not final for it after five minutes', async () => {
+      for (const company of [chain, second]) {
+        company.addBlock(101n, [pay()], { secondsLate: -301 });
+      }
+      chain.final = 101n;
+
+      await monitor.runOnce();
+      await monitor.runOnce();
+
+      expect(logs).toMatchObject([{ message: 'monitor_payment_disputed', tx_hash: '0xa' }]);
+      expect(await statusOf()).toBe('seen');
+    });
+
+    describe('and a third one', () => {
+      let third: ScriptedChain;
+
+      beforeEach(() => {
+        third = new ScriptedChain(BASE, 'third');
+        third.addBlock(100n);
+        chain.others = [second, third];
+        chain.addBlock(101n, [pay()]);
+      });
+
+      it('records a payment that only the third one shows too', async () => {
+        second.addBlock(101n);
+        third.addBlock(101n, [pay()]);
+
+        await monitor.runOnce();
+
+        expect(await statusOf()).toBe('seen');
+      });
+
+      it('does not record one that the second denies while the third does not answer', async () => {
+        second.addBlock(101n);
+        third.isDown = true;
+
+        await monitor.runOnce();
+
+        expect(await statusOf()).toBe('waiting');
+      });
+
+      describe('after the payment was recorded', () => {
+        beforeEach(async () => {
+          second.addBlock(101n, [pay()]);
+          third.addBlock(101n, [pay()]);
+          await monitor.runOnce();
+          for (const company of [chain, second, third]) company.final = 101n;
+        });
+
+        const deny = (company: ScriptedChain): void => {
+          company.rollBackTo(100n);
+          company.addBlock(101n);
+          company.final = 101n;
+        };
+
+        it.each([0, 1, 2])('confirms it although company %i denies it', async (index) => {
+          deny([chain, second, third][index] ?? chain);
+
+          await monitor.runOnce();
+
+          expect(await statusOf()).toBe('paid');
+        });
+
+        it.each([0, 1, 2])('drops it when only company %i still shows it', async (index) => {
+          [chain, second, third].forEach((company, other) => {
+            if (other !== index) deny(company);
+          });
+
+          await monitor.runOnce();
+
+          expect(await listTransfers()).toMatchObject([{ status: 'dropped' }]);
+        });
+
+        it('does not drop it on the word of one while the others are down', async () => {
+          deny(chain);
+          second.isDown = true;
+          third.isDown = true;
+
+          await monitor.runOnce();
+
+          expect(await listTransfers()).toMatchObject([{ status: 'detected' }]);
+          expect(logs).toMatchObject([
+            {
+              message: 'monitor_blocks_unproven',
+              error: {
+                message: 'Too few providers answer for 0xa: Error: HTTP 503; Error: HTTP 503',
+              },
+            },
+          ]);
+        });
+      });
+    });
+
+    describe('after it showed the payment', () => {
+      const real = pay('0xb', { to: OTHER_DEPOSIT });
+
+      beforeEach(async () => {
+        chain.addBlock(101n, [pay(), real]);
+        second.addBlock(101n, [pay(), real]);
+        await monitor.runOnce();
+        chain.final = 101n;
+        second.final = 101n;
+      });
+
+      const showInSameBlock = (...payments: readonly ScriptedTransfer[]): void => {
+        second = new ScriptedChain(BASE, 'second');
+        second.addBlock(100n);
+        second.addBlock(101n, payments);
+        second.final = 101n;
+        chain.others = [second];
+      };
+
+      it('confirms it in one round', async () => {
+        await monitor.runOnce();
+
+        expect([await statusOf(), await statusOf(OTHER_DEPOSIT)]).toEqual(['paid', 'paid']);
+      });
+
+      it('does not confirm it alone when a lookup only fails for a moment', async () => {
+        second.silentAbout.add('0xa');
+
+        await monitor.runOnce();
+
+        expect([await statusOf(), await statusOf(OTHER_DEPOSIT)]).toEqual(['seen', 'paid']);
+      });
+
+      it.each(['the sender', 'the second'])(
+        'reads the block that only %s names for a payment that moved',
+        async (company) => {
+          for (const each of [chain, second]) {
+            each.rollBackTo(100n);
+            each.addBlock(101n);
+            each.addBlock(102n, [pay()]);
+            each.final = 102n;
+          }
+          (company === 'the sender' ? second : chain).overlooked.add('0xa');
+          await rewindTo(102);
+
+          await monitor.runOnce();
+          await roundsUntil(() => {
+            expect(chain.reads).toContain(102n);
+          });
+        },
+      );
+
+      it('confirms only what it still shows', async () => {
+        showInSameBlock(real);
+
+        await monitor.runOnce();
+
+        expect(await listTransfers()).toMatchObject([
+          { tx_hash: '0xa', status: 'detected' },
+          { tx_hash: '0xb', status: 'confirmed' },
+        ]);
+        expect([await statusOf(), await statusOf(OTHER_DEPOSIT)]).toEqual(['seen', 'paid']);
+      });
+
+      it('reports what they disagree about from the second round on', async () => {
+        showInSameBlock(real);
+        await monitor.runOnce();
+        expect(logs).toEqual([]);
+
+        await monitor.runOnce();
+
+        expect(logs).toMatchObject([
+          { message: 'monitor_payment_disputed', block: '101', tx_hash: '0xa' },
+        ]);
+      });
+
+      it('confirms nothing that it has in another fork of the block', async () => {
+        second.rollBackTo(100n);
+        second.addBlock(101n, [pay(), real]);
+
+        await monitor.runOnce();
+
+        expect(await statusOf()).toBe('seen');
+      });
+
+      it('confirms nothing with another amount', async () => {
+        showInSameBlock(pay('0xa', { amount: PRICE * 2n }), real);
+
+        await monitor.runOnce();
+
+        expect([await statusOf(), await statusOf(OTHER_DEPOSIT)]).toEqual(['seen', 'paid']);
+      });
+
+      it.each(['the sender', 'the second'])(
+        'waits without a word while the block is final only for %s',
+        async (company) => {
+          const other = company === 'the sender' ? second : chain;
+          other.final = 100n;
+          await monitor.runOnce();
+          await monitor.runOnce();
+          expect(await statusOf()).toBe('seen');
+          expect(logs).toEqual([]);
+
+          other.final = 101n;
+          await monitor.runOnce();
+
+          expect(await statusOf()).toBe('paid');
+        },
+      );
+
+      it('does not drop a payment before the block without it is final for both', async () => {
+        chain.rollBackTo(100n);
+        chain.addBlock(101n);
+        showInSameBlock();
+        second.final = 100n;
+        await monitor.runOnce();
+        expect(await statusOf()).toBe('seen');
+
+        second.final = 101n;
+        await monitor.runOnce();
+
+        expect(await statusOf()).toBe('waiting');
+      });
+
+      it('does not drop a payment that moved before its new block is final too', async () => {
+        for (const company of [chain, second]) {
+          company.rollBackTo(100n);
+          company.addBlock(101n);
+          company.addBlock(102n, [pay(), real]);
+        }
+        chain.unreadable.add(102n);
+
+        await monitor.runOnce();
+
+        expect(await listEvents()).toEqual(['payment.seen', 'payment.seen']);
+      });
+
+      it('does not drop a payment that it still shows', async () => {
+        chain.rollBackTo(100n);
+        chain.addBlocks(101n, 102n);
+
+        await monitor.runOnce();
+
+        expect(await listTransfers()).toMatchObject([
+          { tx_hash: '0xa', status: 'detected' },
+          { tx_hash: '0xb', status: 'detected' },
+        ]);
+        expect(await listEvents()).toEqual(['payment.seen', 'payment.seen']);
+      });
+    });
+  });
+
+  it('reads the block where it finds a payment that is no longer in its own', async () => {
+    chain.addBlock(101n, [pay()]);
+    await monitor.runOnce();
+    chain.rollBackTo(100n);
+    chain.addBlock(101n);
+    chain.addBlock(102n, [pay()]);
+    await rewindTo(102);
+    chain.final = 102n;
+
+    await monitor.runOnce();
+    await roundsUntil(() => expectStatus('paid'));
+
+    expect(chain.reads).toContain(102n);
+  });
+
+  it('takes a payment back up that a single lookup did not find', async () => {
+    chain.addBlock(101n, [pay()]);
+    await monitor.runOnce();
+    chain.final = 101n;
+    chain.overlooked.add('0xa');
+    await monitor.runOnce();
+    chain.overlooked.clear();
+
+    await roundsUntil(() => expectStatus('paid'));
+  });
+
   it('drops a payment when the final chain has no block at its height', async () => {
     chain.addBlock(101n, [pay()]);
     await monitor.runOnce();
@@ -663,7 +1114,7 @@ describe('ChainMonitor', () => {
     });
 
     it('ends when no node tells which blocks are final, though new ones come', async () => {
-      vi.spyOn(chain, 'readFinalChain').mockRejectedValue(new Error('No node can tell'));
+      vi.spyOn(chain, 'finalHeight').mockRejectedValue(new Error('No node can tell'));
       pass(6);
       chain.addBlock(102n);
       await expect(monitor.runOnce()).rejects.toThrow('No node can tell');
@@ -676,13 +1127,13 @@ describe('ChainMonitor', () => {
 
     it('ends when every block that should be final cannot be proven', async () => {
       chain.final = 101n;
-      chain.unprovable.add(101n);
+      chain.silentAbout.add('0xa');
       pass(6);
       chain.addBlock(102n);
       await monitor.runOnce();
       expect(monitor.isMakingProgress()).toBe(false);
 
-      chain.unprovable.clear();
+      chain.silentAbout.clear();
       await monitor.runOnce();
       expect(monitor.isMakingProgress()).toBe(true);
     });
@@ -697,8 +1148,22 @@ describe('ChainMonitor', () => {
       expect(monitor.isMakingProgress()).toBe(true);
     });
 
+    it('goes on while the companies disagree about a payment', async () => {
+      const second = new ScriptedChain(BASE, 'second');
+      chain.others = [second];
+      chain.final = 101n;
+      second.final = 101n;
+      await monitor.runOnce();
+      pass(6);
+      chain.addBlock(102n);
+      await monitor.runOnce();
+
+      expect(messages()).toContain('monitor_payment_disputed');
+      expect(monitor.isMakingProgress()).toBe(true);
+    });
+
     it('goes on while one block cannot be proven and another one can', async () => {
-      chain.unprovable.add(101n);
+      chain.silentAbout.add('0xa');
       pass(6);
       chain.addBlock(102n, [pay('0xb')]);
       chain.final = 102n;
@@ -728,11 +1193,11 @@ describe('ChainMonitor', () => {
 
     it('are no reason to ask which blocks are final', async () => {
       await dataSource.query('UPDATE transfers SET network = $1', [ETHEREUM]);
-      const readFinalChain = vi.spyOn(chain, 'readFinalChain');
+      const finalHeight = vi.spyOn(chain, 'finalHeight');
 
       await monitor.runOnce();
 
-      expect(readFinalChain).not.toHaveBeenCalled();
+      expect(finalHeight).not.toHaveBeenCalled();
     });
   });
 
@@ -743,7 +1208,7 @@ describe('ChainMonitor', () => {
       chain.addBlock(101n, [pay()]);
       chain.addBlock(102n, [pay('0xb', { to: other })]);
       chain.final = 102n;
-      chain.unprovable.add(101n);
+      chain.silentAbout.add('0xa');
 
       await monitor.runOnce();
       expect([await statusOf(), await statusOf(other)]).toEqual(['seen', 'paid']);
@@ -752,11 +1217,13 @@ describe('ChainMonitor', () => {
           message: 'monitor_blocks_unproven',
           blocks: 1,
           newest: '101',
-          error: { message: 'No node can tell' },
+          error: {
+            message: 'Too few providers answer for 0xa: Error: sender does not answer',
+          },
         },
       ]);
 
-      chain.unprovable.clear();
+      chain.silentAbout.clear();
       await monitor.runOnce();
       expect(await statusOf()).toBe('paid');
     });
@@ -764,16 +1231,22 @@ describe('ChainMonitor', () => {
     it('names the newest one, whichever fails first', async () => {
       chain.addBlock(101n, [pay()]);
       chain.addBlock(102n, [pay('0xb')]);
-      const hashAt = async (height: bigint): Promise<string> => {
-        if (height === 102n) await sleep(20);
-        throw new Error(`No node can tell for ${height.toString(10)}`);
-      };
-      vi.spyOn(chain, 'readFinalChain').mockResolvedValue({ height: 102n, hashAt });
+      chain.final = 102n;
+      vi.spyOn(chain, 'viewTransaction').mockImplementation(async function* ({ txHash }) {
+        if (txHash === '0xb') await sleep(20);
+        yield { status: 'down', reason: new Error('HTTP 503') };
+      });
 
       await monitor.runOnce();
 
       expect(logs).toMatchObject([
-        { blocks: 2, newest: '102', error: { message: 'No node can tell for 102' } },
+        {
+          blocks: 2,
+          newest: '102',
+          error: {
+            message: 'Too few providers answer for 0xb: Error: HTTP 503',
+          },
+        },
       ]);
     });
   });
@@ -797,7 +1270,7 @@ describe('ChainMonitor', () => {
     });
 
     it('asks about a hundred of them while no node can tell', async () => {
-      for (const height of heights) chain.unprovable.add(height);
+      for (const height of heights) chain.silentAbout.add(`0x${height.toString(16)}`);
 
       await monitor.runOnce();
 
@@ -1002,11 +1475,20 @@ describe('ChainMonitor', () => {
       return stream;
     }
 
-    it('stores what comes while no node answers', async () => {
+    it('stores what no other company shows yet as soon as one does', async () => {
+      const second = new ScriptedChain(BASE, 'second');
+      chain.others = [second];
       chain.addBlock(101n, [pay()]);
-      chain.isDown = true;
       openStream(101n, 101n);
       monitor.start();
+      await eventually(() => {
+        expect(chain.questions.length).toBeGreaterThan(1);
+      });
+      expect(await statusOf()).toBe('waiting');
+      expect(logs).toEqual([]);
+
+      second.addBlock(100n);
+      second.addBlock(101n, [pay()]);
 
       await eventually(() => expectStatus('seen'));
     });

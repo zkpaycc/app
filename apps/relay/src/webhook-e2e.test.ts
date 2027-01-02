@@ -1,7 +1,6 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { listServedNetworks } from '@app/chain';
 import {
   EventEntity,
   PaymentEntity,
@@ -19,7 +18,6 @@ import {
 } from '@zkpay/sdk';
 import { verifyWebhook } from '@zkpay/sdk/webhooks';
 import type { Snapshot } from '@zkpay/registry';
-import { encodeEventTopics, erc20Abi, numberToHex } from 'viem';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   WALLET,
@@ -30,9 +28,7 @@ import {
   type TestMerchant,
 } from '../../../test/api.js';
 import { eventually } from '../../../test/eventually.js';
-import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { insertPayment } from '../../../test/payments.js';
-import { providerAt } from '../../../test/provider-at.js';
 import { startRelay } from '../../../test/relay.js';
 import { startWebhookReceiver, type ReceivedWebhook, type WebhookReceiver } from '../../../test/webhook-receiver.js';
 import { insertEndpoint } from '../../../test/webhooks.js';
@@ -40,67 +36,30 @@ import { insertEndpoint } from '../../../test/webhooks.js';
 const NETWORK = 'eip155:84532';
 const USDC_CONTRACT = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const USDC = `${NETWORK}/erc20:${USDC_CONTRACT}`;
+const AMOUNT = '25000000';
 const SENDER = '0x2222222222222222222222222222222222222222';
 const ROTATED_WALLET = '0x3333333333333333333333333333333333333333';
 const SIGNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const SIGNER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 
-function paymentEventData(options: {
-  readonly payment: PaymentEntity;
-  readonly depositAddress?: string;
-  readonly txHash: string;
-  readonly amount: string;
-  readonly blockNumber: string;
-  readonly transferStatus: 'detected' | 'confirmed';
-  readonly kind?: 'transfer' | 'settlement' | undefined;
-}) {
-  const {
-    payment: row,
-    depositAddress,
-    txHash,
-    amount,
-    blockNumber,
-    transferStatus,
-    kind = 'transfer',
-  } = options;
-  const projected = projectPayment(row, []);
-  const payment = {
-    ...projected,
-    ...(depositAddress !== undefined && { deposit_address: depositAddress }),
-    status: transferStatus === 'confirmed' ? 'paid' : 'seen',
-    amount_status: transferStatus === 'confirmed' ? 'paid' : 'waiting',
-    settlement_status: kind === 'settlement' ? 'forwarded' : 'none',
-    received: {
-      confirmed: transferStatus === 'confirmed' ? amount : '0',
-      pending: transferStatus === 'detected' ? amount : '0',
-    },
-  };
-  if (kind === 'settlement') {
-    return {
-      payment,
-      settlement: {
-        network: NETWORK,
-        tx_hash: txHash,
-        asset: USDC,
-        merchant_amount: amount,
-        fee_amount: '0',
-        kind: 'swept',
-        swept_by: `${NETWORK}:${SENDER}`,
-        block_time: '2026-01-01T00:00:00Z',
-      },
-    };
-  }
+function confirmedPaymentData(row: PaymentEntity) {
   return {
-    payment,
+    payment: {
+      ...projectPayment(row, []),
+      status: 'paid',
+      amount_status: 'paid',
+      settlement_status: 'none',
+      received: { confirmed: AMOUNT, pending: '0' },
+    },
     transfer: {
       network: NETWORK,
-      tx_hash: txHash,
+      tx_hash: `0x${'11'.repeat(32)}`,
       source: 'log:0',
       asset: USDC,
-      amount,
+      amount: AMOUNT,
       from: `${NETWORK}:${SENDER}`,
-      status: transferStatus,
-      block_number: blockNumber,
+      status: 'confirmed',
+      block_number: '100',
       block_time: '2026-01-01T00:00:00Z',
       match: 'expected',
     },
@@ -110,7 +69,6 @@ function paymentEventData(options: {
 describe('webhooks from the API to the receiver', () => {
   let api: TestApi;
   let merchant: TestMerchant;
-  let rpc: JsonRpcTestServer;
   let relay: RelayModule | undefined;
   let receivers: WebhookReceiver[];
   let rawServers: Server[];
@@ -122,7 +80,6 @@ describe('webhooks from the API to the receiver', () => {
   beforeEach(async () => {
     receivers = [];
     rawServers = [];
-    rpc = await startJsonRpcServer();
     await api.dataSource.query('TRUNCATE events, webhook_endpoints, payments CASCADE');
     await api.redis.flushdb();
     merchant = await api.openMerchant();
@@ -132,7 +89,6 @@ describe('webhooks from the API to the receiver', () => {
   afterEach(async () => {
     await relay?.stop();
     relay = undefined;
-    rpc.close();
     await Promise.all(receivers.map((r) => r.close()));
     await Promise.all(
       rawServers.map((s) => {
@@ -153,21 +109,12 @@ describe('webhooks from the API to the receiver', () => {
   }
 
   async function bootRelay(extraEnv: Readonly<Record<string, string>> = {}): Promise<RelayModule> {
-    const served = listServedNetworks(api.runtime.registry.client);
-    const networks = Object.fromEntries(
-      served.map(({ caip2, family }) => [
-        caip2,
-        [family === 'sui' ? { name: 'sui-test', url: rpc.url, transport: 'grpc' } : providerAt(rpc.url)],
-      ]),
-    );
-    const rpcConfig = JSON.stringify({ networks });
     relay = await startRelay({
       dataSource: api.dataSource,
       redis: api.redis,
       registry: api.runtime.registry,
       env: {
         LOCAL_WEBHOOK_PRIVATE_KEYS: SIGNER_KEY,
-        RPC_CONFIG_JSON: rpcConfig,
         RELAY_POLL_MS: '100',
         RELAY_SIGNATURES_PER_SECOND: '200',
         ...extraEnv,
@@ -189,81 +136,25 @@ describe('webhooks from the API to the receiver', () => {
     return created.id;
   }
 
-  async function enqueuePaymentEvent(
-    type: string,
-    txHash: string,
-    opts: {
-      readonly amount?: string;
-      readonly blockNumber?: string;
-      readonly transferStatus?: 'detected' | 'confirmed';
-      readonly kind?: 'transfer' | 'settlement' | undefined;
-      readonly merchantId?: string | null;
-      readonly digest?: Buffer;
-      readonly depositAddress?: string;
-      readonly destination?: string;
-      readonly paymentId?: string;
-    } = {},
-  ): Promise<EventEntity> {
-    const payment =
-      opts.digest !== undefined
-        ? await api.dataSource.manager.findOneByOrFail(PaymentEntity, { digest: opts.digest })
-        : await insertPayment(api.dataSource, {
-            merchantId: opts.merchantId === undefined ? merchant.id : opts.merchantId,
-          });
+  async function enqueueConfirmedPayment(digest: Buffer): Promise<EventEntity> {
+    const payment = await api.dataSource.manager.findOneByOrFail(PaymentEntity, { digest });
     const id = generateEventId();
-    const data = paymentEventData({
-      payment,
-      ...(opts.depositAddress !== undefined && { depositAddress: opts.depositAddress }),
-      txHash,
-      amount: opts.amount ?? '25000000',
-      blockNumber: opts.blockNumber ?? '100',
-      transferStatus: opts.transferStatus ?? 'confirmed',
-      kind: opts.kind,
-    });
     const repo = api.dataSource.getRepository(EventEntity);
     await repo.insert({
       id,
-      type,
-      digest: payment.digest,
+      type: 'payment.confirmed',
+      digest,
       merchantId: payment.merchantId,
       livemode: false,
       dedupeKey: id,
-      data: data as EventEntity['data'],
+      data: confirmedPaymentData(payment) as EventEntity['data'],
     });
     await wakeRelay(api.dataSource.manager);
     return repo.findOneByOrFail({ id });
   }
 
-  function configureValidTransferRpc(
-    txHash: string,
-    depositAddress: string,
-    amount: bigint,
-    blockNumberHex: string,
-    headBlockHex: string,
-  ): void {
-    const log = {
-      address: USDC_CONTRACT.toLowerCase(),
-      topics: encodeEventTopics({
-        abi: erc20Abi,
-        eventName: 'Transfer',
-        args: { from: SENDER, to: depositAddress as `0x${string}` },
-      }),
-      data: numberToHex(amount, { size: 32 }),
-    };
-    rpc.answers = {
-      eth_chainId: { result: '0x14a34' },
-      eth_getTransactionReceipt: {
-        result: { transactionHash: txHash, blockNumber: blockNumberHex, status: '0x1', logs: [log] },
-      },
-      eth_getTransactionByHash: {
-        result: { hash: txHash, from: SENDER, to: USDC_CONTRACT, value: '0x0' },
-      },
-      eth_blockNumber: { result: headBlockHex },
-    };
-  }
-
-  describe('a payment that the chain confirms', () => {
-    it('reaches the endpoint with a signature that the SDK accepts, after 100 confirmations', async () => {
+  describe('a confirmed payment', () => {
+    it('reaches the endpoint with a signature that the SDK accepts', async () => {
       const receiver = await openReceiver();
       await bootRelay();
       await registerMerchantEndpoint(receiver.url);
@@ -280,14 +171,8 @@ describe('webhooks from the API to the receiver', () => {
       const payment = await api.dataSource.manager.findOneByOrFail(PaymentEntity, {
         digest: Buffer.from(created.digest, 'hex'),
       });
-      const txHash = `0x${'11'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
 
-      const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-        amount: '25000000',
-        blockNumber: '100',
-      });
+      const event = await enqueueConfirmedPayment(payment.digest);
 
       await eventually(() => {
         expect(receiver.received).toHaveLength(2);
@@ -307,125 +192,6 @@ describe('webhooks from the API to the receiver', () => {
     });
   });
 
-  describe('a payment that the chain does not confirm', () => {
-    it('sends nothing for a missing, reverted or different transaction, and the endpoint stays healthy', async () => {
-      const receiver = await openReceiver();
-      await bootRelay();
-      const endpointId = await registerMerchantEndpoint(receiver.url);
-      const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-
-      const missingTx = `0x${'22'.repeat(32)}`;
-      rpc.answers = {
-        eth_chainId: { result: '0x14a34' },
-        eth_getTransactionReceipt: { result: null },
-        eth_blockNumber: { result: '0x69' },
-      };
-      const evMissing = await enqueuePaymentEvent('payment.seen', missingTx, {
-        digest: payment.digest,
-        transferStatus: 'detected',
-        blockNumber: '100',
-      });
-      await eventually(async () => {
-        const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
-          eventSeq: evMissing.seq,
-          endpointId,
-        });
-        expect(d).toMatchObject({
-          status: 'failed',
-          nextAttemptAt: null,
-          attemptLog: [expect.objectContaining({ error: 'onchain_invalid:tx_not_found' })],
-        });
-      });
-
-      const revertedTx = `0x${'33'.repeat(32)}`;
-      rpc.answers = {
-        eth_chainId: { result: '0x14a34' },
-        eth_getTransactionReceipt: {
-          result: { transactionHash: revertedTx, blockNumber: '0x64', status: '0x0', logs: [] },
-        },
-        eth_getTransactionByHash: { result: null },
-        eth_blockNumber: { result: '0xc8' },
-      };
-      const evReverted = await enqueuePaymentEvent('payment.confirmed', revertedTx, {
-        digest: payment.digest,
-        blockNumber: '100',
-      });
-      await eventually(async () => {
-        const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
-          eventSeq: evReverted.seq,
-          endpointId,
-        });
-        expect(d).toMatchObject({
-          status: 'failed',
-          attemptLog: [expect.objectContaining({ error: 'onchain_invalid:tx_failed' })],
-        });
-      });
-
-      const mismatchTx = `0x${'44'.repeat(32)}`;
-      configureValidTransferRpc(mismatchTx, payment.depositAddress, 100n, '0x64', '0xc8');
-      const evMismatch = await enqueuePaymentEvent('payment.confirmed', mismatchTx, {
-        digest: payment.digest,
-        amount: '25000000',
-        blockNumber: '100',
-      });
-      await eventually(async () => {
-        const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
-          eventSeq: evMismatch.seq,
-          endpointId,
-        });
-        expect(d).toMatchObject({
-          status: 'failed',
-          attemptLog: [expect.objectContaining({ error: 'onchain_invalid:transfer_mismatch' })],
-        });
-      });
-
-      expect(receiver.received).toHaveLength(1);
-      const endpoint = await api.dataSource.manager.findOneByOrFail(WebhookEndpointEntity, {
-        id: endpointId,
-      });
-      expect(endpoint).toMatchObject({ status: 'active', failingSince: null });
-    });
-
-    it('waits while the RPC node is behind, then sends, and the endpoint stays healthy', async () => {
-      const receiver = await openReceiver();
-      await bootRelay();
-      const endpointId = await registerMerchantEndpoint(receiver.url);
-      const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-      const txHash = `0x${'55'.repeat(32)}`;
-
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0x66');
-      const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-        blockNumber: '100',
-      });
-
-      await eventually(async () => {
-        const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
-          eventSeq: event.seq,
-          endpointId,
-        });
-        expect(d).toMatchObject({
-          status: 'retrying',
-          attemptLog: [expect.objectContaining({ error: 'onchain_unavailable:not_yet_finalized' })],
-        });
-      });
-      expect(receiver.received).toHaveLength(1);
-      expect(
-        await api.dataSource.manager.findOneByOrFail(WebhookEndpointEntity, { id: endpointId }),
-      ).toMatchObject({ status: 'active', failingSince: null });
-
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
-      await api.dataSource.query(
-        `UPDATE webhook_deliveries SET next_attempt_at = now() WHERE event_seq = $1`,
-        [event.seq],
-      );
-
-      await eventually(() => {
-        expect(receiver.received).toHaveLength(2);
-      });
-    });
-  });
-
   describe('an endpoint that fails', () => {
     it('gives up on a receiver that never finishes its answer', async () => {
       const slowloris = createServer((_req, res) => {
@@ -442,12 +208,8 @@ describe('webhooks from the API to the receiver', () => {
         url: slowlorisUrl,
       });
 
-      const txHash = `0x${'66'.repeat(32)}`;
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
-      const event = await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-      });
+      const event = await enqueueConfirmedPayment(payment.digest);
 
       await eventually(async () => {
         const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
@@ -468,12 +230,8 @@ describe('webhooks from the API to the receiver', () => {
 
       receiver.answerWith(500);
       const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-      const txHash = `0x${'77'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
 
-      const first = await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-      });
+      const first = await enqueueConfirmedPayment(payment.digest);
 
       for (let expectedAttempts = 1; expectedAttempts <= 3; expectedAttempts += 1) {
         await eventually(async () => {
@@ -501,9 +259,7 @@ describe('webhooks from the API to the receiver', () => {
         await api.dataSource.manager.findOneBy(WebhookEndpointEntity, { id: endpointId }),
       ).toMatchObject({ status: 'failing' });
 
-      const second = await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-      });
+      const second = await enqueueConfirmedPayment(payment.digest);
       await eventually(async () => {
         const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
           eventSeq: second.seq,
@@ -513,9 +269,7 @@ describe('webhooks from the API to the receiver', () => {
       });
 
       receiver.answerWith(204);
-      const third = await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-      });
+      const third = await enqueueConfirmedPayment(payment.digest);
       await eventually(async () => {
         const d = await api.dataSource.manager.findOneBy(WebhookDeliveryEntity, {
           eventSeq: third.seq,
@@ -598,22 +352,13 @@ describe('webhooks from the API to the receiver', () => {
         RELAY_SIGNATURES_PER_SECOND: '300',
       });
 
-      const badTxHash = `0x${'88'.repeat(32)}`;
       const badPayment = await insertPayment(api.dataSource, { merchantId: badMerchant.id });
-      const sharedDeposit = badPayment.depositAddress;
-      configureValidTransferRpc(badTxHash, sharedDeposit, 25_000_000n, '0x64', '0xc8');
 
       for (let i = 0; i < 3; i += 1) {
-        await enqueuePaymentEvent('payment.confirmed', badTxHash, {
-          digest: badPayment.digest,
-          depositAddress: sharedDeposit,
-        });
+        await enqueueConfirmedPayment(badPayment.digest);
       }
       for (const p of badInlinePayments) {
-        await enqueuePaymentEvent('payment.confirmed', badTxHash, {
-          digest: p.digest,
-          depositAddress: sharedDeposit,
-        });
+        await enqueueConfirmedPayment(p.digest);
       }
 
       await eventually(() => {
@@ -626,10 +371,7 @@ describe('webhooks from the API to the receiver', () => {
       for (const { merchant: m } of healthyMerchants) {
         const p = await insertPayment(api.dataSource, { merchantId: m.id });
         for (let i = 0; i < 6; i += 1) {
-          await enqueuePaymentEvent('payment.confirmed', badTxHash, {
-            digest: p.digest,
-            depositAddress: sharedDeposit,
-          });
+          await enqueueConfirmedPayment(p.digest);
         }
       }
 
@@ -653,41 +395,6 @@ describe('webhooks from the API to the receiver', () => {
       await relay?.stop();
       relay = undefined;
     }, 30_000);
-
-    it('asks the chain once for several events of the same transaction', async () => {
-      const receiver = await openReceiver();
-      await insertEndpoint(api.dataSource, { merchantId: merchant.id, url: receiver.url });
-      await api.dataSource.query('UPDATE events SET fanned_out_at = now() WHERE fanned_out_at IS NULL');
-      await bootRelay();
-
-      const txHash = `0x${'77'.repeat(32)}`;
-      const payment = await insertPayment(api.dataSource, { merchantId: merchant.id });
-      configureValidTransferRpc(txHash, payment.depositAddress, 25_000_000n, '0x64', '0xc8');
-
-      await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-        depositAddress: payment.depositAddress,
-      });
-      await eventually(() => {
-        expect(receiver.received).toHaveLength(1);
-      });
-      const receiptCallsAfterFirst = rpc.requests.filter(
-        ({ method }) => method === 'eth_getTransactionReceipt',
-      ).length;
-      expect(receiptCallsAfterFirst).toBe(1);
-
-      await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: payment.digest,
-        depositAddress: payment.depositAddress,
-      });
-      await eventually(() => {
-        expect(receiver.received).toHaveLength(2);
-      });
-      const receiptCallsAfterSecond = rpc.requests.filter(
-        ({ method }) => method === 'eth_getTransactionReceipt',
-      ).length;
-      expect(receiptCallsAfterSecond).toBe(1);
-    });
   });
 
   describe('SDK end-to-end: account destinations and per-payment webhook overrides', () => {
@@ -748,13 +455,7 @@ describe('webhooks from the API to the receiver', () => {
         webhookUrl: overrideReceiver.url,
       });
 
-      const txHash = `0x${'a1'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.deposit_address, 25_000_000n, '0x64', '0xc8');
-      await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: Buffer.from(payment.digest, 'hex'),
-        amount: '25000000',
-        blockNumber: '100',
-      });
+      await enqueueConfirmedPayment(Buffer.from(payment.digest, 'hex'));
 
       await eventually(() => {
         expect(deliveredEventsOf(overrideReceiver, 'payment.confirmed', payment.id)).toHaveLength(1);
@@ -808,13 +509,7 @@ describe('webhooks from the API to the receiver', () => {
       expect(second.depositAddress).toBe(first.depositAddress);
       expect(second.payment.warnings ?? []).toEqual([]);
 
-      const txHash = `0x${'a2'.repeat(32)}`;
-      configureValidTransferRpc(txHash, first.depositAddress, 25_000_000n, '0x64', '0xc8');
-      await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: Buffer.from(first.payment.digest, 'hex'),
-        amount: '25000000',
-        blockNumber: '100',
-      });
+      await enqueueConfirmedPayment(Buffer.from(first.payment.digest, 'hex'));
 
       await eventually(() => {
         expect(deliveredEventsOf(channelReceiver, 'payment.confirmed', first.payment.id)).toHaveLength(1);
@@ -876,13 +571,7 @@ describe('webhooks from the API to the receiver', () => {
         webhookUrl: anonReceiver.url,
       });
 
-      const txHash = `0x${'a3'.repeat(32)}`;
-      configureValidTransferRpc(txHash, payment.deposit_address, 25_000_000n, '0x64', '0xc8');
-      await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: Buffer.from(payment.digest, 'hex'),
-        amount: '25000000',
-        blockNumber: '100',
-      });
+      await enqueueConfirmedPayment(Buffer.from(payment.digest, 'hex'));
 
       await eventually(() => {
         expect(deliveredEventsOf(anonReceiver, 'payment.confirmed', payment.id)).toHaveLength(1);
@@ -928,13 +617,7 @@ describe('webhooks from the API to the receiver', () => {
       expect(p1.payment.destination.toLowerCase().endsWith(WALLET.toLowerCase())).toBe(true);
       expect(p2.payment.destination.toLowerCase().endsWith(ROTATED_WALLET.toLowerCase())).toBe(true);
 
-      const txHash = `0x${'a4'.repeat(32)}`;
-      configureValidTransferRpc(txHash, p1.payment.deposit_address, 25_000_000n, '0x64', '0xc8');
-      await enqueuePaymentEvent('payment.confirmed', txHash, {
-        digest: Buffer.from(p1.payment.digest, 'hex'),
-        amount: '25000000',
-        blockNumber: '100',
-      });
+      await enqueueConfirmedPayment(Buffer.from(p1.payment.digest, 'hex'));
 
       await eventually(() => {
         expect(deliveredEventsOf(dashboardReceiver, 'payment.confirmed', p1.payment.id)).toHaveLength(1);

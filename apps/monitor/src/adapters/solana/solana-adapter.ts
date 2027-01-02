@@ -2,7 +2,7 @@ import { YellowstoneClient } from '@app/chain';
 import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import type { BlockAdapter, BlockAdapterOptions } from '../../core/adapter.js';
 import { isCanonicalSolanaAccount } from './solana-account.js';
-import { SolanaFinality } from './solana-finality.js';
+import { finalSlotRule } from './solana-finality.js';
 import { SolanaRecordReader } from './solana-records.js';
 import { SolanaBlockRpc } from './solana-rpc.js';
 import { SolanaScanner } from './solana-scanner.js';
@@ -19,8 +19,7 @@ export function createSolanaAdapter({
   const adapter: BlockAdapter = {
     family: 'solana',
     network,
-    scanner: new SolanaScanner(rpc, records, programIds),
-    finality: new SolanaFinality(network, rpc, registry),
+    scanner: new SolanaScanner(rpc, records, programIds, finalSlotRule(registry, network)),
     isCanonicalReceivingAccount(transfer) {
       if (transfer.accountRef === undefined) return true;
       return isCanonicalSolanaAccount({

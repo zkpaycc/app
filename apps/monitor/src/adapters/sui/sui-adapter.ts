@@ -4,7 +4,6 @@ import type {
   BlockAdapterOptions,
   BlockScanner,
   BlockStreamer,
-  FinalityProver,
 } from '../../core/adapter.js';
 import { SuiRecordReader } from './sui-records.js';
 
@@ -15,21 +14,21 @@ export function createSuiAdapter({
 }: BlockAdapterOptions): BlockAdapter {
   const client = new SuiCheckpointClient(pool);
   const records = new SuiRecordReader(network, registry);
+  const { depth } = finalityOf(registry, network);
 
   const scanner: BlockScanner = {
     tip: (atLeast) => client.readTip(atLeast),
     readBlock: async (height) => records.read(await client.readCheckpoint(height)),
-  };
-  const finality: FinalityProver = {
-    readFinalChain: async (atLeast) => {
-      const { depth } = finalityOf(registry, network);
-      const tip = await client.readTip(atLeast + depth);
-      const height = tip >= depth ? tip - depth : -1n;
-      return {
-        height,
-        hashAt: (checkpoint) => client.readDigest(checkpoint),
-      };
-    },
+    finalHeight: async () => (await client.readHighestTip()) - depth,
+    viewTransaction: ({ txHash, besides }) =>
+      client.viewTransaction(txHash, besides, ({ newestCheckpoint, execution }) => ({
+        finalHeight: newestCheckpoint - depth,
+        found: execution && {
+          height: execution.sequenceNumber,
+          time: execution.time,
+          ...records.readMoves(execution),
+        },
+      })),
   };
   const streamer: BlockStreamer = {
     stream: ({ signal, onBlock }) =>
@@ -41,7 +40,6 @@ export function createSuiAdapter({
     family: 'sui',
     network,
     scanner,
-    finality,
     ...(pool.canStream('grpc') ? { streamer } : {}),
     close: () => {
       client.close();

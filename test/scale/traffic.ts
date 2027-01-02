@@ -58,7 +58,7 @@ export async function saveAndConfirm(dataSource: DataSource, block: MatchedBlock
     registry: createRegistryClient(getSnapshot()),
   });
   await store.save(block, new Date());
-  await store.confirm(block.header);
+  await store.settle(block.header, 'confirmed', await store.pendingMoves(block.header));
 }
 
 function emptyBlock(): MatchedBlock {

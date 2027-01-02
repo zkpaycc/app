@@ -62,7 +62,11 @@ export class SolanaStreamer implements BlockStreamer {
         changes: listBalanceChanges(tx),
         sweeps: readSolanaSweeps(tx, this.programIds),
       }));
-    const scanned = this.records.read(header, transactions);
-    return block.filterIsBehind ? { ...scanned, incomplete: true } : scanned;
+    return {
+      header,
+      providerName: block.providerName,
+      ...this.records.read(transactions),
+      ...(block.filterIsBehind ? { incomplete: true } : {}),
+    };
   }
 }

@@ -4,8 +4,8 @@ import { SignatureError } from './courier.js';
 import type { DueReceiver } from './delivery-store.js';
 import { LANES, paceOf, type Lane, type SigningBudget } from './lanes.js';
 
-/** 4 s to verify, 3 s to sign and 5 s to send. */
-const LONGEST_TURN_MS = 12_000;
+/** 3 s to sign and 5 s to send. */
+const LONGEST_TURN_MS = 8_000;
 const PAUSE_WITHOUT_SIGNATURES_MS = 5_000;
 const LOCK_MS = 15_000;
 

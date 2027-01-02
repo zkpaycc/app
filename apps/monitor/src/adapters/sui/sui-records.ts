@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { SuiCheckpoint, SuiTransaction } from '@app/chain';
+import type { SuiCheckpoint, SuiExecutions, SuiTransaction } from '@app/chain';
 import { isDeployed, type RegistryClient } from '@zkpay/registry';
 import { normalizeSuiAddress } from '@zkpay/sdk/sui';
 import type {
   BlockData,
+  BlockMoves,
   BlockSettlement,
   BlockTransfer,
   FeeCollection,
@@ -33,7 +34,22 @@ export class SuiRecordReader {
     }
   }
 
-  read({ successful, denied, ...checkpoint }: SuiCheckpoint): BlockData {
+  read(checkpoint: SuiCheckpoint): BlockData {
+    return {
+      header: {
+        number: checkpoint.sequenceNumber,
+        hash: checkpoint.digest,
+        parentHash: checkpoint.previousDigest,
+        parentNumber: checkpoint.sequenceNumber - 1n,
+        time: checkpoint.time,
+      },
+      providerName: checkpoint.providerName,
+      ...this.readMoves(checkpoint),
+      feeCollections: checkpoint.successful.flatMap((tx) => this.listFeeCollections(tx)),
+    };
+  }
+
+  readMoves({ successful, denied }: SuiExecutions): BlockMoves {
     const moves = successful.map((tx) => {
       const sweeps = this.listSweeps(tx);
       return { sweeps, credits: listCredits(tx, sweeps) };
@@ -48,19 +64,11 @@ export class SuiRecordReader {
       })),
     );
     return {
-      header: {
-        number: checkpoint.sequenceNumber,
-        hash: checkpoint.digest,
-        parentHash: checkpoint.previousDigest,
-        parentNumber: checkpoint.sequenceNumber - 1n,
-        time: checkpoint.time,
-      },
       transfers: credits.map((credit) => this.toTransfer(credit)),
       settlements: [
         ...sweeps.map((sweep) => this.toSettled(sweep)),
         ...refusals.map((refusal) => this.toDeferred(refusal)),
       ],
-      feeCollections: successful.flatMap((tx) => this.listFeeCollections(tx)),
     };
   }
 

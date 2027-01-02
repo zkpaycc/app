@@ -54,10 +54,10 @@ A worker with a key missing keeps running but never reports ready. Compose sets 
 | `apps/api` | The HTTP API. People sign in with their wallet, servers use an API key (`zk_live_`, `zk_test_`) |
 | `apps/monitor` | Reads the chains and stores the payments that arrive and the forwards that leave. When a payment counts as confirmed is set for each network in `@zkpay/registry` |
 | `apps/sweeper` | Forwards what has arrived, which the code calls a sweep. One transaction covers many deposits where the chain allows it |
-| `apps/relay` | Looks each payment up on the chain once more, then sends the signed webhook. It also pushes live updates to checkout pages, through the Worker `apps/realtime` in the `web` repo. See [its README](apps/relay/README.md) |
+| `apps/relay` | Sends the events that the monitor wrote as signed webhooks. It also pushes live updates to checkout pages, through the Worker `apps/realtime` in the `web` repo. See [its README](apps/relay/README.md) |
 | `libs/domain` | The settings, the states of a payment, and what payers and webhooks see of it |
 | `libs/db` | The tables and queries. Only `applyTransitions` changes the state of a payment, and queries for the rows of an account take an `OwnerScope` |
-| `libs/chain` | The networks and tokens, reading a transaction on any chain, and the pool that asks one RPC provider after the other |
+| `libs/chain` | The networks and tokens, and the pool that asks one RPC provider after the other |
 | `libs/signing` | Signs with keys in Cloud KMS: webhooks, sweeps, and the few transactions that cancel a sweep or empty the worker's own wallet. It refuses everything else |
 | `libs/http` | An HTTP client that reaches no private address, and the server for `/livez` and `/readyz` |
 | `libs/process-host` | Runs one or more modules as one process |

@@ -146,11 +146,6 @@ export class EvmForkHarness {
       redis,
       registry: registryProvider,
       signing: this.running.signing,
-      env: {
-        RPC_CONFIG_JSON: rpcConfigOf(
-          Object.fromEntries(this.chains.map((chain) => [chain.network, [providerOf(chain)]])),
-        ),
-      },
     });
   }
 

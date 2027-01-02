@@ -1,16 +1,17 @@
-import { RegistryProvider, RpcProviderPool } from '@app/chain';
+import { RegistryProvider, RpcProviderPool, type CompanyAnswer } from '@app/chain';
 import { createLogger } from '@app/domain';
 import { bcs } from '@mysten/sui/bcs';
 import type { GrpcTypes } from '@mysten/sui/grpc';
-import { createRegistryClient } from '@zkpay/registry';
+import { createRegistryClient, type RegistryClient } from '@zkpay/registry';
 import { deriveSuiDepositRaw, formatSuiAddress } from '@zkpay/sdk/sui';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { collect } from '../../../../../test/collect.js';
 import { lookupOf, watchedPayment } from '../../../../../test/payment-lookup.js';
 import { providerAt } from '../../../../../test/provider-at.js';
 import { withStatus } from '../../../../../test/registry.js';
 import { SuiNode } from '../../../../../test/sui/sui-node.js';
-import type { BlockAdapter, BlockData } from '../../core/adapter.js';
-import { BlockProcessor, type MatchedBlock } from '../../core/block-processor.js';
+import type { BlockAdapter, BlockData, TransactionView } from '../../core/adapter.js';
+import { BlockProcessor, type MatchedMoves } from '../../core/block-processor.js';
 import { createSuiAdapter } from './sui-adapter.js';
 import { encodeSuiCoinCaip19 } from './sui-coin-type.js';
 import { FeesCollectedEvent, SweptEvent } from './sui-sweeps.js';
@@ -159,9 +160,22 @@ describe('Sui adapter', () => {
     readonly gains?: readonly object[];
   }
 
-  async function read(transaction: Transaction, effects?: Effects): Promise<MatchedBlock> {
-    return processor.match(await readBlock(transaction, effects));
+  async function read(transaction: Transaction, effects?: Effects): Promise<MatchedMoves> {
+    const { header, transfers, settlements } = await readBlock(transaction, effects);
+    expect(await view()).toEqual([
+      {
+        status: 'answered',
+        value: {
+          finalHeight: 8n,
+          found: { height: 8n, time: header.time, transfers, settlements },
+        },
+      },
+    ]);
+    return processor.match({ transfers, settlements });
   }
+
+  const view = (besides?: string): Promise<CompanyAnswer<TransactionView>[]> =>
+    collect(adapter.scanner.viewTransaction({ txHash: 'tx', height: 8n, besides }));
 
   function readBlock(
     transaction: Transaction,
@@ -183,12 +197,13 @@ describe('Sui adapter', () => {
   }
 
   it('credits what a deposit gained, and nobody else', async () => {
-    const { header, candidates } = await read(
+    const { candidates } = await read(
       {},
       {
         gains: [gain(DEPOSIT, SUI, 2_500_000_000), gain(DEPOSIT, USDC, -5), gain(SENDER, USDC, 5)],
       },
     );
+    const { header } = await adapter.scanner.readBlock(8n);
     expect(header).toEqual({
       number: 8n,
       hash: 'digest-8',
@@ -248,7 +263,7 @@ describe('Sui adapter', () => {
     });
 
     describe('when the registry says that our package', () => {
-      const readSweepsWith = async (status: string): Promise<MatchedBlock['sweepFacts']> => {
+      const readSweepsWith = async (status: string): Promise<MatchedMoves['sweepFacts']> => {
         adapter = createSuiAdapter({
           network: NETWORK,
           pool,
@@ -349,51 +364,72 @@ describe('Sui adapter', () => {
     ]);
   });
 
-  it('proves a checkpoint final by its digest, without its transactions', async () => {
-    node.addCheckpoint(8n);
-    const final = await adapter.finality.readFinalChain(8n, { headerAt: () => undefined });
-    expect(final.height).toBe(8n);
-    expect(await final.hashAt(8n)).toBe('digest-8');
-    expect(node.askedFields).toEqual([['sequence_number', 'digest']]);
-  });
+  describe('with a second node', () => {
+    let second: SuiNode;
 
-  it('respects numeric registry depth finality and returns -1n when tip is below depth', async () => {
-    const snapshot = registry.getSnapshot();
-    const depthRegistry = createRegistryClient({
-      ...snapshot,
-      networks: snapshot.networks.map((network) =>
-        network.caip2 === NETWORK
-          ? { ...network, finality: { kind: 'depth', value: 2, reorgWindow: 32 } }
-          : network,
-      ),
+    beforeEach(async () => {
+      await readBlock({}, { gains: [gain(DEPOSIT, SUI, 5)] });
+      second = await SuiNode.start();
+      useNodes(registry);
     });
-    adapter.close?.();
-    adapter = createSuiAdapter({ network: NETWORK, pool, registry: depthRegistry });
-    node.addCheckpoint(10n);
 
-    const final = await adapter.finality.readFinalChain(8n, { headerAt: () => undefined });
-    expect(final.height).toBe(8n);
-
-    const tooEarly = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
-    expect(tooEarly.height).toBe(8n);
-  });
-
-  it('returns -1n on depth finality when tip is below depth', async () => {
-    const snapshot = registry.getSnapshot();
-    const depthRegistry = createRegistryClient({
-      ...snapshot,
-      networks: snapshot.networks.map((network) =>
-        network.caip2 === NETWORK
-          ? { ...network, finality: { kind: 'depth', value: 100, reorgWindow: 128 } }
-          : network,
-      ),
+    afterEach(async () => {
+      await second.close();
     });
-    adapter.close?.();
-    adapter = createSuiAdapter({ network: NETWORK, pool, registry: depthRegistry });
-    node.addCheckpoint(10n);
 
-    const final = await adapter.finality.readFinalChain(0n, { headerAt: () => undefined });
-    expect(final.height).toBe(-1n);
+    function useNodes(client: RegistryClient): void {
+      const providers = [node, second].map(({ url }, index) =>
+        providerAt(url, { name: `node ${String(index)}`, transport: 'grpc' }),
+      );
+      adapter.close?.();
+      adapter = createSuiAdapter({
+        network: NETWORK,
+        pool: new RpcProviderPool({ network: NETWORK, providers }),
+        registry: client,
+      });
+    }
+
+    it('takes the highest checkpoint that any of them names for final', async () => {
+      second.addCheckpoint(10n);
+
+      expect(await adapter.scanner.finalHeight()).toBe(10n);
+    });
+
+    it('stays as far below it as the registry asks for', async () => {
+      second.addCheckpoint(10n);
+      const snapshot = registry.getSnapshot();
+      const finality = { kind: 'depth', value: 2, reorgWindow: 32 } as const;
+      useNodes(
+        createRegistryClient({
+          ...snapshot,
+          networks: snapshot.networks.map((network) =>
+            network.caip2 === NETWORK ? { ...network, finality } : network,
+          ),
+        }),
+      );
+
+      expect(await adapter.scanner.finalHeight()).toBe(8n);
+      expect(await view('node 1')).toMatchObject([{ value: { finalHeight: 6n } }]);
+    });
+
+    it('looks a transaction up at every company but the one that the caller has heard', async () => {
+      second.addCheckpoint(7n);
+      const notFound = { value: { finalHeight: 7n, found: null } };
+
+      expect(await view()).toMatchObject([{ value: { found: { height: 8n } } }, notFound]);
+      expect(await view('node 0')).toMatchObject([notFound]);
+    });
+
+    it('does not count one that stands still', async () => {
+      node.secondsBehind = 130;
+
+      const [answer] = await view('node 1');
+
+      expect(answer).toMatchObject({
+        status: 'failed',
+        reason: { message: expect.stringContaining('The newest block of the node is 13') as string },
+      });
+    });
   });
 
   it('delivers the checkpoints of the live stream', async () => {

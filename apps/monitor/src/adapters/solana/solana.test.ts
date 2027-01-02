@@ -1,14 +1,11 @@
-import {
-  AccountFilter,
-  RegistryProvider,
-  SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
-} from '@app/chain';
+import { AccountFilter, RegistryProvider, type CompanyAnswer } from '@app/chain';
 import { createLogger } from '@app/domain';
 import { generateKeyPairSigner, type Address } from '@solana/kit';
 import { createRegistryClient } from '@zkpay/registry';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@zkpay/sdk/solana';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SubscribeRequestMessage } from '../../../../../libs/chain/src/families/yellowstone/messages.js';
+import { collect } from '../../../../../test/collect.js';
 import { eventually } from '../../../../../test/eventually.js';
 import { lookupOf, watchedPayment } from '../../../../../test/payment-lookup.js';
 import { withStatus } from '../../../../../test/registry.js';
@@ -28,14 +25,17 @@ import type {
   AddressFeed,
   BlockAdapter,
   BlockData,
+  BlockMoves,
   BlockScanner,
+  TransactionView,
 } from '../../core/adapter.js';
 import {
   BlockProcessor,
   type CandidateTransfer,
-  type MatchedBlock,
+  type MatchedMoves,
 } from '../../core/block-processor.js';
 import type { PaymentLookup } from '../../core/watched-payments.js';
+import { MAX_TRANSACTION_VERSION } from './solana-rpc.js';
 import { createSolanaAdapter } from './solana-adapter.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
@@ -45,6 +45,12 @@ const watching = (...deposits: ZkpayDeposit[]): PaymentLookup =>
   lookupOf(...deposits.map(({ address }) => watchedPayment(NETWORK, address)));
 
 const registry = new RegistryProvider();
+
+function signatureOf({ transaction: { signatures } }: RpcTransaction): string {
+  const [signature] = signatures;
+  if (signature === undefined) throw new Error('The transaction has no signature');
+  return signature;
+}
 
 const withTokenBalances =
   (change: Partial<RpcTokenBalance>) =>
@@ -91,18 +97,45 @@ describe('Solana adapter', () => {
     raw: BlockData,
     payments: PaymentLookup = watching(...watched),
     logger = createLogger('test', { sink: () => undefined }),
-  ): Promise<MatchedBlock> =>
+  ): Promise<MatchedMoves> =>
     new BlockProcessor({
       payments,
       isCanonicalReceivingAccount: adapter.isCanonicalReceivingAccount?.bind(adapter),
       logger,
     }).match(raw);
 
-  async function scan(...transactions: RpcTransaction[]): Promise<MatchedBlock> {
+  async function scan(...transactions: RpcTransaction[]): Promise<MatchedMoves> {
     chain.addBlock(100, transactions);
     const adapter = newAdapter();
-    return matchBlock(adapter, await adapter.scanner.readBlock(100n));
+    const block = await adapter.scanner.readBlock(100n);
+    expect(await lookUp(adapter.scanner, transactions)).toEqual({
+      transfers: block.transfers,
+      settlements: block.settlements,
+    });
+    return matchBlock(adapter, block);
   }
+
+  async function lookUp(
+    scanner: BlockScanner,
+    transactions: readonly RpcTransaction[],
+  ): Promise<BlockMoves> {
+    const views = await Promise.all(transactions.map((tx) => view(scanner, tx)));
+    const found = views.flat().map((answer) => {
+      if (answer.status !== 'answered') throw answer.reason;
+      return answer.value.found;
+    });
+    return {
+      transfers: found.flatMap((moves) => moves?.transfers ?? []),
+      settlements: found.flatMap((moves) => moves?.settlements ?? []),
+    };
+  }
+
+  const view = (
+    scanner: BlockScanner,
+    tx: RpcTransaction,
+    besides?: string,
+  ): Promise<CompanyAnswer<TransactionView>[]> =>
+    collect(scanner.viewTransaction({ txHash: signatureOf(tx), height: 100n, besides }));
 
   beforeAll(async () => {
     const program = registry.client.getSchemeDeployment(NETWORK, 'solana/1')?.anchor;
@@ -271,7 +304,7 @@ describe('Solana adapter', () => {
     });
 
     describe('when the registry says that our program', () => {
-      const readSweepsWith = async (status: string): Promise<MatchedBlock['sweepFacts']> => {
+      const readSweepsWith = async (status: string): Promise<MatchedMoves['sweepFacts']> => {
         await vm.run([vm.transferSol(deposit.address, 1_000_000n)]);
         chain.addBlock(100, [await vm.run([vm.sweepNative(deposit)])]);
         const adapter = createSolanaAdapter({
@@ -426,7 +459,7 @@ describe('Solana adapter', () => {
       });
     });
 
-    async function read(...transactions: RpcTransaction[]): Promise<MatchedBlock> {
+    async function read(...transactions: RpcTransaction[]): Promise<MatchedMoves> {
       chain.rollBackTo(99);
       chain.addBlock(100, transactions);
       return matchBlock(adapter, await adapter.scanner.readBlock(100n), watching(deposit), logger);
@@ -549,17 +582,6 @@ describe('Solana adapter', () => {
       await expect(scan(sweep)).rejects.toThrow();
     });
 
-    it('refuses to read the sweeps from a block of another fork', async () => {
-      chain.addBlock(100, [sweep]);
-      const elsewhere = chain.snapshot();
-      chain.rollBackTo(99);
-      chain.answersFrom = ({ params }) =>
-        (params[1] as { transactionDetails?: string }).transactionDetails === 'full'
-          ? elsewhere
-          : undefined;
-      await expect(scan(sweep)).rejects.toThrow('The node has another block 100');
-    });
-
     it('refuses a sweep transaction that came without its inner instructions', async () => {
       await expect(scan(withoutInnerInstructions(sweep))).rejects.toThrow(
         'Solana transaction has no inner instruction record',
@@ -639,6 +661,30 @@ describe('Solana adapter', () => {
         ]);
       });
 
+      it('reads all of a block with a sweep from the one that sends it in full', async () => {
+        const invented = await vm.run([vm.transferSol(deposit.address, 9_000_000n)]);
+        chain.addBlock(100, [sweep, invented]);
+        chain.servesFullBlocks = false;
+
+        const { providerName, transfers } = await scanner.readBlock(100n);
+
+        expect(providerName).toBe('next');
+        expect(transfers.map(({ txHash }) => txHash)).not.toContain(signatureOf(invented));
+        expect(next.requests).toMatchObject([
+          {
+            method: 'getBlock',
+            params: [
+              100,
+              {
+                commitment: 'confirmed',
+                transactionDetails: 'full',
+                maxSupportedTransactionVersion: MAX_TRANSACTION_VERSION,
+              },
+            ],
+          },
+        ]);
+      });
+
       it('asks it for the slots with a block when the first one knows none', async () => {
         expect(await scanner.listHeights?.(100n, 105n)).toEqual([100n]);
       });
@@ -659,82 +705,117 @@ describe('Solana adapter', () => {
     expect(await newAdapter().scanner.listHeights?.(98n, 105n)).toEqual([99n, 102n]);
   });
 
-  describe('the hash of a final block', () => {
-    const finalHash = async (slot: bigint): Promise<string | null> => {
-      const { finality } = newAdapter();
-      const chain = await finality.readFinalChain(0n, { headerAt: () => undefined });
-      return chain.hashAt(slot);
-    };
+  describe('looking a transaction up', () => {
+    let paid: RpcTransaction;
 
+    beforeEach(async () => {
+      paid = await vm.run([vm.transferSol(deposit.address, 2_000_000n)]);
+      chain.addBlock(100, [paid]);
+      chain.addBlock(101);
+      chain.finalizedSlot = 99;
+    });
+
+    it('shows its slot, its time and the newest final slot', async () => {
+      const { scanner } = newAdapter();
+      const { header, transfers, settlements } = await scanner.readBlock(100n);
+      chain.requests.length = 0;
+
+      expect(await view(scanner, paid)).toEqual([
+        {
+          status: 'answered',
+          value: {
+            finalHeight: 99n,
+            found: { height: 100n, time: header.time, transfers, settlements },
+          },
+        },
+      ]);
+      expect(chain.requests).toMatchObject([
+        {
+          method: 'getTransaction',
+          params: [
+            signatureOf(paid),
+            {
+              commitment: 'confirmed',
+              maxSupportedTransactionVersion: MAX_TRANSACTION_VERSION,
+            },
+          ],
+        },
+        { method: 'getAccountInfo', params: [expect.any(String), { commitment: 'finalized' }] },
+      ]);
+    });
+
+    it('counts the final slot by the depth that the registry asks for', async () => {
+      const { scanner } = newAdapter(registryWithDepth(20));
+
+      expect(await view(scanner, paid)).toMatchObject([{ value: { finalHeight: 81n } }]);
+    });
+
+    it('shows no money of a transaction that failed', async () => {
+      const failed = { ...paid, meta: { ...paid.meta, err: { InstructionError: [0, 'Custom'] } } };
+      chain.rollBackTo(99);
+      chain.addBlock(100, [failed]);
+
+      expect(await view(newAdapter().scanner, paid)).toMatchObject([
+        { value: { found: { height: 100n, transfers: [], settlements: [] } } },
+      ]);
+    });
+
+    it('does not count a node that stands still', async () => {
+      chain.secondsBehind = 130;
+
+      const [answer] = await view(newAdapter().scanner, paid);
+
+      expect(answer).toMatchObject({
+        status: 'failed',
+        reason: { message: expect.stringContaining('The newest block of the node is 13') as string },
+      });
+    });
+
+    it('asks every company but the one that the caller has heard', async () => {
+      const next = await SolanaChain.start(NETWORK);
+      next.addBlock(99);
+      const { scanner } = createSolanaAdapter({
+        network: NETWORK,
+        pool: chain.pool({ next }),
+        registry: registry.client,
+      });
+
+      expect(await view(scanner, paid)).toMatchObject([
+        { value: { found: { height: 100n } } },
+        { value: { found: null } },
+      ]);
+      expect(await view(scanner, paid, 'next')).toMatchObject([
+        { value: { found: { height: 100n } } },
+      ]);
+      next.stop();
+    });
+  });
+
+  describe('what is final', () => {
     beforeEach(() => {
       for (const slot of [100, 103, 104]) chain.addBlock(slot);
       chain.finalizedSlot = 103;
     });
 
-    it('returns the hash of a final block with one request', async () => {
-      expect(await finalHash(100n)).toBe('hash-100');
-      expect(chain.requests).toMatchObject([
-        { method: 'getSlot', params: [{ commitment: 'finalized' }] },
-        {
-          method: 'getBlock',
-          params: [
-            100,
-            {
-              commitment: 'finalized',
-              encoding: 'json',
-              transactionDetails: 'none',
-              maxSupportedTransactionVersion: SOLANA_MAX_SUPPORTED_TRANSACTION_VERSION,
-            },
-          ],
-        },
-      ]);
+    it('is the newest finalized slot', async () => {
+      expect(await newAdapter().scanner.finalHeight()).toBe(103n);
     });
 
-    it('returns null for a slot the final chain skipped', async () => {
-      expect(await finalHash(101n)).toBeNull();
+    it('is the highest that any node names', async () => {
+      const next = await SolanaChain.start(NETWORK);
+      next.finalizedSlot = 110;
+      const { scanner } = createSolanaAdapter({
+        network: NETWORK,
+        pool: chain.pool({ next }),
+        registry: registry.client,
+      });
+
+      expect(await scanner.finalHeight()).toBe(110n);
+      next.stop();
     });
 
-    it('takes the hash from the next block when the block itself cannot be read', async () => {
-      chain.fails = ({ method, params }) => method === 'getBlock' && params[0] === 100;
-      expect(await finalHash(100n)).toBe('hash-100');
-    });
-
-    it('throws when the block and the one after it name themselves as parents', async () => {
-      chain.wrongParentSlots.set(100, 100).set(103, 103);
-      await expect(finalHash(100n)).rejects.toThrow();
-    });
-
-    it('throws for a block that is not final yet', async () => {
-      await expect(finalHash(104n)).rejects.toThrow();
-    });
-
-    it('throws when the next listed block leaves the slot open', async () => {
-      chain.finalizedSlot = 104;
-      chain.unlisted.add(103);
-      chain.fails = ({ method, params }) => method === 'getBlock' && params[0] === 100;
-      await expect(finalHash(100n)).rejects.toThrow();
-    });
-
-    it('uses confirmed commitment and confirmation depth under registry depth finality', async () => {
-      const { finality } = newAdapter(registryWithDepth(2));
-      const finalChain = await finality.readFinalChain(0n, { headerAt: () => undefined });
-
-      expect(finalChain.height).toBe(102n);
-      expect(await finalChain.hashAt(100n)).toBe('hash-100');
-      expect(chain.requests).toMatchObject([
-        { method: 'getSlot', params: [{ commitment: 'confirmed' }] },
-        {
-          method: 'getBlock',
-          params: [100, { commitment: 'confirmed', transactionDetails: 'none' }],
-        },
-      ]);
-    });
-
-    it('returns -1n when slot is below registry depth', async () => {
-      const { finality } = newAdapter(registryWithDepth(200, 256));
-      const finalChain = await finality.readFinalChain(0n, { headerAt: () => undefined });
-
-      expect(finalChain.height).toBe(-1n);
+    it('is a number of slots below the newest when the registry asks for a depth', async () => {
+      expect(await newAdapter(registryWithDepth(2)).scanner.finalHeight()).toBe(102n);
     });
   });
 
@@ -827,7 +908,7 @@ describe('Solana adapter', () => {
       const polled = await Promise.all(
         [100n, 103n].map((slot) => newAdapter().scanner.readBlock(slot)),
       );
-      expect(streamed).toEqual(polled);
+      expect(streamed).toEqual(polled.map((block) => ({ ...block, providerName: 'grpc' })));
     });
 
     it.each([

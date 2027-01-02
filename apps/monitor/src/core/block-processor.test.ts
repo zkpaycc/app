@@ -1,7 +1,7 @@
 import { createLogger } from '@app/domain';
 import { describe, expect, it } from 'vitest';
 import { lookupOf, watchedPayment } from '../../../../test/payment-lookup.js';
-import type { BlockData } from './adapter.js';
+import type { BlockMoves } from './adapter.js';
 import { BlockProcessor } from './block-processor.js';
 
 const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
@@ -28,8 +28,7 @@ describe('BlockProcessor', () => {
       payments: lookupOf(payment),
       logger: createLogger('test', { sink: () => undefined }),
     });
-    const raw: BlockData = {
-      header: HEADER,
+    const raw: BlockMoves = {
       transfers: [
         { txHash: 'tx1', source: 'delta:1', to: STRANGER, asset: ASSET, amount: 10n },
         { txHash: 'tx2', source: 'delta:2', to: DEPOSIT, from: `${NETWORK}:payer`, asset: ASSET, amount: 500n },
@@ -68,7 +67,6 @@ describe('BlockProcessor', () => {
 
     const matched = await processor.match(raw);
 
-    expect(matched.header).toEqual(HEADER);
     expect(matched.candidates).toEqual([
       {
         txHash: 'tx2',
@@ -118,7 +116,6 @@ describe('BlockProcessor', () => {
     });
 
     const matched = await processor.match({
-      header: HEADER,
       transfers: [
         {
           txHash: 'tx-stranger',
@@ -163,7 +160,7 @@ describe('BlockProcessor', () => {
     ]);
   });
 
-  it('reports every collection of the fees', async () => {
+  it('reports every collection of the fees', () => {
     const warnings: object[] = [];
     const processor = new BlockProcessor({
       payments: lookupOf(),
@@ -171,8 +168,9 @@ describe('BlockProcessor', () => {
     });
     const asset = 'sui:testnet/slip44:784';
 
-    await processor.match({
+    processor.reportFeeCollections({
       header: HEADER,
+      providerName: 'node',
       transfers: [],
       settlements: [],
       feeCollections: [{ txHash: 'tx', asset, amount: 7n, collectedBy: STRANGER }],

@@ -46,7 +46,7 @@ What the chains need:
 - Solana is read over JSON-RPC. You can add a Yellowstone gRPC endpoint (`"transport": "grpc"`), which sends the blocks as they are made.
 - Sui is followed over gRPC (`"transport": "grpc"`). At least one provider has to work without a key or any other header, because the objects of a payment are read without one. On mainnet also name a GraphQL endpoint without a key (`"transport": "graphql"`), because full nodes drop old transactions, and one of those is needed to check the contract.
 
-A payment is confirmed once its block is final. The registry says when that is on each network.
+A payment is stored and confirmed only when a second provider shows it too, so that no single one can make up a payment. Name providers of two companies for that: those under one domain count as one. With a single one per network, or when all others have been down for a minute, that one is trusted. A provider that refuses most calls because of its limits makes payments wait for that minute. Follow Solana with a key: its public nodes serve only some of the blocks, and payments in the others are missed. A payment is confirmed once its block is final. The registry says when that is on each network.
 
 ## Is it working
 
@@ -55,7 +55,7 @@ The monitor answers on port 9101 of this machine:
 - `GET http://127.0.0.1:9101/livez`: the process runs and does not hang.
 - `GET http://127.0.0.1:9101/readyz`: Postgres and Valkey answer, and every network you watch makes progress. It fails when a network has stored no block for five minutes, or could prove none of the blocks that should be final for as long. That is nearly always a provider problem, and the monitor goes on by itself once one answers again.
 
-Keep it running, because it does not go back for blocks it left out. If a network falls more than 1,000 blocks behind, the monitor goes on 1,000 blocks below the tip and logs `monitor_jumped`. A block that no provider could serve in seven attempts, over about four minutes, is given up with `monitor_block_skipped`.
+Keep it running, because it does not go back for blocks it left out. If a network falls more than 1,000 blocks behind, the monitor goes on 1,000 blocks below the tip and logs `monitor_jumped`. A block that no provider could serve in seven attempts, over about four minutes, is given up with `monitor_block_skipped`. `monitor_payment_disputed` in the log means that the providers disagree about a payment. It stays unconfirmed while they do, and one that was never stored is given up together with its block. Look the transaction up on an explorer and replace the provider that is wrong.
 
 ## Adding payments to watch
 

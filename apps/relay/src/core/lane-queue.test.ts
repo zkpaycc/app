@@ -158,7 +158,7 @@ describe('LaneQueue', () => {
     });
 
     it('wants to choose from more receivers than can have a turn', () => {
-      const turnsUnderWay = Math.ceil((6 * 12_000) / 5_000);
+      const turnsUnderWay = Math.ceil((6 * 8_000) / 5_000);
 
       expect(open(slow).mostReceivers).toBe(turnsUnderWay + 6);
     });

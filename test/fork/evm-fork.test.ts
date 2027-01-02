@@ -614,66 +614,6 @@ describe.each(resolveSelectedForkProfiles())('EVM fork lifecycle on %s', (profil
       expect(await harness.listTransfers('sweep')).toMatchObject([{ txHash, status: 'confirmed' }]);
     });
 
-    it('sends no payment.seen for a block that a reorg removed', async () => {
-      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-      await confirmNewBlocks();
-      await harness.stopRelay();
-
-      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-      await monitor.runOnce();
-      const seenEvent = await harness.dataSource
-        .getRepository(EventEntity)
-        .findOneByOrFail({ type: 'payment.seen' });
-
-      await ethereum.rpc('anvil_reorg', [1, []]);
-      await ethereum.mineBlock();
-      await harness.startRelay();
-
-      await eventually(async () => {
-        const deliveries = await harness.dataSource.query<{ status: string; attempt_log: { error: string }[] }[]>(
-          `SELECT status, attempt_log FROM webhook_deliveries WHERE event_seq = $1`,
-          [seenEvent.seq],
-        );
-        expect(deliveries).toMatchObject([
-          {
-            status: 'failed',
-            attempt_log: [expect.objectContaining({ error: 'onchain_invalid:tx_not_found' })],
-          },
-        ]);
-      });
-      expect(webhookReceiver.eventsOf(payment.id)).toEqual([]);
-    });
-
-    it('blocks a webhook whose stored transfer amount disagrees with the real on-chain receipt', async () => {
-      const payment = await harness.registerPayment({ asset: 'USDC', amount: USDC_AMOUNT });
-      await harness.stopRelay();
-      await ethereum.pay(payment.depositAddress, USDC_AMOUNT, usdc);
-      await confirmNewBlocks();
-
-      const confirmed = await harness.dataSource
-        .getRepository(EventEntity)
-        .findOneByOrFail({ type: 'payment.confirmed' });
-      await harness.dataSource.query(
-        `UPDATE events SET data = jsonb_set(data, '{transfer,amount}', '"1000000000"') WHERE seq = $1`,
-        [confirmed.seq],
-      );
-      await harness.startRelay();
-
-      await eventually(async () => {
-        const deliveries = await harness.dataSource.query<{ status: string; attempt_log: { error: string }[] }[]>(
-          `SELECT status, attempt_log FROM webhook_deliveries WHERE event_seq = $1`,
-          [confirmed.seq],
-        );
-        expect(deliveries).toMatchObject([
-          {
-            status: 'failed',
-            attempt_log: [expect.objectContaining({ error: 'onchain_invalid:transfer_mismatch' })],
-          },
-        ]);
-      });
-      expect(webhookReceiver.eventsOf(payment.id).filter(({ type }) => type === 'payment.confirmed')).toEqual([]);
-    });
-
     it('waits for registry depth finality before confirming a payment', async () => {
       await monitor.stop();
       const firstBlock = await ethereum.nextBlockNumber();

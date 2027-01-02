@@ -6,6 +6,6 @@ export function reachesHeight(
   return { isInconclusive: (height) => height < atLeast, best: highest };
 }
 
-function highest(heights: readonly bigint[]): bigint {
+export function highest(heights: readonly bigint[]): bigint {
   return heights.reduce((a, b) => (a > b ? a : b));
 }

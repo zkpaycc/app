@@ -44,24 +44,24 @@ describe('KnownHeaders', () => {
     expect(headers.isParentReplaced(block(499n, 'b', 'a'))).toBe(false);
   });
 
-  it('returns the block that was read last at a height', () => {
+  it('takes a block that is built on the one that was read last at a height', () => {
     headers.remember(block(1n, 'a'));
     headers.remember(block(1n, 'b'));
 
-    expect(headers.headerAt(1n)?.hash).toBe('b1');
-    expect(headers.headerAt(2n)).toBeUndefined();
+    expect(headers.isParentReplaced(block(2n, 'a'))).toBe(true);
+    expect(headers.isParentReplaced(block(2n, 'b'))).toBe(false);
   });
 
   it('forgets what it read long ago, also after a height far above the chain', () => {
     headers.remember(block(1_000_000n, 'b'));
     rememberAll(1n, 20_000n);
 
-    expect(headers.headerAt(1_000_000n)).toBeUndefined();
-    expect(headers.headerAt(1n)).toBeDefined();
+    expect(headers.isParentReplaced(block(1_000_001n, 'a'))).toBe(false);
+    expect(headers.isParentReplaced(block(2n, 'b'))).toBe(true);
 
     rememberAll(20_001n, 20_001n);
 
-    expect(headers.headerAt(1n)).toBeUndefined();
+    expect(headers.isParentReplaced(block(2n, 'b'))).toBe(false);
     expect(headers.isReplaced(block(0n, 'b'))).toBe(false);
   });
 });

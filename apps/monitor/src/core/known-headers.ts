@@ -1,20 +1,16 @@
 import { LRUCache } from 'lru-cache';
-import type { BlockHeader, BlockId, HeaderLookup } from './adapter.js';
+import type { BlockHeader, BlockId } from './adapter.js';
 
 /** More than an hour of the fastest chain. */
 const KEPT_HEIGHTS = 20_000;
 
-export class KnownHeaders implements HeaderLookup {
-  private readonly headers = new LRUCache<bigint, BlockHeader>({ max: KEPT_HEIGHTS });
+export class KnownHeaders {
+  private readonly hashes = new LRUCache<bigint, string>({ max: KEPT_HEIGHTS });
   private readonly parentHashes = new LRUCache<bigint, string>({ max: KEPT_HEIGHTS });
 
   remember(header: BlockHeader): void {
-    this.headers.set(header.number, header);
+    this.hashes.set(header.number, header.hash);
     this.parentHashes.set(header.parentNumber, header.parentHash);
-  }
-
-  headerAt(height: bigint): BlockHeader | undefined {
-    return this.headers.peek(height);
   }
 
   hashInNextBlock(height: bigint): string | undefined {
@@ -26,6 +22,6 @@ export class KnownHeaders implements HeaderLookup {
   }
 
   isParentReplaced({ parentNumber, parentHash }: BlockHeader): boolean {
-    return (this.headers.peek(parentNumber)?.hash ?? parentHash) !== parentHash;
+    return (this.hashes.peek(parentNumber) ?? parentHash) !== parentHash;
   }
 }

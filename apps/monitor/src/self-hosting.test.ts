@@ -11,20 +11,19 @@ import { NETWORKS } from '@zkpay/registry';
 import { mintId } from '@zkpay/sdk/mint';
 import { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
-import { encodeAbiParameters, pad, type Hex } from 'viem';
+import type { Hex } from 'viem';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually } from '../../../test/eventually.js';
+import { EvmChain } from '../../../test/evm-chain.js';
 import { findFreePort } from '../../../test/free-port.js';
 import { startJsonRpcServer, type JsonRpcTestServer } from '../../../test/json-rpc-server.js';
 import { providerAt, rpcConfigOf } from '../../../test/provider-at.js';
 import { DATABASE_URL, REDIS_URL, openEmptyDatabase } from '../../../test/stores.js';
 import { openTemporaryFolder } from '../../../test/temporary-folder.js';
-import { ERC20_TRANSFER_TOPIC } from './adapters/evm/evm-logs.js';
 import { MonitorModule } from './index.js';
 
 const { SEPOLIA } = NETWORKS;
 const MERCHANT = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
-const PAYER = `0x${'12'.repeat(20)}`;
 const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 
 describe('a monitor that somebody else runs', () => {
@@ -46,50 +45,28 @@ describe('a monitor that somebody else runs', () => {
 
   afterAll(() => resources.disposeAsync());
 
-  function answersPaying(to: string, amount: bigint): JsonRpcTestServer['answers'] {
-    const hashOf = (height: number): string => `0x${height.toString(16).padStart(64, '0')}`;
-    const transactionHash = `0x${'a1'.repeat(32)}`;
-    const log = {
-      address: USDC,
-      topics: [ERC20_TRANSFER_TOPIC, pad(PAYER as Hex), pad(to as Hex)],
-      data: encodeAbiParameters([{ type: 'uint256' }], [amount]),
-    };
-    const receipt = {
-      transactionHash,
-      blockHash: hashOf(1),
-      from: PAYER,
-      status: '0x1',
-      logs: [log],
-    };
-    let tip = 1;
-    const blockAt = (height: number) => ({
-      number: `0x${height.toString(16)}`,
-      hash: hashOf(height),
-      parentHash: hashOf(height - 1),
-      timestamp: '0x69460000',
-      transactions:
-        height === 1 ? [{ hash: transactionHash, from: PAYER, to: USDC, value: '0x0' }] : [],
-    });
-    const heightForTag = (tag: string): number => (tag === 'latest' ? tip : Number(BigInt(tag)));
-    return {
-      eth_chainId: { result: '0xaa36a7' },
-      eth_blockNumber: () => ({ result: `0x${tip.toString(16)}` }),
-      eth_getBlockByNumber: (tag: string) => ({ result: blockAt(heightForTag(tag)) }),
-      eth_getBlockByHash: (hash: string) => ({ result: blockAt(Number(BigInt(hash))) }),
-      eth_getBlockReceipts: (tag: string) => {
-        const height = heightForTag(tag);
-        if (height === 1) tip = 7;
-        return { result: height === 1 ? [receipt] : [] };
+  const expectPayment = (expected: Partial<PaymentEntity>): Promise<void> =>
+    eventually(
+      async () => {
+        const payments = await dataSource.getRepository(PaymentEntity).find();
+        expect(payments).toMatchObject([expected]);
       },
-    };
-  }
+      { timeout: 20_000 },
+    );
 
   it('sees the payments of its list arrive, without any secret of ours', async () => {
     const { id, deposit } = await mintId(
       { network: SEPOLIA, asset: 'USDC', amount: 5n },
       { destination: MERCHANT },
     );
-    node.answers = answersPaying(deposit.address, 5n);
+    const chain = EvmChain.ofLength(0);
+    chain.addBlock({
+      txHash: `0x${'a1'.repeat(32)}`,
+      token: USDC,
+      to: deposit.address as Hex,
+      amount: 5n,
+    });
+    node.answers = { ...chain.answers(), eth_chainId: { result: '0xaa36a7' } };
     const env = {
       NODE_ENV: 'production',
       PROBE_PORT: String(await findFreePort()),
@@ -103,13 +80,9 @@ describe('a monitor that somebody else runs', () => {
     const host = await startWorkerProcess(parseWorkerConfig(env), [new MonitorModule(env)]);
 
     try {
-      await eventually(
-        async () => {
-          const payments = await dataSource.getRepository(PaymentEntity).find();
-          expect(payments).toMatchObject([{ status: 'paid', receivedConfirmed: '5' }]);
-        },
-        { timeout: 20_000 },
-      );
+      await expectPayment({ status: 'seen' });
+      chain.addBlocks(6);
+      await expectPayment({ status: 'paid', receivedConfirmed: '5' });
       const ready = await fetch(`http://127.0.0.1:${String(host.probes.port)}/readyz`);
       expect(ready.status).toBe(200);
     } finally {

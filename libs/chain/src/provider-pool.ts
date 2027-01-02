@@ -1,5 +1,7 @@
+import { isIP } from 'node:net';
 import { JsonRpcBatches } from './json-rpc-batches.js';
 import { callJsonRpc, type BatchAnswers, type JsonRpcBatchCall } from './json-rpc.js';
+import { Outages } from './outages.js';
 import {
   Provider,
   type ProviderCall,
@@ -45,11 +47,28 @@ export interface CallOptions<T = unknown> extends ProviderChoice {
   readonly best?: (values: readonly [T, ...T[]]) => T;
 }
 
+export interface EachCompanyOptions extends ProviderChoice {
+  readonly rateLimitCost?: number;
+  /** The name of a provider whose company is left out. */
+  readonly besides?: string | undefined;
+}
+
+type BatchParser<Results extends readonly unknown[], T> = (
+  answers: BatchAnswers<Results>,
+  provider: ProviderEntry,
+) => T;
+
+export type CompanyAnswer<T> =
+  | { readonly status: 'answered'; readonly value: T }
+  /** `down` once it has not answered for a minute. */
+  | { readonly status: 'failed' | 'down'; readonly reason: Error };
+
 export class RpcProviderPool {
   readonly network: string;
   readonly providers: readonly ProviderEntry[];
   private readonly members: readonly Provider[];
   private readonly batches = new JsonRpcBatches();
+  private readonly outages = new Outages();
   private firstForStream = 0;
 
   constructor({ providers, ...context }: RpcProviderPoolOptions) {
@@ -108,18 +127,55 @@ export class RpcProviderPool {
     return values;
   }
 
+  /**
+   * Asks the next company only when the caller goes on. Nodes of one company can share a mistake, so
+   * only one of them answers. The companies that do not answer come last, each with the reason.
+   */
+  async *readEach<T>(
+    method: string,
+    { besides, rateLimitCost, ...choice }: EachCompanyOptions,
+    call: ProviderCall<T>,
+  ): AsyncGenerator<CompanyAnswer<T>> {
+    assertReads(method);
+    const silent = new Map<string, Error>();
+    for (const { entry } of this.listSuitable(choice)) {
+      const company = companyOf(entry);
+      silent.set(company, new Error(`${company} is not available right now`));
+    }
+    const heard = this.providers.find(({ name }) => name === besides);
+    if (heard !== undefined) silent.delete(companyOf(heard));
+
+    for (const member of this.inOrder(method, choice)) {
+      const company = companyOf(member.entry);
+      if (!silent.has(company)) continue;
+      let value: T;
+      try {
+        value = await member.ask(method, choice.methodClass, call, rateLimitCost);
+      } catch (error) {
+        silent.set(company, new Error(describeFailure(member, error)));
+        continue;
+      }
+      silent.delete(company);
+      this.outages.recordAnswer(company);
+      yield { status: 'answered', value };
+    }
+    for (const [company, reason] of silent) {
+      yield { status: this.outages.recordSilence(company), reason };
+    }
+  }
+
   async jsonRpc<Raw, T = Raw>(
     method: string,
     params: readonly unknown[],
     options: CallOptions<T>,
-    parse?: (answer: Raw) => T,
+    parse?: (answer: Raw, provider: ProviderEntry) => T,
   ): Promise<T> {
     return this.read<T>(
       method,
       { requireTransport: 'json-rpc', ...options },
       async (provider, signal) => {
         const answer = await callJsonRpc<Raw & T>(provider, method, params, signal);
-        return parse === undefined ? answer : parse(answer);
+        return parse === undefined ? answer : parse(answer, provider);
       },
     );
   }
@@ -127,15 +183,24 @@ export class RpcProviderPool {
   async jsonRpcBatch<Results extends readonly unknown[], T>(
     calls: readonly JsonRpcBatchCall[],
     options: CallOptions<T>,
-    parse: (answers: BatchAnswers<Results>) => T,
+    parse: BatchParser<Results, T>,
   ): Promise<T> {
-    const methods = calls.map(({ method }) => method);
-    methods.forEach(assertReads);
     return this.read<T>(
-      `batch(${[...new Set(methods)].join(',')})`,
+      nameOf(calls),
       { requireTransport: 'json-rpc', ...options, rateLimitCost: calls.length },
-      async (provider, signal) =>
-        parse((await this.batches.ask(provider, calls, signal)) as BatchAnswers<Results>),
+      this.toBatchCall(calls, parse),
+    );
+  }
+
+  jsonRpcBatchEach<Results extends readonly unknown[], T>(
+    calls: readonly JsonRpcBatchCall[],
+    options: EachCompanyOptions,
+    parse: BatchParser<Results, T>,
+  ): AsyncGenerator<CompanyAnswer<T>> {
+    return this.readEach<T>(
+      nameOf(calls),
+      { requireTransport: 'json-rpc', ...options, rateLimitCost: calls.length },
+      this.toBatchCall(calls, parse),
     );
   }
 
@@ -171,16 +236,29 @@ export class RpcProviderPool {
     }
   }
 
-  /** Picks each one only when its turn comes, as waits and limits change while others are asked. */
-  private *inOrder(
-    method: string,
-    { methodClass, requireTransport, isSuitable = () => true }: ProviderChoice,
-  ): Generator<Provider> {
-    let left = this.members.filter(
+  private toBatchCall<Results extends readonly unknown[], T>(
+    calls: readonly JsonRpcBatchCall[],
+    parse: BatchParser<Results, T>,
+  ): ProviderCall<T> {
+    for (const { method } of calls) assertReads(method);
+    return async (provider, signal) => {
+      const answers = await this.batches.ask(provider, calls, signal);
+      return parse(answers as BatchAnswers<Results>, provider);
+    };
+  }
+
+  private listSuitable({ requireTransport, isSuitable = () => true }: ProviderChoice): Provider[] {
+    return this.members.filter(
       ({ entry }) => canSpeak(entry, requireTransport) && isSuitable(entry),
     );
+  }
+
+  /** Picks each one only when its turn comes, as waits and limits change while others are asked. */
+  private *inOrder(method: string, choice: ProviderChoice): Generator<Provider> {
+    const { methodClass } = choice;
     const rank = (member: Provider): number =>
       Math.max(FAST_ENOUGH_MS, member.expectedMs(methodClass));
+    let left = this.listSuitable(choice);
     for (;;) {
       const [next] = left
         .filter((member) => member.isAvailable(method, methodClass))
@@ -192,8 +270,22 @@ export class RpcProviderPool {
   }
 }
 
+/**
+ * By the domain, so `devnet.example.com` and `stream.example.com` belong together. An address names
+ * nobody and counts as a company of its own.
+ */
+function companyOf({ url }: ProviderEntry): string {
+  const { host, hostname } = new URL(url);
+  const labels = hostname.split('.');
+  return labels.length === 1 || isIP(hostname) !== 0 ? host : labels.slice(-2).join('.');
+}
+
 function hasValues<T>(values: readonly T[]): values is readonly [T, ...T[]] {
   return values.length > 0;
+}
+
+function nameOf(calls: readonly JsonRpcBatchCall[]): string {
+  return `batch(${[...new Set(calls.map(({ method }) => method))].join(',')})`;
 }
 
 function assertReads(method: string): void {

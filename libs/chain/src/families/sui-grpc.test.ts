@@ -57,15 +57,6 @@ describe('reading a checkpoint', () => {
   it('refuses a checkpoint that no node has', async () => {
     await expect(read()).rejects.toThrow();
   });
-
-  it('asks for the digest alone when that is all that is needed', async () => {
-    first.addCheckpoint(8n);
-    delete first.checkpoints.get(8n)?.digest;
-    second.addCheckpoint(8n);
-
-    expect(await client.readDigest(8n)).toBe('digest-8');
-    expect(second.askedFields).toEqual([['sequence_number', 'digest']]);
-  });
 });
 
 describe('subscribe', () => {

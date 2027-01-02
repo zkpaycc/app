@@ -1,15 +1,6 @@
 import type { Network, RegistryClient } from '@zkpay/registry';
 import type { RpcProviderPool } from '../provider-pool.js';
 import type { ProviderEntry, ProviderTransport } from '../rpc-config.js';
-import type { GetTransactionResult } from '../transaction.js';
-
-export interface GetTransactionContext {
-  readonly network: Network;
-  readonly txHash: string;
-  readonly pool: RpcProviderPool;
-  readonly registry: RegistryClient;
-  readonly signal?: AbortSignal | undefined;
-}
 
 export interface StoredSignInNonce {
   readonly family: string;
@@ -81,7 +72,6 @@ export interface ChainFamilyDriver {
   readonly family: string;
   readonly auth: FamilyAuthDriver;
   createReader(pool: RpcProviderPool): unknown;
-  getTransaction(ctx: GetTransactionContext): Promise<GetTransactionResult>;
   /** False when the provider cannot tell. */
   servesOtherNetwork(
     provider: ProviderEntry,
