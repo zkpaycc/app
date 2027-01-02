@@ -48,14 +48,13 @@ describe('the team of a merchant', () => {
 
   const invite = async (address: string, { owner } = merchant) => {
     const params = { family: 'eip155', address };
-    const { invite: created } = await bodyOf<{ invite: { id: string; accept_url: string } }>(
+    return bodyOf<{ id: string; accept_url: string }>(
       owner.post('/v2/merchants/me/wallets', {
         ...params,
         ...(await owner.sign('wallet.link', params)),
       }),
       201,
     );
-    return created;
   };
 
   const readInvite = (invited: TestSession, id: string) =>

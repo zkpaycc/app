@@ -162,7 +162,7 @@ describe('destinations', () => {
       livemode: false,
       destination: `${SEPOLIA}:${NEW_WALLET}`,
       status: 'active',
-      signed_by: `eip155:8453:${address.toLowerCase()}`,
+      signed_by: `eip155:8453:${address}`,
     });
     expect(newest?.signed_text).toContain('Mode: test');
     expect(newest?.signed_text).toContain(`Network: Base Sepolia (${SEPOLIA})`);

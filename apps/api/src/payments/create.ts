@@ -127,10 +127,10 @@ async function getOrCreateChannel(
     throw error;
   }
   const { payment } = stored;
-  const isReplay = !isNewClaim;
+  const isReplay = stored.outcome === 'found' && !isNewClaim;
   return {
     payment,
-    outcome: isReplay ? 'replayed' : stored.outcome,
+    outcome: stored.outcome === 'created' ? 'created' : isReplay ? 'replayed' : 'found',
     warnings: dedupeWarnings([
       ...warningsAbout(payment, request, scope),
       ...(stored.outcome === 'found'

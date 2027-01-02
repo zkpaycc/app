@@ -61,7 +61,7 @@ describe('signing in with a contract wallet', () => {
 
     expect(await signIn()).toMatchObject({
       status: 200,
-      body: { account: `${SEPOLIA}:${CONTRACT_WALLET.toLowerCase()}` },
+      body: { account: `${SEPOLIA}:${CONTRACT_WALLET}` },
     });
   });
 

@@ -172,7 +172,7 @@ describe('chains that this code has never seen', () => {
     expect(await waitUntilForwarded(id)).toMatchObject({
       transfers: [{ tx_hash: txHash, amount: '50000' }],
       settlements: [
-        { merchant_amount: '49750', fee_amount: '250', swept_by: inventedAddressOf(OPERATOR) },
+        { merchant_amount: '49750', fee_amount: '250', swept_by: `${INVENTED_NETWORK}:${inventedAddressOf(OPERATOR)}` },
       ],
     });
     await eventually(() => {

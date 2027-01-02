@@ -173,7 +173,7 @@ describe('Solana adapter', () => {
           asset: tokenAsset(usdc),
           merchantAmount: 995_000n,
           feeAmount: 5_000n,
-          sweptBy: vm.payerAddress,
+          sweptBy: `${NETWORK}:${vm.payerAddress}`,
         },
       ]);
     });

@@ -263,7 +263,7 @@ describe('Sui adapter', () => {
           kind: 'swept',
           merchantAmount: 995n,
           feeAmount: 5n,
-          sweptBy: SENDER,
+          sweptBy: `${NETWORK}:${SENDER}`,
         },
       ]);
     });
@@ -363,7 +363,7 @@ describe('Sui adapter', () => {
           kind: 'deferred',
           merchantAmount: 0n,
           feeAmount: 0n,
-          sweptBy: SENDER,
+          sweptBy: `${NETWORK}:${SENDER}`,
         },
       ]);
     });

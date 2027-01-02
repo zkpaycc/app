@@ -87,13 +87,13 @@ describe('Sui multi-registry API support', () => {
       ],
     );
 
-    const listSpy = await import('vitest').then(({ vi }) =>
-      vi.spyOn(api.runtime.suiRegistries, 'list').mockResolvedValue([
-        { id: reg0, index: 0 },
-        { id: reg1, index: 1 },
-        { id: reg2, index: 2 },
-      ]),
-    );
+    const { vi } = await import('vitest');
+    const listSpy = vi.spyOn(api.runtime.suiRegistries, 'list').mockResolvedValue([
+      { id: reg0, index: 0 },
+      { id: reg1, index: 1 },
+      { id: reg2, index: 2 },
+    ]);
+    const pickSpy = vi.spyOn(api.runtime.suiRegistries, 'pick').mockResolvedValue(reg1);
     try {
       const channelReq = {
         network: 'sui-testnet',
@@ -117,6 +117,7 @@ describe('Sui multi-registry API support', () => {
       );
       expect(reused.id).toBe(first.id);
     } finally {
+      pickSpy.mockRestore();
       listSpy.mockRestore();
     }
   });

@@ -222,12 +222,14 @@ function formatOptionalTime(time: Date | null): string | null {
   return time === null ? null : formatUtcSeconds(time);
 }
 
-function formatOptionalAddress(network: string, address: string | null): string | null {
-  return address === null ? null : formatDisplayIdentifierForNetwork(network, address);
+function formatOptionalAddress(network: string, address: string | null | undefined): string | null {
+  return address === null || address === undefined
+    ? null
+    : formatDisplayIdentifierForNetwork(network, address);
 }
 
-function formatOptionalCaip10(network: string, address: string | null): string | null {
-  if (address === null) return null;
+function formatOptionalCaip10(network: string, address: string | null | undefined): string | null {
+  if (address === null || address === undefined) return null;
   const caip10 = address.startsWith(`${network}:`) ? address : `${network}:${address}`;
   return formatDisplayIdentifierForNetwork(network, caip10);
 }
