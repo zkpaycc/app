@@ -2,10 +2,10 @@ import {
   API_ERROR_CODES,
   ApiDomainError,
   networkRefOf,
-  splitCaip10,
   validateDestination,
   type DestinationValidation,
 } from '@app/domain';
+import { parseCaip10 } from '@zkpay/core';
 import type { Network } from '@zkpay/registry';
 import { SdkConfigError } from '@zkpay/sdk';
 import { resolveNetwork } from '@zkpay/sdk/mint';
@@ -128,7 +128,7 @@ function splitChain(
   input: string,
   family: string,
 ): { readonly chain: string | null; readonly address: string } {
-  const parsed = splitCaip10(input);
+  const parsed = parseCaip10(input);
   return parsed !== null && parsed.family === family
     ? { chain: parsed.chain, address: parsed.address }
     : { chain: null, address: input };

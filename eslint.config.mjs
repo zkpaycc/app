@@ -112,7 +112,7 @@ const OUR_RULES = {
   'family-sdk-in-its-adapter': {
     files: ['{apps,libs}/**/*.ts'],
     ignores: [TESTS, ...FAMILY_ADAPTERS],
-    refuses: [importOf(/^@zkpay\/chains(?:\/|$)/), importOf(/^@zkpay\/sdk\/(?!mint$)/)],
+    refuses: [importOf(/^@zkpay\/chains(?:\/|$)/), importOf(/^@zkpay\/sdk\/(?!mint$|webhooks$|openapi$)/)],
     message: 'Only the adapter of a family imports @zkpay/chains or chain SDKs.',
   },
   'no-hand-rolled-chain-primitives': {

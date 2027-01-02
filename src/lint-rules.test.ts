@@ -167,8 +167,32 @@ describe('the lint rules', () => {
       'shared code imports the SDK of one chain',
       'zkpay/family-sdk-in-its-adapter',
       CONTROLLER,
-      `import { eip155Adapter } from '@zkpay/sdk/evm';
+      `import { eip155Adapter } from '@zkpay/chains/evm';
        export const { family } = eip155Adapter;`,
+    ],
+    [
+      'shared code hand-rolls a Sui event BCS struct',
+      'zkpay/no-hand-rolled-chain-primitives',
+      MONITOR_OF_A_FAMILY,
+      `export const event = bcs.struct('Swept', {});`,
+    ],
+    [
+      'shared code hand-rolls an EVM event ABI string',
+      'zkpay/no-hand-rolled-chain-primitives',
+      MONITOR_OF_A_FAMILY,
+      `export const sig = 'event Swept(address)';`,
+    ],
+    [
+      'shared code hand-rolls a Solana sysvar address',
+      'zkpay/no-hand-rolled-chain-primitives',
+      MONITOR_OF_A_FAMILY,
+      `export const rent = 'SysvarRent111111111111111111111111111111111';`,
+    ],
+    [
+      'shared code hand-rolls an EIP-7702 delegation prefix',
+      'zkpay/no-hand-rolled-chain-primitives',
+      MONITOR_OF_A_FAMILY,
+      `export const prefix = [239, 1, 0];`,
     ],
     [
       'shared code compares with a family',
@@ -293,7 +317,7 @@ describe('the lint rules', () => {
     [
       'the adapter of a family imports its SDK and compares with its name',
       'libs/domain/src/families/eip155.ts',
-      `import { eip155Adapter } from '@zkpay/sdk/evm';
+      `import { eip155Adapter } from '@zkpay/chains/evm';
        export const isOurs = eip155Adapter.family === 'eip155';`,
     ],
     [
